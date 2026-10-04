@@ -17,3 +17,6 @@ coverage/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Per-machine Claude Code settings
+.claude/settings.local.json

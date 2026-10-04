@@ -8,6 +8,12 @@
 limits:
   claude_max_effort: medium # hard cap: any role asking for more is clamped
 
+caps:
+  daily_tokens_per_factory:
+    claude: 500000 # tokens per factory per day for Claude models
+    opencode: 300000 # tokens per factory per day for OpenCode models
+  max_concurrent_claude_sessions: 2 # global limit across all factories
+
 compression:
   proxy: http://127.0.0.1:8787 # Headroom, started with the factory
   route: all # every provider in models:, cloud and local; no direct calls
@@ -64,3 +70,37 @@ tools:
   command_timeout_ms: 30000 # timeout for run_command (30 seconds)
   allowed_commands: [test, lint, typecheck, build] # allow-listed commands workers can run
   max_output_bytes: 100000 # cap output size at 100 KB per tool call
+
+dispatcher:
+  classifier: rules
+  rules:
+    risk_keywords:
+      - auth
+      - password
+      - token
+      - credential
+      - secret
+      - payment
+      - billing
+      - charge
+      - stripe
+      - migration
+      - delete
+      - drop
+      - remove
+    risk_labels:
+      - risk:auth
+      - risk:payment
+      - risk:migration
+      - risk:delete
+    small_keywords:
+      - typo
+      - spelling
+      - comment
+      - docs
+      - format
+      - lint
+      - rename
+      - whitespace
+    # Labels that indicate size; these override the keyword rules
+    # (no explicit small_labels needed; just check for size:small label)

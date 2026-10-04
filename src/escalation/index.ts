@@ -1,2 +1,1 @@
-// Escalation ladder stub (Phase 1).
-export {};
+export * from './ladder.js';

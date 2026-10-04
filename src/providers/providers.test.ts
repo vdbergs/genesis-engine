@@ -156,4 +156,25 @@ describe('createProvider', () => {
       code: 'ProviderError',
     });
   });
+
+  it('falls back to UnimplementedAdapter without compression config for Ollama', async () => {
+    const provider = createProvider('qwen', makeConfig());
+    await expect(provider.complete({ model: 'qwen', prompt: 'hi' })).rejects.toMatchObject({
+      code: 'ProviderError',
+      message: /No adapter for provider "ollama"/,
+    });
+  });
+
+  it('prefers an injected Ollama backend over creating one from compression config', async () => {
+    const compression = {
+      proxy: 'http://127.0.0.1:8787',
+      route: 'all' as const,
+      output_shaper: false,
+      on_proxy_down: 'restart_then_pause' as const,
+    };
+    const injected = new FakeProvider([createFakeResponse({ text: 'injected' })]);
+    const provider = createProvider('qwen', makeConfig(), { ollama: injected }, { compression });
+    const result = await provider.complete({ model: 'qwen', prompt: 'hi' });
+    expect(result.text).toBe('injected');
+  });
 });
