@@ -25,4 +25,8 @@ export interface ServeDependencies {
   usageState: UsageLimitsState;
   ladderConfig: LadderConfig;
   version: string;
+  /** Config file the manager's console edits; without it PUT /api/config answers 501. */
+  configPath?: string;
+  /** Called after a save with the new config and the sections the server applied live. */
+  onConfigReload?: (config: GenesisConfig, applied: string[]) => void;
 }

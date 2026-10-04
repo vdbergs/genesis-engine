@@ -11,6 +11,8 @@ export default defineConfig({
       // World-state types are shared with the orchestrator (src/world/types.ts)
       // and imported here with `import type` only.
       '@world': fileURLToPath(new URL('../src/world', import.meta.url)),
+      // Config wire types and the pure guardrail checks (no Node imports) are shared the same way.
+      '@config': fileURLToPath(new URL('../src/config', import.meta.url)),
     },
   },
   server: { host, port, strictPort: true },

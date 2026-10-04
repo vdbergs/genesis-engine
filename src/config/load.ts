@@ -28,12 +28,27 @@ export const EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
 export type RawEffort = (typeof EFFORT_ORDER)[number];
 
+/** One validation problem, tied to a dotted field path (empty for file-level problems). */
+export interface ConfigIssue {
+  path: string;
+  message: string;
+}
+
 /** Error thrown when the config file is missing, unparsable, or invalid. */
 export class ConfigError extends Error {
-  constructor(message: string) {
+  /** Field-level problems, for callers (the manager's console) that show them next to the field. */
+  readonly issues: ConfigIssue[];
+
+  constructor(message: string, issues: ConfigIssue[] = []) {
     super(message);
     this.name = 'ConfigError';
+    this.issues = issues;
   }
+}
+
+/** Split "roles.worker.model: unknown model ..." style messages into a field issue. */
+function fieldError(path: string, message: string): ConfigError {
+  return new ConfigError(`${path}: ${message}`, [{ path, message }]);
 }
 
 /**
@@ -53,7 +68,7 @@ export function clampEffort(
   const order: readonly string[] = EFFORT_ORDER;
   const rank = order.indexOf(effort);
   if (rank === -1) {
-    throw new ConfigError(`${path}: unknown effort "${effort}"`);
+    throw fieldError(path, `unknown effort "${effort}"`);
   }
   const capRank = order.indexOf(cap);
   if (rank > capRank) {
@@ -159,6 +174,13 @@ const rulesClassifierSchema = z.object({
   small_keywords: z.array(z.string().min(1), { error: 'dispatcher.rules.small_keywords must be an array of strings' }),
 });
 
+const factoriesSchema = z.record(
+  z.string().min(1),
+  z.object({
+    tier: z.enum(['bronze', 'silver', 'gold'], { error: 'tier must be one of: bronze, silver, gold' }),
+  }),
+);
+
 const configSchema = z.object({
   claude_auth: z
     .enum(['subscription', 'api_key'], { error: 'claude_auth must be "subscription" or "api_key"' })
@@ -194,6 +216,7 @@ const configSchema = z.object({
     silver: tierOverrideSchema,
     gold: tierOverrideSchema,
   }),
+  factories: factoriesSchema.optional(),
   usage: z.object({
     weekly_limit_default: fractionSchema('usage.weekly_limit_default'),
     weekly_alerts: z.array(fractionSchema('usage.weekly_alerts[]'), {
@@ -261,14 +284,14 @@ function isLoopbackHostname(hostname: string): boolean {
 function checkModelRef(value: string, known: Set<string>, path: string): void {
   if (!known.has(value)) {
     const options = [...known].sort().join(', ');
-    throw new ConfigError(`${path}: unknown model "${value}" (expected one of: ${options})`);
+    throw fieldError(path, `unknown model "${value}" (expected one of: ${options})`);
   }
 }
 
 function checkAscending(values: number[], path: string): void {
   for (let i = 1; i < values.length; i += 1) {
     if (values[i]! <= values[i - 1]!) {
-      throw new ConfigError(`${path}: must be in ascending order (got [${values.join(', ')}])`);
+      throw fieldError(path, `must be in ascending order (got [${values.join(', ')}])`);
     }
   }
 }
@@ -302,9 +325,26 @@ export function loadConfig(explicitPath?: string): GenesisConfig {
     throw new ConfigError(`Invalid YAML in ${resolvedPath}: ${detail}`);
   }
 
+  return validateConfig(parsed, resolvedPath);
+}
+
+/**
+ * Validate an already-parsed config document and return the typed config.
+ * Shared by {@link loadConfig} and the server's config editor, so both apply
+ * exactly the same rules. `label` names the source in error messages.
+ *
+ * @throws ConfigError with field-level `issues` when the document is invalid.
+ */
+export function validateConfig(parsed: unknown, label: string): GenesisConfig {
   const result = configSchema.safeParse(parsed);
   if (!result.success) {
-    throw new ConfigError(formatZodIssues(resolvedPath, result.error));
+    throw new ConfigError(
+      formatZodIssues(label, result.error),
+      result.error.issues.map((issue) => ({
+        path: issue.path.join('.'),
+        message: issue.message,
+      })),
+    );
   }
   const config: RawConfig = result.data;
 
@@ -313,11 +353,12 @@ export function loadConfig(explicitPath?: string): GenesisConfig {
   try {
     proxyUrl = new URL(config.compression.proxy);
   } catch {
-    throw new ConfigError(`compression.proxy: not a valid URL ("${config.compression.proxy}")`);
+    throw fieldError('compression.proxy', `not a valid URL ("${config.compression.proxy}")`);
   }
   if (!isLoopbackHostname(proxyUrl.hostname)) {
-    throw new ConfigError(
-      `compression.proxy: must be a loopback URL (got host "${proxyUrl.hostname}" in "${config.compression.proxy}")`,
+    throw fieldError(
+      'compression.proxy',
+      `must be a loopback URL (got host "${proxyUrl.hostname}" in "${config.compression.proxy}")`,
     );
   }
 
@@ -346,7 +387,9 @@ export function loadConfig(explicitPath?: string): GenesisConfig {
 
   // Dispatcher config: rules classifier must have rules defined.
   if (config.dispatcher.classifier === 'rules' && !config.dispatcher.rules) {
-    throw new ConfigError('dispatcher.classifier=rules requires dispatcher.rules to be defined');
+    throw new ConfigError('dispatcher.classifier=rules requires dispatcher.rules to be defined', [
+      { path: 'dispatcher.rules', message: 'required when dispatcher.classifier is "rules"' },
+    ]);
   }
 
   // Usage thresholds are fractions (checked by the schema) in ascending order.

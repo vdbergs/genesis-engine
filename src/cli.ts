@@ -3,7 +3,7 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { printChecks, runChecks } from './check/index.js';
-import { loadConfig, ConfigError } from './config/load.js';
+import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { buildRunLoop } from './run/compose.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
 import { FactoryStore } from './factory/store.js';
@@ -155,6 +155,7 @@ async function main(): Promise<void> {
             limits: config.limits,
           },
           version: getVersion(),
+          configPath: resolveConfigPath(configPath),
         },
       );
 
