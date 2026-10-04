@@ -161,6 +161,16 @@ const configSchema = z.object({
   limits: z.object({
     claude_max_effort: capSchema,
   }),
+  caps: z
+    .object({
+      daily_tokens_per_factory: z.record(z.string().min(1), z.number().positive()).optional(),
+      max_concurrent_claude_sessions: z
+        .number({ error: 'caps.max_concurrent_claude_sessions must be a number' })
+        .int('caps.max_concurrent_claude_sessions must be an integer')
+        .positive('caps.max_concurrent_claude_sessions must be > 0')
+        .optional(),
+    })
+    .optional(),
   compression: z.object({
     proxy: z
       .string({ error: 'compression.proxy must be a string' })
