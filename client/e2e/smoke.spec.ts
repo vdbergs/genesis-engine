@@ -48,7 +48,7 @@ test('factory panel toggle close with confirm dialog', async ({ page }) => {
   // Set up dialog handler BEFORE triggering the action
   const dialogCapture1: { message: string } = { message: '' };
   page.once('dialog', async (dialog) => {
-    dialogCapture1.message = String(dialog.message);
+    dialogCapture1.message = dialog.message();
     await dialog.accept();
   });
 
@@ -92,7 +92,7 @@ test('hq panel close all with confirm dialog', async ({ page }) => {
   // Set up dialog handler BEFORE triggering the action
   const dialogCapture2: { message: string } = { message: '' };
   page.once('dialog', async (dialog) => {
-    dialogCapture2.message = String(dialog.message);
+    dialogCapture2.message = dialog.message();
     await dialog.accept();
   });
 

@@ -184,6 +184,15 @@ mountHud(
 const overlaysRoot = document.getElementById('overlays');
 if (!overlaysRoot) throw new Error('#overlays missing from index.html');
 
+// Create a command sender that uses the real world data connection
+const commandSender: typeof defaultCommandSender = {
+  async send(command: Record<string, unknown> & { type: string }) {
+    // worldData.sendCommand accepts commands with same shape
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await worldData.sendCommand(command as any);
+  },
+};
+
 let activeFactoryPanel: HTMLElement | null = null;
 let activeFactoryListToggle: HTMLButtonElement | null = null;
 let activeFactoryList: HTMLElement | null = null;
@@ -255,7 +264,7 @@ function updateFactoryPanel(snapshot: WorldSnapshot, factoryId: string): void {
         activeFactoryPanel = null;
       }
     },
-    sendCommand: defaultCommandSender,
+    sendCommand: commandSender,
   });
   overlaysRoot!.appendChild(activeFactoryPanel);
 }
@@ -264,7 +273,7 @@ function updateUI(snapshot: WorldSnapshot): void {
   // Update HQ panel
   const existingHqPanel = overlaysRoot!.querySelector('.hq-panel');
   if (!existingHqPanel) {
-    const hqPanel = createHQPanel({ sendCommand: defaultCommandSender });
+    const hqPanel = createHQPanel({ sendCommand: commandSender });
     overlaysRoot!.appendChild(hqPanel);
   }
 
@@ -302,7 +311,7 @@ function updateUI(snapshot: WorldSnapshot): void {
       const limitPrompt = createLimitPrompt({
         usage: snapshot.hq.usage,
         raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
-        sendCommand: defaultCommandSender,
+        sendCommand: commandSender,
       });
       overlaysRoot!.appendChild(limitPrompt.element);
       limitPrompt.show();
@@ -327,7 +336,7 @@ function updateUI(snapshot: WorldSnapshot): void {
               : needsYouFactory.tier === 'silver'
                 ? 2
                 : 3,
-          sendCommand: defaultCommandSender,
+          sendCommand: commandSender,
         });
         overlaysRoot!.appendChild(needsYouPrompt.element);
         needsYouPrompt.show();

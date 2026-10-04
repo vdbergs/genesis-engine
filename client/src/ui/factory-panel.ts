@@ -24,7 +24,7 @@ export function createFactoryPanel(options: FactoryPanelOptions): HTMLElement {
   panel.setAttribute('aria-label', `Factory: ${options.factory.name}`);
   panel.style.cssText = `
     position: fixed;
-    right: 1rem;
+    left: 1rem;
     bottom: 1rem;
     width: 360px;
     max-height: 80vh;
