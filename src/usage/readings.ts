@@ -115,8 +115,22 @@ export function parseUsageFile(
     return unknownReading("malformed-json");
   }
 
-  const weekly = toFraction(payload.weekly_used_percentage);
-  const fiveHour = toFraction(payload.five_hour_used_percentage);
+  let weekly: number | null = toFraction(payload.weekly_used_percentage);
+  let fiveHour: number | null = toFraction(payload.five_hour_used_percentage);
+  let weeklyResetsAtMs: number | null = toResetsAtMs(payload.weekly_resets_at);
+  let fiveHourResetsAtMs: number | null = toResetsAtMs(
+    payload.five_hour_resets_at,
+  );
+  // A window whose reset has passed is dropped (mirrors Claude Code
+  // status-line docs): treat it as absent, not live.
+  if (weeklyResetsAtMs !== null && weeklyResetsAtMs <= nowMs) {
+    weekly = null;
+    weeklyResetsAtMs = null;
+  }
+  if (fiveHourResetsAtMs !== null && fiveHourResetsAtMs <= nowMs) {
+    fiveHour = null;
+    fiveHourResetsAtMs = null;
+  }
   if (weekly === null && fiveHour === null) {
     return unknownReading("no-windows");
   }
@@ -129,8 +143,8 @@ export function parseUsageFile(
   return {
     weekly,
     fiveHour,
-    weeklyResetsAtMs: toResetsAtMs(payload.weekly_resets_at),
-    fiveHourResetsAtMs: toResetsAtMs(payload.five_hour_resets_at),
+    weeklyResetsAtMs,
+    fiveHourResetsAtMs,
     updatedAtMs,
     status: "ok",
   };

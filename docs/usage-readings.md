@@ -135,8 +135,14 @@ for this issue.
    comes from engine config. Pure stdin parsing, zero network calls.
 2. `src/usage/readings.ts` — a `UsageReadingsSource` interface plus a
    `StatusLineFileSource` that reads that file: tolerant of a missing file,
-   malformed JSON, missing windows, and stale data (older than a
+   malformed JSON, missing windows, expired windows (`resets_at` at or
+   before now counts as absent, mirroring the status-line docs that a
+   window is dropped once its `resets_at` passes; both expired →
+   `unknown`/`no-windows`), and stale data (older than a
    configurable max age → `unknown`). It never reports 0% unless the file
-   genuinely says 0%.
+   genuinely says 0% for a live window. The reader is pure (no new I/O
+   beyond reading the file). The file path currently comes from the
+   `StatusLineFileSource` constructor option; reading it from engine
+   config is pending until a config file exists.
 3. Nothing calls usage APIs, OAuth endpoints, or `/usage` scraping. The
    only data path is the documented stdin JSON → local file → local read.

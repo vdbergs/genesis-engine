@@ -28,9 +28,9 @@ async function freshFile(content: string): Promise<string> {
 function validPayload(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
     weekly_used_percentage: 41.2,
-    weekly_resets_at: 1790000000,
+    weekly_resets_at: Math.floor((NOW + 7 * 24 * 3600_000) / 1000),
     five_hour_used_percentage: 23.5,
-    five_hour_resets_at: 1789990000,
+    five_hour_resets_at: Math.floor((NOW + 3600_000) / 1000),
     written_at: new Date(NOW - 60_000).toISOString(),
     ...overrides,
   });
@@ -43,8 +43,12 @@ describe("parseUsageFile", () => {
     expect(reading.reason).toBeUndefined();
     expect(reading.weekly).toBeCloseTo(0.412);
     expect(reading.fiveHour).toBeCloseTo(0.235);
-    expect(reading.weeklyResetsAtMs).toBe(1790000000 * 1000);
-    expect(reading.fiveHourResetsAtMs).toBe(1789990000 * 1000);
+    expect(reading.weeklyResetsAtMs).toBe(
+      Math.floor((NOW + 7 * 24 * 3600_000) / 1000) * 1000,
+    );
+    expect(reading.fiveHourResetsAtMs).toBe(
+      Math.floor((NOW + 3600_000) / 1000) * 1000,
+    );
     expect(reading.updatedAtMs).toBe(NOW - 60_000);
   });
 
@@ -63,7 +67,7 @@ describe("parseUsageFile", () => {
     const reading = parseUsageFile(
       JSON.stringify({
         five_hour_used_percentage: 80,
-        five_hour_resets_at: 1789990000,
+        five_hour_resets_at: Math.floor((NOW + 3600_000) / 1000),
         written_at: new Date(NOW - 1000).toISOString(),
       }),
       NOW,
@@ -96,6 +100,54 @@ describe("parseUsageFile", () => {
       );
       expect(reading.weekly).toBeCloseTo(pct / 100);
     }
+  });
+
+  it("drops an expired 5-hour window but keeps a live weekly window", () => {
+    const reading = parseUsageFile(
+      validPayload({
+        five_hour_used_percentage: 80,
+        five_hour_resets_at: Math.floor((NOW - 60_000) / 1000),
+      }),
+      NOW,
+      MAX_AGE_MS,
+    );
+    expect(reading.status).toBe("ok");
+    expect(reading.fiveHour).toBeNull();
+    expect(reading.fiveHourResetsAtMs).toBeNull();
+    expect(reading.weekly).toBeCloseTo(0.412);
+    expect(reading.weeklyResetsAtMs).not.toBeNull();
+  });
+
+  it("treats resets_at exactly equal to now as reset", () => {
+    const resetsNowSec = Math.floor(NOW / 1000);
+    const reading = parseUsageFile(
+      JSON.stringify({
+        five_hour_used_percentage: 80,
+        five_hour_resets_at: resetsNowSec,
+        written_at: new Date(NOW - 1000).toISOString(),
+      }),
+      resetsNowSec * 1000,
+      MAX_AGE_MS,
+    );
+    expect(reading.status).toBe("unknown");
+    expect(reading.reason).toBe("no-windows");
+    expect(reading.fiveHour).toBeNull();
+    expect(reading.fiveHourResetsAtMs).toBeNull();
+  });
+
+  it("returns unknown/no-windows when both windows have passed", () => {
+    const reading = parseUsageFile(
+      validPayload({
+        weekly_resets_at: Math.floor((NOW - 60_000) / 1000),
+        five_hour_resets_at: Math.floor((NOW - 120_000) / 1000),
+      }),
+      NOW,
+      MAX_AGE_MS,
+    );
+    expect(reading.status).toBe("unknown");
+    expect(reading.reason).toBe("no-windows");
+    expect(reading.weekly).toBeNull();
+    expect(reading.fiveHour).toBeNull();
   });
 });
 
