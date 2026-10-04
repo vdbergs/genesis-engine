@@ -149,9 +149,11 @@ Respond with ONLY: "stuck" or "not stuck" (no explanation).`;
       return 'model_assessment';
     }
     // If the model says not stuck or anything else, return undefined (no reason)
+    console.warn(`watchdog: unparseable model response "${response.text}", treating as not stuck`);
     return undefined;
-  } catch {
+  } catch (error) {
     // On error, treat as unparseable and return undefined
+    console.warn(`watchdog: model provider error: ${error instanceof Error ? error.message : String(error)}, treating as not stuck`);
     return undefined;
   }
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi, afterEach } from 'vitest';
 import { FakeProvider, createFakeResponse } from '../providers/index.js';
 import {
   checkStuck,
@@ -8,6 +8,10 @@ import {
 } from './index.js';
 
 describe('watchdog', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   describe('checkStuck', () => {
     describe('cheap checks: repeated command', () => {
       it('detects same failing command 3+ times in a row', async () => {
@@ -313,6 +317,28 @@ describe('watchdog', () => {
         expect(result.recommendation).toBe('continue');
       });
 
+      it('logs unparseable model output', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const fake = new FakeProvider([createFakeResponse({ text: 'maybe stuck?' })]);
+        const summary: SessionSummary = {
+          turnNumber: 20,
+          turns: [
+            { filesChanged: ['src/index.ts'] },
+            { filesChanged: ['src/index.ts'] },
+            { filesChanged: ['src/index.ts'] },
+            { filesChanged: ['src/index.ts'] },
+            { filesChanged: ['src/index.ts'] },
+            { filesChanged: ['src/index.ts'] },
+          ],
+        };
+
+        await checkStuck(summary, fake);
+
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining('watchdog: unparseable model response'),
+        );
+      });
+
       it('handles model provider errors gracefully', async () => {
         const fake = new FakeProvider([new Error('Provider unavailable')]);
         const summary: SessionSummary = {
@@ -331,6 +357,28 @@ describe('watchdog', () => {
 
         expect(result.stuck).toBe(false);
         expect(result.recommendation).toBe('continue');
+      });
+
+      it('logs model provider errors', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const fake = new FakeProvider([new Error('Provider unavailable')]);
+        const summary: SessionSummary = {
+          turnNumber: 20,
+          turns: [
+            { filesChanged: ['src/index.ts'] },
+            { filesChanged: ['src/index.ts'] },
+            { filesChanged: ['src/index.ts'] },
+            { filesChanged: ['src/index.ts'] },
+            { filesChanged: ['src/index.ts'] },
+            { filesChanged: ['src/index.ts'] },
+          ],
+        };
+
+        await checkStuck(summary, fake);
+
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining('watchdog: model provider error'),
+        );
       });
     });
 
