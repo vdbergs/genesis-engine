@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrameStats } from './frame-stats';
+import { WorldManager } from './world/manager.js';
+import { busySnapshot } from '@world/fixtures';
 
 /** Frame and scene stats read by QA's Playwright checks. */
 export interface GenesisStats {
@@ -83,6 +85,10 @@ hqPad.castShadow = true;
 hqPad.receiveShadow = true;
 scene.add(hqPad);
 
+// World manager for factories and HQ
+const worldManager = new WorldManager(scene, camera, canvas);
+worldManager.updateSnapshot(busySnapshot);
+
 function resize(): void {
   const width = window.innerWidth;
   const height = window.innerHeight;
@@ -107,6 +113,7 @@ import.meta.hot?.dispose(() => {
   renderer.setAnimationLoop(null);
   window.removeEventListener('resize', resize);
   controls.dispose();
+  worldManager.dispose();
   for (const mesh of [ground, hqPad]) {
     mesh.geometry.dispose();
     mesh.material.dispose();
