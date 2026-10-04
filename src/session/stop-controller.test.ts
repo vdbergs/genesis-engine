@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { GenesisConfig } from '../config/types.js';
 import { FakeGitRunner, WorktreeManager } from '../git/worktrees.js';
 import { HandoffNote } from './handoff.js';
 import { FileSystem } from './handoff-io.js';
@@ -53,6 +54,63 @@ class FakeFileSystem implements FileSystem {
   }
 }
 
+/** Minimal genesis config for tests. */
+function fakeConfig(overrides?: Partial<GenesisConfig>): GenesisConfig {
+  const defaults: GenesisConfig = {
+    limits: { claude_max_effort: 'medium' },
+    compression: {
+      proxy: 'http://127.0.0.1:8787',
+      route: 'all',
+      output_shaper: false,
+      on_proxy_down: 'restart_then_pause',
+    },
+    models: {
+      opus: { provider: 'claude', id: 'claude-opus-5-5' },
+      sonnet: { provider: 'claude', id: 'claude-sonnet-5-5' },
+      haiku: { provider: 'claude', id: 'claude-haiku-4-5-20251001' },
+      muse: { provider: 'opencode', id: 'opencode/muse' },
+      gemma: { provider: 'ollama', id: 'gemma4:12b' },
+      qwen: { provider: 'ollama', id: 'qwen3.5:9b' },
+      laya: { provider: 'local-systemone', id: 'laya' },
+    },
+    roles: {
+      visual_app: { model: 'opus', effort: 'medium' },
+      ceo_plan: { model: 'opus', effort: 'medium' },
+      ceo_chat: { model: 'opus', effort: 'low' },
+      dispatcher: { model: 'laya' },
+      manager: { model: 'muse', effort: 'medium' },
+      worker: { model: 'muse', effort: 'medium' },
+      chores: { model: 'qwen' },
+      small_edits: { model: 'gemma' },
+      reviewer: { model: 'sonnet', effort: 'medium' },
+      critic: { model: 'sonnet', effort: 'medium' },
+      qa_report: { model: 'haiku' },
+    },
+    escalation: [
+      { model: 'muse', effort: 'medium', max_rounds: 3 },
+      { model: 'sonnet', effort: 'medium', max_rounds: 2 },
+      { model: 'opus', effort: 'medium', max_rounds: 2 },
+      'needs_you',
+    ],
+    tiers: {
+      bronze: { critic: { model: 'sonnet', effort: 'low' } },
+      silver: { critic: { model: 'sonnet', effort: 'medium' } },
+      gold: { critic: { model: 'opus', effort: 'medium' } },
+    },
+    usage: {
+      weekly_limit_default: 0.5,
+      weekly_alerts: [0.3, 0.4, 0.45],
+      raise_options: [0.6, 0.7, 0.8, 0.9, 0.99],
+      alert_before_limit: 0.05,
+      on_limit: 'graceful_stop',
+      five_hour_pause: 0.8,
+      non_claude_workers_on_stop: 'continue',
+    },
+    context: { compact_at: 0.7, clear_on_issue_done: true },
+  };
+  return { ...defaults, ...overrides };
+}
+
 /** Helper: run git command and return stdout. */
 function git(args: string[], cwd: string): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false });
@@ -72,7 +130,7 @@ describe('StopController', () => {
         runner: fake.runner,
       });
 
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
       expect(controller.shouldStop()).toBe(false);
 
       controller.requestStop('usage_limit', 26, 'Claude limit reached');
@@ -93,7 +151,7 @@ describe('StopController', () => {
         runner: fake.runner,
       });
 
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
 
       // Verify different reasons produce different messages
       controller.requestStop('usage_limit', 42);
@@ -113,11 +171,15 @@ describe('StopController', () => {
 
     it('returns correct exit status and metadata', async () => {
       const fake = new FakeGitRunner();
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // worktree list (requireRegistered)
+      // worktree list response for requireRegistered
+      fake.enqueue({
+        stdout: 'worktree /repo/.genesis/worktrees/issue-10\nHEAD abc123\nbranch refs/heads/genesis/issue-10\n',
+        stderr: '',
+        exitCode: 0,
+      });
       fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // add
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // commit
-      fake.enqueue({ stdout: 'abc123', stderr: '', exitCode: 0 }); // rev-parse HEAD
+      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain (no changes)
+      // commit is skipped when no changes exist
 
       const manager = new WorktreeManager({
         repoRoot: '/repo',
@@ -125,7 +187,7 @@ describe('StopController', () => {
         runner: fake.runner,
       });
 
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
       controller.requestStop('manual', 10);
 
       const note: HandoffNote = {
@@ -143,15 +205,19 @@ describe('StopController', () => {
       expect(result.status).toBe('stopped');
       expect(result.reason).toBe('manual');
       expect(result.continueNonClaudeWorkers).toBe(false);
+      expect(result.committed).toBe(false); // nothing to commit
     });
 
     it('continues non-Claude workers on usage_limit stop', async () => {
       const fake = new FakeGitRunner();
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // worktree list (requireRegistered)
+      // worktree list response for requireRegistered
+      fake.enqueue({
+        stdout: 'worktree /repo/.genesis/worktrees/issue-10\nHEAD abc123\nbranch refs/heads/genesis/issue-10\n',
+        stderr: '',
+        exitCode: 0,
+      });
       fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // add
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // commit
-      fake.enqueue({ stdout: 'abc123', stderr: '', exitCode: 0 }); // rev-parse HEAD
+      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain (no changes)
 
       const manager = new WorktreeManager({
         repoRoot: '/repo',
@@ -159,7 +225,7 @@ describe('StopController', () => {
         runner: fake.runner,
       });
 
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
       controller.requestStop('usage_limit', 10);
 
       const note: HandoffNote = {
@@ -179,11 +245,14 @@ describe('StopController', () => {
 
     it('does not continue non-Claude workers on non-usage stops', async () => {
       const fake = new FakeGitRunner();
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // worktree list (requireRegistered)
+      // worktree list response for requireRegistered
+      fake.enqueue({
+        stdout: 'worktree /repo/.genesis/worktrees/issue-10\nHEAD abc123\nbranch refs/heads/genesis/issue-10\n',
+        stderr: '',
+        exitCode: 0,
+      });
       fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // add
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // commit
-      fake.enqueue({ stdout: 'abc123', stderr: '', exitCode: 0 }); // rev-parse HEAD
+      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain (no changes)
 
       const manager = new WorktreeManager({
         repoRoot: '/repo',
@@ -191,7 +260,7 @@ describe('StopController', () => {
         runner: fake.runner,
       });
 
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
       controller.requestStop('manual', 10);
 
       const note: HandoffNote = {
@@ -212,11 +281,14 @@ describe('StopController', () => {
     it('clears handoff note on done reason', async () => {
       const fs = new FakeFileSystem();
       const fake = new FakeGitRunner();
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // worktree list (requireRegistered)
+      // worktree list response for requireRegistered
+      fake.enqueue({
+        stdout: 'worktree /repo/.genesis/worktrees/issue-10\nHEAD abc123\nbranch refs/heads/genesis/issue-10\n',
+        stderr: '',
+        exitCode: 0,
+      });
       fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // add
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // commit
-      fake.enqueue({ stdout: 'abc123', stderr: '', exitCode: 0 }); // rev-parse HEAD
+      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain (no changes)
 
       const manager = new WorktreeManager({
         repoRoot: '/repo',
@@ -224,7 +296,7 @@ describe('StopController', () => {
         runner: fake.runner,
       });
 
-      const controller = new StopController({ worktreeManager: manager, fs });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig(), fs });
       controller.requestStop('done', 10);
 
       const note: HandoffNote = {
@@ -251,11 +323,14 @@ describe('StopController', () => {
     it('writes handoff note on non-done stop reasons', async () => {
       const fs = new FakeFileSystem();
       const fake = new FakeGitRunner();
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // worktree list (requireRegistered)
+      // worktree list response for requireRegistered
+      fake.enqueue({
+        stdout: 'worktree /repo/.genesis/worktrees/issue-10\nHEAD abc123\nbranch refs/heads/genesis/issue-10\n',
+        stderr: '',
+        exitCode: 0,
+      });
       fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // add
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // commit
-      fake.enqueue({ stdout: 'abc123', stderr: '', exitCode: 0 }); // rev-parse HEAD
+      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain (no changes)
 
       const manager = new WorktreeManager({
         repoRoot: '/repo',
@@ -263,7 +338,7 @@ describe('StopController', () => {
         runner: fake.runner,
       });
 
-      const controller = new StopController({ worktreeManager: manager, fs });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig(), fs });
       controller.requestStop('usage_limit', 10);
 
       const note: HandoffNote = {
@@ -290,10 +365,14 @@ describe('StopController', () => {
 
     it('clears the stop request after performStop', async () => {
       const fake = new FakeGitRunner();
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status check
+      // worktree list response for requireRegistered
+      fake.enqueue({
+        stdout: 'worktree /repo/.genesis/worktrees/issue-10\nHEAD abc123\nbranch refs/heads/genesis/issue-10\n',
+        stderr: '',
+        exitCode: 0,
+      });
       fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // add
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain
-      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // commit
+      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain (no changes)
 
       const manager = new WorktreeManager({
         repoRoot: '/repo',
@@ -301,7 +380,7 @@ describe('StopController', () => {
         runner: fake.runner,
       });
 
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
       controller.requestStop('manual', 10);
       expect(controller.shouldStop()).toBe(true);
 
@@ -319,6 +398,45 @@ describe('StopController', () => {
       expect(controller.shouldStop()).toBe(false);
     });
 
+    it('surfaces commit failures: exitCode 1 and committed false', async () => {
+      const fake = new FakeGitRunner();
+      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // worktree list (requireRegistered)
+      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // add
+      fake.enqueue({ stdout: '', stderr: '', exitCode: 0 }); // status porcelain (has changes)
+      fake.enqueue({
+        // commit fails: exit code 1
+        stdout: '',
+        stderr: 'fatal: could not lock config file',
+        exitCode: 1,
+      });
+
+      const manager = new WorktreeManager({
+        repoRoot: '/repo',
+        worktreesDir: '/repo/.genesis/worktrees',
+        runner: fake.runner,
+      });
+
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
+      controller.requestStop('manual', 10);
+
+      const note: HandoffNote = {
+        issueNumber: 10,
+        goal: 'Work that needs committing.',
+        filesChanged: ['src/broken.ts'],
+        whatWorks: 'Partial.',
+        whatFailed: 'Something went wrong.',
+        nextStep: 'Fix and retry.',
+      };
+
+      const result = await controller.performStop(note);
+
+      // Commit failure should be surfaced: exitCode 1, committed false
+      expect(result.exitCode).toBe(1);
+      expect(result.committed).toBe(false);
+      expect(result.status).toBe('stopped');
+      expect(result.reason).toBe('manual');
+    });
+
     it('resets the stop request', () => {
       const fake = new FakeGitRunner();
       const manager = new WorktreeManager({
@@ -327,7 +445,7 @@ describe('StopController', () => {
         runner: fake.runner,
       });
 
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
       controller.requestStop('error', 10);
       expect(controller.shouldStop()).toBe(true);
 
@@ -344,7 +462,7 @@ describe('StopController', () => {
         runner: fake.runner,
       });
 
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
 
       const note: HandoffNote = {
         issueNumber: 10,
@@ -407,7 +525,7 @@ describe('StopController', () => {
       writeFileSync(testFile, 'export const feature = () => { };\n');
 
       // Create a stop controller and request stop
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
       controller.requestStop('manual', 42);
 
       const note: HandoffNote = {
@@ -449,7 +567,7 @@ describe('StopController', () => {
       // Make some changes
       writeFileSync(path.join(worktree.path, 'worker.ts'), 'export const work = () => { };\n');
 
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
       controller.requestStop('usage_limit', 100);
 
       const note: HandoffNote = {
@@ -488,7 +606,7 @@ describe('StopController', () => {
       // Make final changes
       writeFileSync(path.join(worktree.path, 'done.ts'), 'export const done = true;\n');
 
-      const controller = new StopController({ worktreeManager: manager });
+      const controller = new StopController({ worktreeManager: manager, config: fakeConfig() });
       controller.requestStop('done', 50);
 
       const note: HandoffNote = {

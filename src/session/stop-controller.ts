@@ -11,6 +11,7 @@
  * is a Claude usage limit (config: usage.non_claude_workers_on_stop: continue).
  */
 
+import { GenesisConfig } from '../config/types.js';
 import { WorktreeManager } from '../git/worktrees.js';
 import { HandoffNote } from './handoff.js';
 import { clearHandoffNote, writeHandoffNote } from './handoff-io.js';
@@ -30,6 +31,8 @@ export interface StopRequest {
 export interface StopControllerOptions {
   /** Git worktree manager for commits. */
   worktreeManager: WorktreeManager;
+  /** Genesis config (read at init for context.clear_on_issue_done and usage.non_claude_workers_on_stop). */
+  config: GenesisConfig;
   /** Filesystem abstraction (for testing). */
   fs?: FileSystem;
 }
@@ -44,10 +47,12 @@ export interface StopControllerOptions {
 export class StopController {
   private stopRequest: StopRequest | null = null;
   private readonly worktreeManager: WorktreeManager;
+  private readonly config: GenesisConfig;
   private readonly fs: FileSystem;
 
   constructor(options: StopControllerOptions) {
     this.worktreeManager = options.worktreeManager;
+    this.config = options.config;
     this.fs = options.fs ?? RealFileSystem;
   }
 
@@ -70,10 +75,11 @@ export class StopController {
    * Execute the graceful stop: commit, write handoff note, and return exit info.
    *
    * The caller must pass the current handoff note (for context compacting, issue
-   * work, etc.). If the issue is done (reason === 'done'), the note is cleared
-   * instead of written (config: context.clear_on_issue_done).
+   * work, etc.). The note is cleared when both `context.clear_on_issue_done` is
+   * true and reason is 'done'; otherwise it's written for resume.
    *
-   * Returns exit code and whether non-Claude workers should continue.
+   * Returns exit code, whether non-Claude workers should continue (per
+   * `usage.non_claude_workers_on_stop`), and whether the commit succeeded.
    */
   async performStop(
     currentNote: HandoffNote | null,
@@ -83,6 +89,7 @@ export class StopController {
     status: 'stopped';
     reason: StopReason;
     continueNonClaudeWorkers: boolean;
+    committed: boolean;
   }> {
     if (!this.stopRequest) {
       throw new Error('No stop request pending; call requestStop() first.');
@@ -90,6 +97,8 @@ export class StopController {
 
     const { reason, issueNumber, message } = this.stopRequest;
     const keepWorkers = options?.keepNonClaudeWorkers ?? false;
+    const configContinueNonClaude = this.config.usage.non_claude_workers_on_stop === 'continue';
+    const configClearOnDone = this.config.context.clear_on_issue_done;
 
     // Commit any pending changes
     const commitMsg =
@@ -98,15 +107,21 @@ export class StopController {
         ? `Close #${issueNumber}: session complete`
         : `Stop session: ${reason} (issue #${issueNumber})`);
 
+    let committed = false;
+    let commitError = false;
     try {
-      await this.worktreeManager.commitAll(issueNumber, commitMsg);
-    } catch {
-      // Commit failures are not fatal; note will still be written
+      const result = await this.worktreeManager.commitAll(issueNumber, commitMsg);
+      committed = result.committed;
+    } catch (error) {
+      commitError = true;
+      // Commit failed: log and surface the failure to the caller
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Failed to commit changes for issue ${issueNumber}: ${detail}`);
     }
 
-    // Handle the handoff note based on stop reason
-    if (reason === 'done' && currentNote) {
-      // Clear the note when issue is complete (context.clear_on_issue_done)
+    // Handle the handoff note based on stop reason and config
+    if (configClearOnDone && reason === 'done' && currentNote) {
+      // Clear the note when issue is complete (config: context.clear_on_issue_done)
       await clearHandoffNote(
         this.worktreeManager.worktreePath(issueNumber),
         this.fs,
@@ -123,12 +138,15 @@ export class StopController {
     // Clear the stop request now that we've processed it
     this.stopRequest = null;
 
-    // Return exit status
+    // Return exit status: exitCode 0 if commit succeeded or nothing to commit,
+    // exitCode 1 if commit was attempted but failed.
     return {
-      exitCode: 0,
+      exitCode: commitError ? 1 : 0,
       status: 'stopped' as const,
       reason,
-      continueNonClaudeWorkers: keepWorkers && reason === 'usage_limit',
+      continueNonClaudeWorkers:
+        (keepWorkers || configContinueNonClaude) && reason === 'usage_limit',
+      committed: committed && !commitError,
     };
   }
 
