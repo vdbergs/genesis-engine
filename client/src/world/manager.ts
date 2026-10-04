@@ -1,0 +1,191 @@
+/**
+ * World manager: keeps HQ and one building per factory in the scene in step
+ * with world state, animates them each frame, and handles hover and click.
+ *
+ * Fires `select` (a CustomEvent<{ factoryId: string | null }>) whenever the
+ * selection changes, including to null on deselect, for the HUD to listen to.
+ */
+
+import * as THREE from 'three';
+import type { Factory, Usage } from '@world/types';
+import { placeFactories } from './layout';
+import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from './meshes';
+
+export interface SelectDetail {
+  factoryId: string | null;
+}
+
+/** A click that moved further than this (in px) was an orbit drag, not a pick. */
+const CLICK_SLOP = 5;
+
+export class WorldManager extends EventTarget {
+  readonly hq = new HQMesh();
+  private readonly factories = new Map<string, FactoryMesh>();
+  private slots = new Map<string, number>();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointer = new THREE.Vector2();
+  private readonly plateWorld = new THREE.Vector3();
+  private selected: string | null = null;
+  private hovered: string | null = null;
+  private lastTime: number | null = null;
+  private downAt: { x: number; y: number } | null = null;
+  private readonly detach: () => void;
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly camera: THREE.Camera,
+    private readonly dom: HTMLElement,
+    private readonly createCanvas: CanvasFactory = defaultCanvas,
+  ) {
+    super();
+    scene.add(this.hq.group);
+    this.detach = this.listen();
+  }
+
+  /** Add, update and remove buildings so they match `factories`. */
+  sync(factories: readonly Factory[]): void {
+    const byId = new Map(factories.map((f) => [f.id, f]));
+    for (const id of [...this.factories.keys()]) {
+      if (!byId.has(id)) this.remove(id);
+    }
+    const placements = placeFactories([...byId.keys()], this.slots);
+    this.slots = new Map(placements.map((p) => [p.factoryId, p.slot]));
+    for (const { factoryId, position } of placements) {
+      const factory = byId.get(factoryId)!;
+      const existing = this.factories.get(factoryId);
+      if (existing) {
+        existing.setFactory(factory);
+        continue;
+      }
+      const mesh = new FactoryMesh(factory, this.createCanvas);
+      mesh.group.position.set(position.x, position.y, position.z);
+      // Face the front (door, window) towards HQ.
+      mesh.group.lookAt(0, 0, 0);
+      // So it can be picked before the next render updates matrices.
+      mesh.group.updateMatrixWorld(true);
+      mesh.group.userData.factoryId = factoryId;
+      this.factories.set(factoryId, mesh);
+      this.scene.add(mesh.group);
+    }
+  }
+
+  setUsage(usage: Usage | null): void {
+    this.hq.setUsage(usage);
+  }
+
+  /** Per-frame animation: Needs-you pulse, gauge needle, nameplate size. Call from the render loop. */
+  update(timeMs: number): void {
+    const dt = this.lastTime === null ? 0 : Math.min((timeMs - this.lastTime) / 1000, 0.1);
+    this.lastTime = timeMs;
+    this.hq.tick(dt);
+    for (const mesh of this.factories.values()) {
+      mesh.tick(timeMs);
+      mesh.setPlateDistance(
+        this.camera.position.distanceTo(mesh.nameplate.getWorldPosition(this.plateWorld)),
+      );
+    }
+  }
+
+  get factoryIds(): string[] {
+    return [...this.factories.keys()];
+  }
+
+  factory(id: string): FactoryMesh | undefined {
+    return this.factories.get(id);
+  }
+
+  get selectedId(): string | null {
+    return this.selected;
+  }
+
+  get hoveredId(): string | null {
+    return this.hovered;
+  }
+
+  /** The factory under a point in normalised device coordinates, if any. */
+  factoryAt(ndc: THREE.Vector2): string | null {
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(
+      [...this.factories.values()].map((m) => m.group),
+      true,
+    );
+    for (const hit of hits) {
+      for (let obj: THREE.Object3D | null = hit.object; obj; obj = obj.parent) {
+        const id = obj.userData.factoryId as string | undefined;
+        if (id && this.factories.has(id)) return id;
+      }
+    }
+    return null;
+  }
+
+  select(id: string | null): void {
+    const next = id && this.factories.has(id) ? id : null;
+    if (next === this.selected) return;
+    this.selected = next;
+    this.refreshHighlights();
+    this.dispatchEvent(new CustomEvent<SelectDetail>('select', { detail: { factoryId: next } }));
+  }
+
+  hover(id: string | null): void {
+    const next = id && this.factories.has(id) ? id : null;
+    if (next === this.hovered) return;
+    this.hovered = next;
+    this.refreshHighlights();
+    this.dom.style.cursor = next ? 'pointer' : '';
+  }
+
+  dispose(): void {
+    this.detach();
+    for (const id of [...this.factories.keys()]) this.remove(id);
+    this.scene.remove(this.hq.group);
+    this.hq.dispose();
+  }
+
+  private remove(id: string): void {
+    const mesh = this.factories.get(id);
+    if (!mesh) return;
+    this.scene.remove(mesh.group);
+    mesh.dispose();
+    this.factories.delete(id);
+    if (this.hovered === id) this.hover(null);
+    if (this.selected === id) this.select(null);
+  }
+
+  private refreshHighlights(): void {
+    for (const [id, mesh] of this.factories) {
+      mesh.setHighlight(id === this.hovered, id === this.selected);
+    }
+  }
+
+  private toNdc(event: MouseEvent): THREE.Vector2 {
+    const rect = this.dom.getBoundingClientRect();
+    return this.pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+  }
+
+  private listen(): () => void {
+    const onDown = (e: PointerEvent): void => {
+      this.downAt = { x: e.clientX, y: e.clientY };
+    };
+    const onClick = (e: MouseEvent): void => {
+      const down = this.downAt;
+      this.downAt = null;
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > CLICK_SLOP) return;
+      this.select(this.factoryAt(this.toNdc(e)));
+    };
+    const onMove = (e: PointerEvent): void => this.hover(this.factoryAt(this.toNdc(e)));
+    const onLeave = (): void => this.hover(null);
+    this.dom.addEventListener('pointerdown', onDown);
+    this.dom.addEventListener('click', onClick);
+    this.dom.addEventListener('pointermove', onMove);
+    this.dom.addEventListener('pointerleave', onLeave);
+    return () => {
+      this.dom.removeEventListener('pointerdown', onDown);
+      this.dom.removeEventListener('click', onClick);
+      this.dom.removeEventListener('pointermove', onMove);
+      this.dom.removeEventListener('pointerleave', onLeave);
+    };
+  }
+}

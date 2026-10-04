@@ -79,8 +79,8 @@ These are the defaults for a normal (Silver) factory; tiers below shift them up 
 | CEO: planning projects into issues, hiring | Opus 5.5 | medium | Planning mistakes multiply across every factory, so this is worth the top model |
 | CEO: routine texts and status replies | Opus 5.5 | low | Same session and cache as planning, just less thinking |
 | Dispatcher: routing, difficulty and risk flags | Laya (local) | none | Hundreds of tiny decisions; must be instant and free |
-| Factory manager: breaking an issue into steps | Muse Spark 1.3 | medium | Your call; free, 1M context, good tool use |
-| Worker: writing code | Muse Spark 1.3 | medium | The bulk of the tokens, so it must be the cheap tier |
+| Factory manager: breaking an issue into steps | Haiku 4.5 | none | Muse Spark's free tier rate-limited after 75 minutes (Oct 4, 2026); Haiku is fast, cheap, and sufficient |
+| Worker: writing code | Haiku 4.5 | none | Muse Spark's free tier rate-limited after 75 minutes (Oct 4, 2026); Haiku is fast, cheap, and sufficient |
 | Worker: small chores | Qwen 3.5 9B or Gemma 4 12B (local) | none | See the local section below |
 | Reviewer: reading the diff | Sonnet 5.5 | medium | Catches bugs and security issues at half Opus's price |
 | Critic: acceptance and QA testing | Sonnet 5.5 | medium | Runs tests and the browser, judges against the issue |
@@ -92,10 +92,10 @@ Reviewer and critic both stay on Claude as you asked, because a weak checker let
 
 ## Escalation ladder
 
-An issue climbs one rung each time its current model runs out of attempts; it never starts higher unless the dispatcher flags it as risky.
+An issue climbs one rung each time its current model runs out of attempts; it never starts higher unless the dispatcher flags it as risky. (Updated Oct 4, 2026: Haiku replaced Muse Spark at rung 1 after the free tier's 75-minute rate limit.)
 
 1. **Local model** (only if the dispatcher marks the task small): 2 attempts, then up.
-2. **Muse Spark 1.3 worker**: up to 3 rounds of review or critic rejection, then up.
+2. **Haiku 4.5 worker**: up to 3 rounds of review or critic rejection, then up.
 3. **Sonnet 5.5 at medium takes over**, with the full rejection notes: up to 2 rounds, then up.
 4. **Opus 5.5 at medium**: up to 2 rounds, then up.
 5. **Needs you**: the factory's nameplate pulses red and the CEO texts you a summary.
@@ -159,8 +159,8 @@ roles:
   ceo_plan:    { model: opus,   effort: medium }
   ceo_chat:    { model: opus,   effort: low }
   dispatcher:  { model: laya }
-  manager:     { model: muse,   effort: medium }
-  worker:      { model: muse,   effort: medium }
+  manager:     { model: haiku }
+  worker:      { model: haiku }
   chores:      { model: qwen }
   small_edits: { model: gemma }
   reviewer:    { model: sonnet, effort: medium }
@@ -168,7 +168,7 @@ roles:
   qa_report:   { model: haiku }
 
 escalation:
-  - { model: muse,   effort: medium, max_rounds: 3 }
+  - { model: haiku,  max_rounds: 3 }
   - { model: sonnet, effort: medium, max_rounds: 2 }
   - { model: opus,   effort: medium, max_rounds: 2 }
   - needs_you

@@ -134,7 +134,7 @@ const rolesSchema = z
 
 const escalationRungSchema = z.object({
   model: z.string({ error: 'model must be a string' }).min(1, 'model must not be empty'),
-  effort: effortInputSchema,
+  effort: effortInputSchema.optional(),
   max_rounds: z
     .number({ error: 'max_rounds must be a number' })
     .int('max_rounds must be an integer')
