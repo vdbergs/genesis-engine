@@ -1,2 +1,5 @@
-// Model providers: all calls route through the Headroom proxy (principle 6).
+// Model providers: all calls route through the Headroom proxy (plan principle 6).
+export * from './types.js';
+export * from './fake.js';
+export * from './registry.js';
 export * from './headroom.js';

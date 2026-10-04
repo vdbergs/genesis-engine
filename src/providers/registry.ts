@@ -1,0 +1,109 @@
+/**
+ * Provider registry: builds the right {@link ModelProvider} for a config
+ * model key (e.g. `sonnet`, `muse`, `qwen`).
+ *
+ * Adapter slots for each provider kind are filled by later issues; until
+ * then, kinds without an injected backend resolve to a stub that fails calls
+ * with a clear `ProviderError` instead of touching the network. Unknown model
+ * keys and unknown provider kinds throw a clear error at build time.
+ *
+ * Claude models are wrapped so every request carries an explicit effort,
+ * clamped to the medium cap (plan principle 3).
+ */
+import {
+  clampClaudeEffort,
+  type ModelProvider,
+  type ModelRequest,
+  type ModelResponse,
+  ProviderError,
+} from './types.js';
+
+/** Provider kinds from the config sketch `models:` section. */
+export const KNOWN_PROVIDER_KINDS = ['claude', 'opencode', 'ollama', 'local-systemone'] as const;
+
+/** A provider kind the registry can route. */
+export type ProviderKind = (typeof KNOWN_PROVIDER_KINDS)[number];
+
+/** Minimal shape of one `models:` entry the registry needs. */
+export interface RegistryModelEntry {
+  provider: string;
+  id: string;
+  num_ctx?: number;
+}
+
+/** Minimal shape of the config the registry needs. */
+export interface RegistryConfig {
+  models: Record<string, RegistryModelEntry>;
+}
+
+/**
+ * Backends for each provider kind. Real adapters are filled in by later
+ * issues; tests inject fakes here (e.g. `{ claude: new FakeProvider(...) }`).
+ */
+export type ProviderBackends = Partial<Record<ProviderKind, ModelProvider>>;
+
+/** True when the kind names a Claude model (the only kind with effort). */
+export function isClaudeKind(kind: string): kind is 'claude' {
+  return kind === 'claude';
+}
+
+function isKnownKind(kind: string): kind is ProviderKind {
+  return (KNOWN_PROVIDER_KINDS as readonly string[]).includes(kind);
+}
+
+/**
+ * Decorator that stamps an explicit, clamped effort onto every Claude
+ * request before delegating to the inner provider.
+ */
+export class ClaudeEffortProvider implements ModelProvider {
+  constructor(private readonly inner: ModelProvider) {}
+
+  complete(request: ModelRequest): Promise<ModelResponse> {
+    return this.inner.complete({ ...request, effort: clampClaudeEffort(request.effort) });
+  }
+}
+
+/** Placeholder for adapter slots later issues will fill; never touches the network. */
+class UnimplementedAdapter implements ModelProvider {
+  constructor(
+    private readonly kind: string,
+    private readonly modelKey: string,
+  ) {}
+
+  async complete(): Promise<ModelResponse> {
+    throw new ProviderError(
+      'ProviderError',
+      `No adapter for provider "${this.kind}" (model "${this.modelKey}") is implemented yet. ` +
+        `Inject one via ProviderBackends or wait for the adapter issue to land.`,
+    );
+  }
+}
+
+/**
+ * Build the provider for a config model key.
+ *
+ * @throws Error with the known model keys when `modelKey` is not configured.
+ * @throws Error with the known provider kinds when the entry names an unknown kind.
+ */
+export function createProvider(
+  modelKey: string,
+  config: RegistryConfig,
+  backends: ProviderBackends = {},
+): ModelProvider {
+  const entry = config.models[modelKey];
+  if (entry === undefined) {
+    const known = Object.keys(config.models).join(', ') || '(none)';
+    throw new Error(`Unknown model "${modelKey}". Known models: ${known}.`);
+  }
+  if (!isKnownKind(entry.provider)) {
+    throw new Error(
+      `Unknown provider kind "${entry.provider}" for model "${modelKey}". ` +
+        `Known kinds: ${KNOWN_PROVIDER_KINDS.join(', ')}.`,
+    );
+  }
+  const backend = backends[entry.provider] ?? new UnimplementedAdapter(entry.provider, modelKey);
+  if (isClaudeKind(entry.provider)) {
+    return new ClaudeEffortProvider(backend);
+  }
+  return backend;
+}
