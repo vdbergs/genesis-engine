@@ -19,6 +19,18 @@ interface MutableConfig {
   usage: { weekly_alerts: number[] };
   escalation: Array<MutableAssignment | string>;
   context: { compact_at: number };
+  dispatcher?: {
+    classifier: string;
+    rules?: {
+      risk_keywords: string[];
+      risk_labels: string[];
+      small_keywords: string[];
+    };
+  };
+  caps?: {
+    daily_tokens_per_factory?: Record<string, number>;
+    max_concurrent_claude_sessions?: number;
+  };
 }
 
 /** Write a temp config derived from the default file with one mutation. */
@@ -121,6 +133,131 @@ describe('loadConfig', () => {
     vi.stubEnv('GENESIS_CONFIG', file);
     const config = loadConfig();
     expect(config.roles.worker.effort).toBe('low');
+  });
+
+  it('regression: shipped config includes reviewer tier overrides (issue #25)', () => {
+    // Verify that the actual genesis.config.yaml file defines reviewer overrides
+    // for bronze and gold tiers, matching the plan's factory tiers table
+    const config = loadConfig(DEFAULT_PATH);
+
+    // Bronze: Sonnet 5.5 low
+    expect(config.tiers.bronze.reviewer).toBeDefined();
+    expect(config.tiers.bronze.reviewer?.model).toBe('sonnet');
+    expect(config.tiers.bronze.reviewer?.effort).toBe('low');
+
+    // Gold: Opus 5.5 medium
+    expect(config.tiers.gold.reviewer).toBeDefined();
+    expect(config.tiers.gold.reviewer?.model).toBe('opus');
+    expect(config.tiers.gold.reviewer?.effort).toBe('medium');
+  });
+
+  it('requires dispatcher.rules when dispatcher.classifier=rules', () => {
+    const file = writeVariant((cfg) => {
+      // Remove rules when classifier is rules
+      if (cfg.dispatcher) {
+        cfg.dispatcher.classifier = 'rules';
+        cfg.dispatcher.rules = undefined;
+      }
+    });
+    expect(() => loadConfig(file)).toThrowError(/dispatcher\.classifier=rules requires dispatcher\.rules/);
+  });
+
+  it('allows dispatcher.classifier=rules with valid rules config', () => {
+    const file = writeVariant((cfg) => {
+      if (cfg.dispatcher) {
+        cfg.dispatcher.classifier = 'rules';
+        cfg.dispatcher.rules = {
+          risk_keywords: ['auth', 'payment'],
+          risk_labels: ['risk:auth'],
+          small_keywords: ['typo'],
+        };
+      }
+    });
+    const config = loadConfig(file);
+    expect(config.dispatcher.classifier).toBe('rules');
+    expect(config.dispatcher.rules).toBeDefined();
+    expect(config.dispatcher.rules?.risk_keywords).toContain('auth');
+  });
+
+  it('loads caps config when provided', () => {
+    const file = writeVariant((cfg) => {
+      cfg.caps = {
+        daily_tokens_per_factory: { claude: 1000000, opencode: 500000 },
+        max_concurrent_claude_sessions: 5,
+      };
+    });
+    const config = loadConfig(file);
+    expect(config.caps?.daily_tokens_per_factory?.claude).toBe(1000000);
+    expect(config.caps?.daily_tokens_per_factory?.opencode).toBe(500000);
+    expect(config.caps?.max_concurrent_claude_sessions).toBe(5);
+  });
+
+  it('allows caps config to be omitted', () => {
+    const file = writeVariant((cfg) => {
+      cfg.caps = undefined;
+    });
+    const config = loadConfig(file);
+    expect(config.caps).toBeUndefined();
+  });
+
+  it('allows partial caps config (only daily_tokens_per_factory)', () => {
+    const file = writeVariant((cfg) => {
+      cfg.caps = { daily_tokens_per_factory: { claude: 1000000 } };
+    });
+    const config = loadConfig(file);
+    expect(config.caps?.daily_tokens_per_factory?.claude).toBe(1000000);
+    expect(config.caps?.max_concurrent_claude_sessions).toBeUndefined();
+  });
+
+  it('allows partial caps config (only max_concurrent_claude_sessions)', () => {
+    const file = writeVariant((cfg) => {
+      cfg.caps = { max_concurrent_claude_sessions: 10 };
+    });
+    const config = loadConfig(file);
+    expect(config.caps?.daily_tokens_per_factory).toBeUndefined();
+    expect(config.caps?.max_concurrent_claude_sessions).toBe(10);
+  });
+
+  it('rejects negative max_concurrent_claude_sessions', () => {
+    const file = writeVariant((cfg) => {
+      cfg.caps = { max_concurrent_claude_sessions: -1 };
+    });
+    expect(() => loadConfig(file)).toThrowError(/caps\.max_concurrent_claude_sessions/);
+  });
+
+  it('rejects zero max_concurrent_claude_sessions', () => {
+    const file = writeVariant((cfg) => {
+      cfg.caps = { max_concurrent_claude_sessions: 0 };
+    });
+    expect(() => loadConfig(file)).toThrowError(/caps\.max_concurrent_claude_sessions/);
+  });
+
+  it('rejects non-integer max_concurrent_claude_sessions', () => {
+    const file = writeVariant((cfg) => {
+      cfg.caps = { max_concurrent_claude_sessions: 5.5 };
+    });
+    expect(() => loadConfig(file)).toThrowError(/caps\.max_concurrent_claude_sessions/);
+  });
+
+  it('rejects negative daily token budget', () => {
+    const file = writeVariant((cfg) => {
+      cfg.caps = { daily_tokens_per_factory: { claude: -1000 } };
+    });
+    expect(() => loadConfig(file)).toThrowError(/caps/);
+  });
+
+  it('rejects zero daily token budget', () => {
+    const file = writeVariant((cfg) => {
+      cfg.caps = { daily_tokens_per_factory: { claude: 0 } };
+    });
+    expect(() => loadConfig(file)).toThrowError(/caps/);
+  });
+
+  it('rejects empty daily_tokens_per_factory keys', () => {
+    const file = writeVariant((cfg) => {
+      cfg.caps = { daily_tokens_per_factory: { '': 1000000 } };
+    });
+    expect(() => loadConfig(file)).toThrowError(/caps/);
   });
 });
 

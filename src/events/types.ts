@@ -1,0 +1,82 @@
+/**
+ * Event log types: model calls, escalations, verdicts, usage, and factory lifecycle.
+ *
+ * Events are recorded as JSONL (one JSON object per line) to a daily file
+ * in the state directory. Never log prompts, code, or secrets — only metadata
+ * (role, model, tokens, durations, rung positions, pass/fail status).
+ */
+
+import type { ModelName, RoleName } from '../config/types.js';
+
+/** Model call event: tokens, duration, whether via proxy (always true). */
+export interface ModelCallEvent {
+  kind: 'model_call';
+  factory: string;
+  issue: number;
+  role: RoleName;
+  model: ModelName;
+  effort: 'low' | 'medium';
+  inputTokens: number;
+  outputTokens: number;
+  durationMs: number;
+  viaProxy: true;
+  timestamp: number;
+}
+
+/** Escalation event: issue moved from one rung to another. */
+export interface EscalationEvent {
+  kind: 'escalation';
+  factory: string;
+  issue: number;
+  fromRung: number;
+  toRung: number;
+  reason: string;
+  timestamp: number;
+}
+
+/** Review verdict event: issue passed or failed review at a rung. */
+export interface ReviewVerdictEvent {
+  kind: 'review_verdict';
+  factory: string;
+  issue: number;
+  role: RoleName;
+  rung: number;
+  pass: boolean;
+  timestamp: number;
+}
+
+/** Usage event: tokens consumed, adjusted for compression. */
+export interface UsageEvent {
+  kind: 'usage_event';
+  factory: string;
+  provider: string;
+  tokens: number;
+  timestamp: number;
+}
+
+/** Factory lifecycle: open or close (paired transitions). */
+export interface FactoryOpenCloseEvent {
+  kind: 'factory_open_close';
+  factory: string;
+  event: 'open' | 'close';
+  timestamp: number;
+}
+
+/** Context compaction: a handoff note written when context is full. */
+export interface CompactionEvent {
+  kind: 'compaction';
+  factory: string;
+  issue: number;
+  model: ModelName;
+  reason: string;
+  timestamp: number;
+}
+
+/** Union of all event types. */
+export type Event =
+  | ModelCallEvent
+  | EscalationEvent
+  | ReviewVerdictEvent
+  | UsageEvent
+  | FactoryOpenCloseEvent
+  | CompactionEvent;

@@ -1,0 +1,100 @@
+/**
+ * Needs you escalation: label, comment, and notification when ladder runs out.
+ *
+ * When an issue reaches the final rung of the escalation ladder, the factory
+ * flags it for human review: adds the `needs-you` label, posts a summary
+ * comment, and sends a notification to the CEO. Operations are idempotent
+ * on the label (GitHubClient.addLabels is already idempotent); the comment
+ * and notification are safe to retry or replay.
+ */
+
+import type { GitHubIssue } from '../github/types.js';
+import type { EscalationHistory, NotifyFunction } from './types.js';
+
+const NEEDS_YOU_LABEL = 'needs-you';
+
+/** Format the escalation history into a summary comment. */
+function formatSummary(issue: GitHubIssue, history: EscalationHistory): string {
+  const lines: string[] = [];
+  lines.push(`## Escalation Summary for #${issue.number}`);
+  lines.push('');
+  lines.push('The escalation ladder has run out. This issue needs human review.');
+  lines.push('');
+
+  if (history.attempts.length === 0) {
+    lines.push('No attempts recorded.');
+  } else {
+    lines.push('**Attempts:**');
+    for (const attempt of history.attempts) {
+      const reason = attempt.reason ? ` — ${attempt.reason}` : '';
+      lines.push(`- **${attempt.model}**: ${attempt.rounds} round${attempt.rounds !== 1 ? 's' : ''}${reason}`);
+    }
+  }
+
+  lines.push('');
+  lines.push('Remove the `needs-you` label once resolved to allow future automation.');
+
+  return lines.join('\n');
+}
+
+/**
+ * Handle a needs-you escalation: add label, post comment, send notification.
+ * Idempotent on the label; comment is based on presence of the label to detect
+ * prior runs; notification is sent on each call.
+ */
+export async function handleNeedsYou(
+  issue: GitHubIssue,
+  history: EscalationHistory,
+  github: {
+    addLabels(issueNumber: number, labels: string[]): Promise<void>;
+    comment(issueOrPrNumber: number, body: string): Promise<void>;
+  },
+  notify: NotifyFunction,
+): Promise<void> {
+  const hadLabel = issue.labels.includes(NEEDS_YOU_LABEL);
+
+  async function executeWithRetry(): Promise<void> {
+    let lastError: Error | undefined;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await github.addLabels(issue.number, [NEEDS_YOU_LABEL]);
+
+        if (!hadLabel) {
+          const summary = formatSummary(issue, history);
+          await github.comment(issue.number, summary);
+        }
+
+        return;
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+      }
+    }
+
+    console.error(
+      `Needs you handler failed for #${issue.number} after 2 attempts:`,
+      lastError?.message,
+    );
+  }
+
+  await executeWithRetry();
+
+  const summary = history.attempts
+    .map(
+      (a) =>
+        `${a.model} (${a.rounds} round${a.rounds !== 1 ? 's' : ''})${a.reason ? ': ' + a.reason : ''}`,
+    )
+    .join(', ');
+
+  await notify(`Issue #${issue.number}: ${summary}`);
+}
+
+/**
+ * Check if an issue is blocked by the needs-you label.
+ * The dispatcher uses this to skip issues waiting for human review.
+ */
+export function isBlocked(issue: GitHubIssue): boolean {
+  return issue.labels.includes(NEEDS_YOU_LABEL);
+}
+
+export type { EscalationHistory, NotifyFunction } from './types.js';

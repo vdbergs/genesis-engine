@@ -8,6 +8,12 @@
 limits:
   claude_max_effort: medium # hard cap: any role asking for more is clamped
 
+caps:
+  daily_tokens_per_factory:
+    claude: 500000 # tokens per factory per day for Claude models
+    opencode: 300000 # tokens per factory per day for OpenCode models
+  max_concurrent_claude_sessions: 2 # global limit across all factories
+
 compression:
   proxy: http://127.0.0.1:8787 # Headroom, started with the factory
   route: all # every provider in models:, cloud and local; no direct calls
@@ -43,9 +49,9 @@ escalation:
   - needs_you
 
 tiers:
-  bronze: { critic: { model: sonnet, effort: low }, max_rung: sonnet }
+  bronze: { reviewer: { model: sonnet, effort: low }, critic: { model: sonnet, effort: low }, max_rung: sonnet }
   silver: { critic: { model: sonnet, effort: medium } }
-  gold: { critic: { model: opus, effort: medium }, start_rung: opus }
+  gold: { reviewer: { model: opus, effort: medium }, critic: { model: opus, effort: medium }, start_rung: opus }
 
 usage:
   weekly_limit_default: 0.50 # back to this at every weekly reset
@@ -59,3 +65,37 @@ usage:
 context:
   compact_at: 0.70 # local models: harness writes a handoff note and restarts
   clear_on_issue_done: true
+
+dispatcher:
+  classifier: rules
+  rules:
+    risk_keywords:
+      - auth
+      - password
+      - token
+      - credential
+      - secret
+      - payment
+      - billing
+      - charge
+      - stripe
+      - migration
+      - delete
+      - drop
+      - remove
+    risk_labels:
+      - risk:auth
+      - risk:payment
+      - risk:migration
+      - risk:delete
+    small_keywords:
+      - typo
+      - spelling
+      - comment
+      - docs
+      - format
+      - lint
+      - rename
+      - whitespace
+    # Labels that indicate size; these override the keyword rules
+    # (no explicit small_labels needed; just check for size:small label)
