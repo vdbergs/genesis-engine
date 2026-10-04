@@ -40,6 +40,9 @@ interface OllamaChatRequest {
   model: string;
   messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>;
   stream?: boolean;
+  options?: {
+    num_ctx: number;
+  };
 }
 
 /**
@@ -50,7 +53,7 @@ export class OllamaProvider implements ModelProvider {
   private readonly baseUrl: string;
 
   constructor(
-    private readonly compression: CompressionConfig,
+    compression: CompressionConfig,
     private readonly modelDef: ModelDefinition,
   ) {
     this.baseUrl = proxyBaseUrl(compression, 'ollama');
@@ -63,6 +66,14 @@ export class OllamaProvider implements ModelProvider {
       messages.push({ role: 'user', content: request.prompt });
     }
 
+    const numCtx = this.modelDef.num_ctx;
+    if (numCtx === undefined) {
+      throw new ProviderError(
+        'ProviderError',
+        'Ollama provider requires num_ctx in model config',
+      );
+    }
+
     const ollamaRequest: OllamaChatRequest = {
       model: modelId,
       messages: messages.map((m: ProviderMessage) => ({
@@ -70,6 +81,9 @@ export class OllamaProvider implements ModelProvider {
         content: m.content,
       })),
       stream: false,
+      options: {
+        num_ctx: numCtx,
+      },
     };
 
     let response: OllamaResponse | undefined;

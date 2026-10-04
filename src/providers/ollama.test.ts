@@ -81,6 +81,26 @@ describe('OllamaProvider', () => {
     expect(callBody.model).toBe('gemma4:12b');
   });
 
+  it('sends num_ctx from config in options', async () => {
+    const compression = makeCompressionConfig();
+    const modelDef = makeModelDef('qwen3.5:9b', 131072);
+    const provider = new OllamaProvider(compression, modelDef);
+
+    const response: OllamaResponse = { message: { content: 'ok' } };
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: vi.fn().mockResolvedValueOnce(response),
+    });
+
+    await provider.complete({
+      model: 'qwen',
+      messages: [{ role: 'user', content: 'test' }],
+    });
+
+    const callBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(callBody.options.num_ctx).toBe(131072);
+  });
+
   it('extracts prompt and completion token counts from the response', async () => {
     const compression = makeCompressionConfig();
     const modelDef = makeModelDef('qwen3.5:9b', 131072);
@@ -228,6 +248,33 @@ describe('OllamaProvider', () => {
     expect(error).toBeInstanceOf(ProviderError);
     expect((error as ProviderError).code).toBe('ProviderError');
   });
+
+  it('throws ProviderError when num_ctx is missing from model config', async () => {
+    const compression = makeCompressionConfig();
+    const modelDef: ModelDefinition = {
+      provider: 'ollama',
+      id: 'some-model:7b',
+      // num_ctx intentionally omitted
+    };
+    const provider = new OllamaProvider(compression, modelDef);
+
+    const response: OllamaResponse = { message: { content: 'ok' } };
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: vi.fn().mockResolvedValueOnce(response),
+    });
+
+    const error = await provider
+      .complete({
+        model: 'some-model',
+        prompt: 'hello',
+      })
+      .catch((e) => e);
+
+    expect(error).toBeInstanceOf(ProviderError);
+    expect((error as ProviderError).code).toBe('ProviderError');
+    expect((error as ProviderError).message).toContain('num_ctx');
+  });
 });
 
 describe('ContextTracker', () => {
@@ -374,5 +421,25 @@ describe('ContextManager', () => {
       modelKey: 'qwen',
       reason: 'issue_done',
     });
+  });
+
+  it('provides context event data for handoff note generation', () => {
+    const manager = new ContextManager('gemma', 0.7);
+    const events: Array<{ type: string; context: string }> = [];
+
+    manager.on((event) => {
+      if (event.type === 'compacting') {
+        events.push({
+          type: 'compacting',
+          context: `fullness=${event.fullness}, tokens=${event.totalTokens}`,
+        });
+      }
+    });
+
+    manager.checkCompaction(0.72, 9360);
+
+    expect(events).toHaveLength(1);
+    expect(events[0].type).toBe('compacting');
+    expect(events[0].context).toBe('fullness=0.72, tokens=9360');
   });
 });
