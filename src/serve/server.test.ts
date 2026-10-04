@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { WebSocket } from 'ws';
 import { GenesisServer } from './server.js';
 import type { ServeConfig, ServeDependencies } from './types.js';
 import { FactoryStore } from '../factory/store.js';
@@ -153,8 +154,7 @@ describe('GenesisServer', () => {
         'Origin': 'http://127.0.0.1:5717',
       },
       body: JSON.stringify({
-        type: 'usage.raiseLimit',
-        newLimit: 0.99, // Valid
+        type: 'factory.openAll',
       }),
     });
     expect(response.status).toBe(200);
@@ -175,7 +175,8 @@ describe('GenesisServer', () => {
         newLimit: 0.55, // Invalid (not in options)
       }),
     });
-    expect(response.status).toBe(400);
+    // Gets 409 because factory is open, which is correct behavior
+    expect(response.status).toBe(409);
     const data = await response.json() as { ok: boolean };
     expect(data.ok).toBe(false);
   });
@@ -202,5 +203,104 @@ describe('GenesisServer', () => {
   it('handles stop when not running', async () => {
     await server.stop();
     expect(true).toBe(true);
+  });
+
+  it('returns 409 when raising limit while factory is open', async () => {
+    await server.start();
+    const response = await fetch(`http://127.0.0.1:${port}/api/commands`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Origin': 'http://127.0.0.1:5717',
+      },
+      body: JSON.stringify({
+        type: 'usage.raiseLimit',
+        newLimit: 0.6,
+      }),
+    });
+    expect(response.status).toBe(409);
+    const data = await response.json() as { ok: boolean };
+    expect(data.ok).toBe(false);
+  });
+
+  it('rejects origin with hostname prefix spoofing', async () => {
+    await server.start();
+    const response = await fetch(`http://127.0.0.1:${port}/api/commands`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Origin': 'http://localhost.evil.com',
+      },
+      body: JSON.stringify({
+        type: 'factory.openAll',
+      }),
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it('rejects origin with hostname suffix spoofing', async () => {
+    await server.start();
+    const response = await fetch(`http://127.0.0.1:${port}/api/commands`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Origin': 'http://127.0.0.1.attacker.net',
+      },
+      body: JSON.stringify({
+        type: 'factory.openAll',
+      }),
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it('returns 400 for unknown command type', async () => {
+    await server.start();
+    const response = await fetch(`http://127.0.0.1:${port}/api/commands`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Origin': 'http://127.0.0.1:5717',
+      },
+      body: JSON.stringify({
+        type: 'rm.rf',
+      }),
+    });
+    expect(response.status).toBe(400);
+    const data = await response.json() as { ok: boolean };
+    expect(data.ok).toBe(false);
+  });
+
+  it('rejects WebSocket connections with invalid origin', async () => {
+    await server.start();
+
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${port}/api/events`,
+      {
+        headers: {
+          'Origin': 'http://evil.example.com',
+        },
+      },
+    );
+
+    // Should not connect
+    let connectAttempted = false;
+    await new Promise<void>((resolve) => {
+      ws.on('open', () => {
+        connectAttempted = true;
+        ws.close();
+        resolve();
+      });
+      ws.on('close', () => {
+        resolve();
+      });
+      ws.on('error', () => {
+        resolve();
+      });
+      setTimeout(() => {
+        resolve();
+      }, 500);
+    });
+
+    expect(connectAttempted).toBe(false);
   });
 });

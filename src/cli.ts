@@ -157,6 +157,17 @@ async function main(): Promise<void> {
       });
 
       await server.start();
+
+      // Graceful shutdown handlers
+      const signals = ['SIGINT', 'SIGTERM'] as const;
+      signals.forEach((sig) => {
+        process.on(sig, async () => {
+          console.log(`\nReceived ${sig}, shutting down...`);
+          await server.stop();
+          process.exitCode = 0;
+          process.exit(0);
+        });
+      });
     } catch (error) {
       const message =
         error instanceof ConfigError ? error.message : String((error as Error)?.message || error);

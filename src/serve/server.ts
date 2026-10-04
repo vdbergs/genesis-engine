@@ -7,7 +7,9 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { buildSnapshot } from '../world/snapshot.js';
+import { readFileSync, statSync } from 'node:fs';
+import { resolve, join, normalize } from 'node:path';
+import { buildSnapshot, mapEventToWorldEvent } from '../world/snapshot.js';
 import { handleCommand } from '../world/commands.js';
 import type { WorldEvent, WorldCommand } from '../world/index.js';
 import type { ServeConfig, ServeDependencies } from './types.js';
@@ -44,6 +46,12 @@ export class GenesisServer {
     this.server.on('upgrade', (req, socket, head) => {
       const pathname = new URL(req.url || '/', 'http://localhost').pathname;
       if (pathname === '/api/events') {
+        // Validate origin on WebSocket upgrade
+        const origin = req.headers.origin;
+        if (!this.isAllowedOrigin(origin)) {
+          socket.destroy();
+          return;
+        }
         this.wss!.handleUpgrade(req, socket, head, (ws) => {
           this.handleWebSocket(ws);
         });
@@ -135,6 +143,12 @@ export class GenesisServer {
         return;
       }
 
+      // Try to serve static files if staticDir is configured
+      if (req.method === 'GET' && this.serveConfig.staticDir) {
+        await this.handleStaticFile(pathname, res);
+        return;
+      }
+
       // 404 for unknown endpoints
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('Not Found');
@@ -148,7 +162,7 @@ export class GenesisServer {
   /** Handle POST /api/commands. */
   private async handleCommand(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // Check origin
-    const origin = req.headers.origin || req.headers.host;
+    const origin = req.headers.origin;
     if (!this.isAllowedOrigin(origin)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Origin not allowed' }));
@@ -164,7 +178,31 @@ export class GenesisServer {
       req.on('end', async () => {
         try {
           const body = Buffer.concat(chunks).toString('utf-8');
-          const cmd = JSON.parse(body) as WorldCommand;
+          const parsed = JSON.parse(body) as unknown;
+
+          // Validate it's an object with a type property
+          if (!parsed || typeof parsed !== 'object' || !('type' in parsed)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Invalid command: missing type' }));
+            resolve();
+            return;
+          }
+
+          const cmd = parsed as WorldCommand;
+
+          // Validate command type is known
+          const validTypes = [
+            'factory.open', 'factory.close', 'factory.openAll', 'factory.closeAll',
+            'usage.raiseLimit', 'usage.keepClosed',
+            'needsYou.retry', 'needsYou.dismiss',
+          ];
+          if (!validTypes.includes(cmd.type)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Unknown command type' }));
+            resolve();
+            return;
+          }
+
           const result = await handleCommand(cmd, {
             config: this.deps.config,
             factoryStore: this.deps.factoryStore,
@@ -174,15 +212,27 @@ export class GenesisServer {
           });
 
           if (result.ok) {
+            // Broadcast all emitted events to WebSocket clients
+            for (const event of result.events) {
+              const worldEvent = mapEventToWorldEvent(event);
+              if (worldEvent) {
+                this.broadcastEvent(worldEvent);
+              }
+            }
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: true, events: result.events }));
           } else {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
+            // Determine if this is a 409 (not allowed) or 400 (validation error)
+            const statusCode = result.error.reason === 'factory_not_closed' ? 409 : 400;
+            res.writeHead(statusCode, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: false, error: result.error }));
           }
-        } catch {
+        } catch (err) {
+          // Check if it's a JSON parse error or unknown command type
+          const isJsonError = err instanceof SyntaxError;
           res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }));
+          const message = isJsonError ? 'Invalid JSON' : 'Invalid command';
+          res.end(JSON.stringify({ ok: false, error: message }));
         }
         resolve();
       });
@@ -252,12 +302,109 @@ export class GenesisServer {
     }
   }
 
+  /** Serve static files from staticDir. */
+  private async handleStaticFile(pathname: string, res: ServerResponse): Promise<void> {
+    if (!this.serveConfig.staticDir) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+      return;
+    }
+
+    // Normalize and resolve the path to prevent path traversal
+    const normalized = normalize(pathname);
+    const resolvedPath = resolve(this.serveConfig.staticDir, normalized.startsWith('/') ? normalized.slice(1) : normalized);
+    const baseDir = resolve(this.serveConfig.staticDir);
+
+    if (!resolvedPath.startsWith(baseDir)) {
+      // Path traversal attempt
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      res.end('Forbidden');
+      return;
+    }
+
+    try {
+      const stats = statSync(resolvedPath);
+
+      if (stats.isDirectory()) {
+        // Try to serve index.html for directories
+        const indexPath = join(resolvedPath, 'index.html');
+        try {
+          const content = readFileSync(indexPath, 'utf-8');
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(content);
+          return;
+        } catch {
+          // Directory exists but no index.html
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          res.end('Not Found');
+          return;
+        }
+      }
+
+      if (stats.isFile()) {
+        const content = readFileSync(resolvedPath, 'utf-8');
+        const ext = resolvedPath.toLowerCase();
+        let contentType = 'text/plain; charset=utf-8';
+
+        if (ext.endsWith('.html')) {
+          contentType = 'text/html; charset=utf-8';
+        } else if (ext.endsWith('.css')) {
+          contentType = 'text/css; charset=utf-8';
+        } else if (ext.endsWith('.js')) {
+          contentType = 'application/javascript; charset=utf-8';
+        } else if (ext.endsWith('.json')) {
+          contentType = 'application/json; charset=utf-8';
+        } else if (ext.endsWith('.svg')) {
+          contentType = 'image/svg+xml; charset=utf-8';
+        } else if (ext.endsWith('.png')) {
+          contentType = 'image/png';
+        } else if (ext.endsWith('.jpg') || ext.endsWith('.jpeg')) {
+          contentType = 'image/jpeg';
+        } else if (ext.endsWith('.gif')) {
+          contentType = 'image/gif';
+        } else if (ext.endsWith('.ico')) {
+          contentType = 'image/x-icon';
+        }
+
+        res.writeHead(200, { 'Content-Type': contentType });
+        res.end(content);
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+    } catch {
+      // File not found or other error
+      // Try serving index.html as fallback for SPA
+      try {
+        const indexPath = resolve(this.serveConfig.staticDir, 'index.html');
+        const indexStats = statSync(indexPath);
+        if (indexStats.isFile()) {
+          const content = readFileSync(indexPath, 'utf-8');
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(content);
+          return;
+        }
+      } catch {
+        // index.html doesn't exist either
+      }
+
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+    }
+  }
+
   /** Check if origin is allowed. */
   private isAllowedOrigin(origin: string | undefined): boolean {
     if (!origin) {
       return false;
     }
-    // Allow 127.0.0.1 or localhost
-    return origin.includes('127.0.0.1') || origin.includes('localhost');
+    try {
+      const url = new URL(origin);
+      const hostname = url.hostname;
+      return hostname === '127.0.0.1' || hostname === 'localhost';
+    } catch {
+      return false;
+    }
   }
 }

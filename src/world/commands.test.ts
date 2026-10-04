@@ -284,10 +284,11 @@ describe('handleCommand', () => {
   });
 
   describe('usage.raiseLimit', () => {
-    it('raises limit to valid option', async () => {
+    it('raises limit to valid option when factory is closed', async () => {
       const eventLog = new EventLog({ stateDir: tempDir });
       const factoryStore = new FactoryStore({ stateDir: tempDir });
       const usageState = createMockUsageState();
+      usageState.factoryOpen = false;
 
       const result = await handleCommand(
         { type: 'usage.raiseLimit', newLimit: 0.7 },
@@ -305,10 +306,37 @@ describe('handleCommand', () => {
       expect(usageState.pendingAlertBeforeRaisedLimit).toBe(true);
     });
 
+    it('rejects raiseLimit when factory is open', async () => {
+      const eventLog = new EventLog({ stateDir: tempDir });
+      const factoryStore = new FactoryStore({ stateDir: tempDir });
+      const usageState = createMockUsageState();
+      usageState.factoryOpen = true;
+
+      const result = await handleCommand(
+        { type: 'usage.raiseLimit', newLimit: 0.7 },
+        {
+          config: mockConfig,
+          factoryStore,
+          eventLog,
+          usageState,
+          ladderConfig: mockLadderConfig,
+        },
+      );
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error).toMatchObject({
+          command: 'usage.raiseLimit',
+          reason: 'factory_not_closed',
+        });
+      }
+    });
+
     it('rejects invalid raise value not in raise_options', async () => {
       const eventLog = new EventLog({ stateDir: tempDir });
       const factoryStore = new FactoryStore({ stateDir: tempDir });
       const usageState = createMockUsageState();
+      usageState.factoryOpen = false;
 
       const result = await handleCommand(
         { type: 'usage.raiseLimit', newLimit: 0.5 },
