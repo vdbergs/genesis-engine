@@ -1,0 +1,16 @@
+# Genesis Engine
+
+An AI software factory: a dispatcher, Muse Spark workers, Claude reviewers and critics, and local models, routed by cost and escalated on evidence.
+
+The design lives in the [Model Routing Plan](https://claude.ai/code/artifact/aaedf779-ed9c-442c-8fce-53125d720747).
+
+## Build order
+
+1. **Phase 0: Headroom.** Every model call goes through the local [Headroom](https://github.com/headroomlabs-ai/headroom) compression proxy.
+2. **Phase 1: seed factory.** [cubefarm](https://github.com/leonvanzyl/cubefarm) runs behind Headroom and builds the orchestrator from the design docs.
+3. **Phase 2: visual factory.** The seed builds the 3D client.
+4. **Phase 3: switch over.** Genesis Engine runs its own loop; cubefarm is retired.
+
+## Tools
+
+- [tools/headroom-lan](tools/headroom-lan): read-only, password-protected gateway that serves the Headroom dashboard on the home network (port 8788).
