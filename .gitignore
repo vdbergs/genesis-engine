@@ -1,5 +1,5 @@
-# Secrets
-.lan-password
+﻿# Secrets
+.lan-password*
 .env
 *.local
 
