@@ -44,6 +44,7 @@ function createTestConfig(overrides?: Partial<GenesisConfig>): GenesisConfig {
     tiers: {
       bronze: {
         critic: { model: 'sonnet', effort: 'low' },
+        reviewer: { model: 'sonnet', effort: 'low' },
         max_rung: 'sonnet',
       },
       silver: {
@@ -51,6 +52,7 @@ function createTestConfig(overrides?: Partial<GenesisConfig>): GenesisConfig {
       },
       gold: {
         critic: { model: 'opus', effort: 'medium' },
+        reviewer: { model: 'opus', effort: 'medium' },
       },
     },
     usage: {
@@ -237,10 +239,10 @@ describe('reviewDiff', () => {
 
     const request = provider.requests[0];
     expect(request.model).toBe('sonnet');
-    expect(request.effort).toBe('medium'); // clamped from low? Actually, low is valid
+    expect(request.effort).toBe('low');
   });
 
-  it('uses gold tier with opus/medium for critic', async () => {
+  it('uses gold tier with opus/medium for reviewer', async () => {
     const provider = new FakeProvider([
       createFakeResponse({
         text: '{"verdict": "approve", "notes": ["OK"]}',
@@ -255,9 +257,8 @@ describe('reviewDiff', () => {
       'gold',
     );
 
-    // Reviewer doesn't have tier override, so it stays with sonnet/medium
     const request = provider.requests[0];
-    expect(request.model).toBe('sonnet');
+    expect(request.model).toBe('opus');
     expect(request.effort).toBe('medium');
   });
 });

@@ -63,7 +63,7 @@ function parseVerdict(text: string): Verdict | undefined {
 
 /**
  * Get the effective role assignment, applying tier overrides if present.
- * For reviewers, tier overrides are in `tiers[tier].reviewer` (future).
+ * For reviewers, tier overrides are in `tiers[tier].reviewer`.
  * For critics, tier overrides are in `tiers[tier].critic`.
  */
 function getEffectiveRole(
@@ -76,7 +76,10 @@ function getEffectiveRole(
     const tierOverride = config.tiers[tier].critic;
     return tierOverride || baseRole;
   }
-  // reviewer has no override in the schema yet, use base role
+  if (roleName === 'reviewer') {
+    const tierOverride = config.tiers[tier].reviewer;
+    return tierOverride || baseRole;
+  }
   return baseRole;
 }
 
