@@ -1,0 +1,134 @@
+/**
+ * Genesis Engine orchestrator config types.
+ *
+ * TypeScript types only (no loader): mirrors the "Config sketch" section of
+ * docs/model-routing-plan.md. Other Phase 1 issues code against these types.
+ *
+ * Sections: limits, compression, models, roles, escalation, tiers, usage, context.
+ */
+
+/** Claude effort is capped at medium (plan principle 3); low is used where medium is overkill. */
+export type Effort = 'low' | 'medium';
+
+/** Model provider union: every model call routes through the Headroom proxy. */
+export type ModelProvider = 'claude' | 'opencode' | 'ollama' | 'local-systemone';
+
+/** Named model slots from the config sketch `models:` section. */
+export type ModelName = 'opus' | 'sonnet' | 'haiku' | 'muse' | 'gemma' | 'qwen' | 'laya';
+
+/** Role slots from the config sketch `roles:` section. */
+export type RoleName =
+  | 'visual_app'
+  | 'ceo_plan'
+  | 'ceo_chat'
+  | 'dispatcher'
+  | 'manager'
+  | 'worker'
+  | 'chores'
+  | 'small_edits'
+  | 'reviewer'
+  | 'critic'
+  | 'qa_report';
+
+/** Factory tiers from the plan. */
+export type TierName = 'bronze' | 'silver' | 'gold';
+
+export interface LimitsConfig {
+  /** Hard cap: any role asking for more effort is clamped. */
+  claude_max_effort: Effort;
+}
+
+export type CompressionRoute = 'all';
+
+export type OnProxyDown = 'restart_then_pause';
+
+export interface CompressionConfig {
+  /** Headroom proxy URL, started with the factory. */
+  proxy: string;
+  /** Every provider in `models:`, cloud and local; no direct calls. */
+  route: CompressionRoute;
+  /** Turn on after the Phase 0 trial if it passes. */
+  output_shaper: boolean;
+  /** Restart once; if still down, pause and alert. */
+  on_proxy_down: OnProxyDown;
+}
+
+export interface ModelDefinition {
+  provider: ModelProvider;
+  id: string;
+  /** Context size for local models (e.g. Ollama `num_ctx`). */
+  num_ctx?: number;
+}
+
+export type ModelsConfig = Record<ModelName, ModelDefinition>;
+
+export interface RoleAssignment {
+  model: ModelName;
+  effort?: Effort;
+}
+
+export type RolesConfig = Record<RoleName, RoleAssignment>;
+
+/** One rung of the escalation ladder: a model takes over with full rejection notes. */
+export interface EscalationRung {
+  model: ModelName;
+  effort: Effort;
+  max_rounds: number;
+}
+
+/** Final ladder step: flag the issue for a human. */
+export type EscalationTerminal = 'needs_you';
+
+export type EscalationStep = EscalationRung | EscalationTerminal;
+
+export type EscalationConfig = EscalationStep[];
+
+export interface TierOverride {
+  critic: RoleAssignment;
+  /** Highest rung this tier may climb to (e.g. Bronze never uses Opus). */
+  max_rung?: ModelName;
+  /** Rung this tier starts at (e.g. Gold starts at Opus for risky issues). */
+  start_rung?: ModelName;
+}
+
+export type TiersConfig = Record<TierName, TierOverride>;
+
+export type OnUsageLimit = 'graceful_stop';
+
+export type NonClaudeOnStop = 'continue';
+
+export interface UsageConfig {
+  /** Share of the weekly Claude allowance; restored at every weekly reset. */
+  weekly_limit_default: number;
+  /** Usage fractions that trigger CEO alerts. */
+  weekly_alerts: number[];
+  /** Limit values the owner may raise to. */
+  raise_options: number[];
+  /** One alert this fraction before a raised limit. */
+  alert_before_limit: number;
+  /** Finish turn, commit, note, stop. */
+  on_limit: OnUsageLimit;
+  /** Fraction of the 5-hour window at which Claude work pauses. */
+  five_hour_pause: number;
+  /** Muse Spark and local workers carry on with current issues. */
+  non_claude_workers_on_stop: NonClaudeOnStop;
+}
+
+export interface ContextConfig {
+  /** Context fullness fraction at which local models compact via a handoff note. */
+  compact_at: number;
+  /** A new issue always starts a fresh session. */
+  clear_on_issue_done: boolean;
+}
+
+/** Root orchestrator config: one file holds every model/role/tier/limit assignment. */
+export interface GenesisConfig {
+  limits: LimitsConfig;
+  compression: CompressionConfig;
+  models: ModelsConfig;
+  roles: RolesConfig;
+  escalation: EscalationConfig;
+  tiers: TiersConfig;
+  usage: UsageConfig;
+  context: ContextConfig;
+}
