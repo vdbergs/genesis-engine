@@ -11,7 +11,8 @@
  * clamped to the medium cap (plan principle 3).
  */
 import { createClaudeProvider } from './claude.js';
-import type { CompressionConfig } from '../config/types.js';
+import { createClaudeAgentProvider } from './claude-agent.js';
+import type { ClaudeAuth, CompressionConfig } from '../config/types.js';
 import { OllamaProvider } from './ollama.js';
 import { OpenCodeProvider } from './opencode.js';
 import {
@@ -37,6 +38,8 @@ export interface RegistryModelEntry {
 
 /** Minimal shape of the config the registry needs. */
 export interface RegistryConfig {
+  /** `subscription` (default): Agent SDK on the Claude Code login. `api_key`: Anthropic SDK. */
+  claude_auth?: ClaudeAuth;
   models: Record<string, RegistryModelEntry>;
   compression?: {
     proxy: string;
@@ -95,7 +98,8 @@ export interface CreateProviderOptions {
  * Create the Claude provider backend from the config.
  *
  * Builds a Claude provider that can handle all Claude models in the config,
- * routing through the Headroom proxy. Returns a ProviderBackends object that
+ * routing through the Headroom proxy. `claude_auth: subscription` (the default)
+ * uses the Agent SDK on the Claude Code login; `api_key` keeps the Anthropic SDK. Returns a ProviderBackends object that
  * can be passed to `createProvider`.
  *
  * @throws Error if `compression.proxy` is not set in the config.
@@ -116,7 +120,10 @@ export function createClaudeBackends(config: RegistryConfig): ProviderBackends {
   }
 
   if (Object.keys(claudeModels).length > 0) {
-    backends.claude = createClaudeProvider({ models: claudeModels }, proxyUrl);
+    backends.claude =
+      config.claude_auth === 'api_key'
+        ? createClaudeProvider({ models: claudeModels }, proxyUrl)
+        : createClaudeAgentProvider({ models: claudeModels, proxyUrl, auth: 'subscription' });
   }
 
   return backends;

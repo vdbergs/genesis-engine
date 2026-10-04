@@ -1,0 +1,314 @@
+/**
+ * Tests for the Agent SDK worker: a fake `query` stands in for Claude Code.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { guardToolUse, runAgentWorker, WORKER_TOOLS } from './agentWorker.js';
+import type { AgentQuery, ClaudeAgentConfig } from '../providers/claude-agent.js';
+import type { GitHubIssue } from '../github/types.js';
+import type { ToolsConfig } from '../config/types.js';
+
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'genesis-agent-worker-'));
+  dirs.push(dir);
+  return dir;
+}
+
+const issue: GitHubIssue = { number: 7, title: 'Fix it', body: 'Please fix it.' } as GitHubIssue;
+
+const config: ClaudeAgentConfig = {
+  models: { haiku: { id: 'claude-haiku-4-5-20251001' }, sonnet: { id: 'claude-sonnet-5-5' } },
+  proxyUrl: 'http://127.0.0.1:8787',
+};
+
+const toolsConfig: ToolsConfig = {
+  command_timeout_ms: 5000,
+  allowed_commands: ['test'],
+  max_output_bytes: 100000,
+};
+
+function assistant(id: string): SDKMessage {
+  return { type: 'assistant', session_id: 's1', message: { id } } as unknown as SDKMessage;
+}
+
+function success(): SDKMessage {
+  return {
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    result: 'done',
+    session_id: 's1',
+    usage: { input_tokens: 100, output_tokens: 20 },
+  } as unknown as SDKMessage;
+}
+
+type Script = (call: { prompt: string; options: Options }, index: number) => SDKMessage[];
+
+function scripted(script: Script): { query: AgentQuery; calls: { prompt: string; options: Options }[] } {
+  const calls: { prompt: string; options: Options }[] = [];
+  const query: AgentQuery = ({ prompt, options }) => {
+    const call = { prompt, options: options ?? {} };
+    calls.push(call);
+    const messages = script(call, calls.length - 1);
+    return (async function* () {
+      yield* messages;
+    })();
+  };
+  return { query, calls };
+}
+
+/** A worktree whose `npm test` passes or fails by `exit`. */
+function worktreeWithTest(exit: 0 | 1): string {
+  const dir = tempDir();
+  writeFileSync(
+    path.join(dir, 'package.json'),
+    JSON.stringify({ name: 'wt', scripts: { test: `node -e "process.exit(${exit})"` } }),
+  );
+  return dir;
+}
+
+const roleConfig = { model: 'haiku' as const, effort: 'medium' as const };
+
+describe('runAgentWorker', () => {
+  it('runs the session in the worktree with Claude Code tools and the proxy', async () => {
+    const worktree = worktreeWithTest(0);
+    const { query, calls } = scripted(() => [assistant('m1'), success()]);
+    const result = await runAgentWorker({
+      issue,
+      worktree,
+      config,
+      roleConfig,
+      toolsConfig,
+      query,
+      env: { PATH: '/bin', ANTHROPIC_API_KEY: 'sk' },
+    });
+    const options = calls[0]!.options;
+    expect(options.cwd).toBe(worktree);
+    expect(options.tools).toEqual(WORKER_TOOLS);
+    expect(options.model).toBe('claude-haiku-4-5-20251001');
+    expect(options.env!.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:8787');
+    expect(options.env!.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(calls[0]!.prompt).toContain('issue #7');
+    expect(result).toMatchObject({ outcome: 'done', turns: 1, usage: { input: 100, output: 20 } });
+  });
+
+  it('sends no effort for Haiku and clamped effort for Sonnet', async () => {
+    const haiku = scripted(() => [assistant('m1'), success()]);
+    await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig: { model: 'haiku', effort: 'medium' },
+      toolsConfig,
+      query: haiku.query,
+    });
+    expect(haiku.calls[0]!.options).not.toHaveProperty('effort');
+
+    const sonnet = scripted(() => [assistant('m1'), success()]);
+    await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig: { model: 'sonnet', effort: 'high' as 'medium' },
+      toolsConfig,
+      query: sonnet.query,
+    });
+    expect(sonnet.calls[0]!.options.effort).toBe('medium');
+  });
+
+  it('puts the handoff note and rejection notes in the system prompt', async () => {
+    const { query, calls } = scripted(() => [assistant('m1'), success()]);
+    await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig,
+      toolsConfig,
+      query,
+      handoffNote: 'left off at parser',
+      rejectionNotes: ['missing test'],
+    });
+    const system = JSON.stringify(calls[0]!.options.systemPrompt);
+    expect(system).toContain('left off at parser');
+    expect(system).toContain('missing test');
+  });
+
+  it('counts distinct assistant message ids as turns', async () => {
+    const { query } = scripted(() => [assistant('a'), assistant('a'), assistant('b'), assistant('c'), success()]);
+    const result = await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig,
+      toolsConfig,
+      query,
+    });
+    expect(result.turns).toBe(3);
+  });
+
+  it('passes the 40-turn limit as maxTurns and reports turn_limit', async () => {
+    const { query, calls } = scripted(() => [
+      assistant('a'),
+      { type: 'result', subtype: 'error_max_turns', is_error: true, errors: [], usage: {} } as unknown as SDKMessage,
+    ]);
+    const result = await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig,
+      toolsConfig,
+      query,
+    });
+    expect(calls[0]!.options.maxTurns).toBe(40);
+    expect(result.outcome).toBe('turn_limit');
+  });
+
+  it('resumes the session with the failure output when tests fail, sharing the turn budget', async () => {
+    const worktree = worktreeWithTest(1);
+    const { query, calls } = scripted((_call, index) => {
+      if (index === 1) {
+        // Second run: make the tests pass.
+        writeFileSync(
+          path.join(worktree, 'package.json'),
+          JSON.stringify({ name: 'wt', scripts: { test: 'node -e "process.exit(0)"' } }),
+        );
+      }
+      return [assistant(`m${index}a`), assistant(`m${index}b`), success()];
+    });
+    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.options.resume).toBe('s1');
+    expect(calls[1]!.options.maxTurns).toBe(38);
+    expect(calls[1]!.prompt).toContain('Test command failed');
+    expect(result).toMatchObject({ outcome: 'done', turns: 4 });
+  });
+
+  it('stops before starting when the stop signal is already aborted', async () => {
+    const { query, calls } = scripted(() => [success()]);
+    const result = await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig,
+      toolsConfig,
+      query,
+      stop: AbortSignal.abort(),
+    });
+    expect(result.outcome).toBe('stopped');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('finishes the current turn, then stops at the next turn boundary', async () => {
+    const controller = new AbortController();
+    const query: AgentQuery = () =>
+      (async function* () {
+        yield assistant('a');
+        controller.abort();
+        yield assistant('b');
+        throw new Error('should have stopped');
+      })();
+    const result = await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig,
+      toolsConfig,
+      query,
+      stop: controller.signal,
+    });
+    expect(result).toMatchObject({ outcome: 'stopped', turns: 1 });
+  });
+
+  it('reports a provider error with its code', async () => {
+    const { query } = scripted(() => [
+      { type: 'assistant', error: 'rate_limit', session_id: 's1', message: { id: 'm1' } } as unknown as SDKMessage,
+      { type: 'result', subtype: 'success', is_error: true, result: 'limit', usage: {} } as unknown as SDKMessage,
+    ]);
+    const result = await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig,
+      toolsConfig,
+      query,
+    });
+    expect(result).toMatchObject({ outcome: 'error', errorCode: 'RateLimited' });
+  });
+
+  it('gates every tool call through the worktree guard', async () => {
+    const worktree = worktreeWithTest(0);
+    let verdicts: unknown[] = [];
+    const query: AgentQuery = ({ options }) =>
+      (async function* () {
+        const can = options!.canUseTool!;
+        const signal = new AbortController().signal;
+        const meta = { signal, toolUseID: 't', requestId: 'r' };
+        verdicts = [
+          await can('Write', { file_path: 'src/a.ts' }, meta),
+          await can('Write', { file_path: '/etc/passwd' }, meta),
+        ];
+        yield assistant('m1');
+        yield success();
+      })();
+    await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query });
+    expect(verdicts[0]).toMatchObject({ behavior: 'allow' });
+    expect(verdicts[1]).toMatchObject({ behavior: 'deny' });
+  });
+});
+
+describe('guardToolUse', () => {
+  const worktree = tempDir();
+  mkdirSync(path.join(worktree, 'src'));
+
+  it.each([
+    ['Read', { file_path: 'src/a.ts' }],
+    ['Write', { file_path: path.join(worktree, 'src', 'new.ts') }],
+    ['Edit', { file_path: 'src/a.ts' }],
+    ['Glob', { pattern: '**/*.ts' }],
+    ['Grep', { pattern: 'x', path: 'src' }],
+    ['Bash', { command: 'npm test' }],
+    ['Bash', { command: 'git add -A && git commit -m "x"' }],
+    ['Bash', { command: 'node script.js > /dev/null' }],
+  ])('allows %s %j', (tool, input) => {
+    expect(guardToolUse(worktree, tool, input).behavior).toBe('allow');
+  });
+
+  it.each([
+    ['Read', { file_path: '../outside.txt' }],
+    ['Write', { file_path: path.join(tmpdir(), 'elsewhere.txt') }],
+    ['Edit', { file_path: '/etc/hosts' }],
+    ['Grep', { pattern: 'x', path: '..' }],
+    ['Bash', { command: 'cat ../secrets' }],
+    ['Bash', { command: 'cat /etc/passwd' }],
+    ['Bash', { command: 'git push origin main' }],
+    ['Bash', { command: 'npm test && git push' }],
+    ['Bash', { command: 'curl https://example.com' }],
+    ['Bash', { command: 'gh pr create' }],
+    ['WebFetch', { url: 'https://example.com' }],
+    ['Task', {}],
+  ])('denies %s %j', (tool, input) => {
+    expect(guardToolUse(worktree, tool, input).behavior).toBe('deny');
+  });
+
+  it('denies a symlink that points outside the worktree', () => {
+    const outside = tempDir();
+    try {
+      symlinkSync(outside, path.join(worktree, 'link'), 'junction');
+    } catch {
+      return; // symlinks unavailable on this machine
+    }
+    expect(guardToolUse(worktree, 'Read', { file_path: 'link/file.txt' }).behavior).toBe('deny');
+  });
+});

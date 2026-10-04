@@ -190,11 +190,12 @@ describe('createClaudeBackends', () => {
     expect(() => createClaudeBackends({ models })).toThrow(/compression\.proxy/);
   });
 
-  it('builds one Claude backend, routed through the proxy, for the Claude models only', () => {
+  it('builds one api_key Claude backend, routed through the proxy, for the Claude models only', () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-key-not-used');
     try {
       const backends = createClaudeBackends({
         models,
+        claude_auth: 'api_key',
         compression: { proxy: 'http://127.0.0.1:8787', route: 'all', output_shaper: false, on_proxy_down: 'restart_then_pause' },
       } as RegistryConfig);
 

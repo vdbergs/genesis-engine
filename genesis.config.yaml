@@ -5,6 +5,8 @@
 # swapping a model is a one-line change. The orchestrator reads this file on
 # start via src/config/load.ts. Override the path with GENESIS_CONFIG.
 
+claude_auth: subscription # subscription = Claude Code login on the Max plan (no API key); api_key = ANTHROPIC_API_KEY
+
 limits:
   claude_max_effort: medium # hard cap: any role asking for more is clamped
 
@@ -34,8 +36,8 @@ roles:
   ceo_plan: { model: opus, effort: medium }
   ceo_chat: { model: opus, effort: low }
   dispatcher: { model: laya }
-  manager: { model: muse, effort: medium }
-  worker: { model: muse, effort: medium }
+  manager: { model: haiku }
+  worker: { model: haiku }
   chores: { model: qwen }
   small_edits: { model: gemma }
   reviewer: { model: sonnet, effort: medium }
@@ -43,7 +45,7 @@ roles:
   qa_report: { model: haiku }
 
 escalation:
-  - { model: muse, effort: medium, max_rounds: 3 }
+  - { model: haiku, max_rounds: 3 }
   - { model: sonnet, effort: medium, max_rounds: 2 }
   - { model: opus, effort: medium, max_rounds: 2 }
   - needs_you
