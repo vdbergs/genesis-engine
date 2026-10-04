@@ -1,0 +1,214 @@
+import type { Agent, Factory, Usage, WorldEvent, WorldSnapshot } from '@world/types';
+
+/** How the client is talking to the orchestrator. */
+export type ConnectionState = 'connected' | 'reconnecting' | 'offline';
+
+/** Where the data comes from: a live `genesis serve` or a scripted fixture. */
+export type DataSource = 'server' | 'fixture';
+
+/** Everything the 3D scene and the HUD read. Replaced, never mutated. */
+export interface WorldState {
+  /** False until the first snapshot has been applied. */
+  ready: boolean;
+  connection: ConnectionState;
+  source: DataSource;
+  generatedAt: number;
+  proxyHealthy: boolean;
+  usage: Usage | null;
+  factories: Factory[];
+  /** Newest first, capped at MAX_EVENTS. */
+  events: WorldEvent[];
+}
+
+/** Slices a subscriber can listen to; a listener fires only when its slice changes. */
+export type Slice = 'factories' | 'usage' | 'events' | 'connection' | 'hq';
+
+export const MAX_EVENTS = 200;
+
+export function initialState(): WorldState {
+  return {
+    ready: false,
+    connection: 'reconnecting',
+    source: 'server',
+    generatedAt: 0,
+    proxyHealthy: true,
+    usage: null,
+    factories: [],
+    events: [],
+  };
+}
+
+function mapFactory(factories: Factory[], id: string, update: (f: Factory) => Factory): Factory[] {
+  return factories.map((f) => (f.id === id ? update(f) : f));
+}
+
+/** Update the agents of a factory that satisfy `match`. */
+function mapAgents(
+  factory: Factory,
+  match: (a: Agent) => boolean,
+  update: (a: Agent) => Agent,
+): Factory {
+  return {
+    ...factory,
+    zones: factory.zones.map((z) => ({
+      ...z,
+      agents: z.agents.map((a) => (match(a) ? update(a) : a)),
+    })),
+  };
+}
+
+/** Pure reducer: the state after one event. The feed gets every event. */
+export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
+  const next: WorldState = { ...state, events: [event, ...state.events].slice(0, MAX_EVENTS) };
+  switch (event.kind) {
+    case 'issue_started':
+      next.factories = mapFactory(state.factories, event.factory, (f) => {
+        // The event does not name an agent: hand the issue to the first idle worker.
+        let assigned = false;
+        return mapAgents(
+          f,
+          (a) => {
+            if (assigned || a.role !== 'worker' || a.currentIssue !== null) return false;
+            assigned = true;
+            return true;
+          },
+          (a) => ({ ...a, currentIssue: event.issue, activity: 'working' }),
+        );
+      });
+      break;
+    case 'issue_finished':
+      next.factories = mapFactory(state.factories, event.factory, (f) => ({
+        ...mapAgents(
+          f,
+          (a) => a.currentIssue === event.issue,
+          (a) => ({ ...a, currentIssue: null, activity: 'idle', contextFill: 0 }),
+        ),
+        nameplate: f.nameplate === 'needs-you' ? 'normal' : f.nameplate,
+      }));
+      break;
+    case 'compact':
+      next.factories = mapFactory(state.factories, event.factory, (f) =>
+        mapAgents(
+          f,
+          (a) => a.currentIssue === event.issue,
+          (a) => ({ ...a, activity: 'compacting' }),
+        ),
+      );
+      break;
+    case 'clear':
+      next.factories = mapFactory(state.factories, event.factory, (f) =>
+        mapAgents(
+          f,
+          (a) => a.currentIssue === event.issue,
+          (a) => ({ ...a, activity: 'working', contextFill: 0 }),
+        ),
+      );
+      break;
+    case 'needs_you':
+      next.factories = mapFactory(state.factories, event.factory, (f) => ({
+        ...f,
+        nameplate: 'needs-you',
+      }));
+      break;
+    case 'factory_opened':
+      next.factories = mapFactory(state.factories, event.factory, (f) => ({
+        ...f,
+        isOpen: true,
+        nameplate: f.nameplate === 'paused-awaiting-CEO' ? 'normal' : f.nameplate,
+      }));
+      if (state.usage?.awaitingCEO) next.usage = { ...state.usage, awaitingCEO: false };
+      break;
+    case 'factory_closed':
+      next.factories = mapFactory(state.factories, event.factory, (f) => ({ ...f, isOpen: false }));
+      break;
+    case 'limit_reached':
+      next.factories = mapFactory(state.factories, event.factory, (f) => ({
+        ...f,
+        isOpen: false,
+        nameplate: 'paused-awaiting-CEO',
+      }));
+      if (state.usage) next.usage = { ...state.usage, awaitingCEO: true, alertLevel: 'red' };
+      break;
+    case 'usage_alert':
+      if (state.usage) next.usage = { ...state.usage, alertLevel: event.level };
+      break;
+    case 'proxy_down':
+      next.proxyHealthy = false;
+      break;
+    case 'escalation':
+    case 'verdict':
+      // Feed only: the event carries no state beyond what the next snapshot holds.
+      break;
+  }
+  return next;
+}
+
+type Listener = (state: WorldState) => void;
+
+/**
+ * The one world store. State changes only through `applySnapshot`, `applyEvent`
+ * and `setConnection`; commands never touch it directly (no optimistic state).
+ */
+export class WorldStore {
+  private state: WorldState = initialState();
+  private listeners = new Map<Slice, Set<Listener>>();
+  private all = new Set<Listener>();
+
+  getState(): WorldState {
+    return this.state;
+  }
+
+  /** Listen to one slice (fires only when that slice changed) or, with null, every change. */
+  subscribe(slice: Slice | null, listener: Listener): () => void {
+    let set = slice === null ? this.all : this.listeners.get(slice);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(slice as Slice, set);
+    }
+    set.add(listener);
+    return () => set.delete(listener);
+  }
+
+  applySnapshot(snapshot: WorldSnapshot): void {
+    this.commit({
+      ...this.state,
+      ready: true,
+      generatedAt: snapshot.generatedAt,
+      proxyHealthy: snapshot.hq.proxyHealthy,
+      usage: snapshot.hq.usage,
+      factories: snapshot.factories,
+      events: snapshot.events.slice(0, MAX_EVENTS),
+    });
+  }
+
+  applyEvent(event: WorldEvent): void {
+    this.commit(applyEvent(this.state, event));
+  }
+
+  setConnection(connection: ConnectionState, source: DataSource = this.state.source): void {
+    this.commit({ ...this.state, connection, source });
+  }
+
+  private commit(next: WorldState): void {
+    const prev = this.state;
+    this.state = next;
+    const changed = (s: Slice): boolean => {
+      switch (s) {
+        case 'factories':
+          return prev.factories !== next.factories;
+        case 'usage':
+          return prev.usage !== next.usage;
+        case 'events':
+          return prev.events !== next.events;
+        case 'connection':
+          return prev.connection !== next.connection || prev.source !== next.source;
+        case 'hq':
+          return prev.proxyHealthy !== next.proxyHealthy;
+      }
+    };
+    for (const [slice, set] of this.listeners) {
+      if (changed(slice)) for (const l of [...set]) l(next);
+    }
+    for (const l of [...this.all]) l(next);
+  }
+}
