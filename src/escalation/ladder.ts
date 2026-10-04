@@ -112,7 +112,7 @@ export function clampRungEffort(effort: string | undefined, cap: Effort = 'mediu
 }
 
 /** Index of the first `needs_you` entry, else one past the end. */
-function terminalIndex(escalation: EscalationConfig): number {
+export function terminalIndex(escalation: EscalationConfig): number {
   const at = escalation.findIndex((step) => step === 'needs_you');
   return at >= 0 ? at : escalation.length;
 }
@@ -139,7 +139,7 @@ function lastModelIndex(escalation: EscalationConfig, terminal: number): number 
  * Highest rung index this tier may run on, or `undefined` when uncapped.
  * Unknown `max_rung` keys (absent from `escalation`) are ignored.
  */
-function capIndexFor(
+export function capIndexFor(
   tier: TierName,
   escalation: EscalationConfig,
   tiers: TiersConfig,
