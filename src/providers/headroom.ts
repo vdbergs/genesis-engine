@@ -30,6 +30,9 @@ export const DEFAULT_PROXY_URL = 'http://127.0.0.1:8787';
 /** Default timeout for a single health ping, in milliseconds. */
 export const HEALTH_TIMEOUT_MS = 2000;
 
+/** Default bound for a single restart attempt, in milliseconds. */
+export const RESTART_TIMEOUT_MS = 30000;
+
 /** All provider kinds known to the orchestrator; each routes via the proxy. */
 export const PROXY_PROVIDERS: readonly ModelProvider[] = [
   'claude',
@@ -131,13 +134,26 @@ export async function checkHealth(proxyUrl: string, options: CheckHealthOptions 
 /** Injectable restart command: re-runs the proxy start script, for example. */
 export type RestartFn = () => Promise<void>;
 
-/** Injectable process runner behind restart commands (tests inject a fake). */
+/**
+ * Injectable process runner behind restart commands (tests inject a fake).
+ *
+ * Contract: the runner MUST start `tools/start-headroom.ps1` detached and
+ * resolve once the proxy has started (e.g. after spawning it in the
+ * background and observing a successful health ping). The script runs
+ * `headroom proxy` in the foreground, so waiting for process exit would hang
+ * forever on a healthy proxy — and {@link ProxyGuard} bounds every restart
+ * with a timeout, treating a hung runner exactly like a throwing restart.
+ */
 export type ProcessRunner = (command: string, args: readonly string[]) => Promise<void>;
 
 /**
  * Build a restart command that re-runs `tools/start-headroom.ps1` through an
  * injected process runner. The runner is injectable so tests never start a
  * real process.
+ *
+ * The injected runner must start the script detached and resolve once the
+ * proxy has started: the script runs `headroom proxy` in the foreground, so
+ * a runner that waits for process exit would never resolve.
  */
 export function makeStartHeadroomRestart(runner: ProcessRunner): RestartFn {
   return () => runner('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tools/start-headroom.ps1']);
@@ -161,6 +177,8 @@ export interface ProxyGuardDeps {
   restart: RestartFn;
   /** Called exactly once when the guard transitions to `paused`. */
   onAlert?: (alert: ProxyPausedAlert) => void;
+  /** Bound for a single restart attempt in ms (default {@link RESTART_TIMEOUT_MS}). */
+  restartTimeoutMs?: number;
 }
 
 /**
@@ -229,10 +247,24 @@ export class ProxyGuard {
   }
 
   private async safeRestart(): Promise<void> {
+    const timeoutMs = this.deps.restartTimeoutMs ?? RESTART_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await this.deps.restart();
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Headroom proxy restart timed out after ${timeoutMs}ms`)),
+          timeoutMs,
+        );
+        // Don't hold the process open for the timeout in Node.
+        (timer as unknown as { unref?: () => void }).unref?.();
+      });
+      await Promise.race([this.deps.restart(), timeout]);
     } catch {
-      // A failed restart is just "still down"; the re-check decides.
+      // A failed or timed-out restart is just "still down"; the re-check decides.
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
     }
   }
 }

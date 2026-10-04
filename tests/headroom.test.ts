@@ -184,6 +184,30 @@ describe('ProxyGuard', () => {
     expect(onAlert).toHaveBeenCalledTimes(1);
   });
 
+  it('a hung restart still pauses with one attempt and an alert', async () => {
+    const check = vi.fn(async () => false);
+    const restart = vi.fn<() => Promise<void>>(() => new Promise(() => {}));
+    const onAlert = vi.fn();
+    const guard = new ProxyGuard({
+      proxyUrl: DEFAULT_PROXY_URL,
+      check,
+      restart,
+      onAlert,
+      restartTimeoutMs: 20,
+    });
+
+    await expect(guard.ensureReady()).resolves.toBe('paused');
+    expect(guard.status).toBe('paused');
+    expect(guard.restartsAttempted).toBe(1);
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(onAlert).toHaveBeenCalledTimes(1);
+    expect(onAlert).toHaveBeenCalledWith({
+      type: 'proxy_paused',
+      proxyUrl: DEFAULT_PROXY_URL,
+      restartsAttempted: 1,
+    });
+  });
+
   it('a throwing health check counts as down, then recovers after one restart', async () => {
     const check = vi.fn<() => Promise<boolean>>(async () => {
       if (check.mock.calls.length === 1) {
