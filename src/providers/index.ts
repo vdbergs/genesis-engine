@@ -1,2 +1,2 @@
-// Model providers stub: all calls route through the Headroom proxy (Phase 1).
-export {};
+// Model providers: all calls route through the Headroom proxy (principle 6).
+export * from './headroom.js';
