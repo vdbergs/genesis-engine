@@ -30,11 +30,21 @@
       #hud > * {
         pointer-events: auto;
       }
+      #overlays {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 200;
+      }
+      #overlays > * {
+        pointer-events: auto;
+      }
     </style>
   </head>
   <body>
     <canvas id="world" data-testid="world-canvas"></canvas>
     <div id="hud"></div>
+    <div id="overlays"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -1,0 +1,249 @@
+:root {
+  --ge-paper: #f3e7cf;
+  --ge-paper-shadow: #d9c7a3;
+  --ge-ink: #3b2a20;
+  --ge-ink-soft: #6b5444;
+  --ge-brass: #b58a32;
+  --ge-slate: #4e5d6c;
+  --ge-gauge-green: #4f9a4b;
+  --ge-gauge-amber: #e0a21b;
+  --ge-gauge-red: #c23b2e;
+  --ge-paused: #6c7fa3;
+  --ge-focus: #1f5fbf;
+}
+
+#hud {
+  font:
+    400 14px/1.35 'Nunito Sans',
+    system-ui,
+    'Segoe UI',
+    sans-serif;
+  color: var(--ge-ink);
+}
+
+/* The HUD never blocks the camera: only the panels themselves take pointer events. */
+.ge-panel {
+  pointer-events: auto;
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  box-shadow:
+    0 3px 0 var(--ge-paper-shadow),
+    0 6px 14px rgb(59 42 32 / 25%);
+}
+
+.ge-hud :focus-visible {
+  outline: 3px solid var(--ge-focus);
+  outline-offset: 2px;
+}
+
+.ge-num {
+  font-weight: 700;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Resource bar */
+.ge-resource-bar {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 6px 14px;
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+}
+
+.ge-meter {
+  display: grid;
+  grid-template-columns: auto 190px auto;
+  grid-template-areas:
+    'label track pct'
+    'reset reset reset';
+  column-gap: 8px;
+  align-items: center;
+}
+.ge-meter-label {
+  white-space: nowrap;
+  grid-area: label;
+  font-weight: 700;
+}
+.ge-meter-track {
+  grid-area: track;
+  position: relative;
+  height: 14px;
+  background: var(--ge-paper-shadow);
+  border: 2px solid var(--ge-ink);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.ge-meter-fill {
+  height: 100%;
+  background: var(--meter-color, var(--ge-gauge-green));
+}
+.ge-meter-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--ge-ink);
+}
+.ge-meter-pct {
+  grid-area: pct;
+  min-width: 3.2ch;
+  text-align: right;
+}
+.ge-meter-state {
+  font-size: 12px;
+  font-weight: 700;
+}
+.ge-meter-reset {
+  grid-area: reset;
+  font-size: 12px;
+  color: var(--ge-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.ge-badge {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 10px;
+  background: var(--ge-slate);
+  color: var(--ge-paper);
+  white-space: nowrap;
+}
+.ge-badge[hidden] {
+  display: none;
+}
+
+.ge-stat {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  color: var(--ge-ink-soft);
+  white-space: nowrap;
+}
+.ge-stat .ge-num {
+  color: var(--ge-ink);
+}
+
+.ge-conn {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ge-conn::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 50%;
+  border: 2px solid var(--ge-ink);
+  background: var(--ge-paper-shadow);
+}
+.ge-conn[data-state='live']::before {
+  background: var(--ge-gauge-green);
+}
+.ge-conn[data-state='offline']::before {
+  background: var(--ge-gauge-red);
+}
+.ge-conn[data-state='connecting']::before {
+  background: var(--ge-gauge-amber);
+}
+
+/* Event feed */
+.ge-feed {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 340px;
+  max-height: min(46vh, 360px);
+  display: flex;
+  flex-direction: column;
+}
+.ge-feed-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 6px 10px;
+  font:
+    700 14px/1.2 'Nunito Sans',
+    system-ui,
+    'Segoe UI',
+    sans-serif;
+  color: var(--ge-ink);
+  background: var(--ge-brass);
+  border: 0;
+  border-radius: 4px 4px 0 0;
+  cursor: pointer;
+}
+.ge-feed-toggle:hover {
+  transform: translateY(-1px);
+}
+.ge-feed[data-collapsed='true'] .ge-feed-toggle {
+  border-radius: 4px;
+}
+.ge-feed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.ge-feed[data-collapsed='true'] .ge-feed-list {
+  display: none;
+}
+.ge-feed-item {
+  display: grid;
+  grid-template-columns: 1.6em 1fr;
+  gap: 2px 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--ge-paper-shadow);
+}
+.ge-feed-item:first-child {
+  border-top: 0;
+}
+.ge-feed-icon {
+  grid-row: span 2;
+  text-align: center;
+}
+.ge-feed-meta {
+  font-size: 12px;
+  color: var(--ge-ink-soft);
+}
+.ge-feed-factory {
+  font-weight: 700;
+  color: var(--ge-ink);
+}
+.ge-feed-empty {
+  padding: 8px 10px;
+  color: var(--ge-ink-soft);
+}
+
+.ge-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .ge-meter {
+    grid-template-columns: auto 120px auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ge-feed-toggle:hover {
+    transform: none;
+  }
+}

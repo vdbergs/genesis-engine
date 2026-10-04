@@ -1,25 +1,29 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { startWorldData } from './data';
+import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
 import type { WorldSnapshot } from '@world/types';
-import { limitReachedSnapshot } from '@world/fixtures';
 import { createFactoryPanel } from './ui/factory-panel';
 import { createHQPanel } from './ui/hq-panel';
 import { createLimitPrompt } from './ui/limit-prompt';
 import { createNeedsYouPrompt } from './ui/needs-you-prompt';
 import { defaultCommandSender } from './commands';
+import { mountHud } from './hud/hud';
+import { fixtureSource } from './hud/source';
 
 /** Frame and scene stats read by QA's Playwright checks. */
 export interface GenesisStats {
   frames: number;
   fps: number;
   drawCalls: number;
+  /** Current world store state, for QA. */
+  readonly world: WorldState;
 }
 
 declare global {
   interface Window {
     __genesis: GenesisStats;
-    __worldSnapshot?: WorldSnapshot;
   }
 }
 
@@ -102,79 +106,27 @@ window.addEventListener('resize', resize);
 resize();
 
 const frameStats = new FrameStats();
-window.__genesis = { frames: 0, fps: 0, drawCalls: 0 };
-
-// Use fixture snapshot for testing UI before server integration
-window.__worldSnapshot = limitReachedSnapshot;
-const snapshot = window.__worldSnapshot;
-
-// Initialize UI
-const hud = document.getElementById('hud');
-if (!hud) throw new Error('HUD div missing from index.html');
-
-// HQ panel
-const hqPanel = createHQPanel({ sendCommand: defaultCommandSender });
-hud.appendChild(hqPanel);
-
-// Factory panel (showing first factory from snapshot)
-let activeFactoryPanel: HTMLElement | null = null;
-if (snapshot.factories.length > 0) {
-  const factory = snapshot.factories[0];
-  activeFactoryPanel = createFactoryPanel({
-    factory,
-    onClose: () => {
-      if (activeFactoryPanel && activeFactoryPanel.parentNode) {
-        hud.removeChild(activeFactoryPanel);
-        activeFactoryPanel = null;
-      }
-    },
-    sendCommand: defaultCommandSender,
-  });
-  hud.appendChild(activeFactoryPanel);
-}
-
-// Limit prompt (shown when awaitingCEO)
-if (snapshot.hq.usage.awaitingCEO) {
-  const limitPrompt = createLimitPrompt({
-    usage: snapshot.hq.usage,
-    raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
-    sendCommand: defaultCommandSender,
-  });
-  hud.appendChild(limitPrompt.element);
-  limitPrompt.show();
-}
-
-// Needs-you prompt is available via window.__needsYouPrompt for testing
-declare global {
-  interface Window {
-    __needsYouPrompt?: ReturnType<typeof createNeedsYouPrompt>;
-  }
-}
-
-if (snapshot.factories.some((f) => f.nameplate === 'needs-you')) {
-  const factory = snapshot.factories.find((f) => f.nameplate === 'needs-you') || snapshot.factories[0];
-  const firstAgent = factory.zones[0]?.agents[0];
-  if (firstAgent?.currentIssue) {
-    window.__needsYouPrompt = createNeedsYouPrompt({
-      issueNumber: firstAgent.currentIssue,
-      issueTitle: 'Sample issue needing intervention',
-      factoryName: factory.name,
-      factoryTier: factory.tier,
-      maxRungIndex: factory.tier === 'bronze' ? 0 : factory.tier === 'silver' ? 2 : 3,
-      sendCommand: defaultCommandSender,
-    });
-  }
-}
+const worldData = startWorldData(window.location.search);
+const genesis: GenesisStats = {
+  frames: 0,
+  fps: 0,
+  drawCalls: 0,
+  get world() {
+    return worldData.store.getState();
+  },
+};
+window.__genesis = genesis;
 
 renderer.setAnimationLoop((now) => {
   controls.update();
   renderer.render(scene, camera);
-  window.__genesis = { ...frameStats.tick(now), drawCalls: renderer.info.render.calls };
+  Object.assign(genesis, frameStats.tick(now), { drawCalls: renderer.info.render.calls });
 });
 
 // Vite HMR: tear the old scene down so reloads don't stack render loops.
 import.meta.hot?.dispose(() => {
   renderer.setAnimationLoop(null);
+  worldData.stop();
   window.removeEventListener('resize', resize);
   controls.dispose();
   for (const mesh of [ground, hqPad]) {
@@ -182,4 +134,219 @@ import.meta.hot?.dispose(() => {
     mesh.material.dispose();
   }
   renderer.dispose();
+  unmountOverlays();
 });
+
+// HUD overlay: fixture-backed until the data layer lands (swap the source).
+const hudRoot = document.getElementById('hud');
+if (!hudRoot) throw new Error('#hud missing from index.html');
+const unmountHud = mountHud(
+  hudRoot,
+  fixtureSource(new URLSearchParams(location.search).get('fixture')),
+);
+
+// Initialize additional UI components that coexist with the HUD
+const overlaysRoot = document.getElementById('overlays');
+if (!overlaysRoot) throw new Error('#overlays missing from index.html');
+
+let activeFactoryPanel: HTMLElement | null = null;
+let activeFactoryListToggle: HTMLButtonElement | null = null;
+let activeFactoryList: HTMLElement | null = null;
+let selectedFactoryId: string | null = null;
+
+function createFactoryList(snapshot: WorldSnapshot): { element: HTMLElement; cleanup: () => void } {
+  const container = document.createElement('div');
+  container.className = 'factory-list';
+  container.setAttribute('role', 'listbox');
+
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'factory-list-close';
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', 'Close factory list');
+  closeBtn.textContent = 'Close';
+  container.appendChild(closeBtn);
+
+  const listContainer = document.createElement('div');
+  listContainer.className = 'factory-list-items';
+
+  for (const factory of snapshot.factories) {
+    const item = document.createElement('button');
+    item.className = 'factory-list-item';
+    item.type = 'button';
+    item.dataset.factoryId = factory.id;
+    item.textContent = factory.name;
+
+    item.addEventListener('click', () => {
+      selectedFactoryId = factory.id;
+      updateFactoryPanel(snapshot, factory.id);
+      activeFactoryList?.remove();
+      activeFactoryList = null;
+    });
+
+    listContainer.appendChild(item);
+  }
+
+  container.appendChild(listContainer);
+
+  closeBtn.addEventListener('click', () => {
+    container.remove();
+    activeFactoryList = null;
+  });
+
+  return {
+    element: container,
+    cleanup: () => {
+      container.remove();
+    },
+  };
+}
+
+function updateFactoryPanel(snapshot: WorldSnapshot, factoryId: string): void {
+  const factory = snapshot.factories.find((f) => f.id === factoryId);
+  if (!factory) return;
+
+  // Remove old panel if any
+  if (activeFactoryPanel && activeFactoryPanel.parentNode) {
+    overlaysRoot!.removeChild(activeFactoryPanel);
+    activeFactoryPanel = null;
+  }
+
+  // Create new panel
+  activeFactoryPanel = createFactoryPanel({
+    factory,
+    onClose: () => {
+      if (activeFactoryPanel && activeFactoryPanel.parentNode) {
+        overlaysRoot!.removeChild(activeFactoryPanel);
+        activeFactoryPanel = null;
+      }
+    },
+    sendCommand: defaultCommandSender,
+  });
+  overlaysRoot!.appendChild(activeFactoryPanel);
+}
+
+function updateUI(snapshot: WorldSnapshot): void {
+  // Update HQ panel
+  const existingHqPanel = overlaysRoot!.querySelector('.hq-panel');
+  if (!existingHqPanel) {
+    const hqPanel = createHQPanel({ sendCommand: defaultCommandSender });
+    overlaysRoot!.appendChild(hqPanel);
+  }
+
+  // Create factory selector button if there are multiple factories
+  if (snapshot.factories.length > 1 && !activeFactoryListToggle) {
+    activeFactoryListToggle = document.createElement('button');
+    activeFactoryListToggle.className = 'factory-selector-btn';
+    activeFactoryListToggle.type = 'button';
+    activeFactoryListToggle.textContent = 'Select Factory';
+    activeFactoryListToggle.addEventListener('click', () => {
+      if (activeFactoryList) {
+        activeFactoryList.remove();
+        activeFactoryList = null;
+      } else {
+        const list = createFactoryList(snapshot);
+        overlaysRoot!.appendChild(list.element);
+        activeFactoryList = list.element;
+      }
+    });
+    overlaysRoot!.appendChild(activeFactoryListToggle);
+  }
+
+  // Show factory panel (default to first, or selected one)
+  if (snapshot.factories.length > 0) {
+    const factoryId = selectedFactoryId || snapshot.factories[0].id;
+    if (!activeFactoryPanel) {
+      updateFactoryPanel(snapshot, factoryId);
+    }
+  }
+
+  // Show limit prompt if awaiting CEO
+  if (snapshot.hq.usage.awaitingCEO) {
+    const existingPrompt = overlaysRoot!.querySelector('[role="dialog"]');
+    if (!existingPrompt) {
+      const limitPrompt = createLimitPrompt({
+        usage: snapshot.hq.usage,
+        raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
+        sendCommand: defaultCommandSender,
+      });
+      overlaysRoot!.appendChild(limitPrompt.element);
+      limitPrompt.show();
+    }
+  }
+
+  // Show needs-you prompt if applicable
+  const needsYouFactory = snapshot.factories.find((f) => f.nameplate === 'needs-you');
+  if (needsYouFactory) {
+    const firstAgent = needsYouFactory.zones[0]?.agents[0];
+    if (firstAgent?.currentIssue) {
+      const existingNeedsYou = overlaysRoot!.querySelector('[data-testid="needs-you-prompt"]');
+      if (!existingNeedsYou) {
+        const needsYouPrompt = createNeedsYouPrompt({
+          issueNumber: firstAgent.currentIssue,
+          issueTitle: 'Sample issue needing intervention',
+          factoryName: needsYouFactory.name,
+          factoryTier: needsYouFactory.tier,
+          maxRungIndex:
+            needsYouFactory.tier === 'bronze'
+              ? 0
+              : needsYouFactory.tier === 'silver'
+                ? 2
+                : 3,
+          sendCommand: defaultCommandSender,
+        });
+        overlaysRoot!.appendChild(needsYouPrompt.element);
+        needsYouPrompt.show();
+      }
+    }
+  }
+}
+
+function unmountOverlays(): void {
+  // Clean up overlays
+  if (activeFactoryPanel && activeFactoryPanel.parentNode) {
+    overlaysRoot!.removeChild(activeFactoryPanel);
+  }
+  if (activeFactoryListToggle && activeFactoryListToggle.parentNode) {
+    overlaysRoot!.removeChild(activeFactoryListToggle);
+  }
+  if (activeFactoryList && activeFactoryList.parentNode) {
+    overlaysRoot!.removeChild(activeFactoryList);
+  }
+}
+
+function stateToSnapshot(state: WorldState): WorldSnapshot {
+  return {
+    schemaVersion: '1.0',
+    generatedAt: state.generatedAt,
+    hq: {
+      usage: state.usage || {
+        weeklyFraction: 0,
+        weeklyResetsAtMs: Date.now(),
+        fiveHourFraction: 0,
+        fiveHourResetsAtMs: Date.now(),
+        currentLimit: 0.5,
+        alertLevel: 'green',
+        awaitingCEO: false,
+        headroomTokensSavedToday: 0,
+      },
+      proxyHealthy: state.proxyHealthy,
+    },
+    factories: state.factories,
+    events: state.events,
+  };
+}
+
+// Subscribe to world state changes to update UI
+worldData.store.subscribe((state) => {
+  if (state.ready) {
+    const snapshot = stateToSnapshot(state);
+    updateUI(snapshot);
+  }
+});
+
+// Initial render if already ready
+const initialState = worldData.store.getState();
+if (initialState.ready) {
+  const initialSnapshot = stateToSnapshot(initialState);
+  updateUI(initialSnapshot);
+}
