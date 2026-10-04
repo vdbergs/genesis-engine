@@ -22,7 +22,15 @@ import type {
   VisibleRole,
   IssueState,
   FactoryTier,
+  AgentSummary,
 } from './types.js';
+import type { SummarySource } from '../summariser/index.js';
+
+/** Spread-in `summary` field for an agent, when one has been produced. */
+function summaryOf(deps: SnapshotDeps, agentId: string): { summary?: AgentSummary } {
+  const summary = deps.summaries?.get(agentId);
+  return summary ? { summary } : {};
+}
 
 /** Snapshot builder dependencies: injected for testability. */
 export interface SnapshotDeps {
@@ -44,6 +52,8 @@ export interface SnapshotDeps {
   headroomTokensSavedToday: number;
   /** Proxy health status. */
   proxyHealthy: boolean;
+  /** Terminal summaries per agent (optional: absent until the summariser is wired in). */
+  summaries?: SummarySource;
   /** Current time in epoch ms. */
   nowMs: number;
 }
@@ -67,7 +77,10 @@ function computeAlertLevel(
 }
 
 /** Map a World alert level from usage thresholds. */
-export function mapUsageToAlertLevel(state: UsageLimitsState, readings: { weeklyFraction: number; fiveHourFraction: number }): AlertLevel {
+export function mapUsageToAlertLevel(
+  state: UsageLimitsState,
+  readings: { weeklyFraction: number; fiveHourFraction: number },
+): AlertLevel {
   return computeAlertLevel(
     readings.weeklyFraction,
     state.weeklyLimit,
@@ -121,7 +134,12 @@ export function mapEventToWorldEvent(event: Event): WorldEvent | null {
     case 'factory_open_close':
       return event.event === 'open'
         ? { kind: 'factory_opened', factory: event.factory, timestamp: event.timestamp }
-        : { kind: 'factory_closed', factory: event.factory, reason: 'manual-close', timestamp: event.timestamp };
+        : {
+            kind: 'factory_closed',
+            factory: event.factory,
+            reason: 'manual-close',
+            timestamp: event.timestamp,
+          };
 
     default:
       return null;
@@ -194,6 +212,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
             activity: 'idle',
             currentIssue: null,
             contextFill: 0,
+            ...summaryOf(deps, 'worker-1'),
           },
           {
             id: 'reviewer-1',
@@ -202,6 +221,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
             activity: 'idle',
             currentIssue: null,
             contextFill: 0,
+            ...summaryOf(deps, 'reviewer-1'),
           },
         ],
       },

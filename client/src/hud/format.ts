@@ -106,6 +106,8 @@ export function eventIcon(event: WorldEvent): string {
       return '🔓';
     case 'factory_closed':
       return '🔒';
+    case 'summary':
+      return '💬';
     case 'needs_you':
       return '❗';
     case 'proxy_down':
@@ -141,6 +143,8 @@ export function formatEventText(event: WorldEvent): string {
       return 'Factory opened';
     case 'factory_closed':
       return `Factory closed: ${event.reason}`;
+    case 'summary':
+      return `${event.agentId}: ${event.text}`;
     case 'needs_you':
       return `Issue #${event.issue} needs you`;
     case 'proxy_down':

@@ -9,7 +9,8 @@
 export type SchemaVersion = '1.0';
 
 /** Roles visible in the world. */
-export type VisibleRole = 'worker' | 'reviewer' | 'critic' | 'rescue-senior' | 'rescue-chief' | 'cleaning-crew';
+export type VisibleRole =
+  'worker' | 'reviewer' | 'critic' | 'rescue-senior' | 'rescue-chief' | 'cleaning-crew';
 
 /** Nameplate states shown in the world. */
 export type NameplateState = 'normal' | 'paused-awaiting-CEO' | 'needs-you';
@@ -39,6 +40,13 @@ export interface IssueState {
   small: boolean;
 }
 
+/** Plain-words summary of what an agent is doing, from the terminal summariser. */
+export interface AgentSummary {
+  text: string;
+  /** Epoch ms when the summary was produced. */
+  updatedAt: number;
+}
+
 /** Agent (zone worker): a role doing work on a single issue or idle. */
 export interface Agent {
   /** Unique ID (e.g., "worker-1", "reviewer-main"). */
@@ -53,6 +61,8 @@ export interface Agent {
   currentIssue: number | null;
   /** Context fill 0-1 (0 = empty, 1 = full). Drives visual clutter for local models. */
   contextFill: number;
+  /** What the agent is doing right now, in plain words; absent until first summarised. */
+  summary?: AgentSummary;
 }
 
 /** Zone: a factory location where agents work (e.g., "main" for main building). */
@@ -117,14 +127,36 @@ export interface Usage {
 export type WorldEvent =
   | { kind: 'issue_started'; factory: string; issue: number; timestamp: number }
   | { kind: 'issue_finished'; factory: string; issue: number; timestamp: number }
-  | { kind: 'escalation'; factory: string; issue: number; rung: number; reason: string; timestamp: number }
-  | { kind: 'verdict'; factory: string; issue: number; role: VisibleRole; pass: boolean; timestamp: number }
+  | {
+      kind: 'escalation';
+      factory: string;
+      issue: number;
+      rung: number;
+      reason: string;
+      timestamp: number;
+    }
+  | {
+      kind: 'verdict';
+      factory: string;
+      issue: number;
+      role: VisibleRole;
+      pass: boolean;
+      timestamp: number;
+    }
   | { kind: 'compact'; factory: string; issue: number; reason: string; timestamp: number }
   | { kind: 'clear'; factory: string; issue: number; timestamp: number }
   | { kind: 'usage_alert'; level: AlertLevel; message: string; timestamp: number }
   | { kind: 'limit_reached'; factory: string; timestamp: number }
   | { kind: 'factory_opened'; factory: string; timestamp: number }
   | { kind: 'factory_closed'; factory: string; reason: string; timestamp: number }
+  | {
+      kind: 'summary';
+      factory: string;
+      agentId: string;
+      issue: number | null;
+      text: string;
+      timestamp: number;
+    }
   | { kind: 'needs_you'; factory: string; issue: number; timestamp: number }
   | { kind: 'proxy_down'; message: string; timestamp: number };
 

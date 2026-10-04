@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { startWorldData } from './data';
 import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
+import { mountAgentPanel } from './hud/agent-panel';
 import { mountHud } from './hud/hud';
 import { fixtureSource } from './hud/source';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
@@ -19,6 +20,8 @@ export interface GenesisStats {
   /** Factory buildings in the scene and the selected one. */
   factories: number;
   selected: string | null;
+  /** Viewport pixel position of a factory building, for QA to click on. */
+  factoryScreen(id: string): { x: number; y: number } | null;
   /** Current world store state, for QA. */
   readonly world: WorldState;
 }
@@ -131,6 +134,7 @@ const genesis: GenesisStats = {
   textures: 0,
   factories: 0,
   selected: null,
+  factoryScreen: (id) => worldManager.screenPosition(id),
   get world() {
     return worldData.store.getState();
   },
@@ -173,3 +177,58 @@ const unmountHud = mountHud(
   fixtureSource(new URLSearchParams(location.search).get('fixture')),
 );
 import.meta.hot?.dispose(unmountHud);
+
+// Right-click panel: what the agents in a factory are doing, in plain words.
+const agentPanel = mountAgentPanel(hudRoot, worldData.store, canvas);
+canvas.tabIndex = 0;
+canvas.setAttribute(
+  'aria-label',
+  'Factory view. Left and right arrows choose a factory; Enter or Shift+F10 opens its agent panel.',
+);
+
+let rightDownAt: { x: number; y: number } | null = null;
+const onCanvasPointerDown = (e: PointerEvent): void => {
+  rightDownAt = e.button === 2 ? { x: e.clientX, y: e.clientY } : null;
+};
+const onCanvasContextMenu = (e: MouseEvent): void => {
+  // Never the browser's own menu over the canvas.
+  e.preventDefault();
+  const down = rightDownAt;
+  rightDownAt = null;
+  // A right-drag pans the camera; only a still right-click picks.
+  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+  const rect = canvas.getBoundingClientRect();
+  const ndc = new THREE.Vector2(
+    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+    -((e.clientY - rect.top) / rect.height) * 2 + 1,
+  );
+  const id = worldManager.factoryAt(ndc);
+  if (!id) return;
+  worldManager.select(id);
+  agentPanel.open(id, { x: e.clientX, y: e.clientY });
+};
+const onCanvasKeyDown = (e: KeyboardEvent): void => {
+  const ids = worldManager.factoryIds;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    if (ids.length === 0) return;
+    e.preventDefault();
+    const step = e.key === 'ArrowRight' ? 1 : -1;
+    const at = worldManager.selectedId ? ids.indexOf(worldManager.selectedId) : -1;
+    worldManager.select(ids[(at + step + ids.length) % ids.length] ?? null);
+  } else if (e.key === 'Enter' || e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+    e.preventDefault();
+    const id = worldManager.selectedId ?? ids[0];
+    if (!id) return;
+    worldManager.select(id);
+    agentPanel.open(id);
+  }
+};
+canvas.addEventListener('pointerdown', onCanvasPointerDown);
+canvas.addEventListener('contextmenu', onCanvasContextMenu);
+canvas.addEventListener('keydown', onCanvasKeyDown);
+import.meta.hot?.dispose(() => {
+  canvas.removeEventListener('pointerdown', onCanvasPointerDown);
+  canvas.removeEventListener('contextmenu', onCanvasContextMenu);
+  canvas.removeEventListener('keydown', onCanvasKeyDown);
+  agentPanel.destroy();
+});

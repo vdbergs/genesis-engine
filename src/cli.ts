@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, ConfigError } from './config/load.js';
-import { RunLoop, FakeIssueRunner } from './run/loop.js';
-import { FakeGitHub } from './github/fake.js';
+import { buildRunLoop } from './run/compose.js';
+import { GenesisServer, installShutdownHandlers } from './serve/index.js';
+import { FactoryStore } from './factory/store.js';
+import { EventLog } from './events/index.js';
 import { FactoryCommand } from './commands/factory.js';
 import { EventsCommand } from './commands/events.js';
 import { ApprovalsCommand } from './commands/approvals.js';
@@ -47,55 +49,53 @@ async function main(): Promise<void> {
   if (args[0] === 'run') {
     let configPath: string | undefined;
     let once = false;
+    let fakeGitHub = false;
     for (let i = 1; i < args.length; i += 1) {
       if (args[i] === '--config' && i + 1 < args.length) {
         configPath = args[i + 1];
         i += 1;
       } else if (args[i] === '--once') {
         once = true;
+      } else if (args[i] === '--fake-github') {
+        fakeGitHub = true;
       }
     }
 
     try {
       const config = loadConfig(configPath);
-      const github = new FakeGitHub();
-      const maxConcurrent = config.caps?.max_concurrent_claude_sessions ?? 1;
+      const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+
+      const { runLoop, poller, cleanup } = await buildRunLoop({
+        config,
+        factoryId: 'default',
+        stateDir,
+        useRealGitHub: !fakeGitHub,
+      });
 
       if (once) {
-        // For --once, we just create a minimal loop and tick once
-        const loop = new RunLoop({
-          factoryId: 'default',
-          github,
-          runner: new FakeIssueRunner('success'),
-          canStartNewIssue: () => true,
-          isClaudePaused: () => false,
-          maxConcurrent,
-        });
-        await loop.tickOnce();
+        // For --once, tick once then clean up
+        await runLoop.tickOnce();
+        await cleanup();
         process.exitCode = 0;
       } else {
-        // Full run mode
-        const loop = new RunLoop({
-          factoryId: 'default',
-          github,
-          runner: new FakeIssueRunner('success'),
-          canStartNewIssue: () => true,
-          isClaudePaused: () => false,
-          maxConcurrent,
-        });
-
-        // Graceful shutdown handlers
+        // Full run mode with graceful shutdown
         const signals = ['SIGINT', 'SIGTERM'] as const;
         signals.forEach((sig) => {
           process.on(sig, async () => {
             console.log(`\nReceived ${sig}, shutting down...`);
-            await loop.stop();
+            await cleanup();
             process.exitCode = 0;
             process.exit(0);
           });
         });
 
-        await loop.start(1000);
+        // Start poller and loop
+        poller.start().catch((error: unknown) => {
+          console.error('Poller error:', error);
+          process.exitCode = 1;
+        });
+
+        await runLoop.start(1000);
       }
     } catch (error) {
       const message =
@@ -103,6 +103,69 @@ async function main(): Promise<void> {
       process.stderr.write(`config error: ${message}\n`);
       process.exitCode = 1;
       return;
+    }
+    return;
+  }
+
+  if (args[0] === 'serve') {
+    let configPath: string | undefined;
+    let port = 8790;
+    let staticDir: string | undefined;
+    for (let i = 1; i < args.length; i += 1) {
+      if (args[i] === '--config' && i + 1 < args.length) {
+        configPath = args[i + 1];
+        i += 1;
+      } else if (args[i] === '--port' && i + 1 < args.length) {
+        port = Number.parseInt(args[i + 1], 10);
+        i += 1;
+      } else if (args[i] === '--static' && i + 1 < args.length) {
+        staticDir = args[i + 1];
+        i += 1;
+      }
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      process.stderr.write('serve: --port must be an integer between 1 and 65535\n');
+      process.exitCode = 1;
+      return;
+    }
+
+    try {
+      const config = loadConfig(configPath);
+      // Same state directory as `genesis run`, so the world shows what the orchestrator is doing.
+      const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+      mkdirSync(stateDir, { recursive: true });
+
+      const server = new GenesisServer(
+        { port, staticDir },
+        {
+          config,
+          factoryStore: new FactoryStore({ stateDir }),
+          eventLog: new EventLog({ stateDir }),
+          usageState: {
+            weeklyLimit: config.usage?.weekly_limit_default ?? 0.5,
+            weeklyAlertsSentThisWeek: [],
+            pendingAlertBeforeRaisedLimit: false,
+            factoryOpen: true,
+            closedReason: null,
+            lastWeeklyResetsAtMs: Date.now(),
+          },
+          ladderConfig: {
+            escalation: config.escalation ?? [],
+            tiers: config.tiers ?? {},
+            roles: config.roles ?? {},
+            limits: config.limits,
+          },
+          version: getVersion(),
+        },
+      );
+
+      await server.start();
+      void installShutdownHandlers(() => server.stop());
+    } catch (error) {
+      const message =
+        error instanceof ConfigError ? error.message : String((error as Error)?.message || error);
+      process.stderr.write(`serve error: ${message}\n`);
+      process.exitCode = 1;
     }
     return;
   }
