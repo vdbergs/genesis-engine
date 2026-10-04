@@ -227,8 +227,9 @@ describe('buildRunLoop (compose)', () => {
     const usageFile = join(stateDir, 'usage.json');
 
     // Create low usage reading BEFORE buildRunLoop so initial poll doesn't trigger alert
+    // Use 29% to stay below the 0.30 threshold
     const lowReading = {
-      weekly_used_percentage: 20,
+      weekly_used_percentage: 29,
       weekly_resets_at: Math.floor((Date.now() + 7 * 24 * 60 * 60 * 1000) / 1000),
       five_hour_used_percentage: 20,
       five_hour_resets_at: Math.floor((Date.now() + 5 * 60 * 60 * 1000) / 1000),
@@ -247,9 +248,9 @@ describe('buildRunLoop (compose)', () => {
     // Baseline established after buildRunLoop's initial poll
     const notificationsBefore = fakeNotifier.messages.length;
 
-    // Write alert-triggering reading (40%, which is in weekly_alerts: [0.30, 0.40, 0.45])
+    // Write alert-triggering reading (31%, which crosses only the 0.30 threshold in weekly_alerts: [0.30, 0.40, 0.45])
     const alertReading = {
-      weekly_used_percentage: 40,
+      weekly_used_percentage: 31,
       weekly_resets_at: Math.floor((Date.now() + 7 * 24 * 60 * 60 * 1000) / 1000),
       five_hour_used_percentage: 20,
       five_hour_resets_at: Math.floor((Date.now() + 5 * 60 * 60 * 1000) / 1000),
@@ -260,22 +261,22 @@ describe('buildRunLoop (compose)', () => {
     // Poll to trigger alert
     await result.poller.poll();
 
-    // Should have at least one new notification that is a 40% alert
+    // Should have exactly one new notification (the 30% threshold alert)
     const notificationsAfter = fakeNotifier.messages.length;
-    expect(notificationsAfter).toBeGreaterThan(notificationsBefore);
+    expect(notificationsAfter - notificationsBefore).toBe(1);
 
-    // Find the 40% alert in the new notifications
-    const alert40 = fakeNotifier.messages.slice(notificationsBefore).find(
-      (msg) => msg.type === 'usage_alert' && msg.percent === 40,
+    // Find the 30% (0.30 threshold) alert in the new notifications
+    const alert30 = fakeNotifier.messages.slice(notificationsBefore).find(
+      (msg) => msg.type === 'usage_alert' && msg.percent === 30,
     );
-    expect(alert40).toBeDefined();
-    expect(alert40).toEqual({
+    expect(alert30).toBeDefined();
+    expect(alert30).toEqual({
       type: 'usage_alert',
       day: expect.any(String),
-      percent: 40,
+      percent: 30,
     });
 
-    // Check event log has matching line
+    // Check event log has exactly one matching alert line
     const dateStr = new Date().toISOString().split('T')[0];
     const eventFile = join(stateDir, `events.${dateStr}.jsonl`);
 
@@ -288,12 +289,12 @@ describe('buildRunLoop (compose)', () => {
       const alertLines = lines.filter((line) => {
         try {
           const event = JSON.parse(line);
-          return event.kind === 'poller_alert' && event.eventType === 'alert' && event.fraction === 0.4;
+          return event.kind === 'poller_alert' && event.eventType === 'alert' && event.fraction === 0.3;
         } catch {
           return false;
         }
       });
-      expect(alertLines.length).toBeGreaterThanOrEqual(1);
+      expect(alertLines.length).toBe(1);
     }
 
     await result.cleanup();
