@@ -7,6 +7,7 @@ export type {
   FactoryTier,
   IssueState,
   Agent,
+  AgentSummary,
   Zone,
   DockQueueItem,
   Factory,

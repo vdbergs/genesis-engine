@@ -118,6 +118,20 @@ export class WorldManager extends EventTarget {
     return null;
   }
 
+  /** Viewport pixel position of a building's middle, or null if unknown or behind the camera. */
+  screenPosition(id: string): { x: number; y: number } | null {
+    const mesh = this.factories.get(id);
+    if (!mesh) return null;
+    const p = mesh.group.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 2, 0));
+    p.project(this.camera);
+    if (p.z > 1) return null;
+    const rect = this.dom.getBoundingClientRect();
+    return {
+      x: rect.left + ((p.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - p.y) / 2) * rect.height,
+    };
+  }
+
   select(id: string | null): void {
     const next = id && this.factories.has(id) ? id : null;
     if (next === this.selected) return;

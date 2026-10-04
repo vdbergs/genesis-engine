@@ -135,6 +135,15 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
     case 'proxy_down':
       next.proxyHealthy = false;
       break;
+    case 'summary':
+      next.factories = mapFactory(state.factories, event.factory, (f) =>
+        mapAgents(
+          f,
+          (a) => a.id === event.agentId,
+          (a) => ({ ...a, summary: { text: event.text, updatedAt: event.timestamp } }),
+        ),
+      );
+      break;
     case 'escalation':
     case 'verdict':
       // Feed only: the event carries no state beyond what the next snapshot holds.

@@ -43,6 +43,7 @@ roles:
   reviewer: { model: sonnet, effort: medium }
   critic: { model: sonnet, effort: medium }
   qa_report: { model: haiku }
+  summariser: { model: qwen } # terminal summaries for the right-click panel and event feed
 
 escalation:
   - { model: haiku, max_rounds: 3 }

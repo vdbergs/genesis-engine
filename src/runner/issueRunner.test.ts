@@ -51,6 +51,7 @@ function createTestConfig(): GenesisConfig {
       reviewer: { model: 'sonnet', effort: 'medium' },
       critic: { model: 'sonnet', effort: 'medium' },
       qa_report: { model: 'haiku' },
+      summariser: { model: 'qwen' },
     },
     escalation: [
       { model: 'muse', effort: 'medium', max_rounds: 3 },

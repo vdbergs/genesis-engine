@@ -61,6 +61,27 @@ describe('WorldStore', () => {
     expect(agents(store).some((a) => a.currentIssue === 99)).toBe(false);
   });
 
+  it('a summary event updates that agent summary and joins the feed', () => {
+    const store = busyStore();
+    const before = busy(store);
+    store.applyEvent({
+      kind: 'summary',
+      factory: BUSY,
+      agentId: 'reviewer-1',
+      issue: 41,
+      text: 'Writing up the rejection.',
+      timestamp: T,
+    });
+    expect(agents(store).find((a) => a.id === 'reviewer-1')?.summary).toEqual({
+      text: 'Writing up the rejection.',
+      updatedAt: T,
+    });
+    expect(agents(store).find((a) => a.id === 'worker-1')?.summary).toEqual(
+      before.zones[0]!.agents[0]!.summary,
+    );
+    expect(store.getState().events[0]?.kind).toBe('summary');
+  });
+
   it('compact and clear change the agent on that issue', () => {
     const store = busyStore();
     store.applyEvent({ kind: 'compact', factory: BUSY, issue: 42, reason: 'x', timestamp: T });
