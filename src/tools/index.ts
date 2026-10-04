@@ -13,7 +13,7 @@
  */
 
 import { readFileSync, readdirSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
-import { execSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import type { ToolDefinition, ToolCall } from '../providers/types.js';
 import type { ToolsConfig } from '../config/types.js';
@@ -274,23 +274,37 @@ export function handleRunCommand(
 
     const args = input.args ?? [];
 
-    // Execute the command with timeout
+    // Execute the command with no shell interpolation (shell: false)
     try {
-      const output = execSync(`${input.command} ${args.map((arg) => `"${arg.replace(/"/g, '\\"')}"`).join(' ')}`, {
+      const result = spawnSync(input.command, args, {
         cwd: worktreeRoot,
         encoding: 'utf8',
         timeout: config.command_timeout_ms,
         stdio: ['pipe', 'pipe', 'pipe'],
+        shell: false,
       });
-      return limitOutput(output, config.max_output_bytes);
-    } catch (execError) {
-      const error = execError as NodeJS.ErrnoException & { killed?: boolean; stderr?: Buffer | string };
-      if (error.killed) {
+
+      if (result.error) {
+        throw result.error;
+      }
+
+      if (result.signal) {
         throw new ToolError('Timeout', `Command "${input.command}" timed out after ${config.command_timeout_ms}ms`);
       }
+
+      const output = result.stdout || '';
+      if (result.stderr) {
+        return limitOutput(output + '\nStderr:\n' + result.stderr, config.max_output_bytes);
+      }
+      return limitOutput(output, config.max_output_bytes);
+    } catch (spawnError) {
+      if (spawnError instanceof ToolError) {
+        throw spawnError;
+      }
+      const error = spawnError as NodeJS.ErrnoException;
       throw new ToolError(
         'ExecutionFailed',
-        `Command failed: ${error.stderr ? error.stderr.toString() : error.message}`,
+        `Command failed: ${error.message}`,
       );
     }
   } catch (error) {
