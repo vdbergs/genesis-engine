@@ -44,22 +44,14 @@ test('factory panel toggle close with confirm dialog', async ({ page }) => {
   // Click to close the factory
   await closeFactoryBtn.click();
 
-  // A confirm dialog should appear
-  const confirmMessage = await page.evaluate(
-    () =>
-      new Promise<string>((resolve) => {
-        const handler = (msg: string) => {
-          window.removeEventListener('beforeunload', handler as any);
-          resolve(msg);
-        };
-        page.once('dialog', (dialog) => {
-          resolve(dialog.message);
-          dialog.dismiss();
-        });
-        // Fallback timeout
-        setTimeout(() => resolve(''), 1000);
-      }),
-  );
+  // A confirm dialog should appear - handle it
+  page.once('dialog', async (dialog) => {
+    expect(dialog.message).toBeTruthy();
+    await dialog.accept();
+  });
+
+  // Wait a bit for state to update
+  await page.waitForTimeout(100);
 
   // After dismissing, the toggle button should be back to its original state
   // (the fixture had it closed, so we toggled open, then closed, so back to closed)
@@ -103,12 +95,6 @@ test('hq panel close all with confirm dialog', async ({ page }) => {
 });
 
 test('limit prompt raise option selection and submission', async ({ page }) => {
-  // Set up command tracking
-  const commands: any[] = [];
-  await page.exposeFunction('trackCommand', (cmd: any) => {
-    commands.push(cmd);
-  });
-
   await page.goto('/?fixture=limit');
 
   // Wait for limit prompt to appear (fixture has awaitingCEO: true)

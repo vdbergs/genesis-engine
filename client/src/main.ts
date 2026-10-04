@@ -140,7 +140,7 @@ import.meta.hot?.dispose(() => {
 // HUD overlay: fixture-backed until the data layer lands (swap the source).
 const hudRoot = document.getElementById('hud');
 if (!hudRoot) throw new Error('#hud missing from index.html');
-const unmountHud = mountHud(
+mountHud(
   hudRoot,
   fixtureSource(new URLSearchParams(location.search).get('fixture')),
 );
@@ -337,7 +337,8 @@ function stateToSnapshot(state: WorldState): WorldSnapshot {
 }
 
 // Subscribe to world state changes to update UI
-worldData.store.subscribe((state) => {
+worldData.store.subscribe(null, () => {
+  const state = worldData.store.getState();
   if (state.ready) {
     const snapshot = stateToSnapshot(state);
     updateUI(snapshot);
