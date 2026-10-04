@@ -15,7 +15,8 @@ import type { GenesisConfig } from '../config/types.js';
 
 /** Get a free port for testing. */
 async function getRandomPort(): Promise<number> {
-  return 8000 + Math.floor(Math.random() * 65535 - 8000);
+  // 20000-59999: clear of privileged ports (<1024, EACCES on Linux CI) and common dev servers.
+  return 20000 + Math.floor(Math.random() * 40000);
 }
 
 describe('GenesisServer', () => {
