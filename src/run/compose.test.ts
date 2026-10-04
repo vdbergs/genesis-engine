@@ -70,6 +70,11 @@ const minimalConfig: GenesisConfig = {
   dispatcher: {
     classifier: 'rules',
   },
+  tools: {
+    command_timeout_ms: 30000,
+    allowed_commands: ['test', 'lint', 'typecheck', 'build'],
+    max_output_bytes: 100000,
+  },
 };
 
 describe('buildRunLoop (compose)', () => {
