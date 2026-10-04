@@ -356,4 +356,30 @@ describe('FactoryStore', () => {
     expect(content).toHaveProperty('factories');
     expect(typeof content.factories).toBe('object');
   });
+
+  it('opening a never-before-seen factory persists state', async () => {
+    const store = new FactoryStore({ stateDir: tempDir });
+
+    // Open a brand new factory
+    await store.open('newFactory');
+
+    // Verify it appears in getAll
+    const factories = store.getAll();
+    expect(factories).toHaveProperty('newFactory');
+    expect(factories.newFactory.isOpen).toBe(true);
+
+    // Verify it persists to disk
+    const filePath = join(tempDir, 'factory.json');
+    const content = JSON.parse(readFileSync(filePath, 'utf8'));
+    expect(content.factories.newFactory).toMatchObject({
+      id: 'newFactory',
+      isOpen: true,
+    });
+
+    // Verify it persists across store reloads
+    const store2 = new FactoryStore({ stateDir: tempDir });
+    const factories2 = store2.getAll();
+    expect(factories2).toHaveProperty('newFactory');
+    expect(factories2.newFactory.isOpen).toBe(true);
+  });
 });

@@ -10,6 +10,8 @@ import { FakeGitHub } from './github/fake.js';
 import { GenesisServer } from './serve/index.js';
 import { FactoryStore } from './factory/store.js';
 import { EventLog } from './events/index.js';
+import { FactoryCommand } from './commands/factory.js';
+import { EventsCommand } from './commands/events.js';
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -175,6 +177,22 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
+    return;
+  }
+
+  if (args[0] === 'factory') {
+    const factory = new FactoryCommand();
+    const exitCode = await factory.execute(args.slice(1));
+    process.exitCode = exitCode;
+    return;
+  }
+
+  if (args[0] === 'events') {
+    const events = new EventsCommand();
+    const exitCode = await events.execute(args.slice(1));
+    process.exitCode = exitCode;
+    return;
+  }
     return;
   }
 

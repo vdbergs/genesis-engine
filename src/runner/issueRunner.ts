@@ -1,0 +1,352 @@
+/**
+ * Issue runner: dispatcher, ladder, worker, review, PR and merge end to end.
+ *
+ * `runIssue(params)` takes one GitHub issue from open to merged PR or
+ * "Needs you": the dispatcher sets size/risk, the escalation ladder picks the
+ * starting rung, the worker builds in a worktree, the branch is committed and
+ * pushed, and the reviewer and critic judge the real branch diff. On rejection
+ * their notes go into the next worker round and the ladder counts the round
+ * (including the 40-turn trigger). On approval the runner waits for CI checks
+ * and merges; failing or never-resolving checks count as a rejected round.
+ * Stop requests and usage caps come in through `stop` and `guard`.
+ *
+ * Assumptions (recorded for review):
+ * - The worker's test step runs `testCommand` (default: the worker's `test`,
+ *   i.e. `npm run test`), which must be in `config.tools.allowed_commands`.
+ * - Checks are polled every `checkPollMs` until `checkTimeoutMs`; a timeout
+ *   is treated like a failure (never merge unresolved checks).
+ * - An empty branch diff is rejected without calling the reviewer.
+ */
+
+import type { GenesisConfig, TierName } from '../config/types.js';
+import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
+import type { ModelProvider } from '../providers/types.js';
+import type { CreatedWorktree } from '../git/worktrees.js';
+import { RuleClassifier } from '../dispatcher/classify.js';
+import {
+  startRung,
+  onRoundResult,
+  currentAssignment,
+  STUCK_TURN_THRESHOLD,
+  type LadderConfig,
+  type LadderState,
+} from '../escalation/ladder.js';
+import { runWorker } from '../roles/worker.js';
+import { reviewDiff, critique } from '../roles/review.js';
+import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
+import type { NotifyFunction } from '../needs-you/types.js';
+
+/**
+ * The worktree operations the runner needs. `WorktreeManager` from
+ * `src/git` satisfies it; tests inject an in-memory fake.
+ */
+export interface IssueWorkspace {
+  create(issueNumber: number): Promise<CreatedWorktree>;
+  commitAll(issueNumber: number, message: string): Promise<{ committed: boolean; commit: string | null }>;
+  push(issueNumber: number): Promise<unknown>;
+  diff(issueNumber: number): Promise<string>;
+  remove(issueNumber: number, options?: { force?: boolean }): Promise<unknown>;
+}
+
+/** Dependencies for the issue runner. */
+export interface RunIssueParams {
+  issue: GitHubIssue;
+  config: GenesisConfig;
+  github: GitHubClient;
+  provider: ModelProvider;
+  worktreeManager: IssueWorkspace;
+  tier?: TierName;
+  stop?: AbortSignal;
+  /** Returns true when the run must stop (stop request, usage cap). */
+  guard?: () => Promise<boolean>;
+  notify?: NotifyFunction;
+  /** Allow-listed command the worker runs to verify its change. */
+  testCommand?: string;
+  baseBranch?: string;
+  mergeMethod?: MergeMethod;
+  checkPollMs?: number;
+  checkTimeoutMs?: number;
+}
+
+/** Outcome of running an issue. */
+export type IssueRunnerOutcome = 'merged' | 'needs_you' | 'stopped' | 'error';
+
+/** Result returned by runIssue. */
+export interface IssueRunnerResult {
+  outcome: IssueRunnerOutcome;
+  prNumber?: number;
+  message: string;
+}
+
+/** Issue state labels the runner moves through. */
+export const STATE_LABELS = {
+  working: 'genesis:working',
+  review: 'genesis:review',
+  approved: 'genesis:approved',
+  merged: 'genesis:merged',
+} as const;
+
+const DEFAULT_CHECK_POLL_MS = 15_000;
+const DEFAULT_CHECK_TIMEOUT_MS = 20 * 60 * 1000;
+
+/** Safety net against a misconfigured ladder that never terminates. */
+const MAX_ROUNDS = 100;
+
+/**
+ * Run an issue from open to merged PR or needs_you.
+ *
+ * @returns outcome (merged, needs_you, stopped, error) and details
+ */
+export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResult> {
+  const {
+    issue,
+    config,
+    github,
+    provider,
+    worktreeManager,
+    tier = 'silver',
+    stop,
+    guard,
+    notify = async () => {},
+    testCommand,
+    baseBranch = 'main',
+    mergeMethod = 'squash',
+    checkPollMs = DEFAULT_CHECK_POLL_MS,
+    checkTimeoutMs = DEFAULT_CHECK_TIMEOUT_MS,
+  } = params;
+
+  const shouldStop = async (): Promise<boolean> => (stop?.aborted ?? false) || ((await guard?.()) ?? false);
+
+  if (isBlocked(issue)) {
+    return { outcome: 'needs_you', message: `Issue #${issue.number} already has needs-you label` };
+  }
+
+  if (await shouldStop()) {
+    return { outcome: 'stopped', message: `Issue #${issue.number} stopped before starting` };
+  }
+
+  const classifier = new RuleClassifier(
+    config.dispatcher.rules ?? { risk_keywords: [], risk_labels: [], small_keywords: [] },
+  );
+  const classification = classifier.classify(issue);
+
+  const ladderConfig: LadderConfig = {
+    escalation: config.escalation,
+    tiers: config.tiers,
+    roles: config.roles,
+    limits: config.limits,
+  };
+  let ladderState: LadderState = startRung(
+    tier,
+    { small: classification.size === 'small', risky: classification.risky },
+    ladderConfig,
+  );
+  const escalationHistory: EscalationHistory = { attempts: [] };
+
+  let worktree: CreatedWorktree;
+  try {
+    worktree = await worktreeManager.create(issue.number);
+  } catch (error) {
+    return { outcome: 'error', message: `Issue #${issue.number} worktree setup failed: ${errorText(error)}` };
+  }
+
+  let prNumber: number | undefined;
+  let rejectionNotes: string[] = [];
+
+  /** Count a failed round on the ladder and carry its notes to the next worker round. */
+  const rejectRound = (model: string, reason: string, notes: string[], turns: number): void => {
+    ladderState = onRoundResult(ladderState, { rejected: true, turnsWithoutPass: turns }, ladderConfig);
+    recordAttempt(escalationHistory, model, reason);
+    rejectionNotes = notes.length > 0 ? notes : [reason];
+  };
+
+  try {
+    for (let round = 1; round <= MAX_ROUNDS; round++) {
+      if (await shouldStop()) {
+        return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} stopped before round ${round}` };
+      }
+
+      const assignment = currentAssignment(ladderState, ladderConfig);
+      if (assignment.kind === 'needs_you') {
+        await clearStateLabels(github, issue.number);
+        await handleNeedsYou(issue, escalationHistory, github, notify);
+        return { outcome: 'needs_you', prNumber, message: `Issue #${issue.number} escalated to needs_you` };
+      }
+
+      await setStateLabel(github, issue.number, STATE_LABELS.working);
+
+      const workerResult = await runWorker({
+        issue,
+        worktree: worktree.path,
+        provider,
+        roleConfig: { model: assignment.model, effort: assignment.effort },
+        rejectionNotes,
+        stop,
+        toolsConfig: config.tools,
+        turnLimit: STUCK_TURN_THRESHOLD,
+        testCommand,
+      });
+
+      if (workerResult.outcome === 'stopped') {
+        return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} worker stopped` };
+      }
+      if (workerResult.outcome === 'error') {
+        return {
+          outcome: 'error',
+          prNumber,
+          message: `Issue #${issue.number} worker error: ${workerResult.errorCode ?? 'unknown'}`,
+        };
+      }
+      if (workerResult.outcome === 'turn_limit') {
+        rejectRound(
+          assignment.model,
+          `worker hit ${workerResult.turns} turns without passing tests`,
+          [`The previous attempt used ${workerResult.turns} turns without passing tests. Take a more direct approach.`],
+          workerResult.turns,
+        );
+        continue;
+      }
+
+      if (await shouldStop()) {
+        return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} stopped after worker round ${round}` };
+      }
+
+      await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (round ${round})`);
+      const diff = await worktreeManager.diff(issue.number);
+      if (diff.trim() === '') {
+        rejectRound(
+          assignment.model,
+          'no changes',
+          ['The previous attempt produced no changes. Make the code changes the issue asks for.'],
+          workerResult.turns,
+        );
+        continue;
+      }
+
+      await worktreeManager.push(issue.number);
+      if (prNumber === undefined) {
+        const pr = await github.openPullRequest({
+          title: issue.title,
+          body: `Fixes #${issue.number}\n\nAutomated by Genesis Engine`,
+          head: worktree.branch,
+          base: baseBranch,
+        });
+        prNumber = pr.number;
+      }
+
+      await setStateLabel(github, issue.number, STATE_LABELS.review);
+
+      const reviewVerdict = await reviewDiff(issue, diff, provider, config, tier);
+      if (reviewVerdict.verdict === 'reject') {
+        rejectRound(assignment.model, 'reviewer rejected', prefixNotes('Reviewer', reviewVerdict.notes), workerResult.turns);
+        continue;
+      }
+
+      const criticVerdict = await critique(issue, diff, workerResult.testOutput ?? '', provider, config, tier);
+      if (criticVerdict.verdict === 'reject') {
+        rejectRound(assignment.model, 'critic rejected', prefixNotes('Critic', criticVerdict.notes), workerResult.turns);
+        continue;
+      }
+
+      await setStateLabel(github, issue.number, STATE_LABELS.approved);
+
+      const checks = await waitForChecks(github, prNumber, {
+        pollMs: checkPollMs,
+        timeoutMs: checkTimeoutMs,
+        shouldStop,
+      });
+      if (checks === 'stopped') {
+        return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} stopped while waiting for checks` };
+      }
+      if (checks !== 'success') {
+        const reason = checks === 'failure' ? 'CI checks failed' : 'CI checks did not finish in time';
+        rejectRound(
+          assignment.model,
+          reason,
+          [`${reason} on PR #${prNumber}. Run the test, lint, typecheck and build commands and fix what fails.`],
+          workerResult.turns,
+        );
+        continue;
+      }
+
+      await github.mergePullRequest(prNumber, { mergeMethod });
+      await github.closeIssue(issue.number);
+      await setStateLabel(github, issue.number, STATE_LABELS.merged);
+
+      return { outcome: 'merged', prNumber, message: `Issue #${issue.number} merged as PR #${prNumber}` };
+    }
+
+    return { outcome: 'error', prNumber, message: `Issue #${issue.number} exceeded ${MAX_ROUNDS} rounds` };
+  } finally {
+    try {
+      await worktreeManager.remove(issue.number, { force: true });
+    } catch {
+      // Cleanup is best effort; the branch survives in the main repo either way.
+    }
+  }
+}
+
+/** Final state of a checks wait. `timeout` never counts as a pass. */
+export type ChecksResult = 'success' | 'failure' | 'timeout' | 'stopped';
+
+/**
+ * Poll a PR's combined checks until they succeed, fail, time out, or a stop
+ * is requested. Pending keeps polling every `pollMs`.
+ */
+export async function waitForChecks(
+  github: GitHubClient,
+  prNumber: number,
+  options: { pollMs: number; timeoutMs: number; shouldStop?: () => Promise<boolean> },
+): Promise<ChecksResult> {
+  const deadline = Date.now() + options.timeoutMs;
+  for (;;) {
+    const checks = await github.getPullRequestChecks(prNumber);
+    if (checks.state === 'success') {
+      return 'success';
+    }
+    if (checks.state === 'failure') {
+      return 'failure';
+    }
+    if (Date.now() >= deadline) {
+      return 'timeout';
+    }
+    if (await options.shouldStop?.()) {
+      return 'stopped';
+    }
+    await new Promise((resolve) => setTimeout(resolve, options.pollMs));
+  }
+}
+
+async function setStateLabel(github: GitHubClient, issueNumber: number, label: string): Promise<void> {
+  for (const other of Object.values(STATE_LABELS)) {
+    if (other !== label) {
+      await github.removeLabel(issueNumber, other);
+    }
+  }
+  await github.addLabels(issueNumber, [label]);
+}
+
+async function clearStateLabels(github: GitHubClient, issueNumber: number): Promise<void> {
+  for (const label of Object.values(STATE_LABELS)) {
+    await github.removeLabel(issueNumber, label);
+  }
+}
+
+function prefixNotes(who: string, notes: string[]): string[] {
+  return notes.map((note) => `${who}: ${note}`);
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Record one failed round, merging consecutive rounds on the same model. */
+function recordAttempt(history: EscalationHistory, model: string, reason: string): void {
+  const lastAttempt = history.attempts[history.attempts.length - 1];
+  if (lastAttempt && lastAttempt.model === model) {
+    lastAttempt.rounds += 1;
+    lastAttempt.reason = reason;
+  } else {
+    history.attempts.push({ model, rounds: 1, reason });
+  }
+}

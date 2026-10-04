@@ -3,6 +3,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { startWorldData } from './data';
 import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
+import { mountHud } from './hud/hud';
+import { fixtureSource } from './hud/source';
 
 /** Frame and scene stats read by QA's Playwright checks. */
 export interface GenesisStats {
@@ -127,3 +129,12 @@ import.meta.hot?.dispose(() => {
   }
   renderer.dispose();
 });
+
+// HUD overlay: fixture-backed until the data layer lands (swap the source).
+const hudRoot = document.getElementById('hud');
+if (!hudRoot) throw new Error('#hud missing from index.html');
+const unmountHud = mountHud(
+  hudRoot,
+  fixtureSource(new URLSearchParams(location.search).get('fixture')),
+);
+import.meta.hot?.dispose(unmountHud);

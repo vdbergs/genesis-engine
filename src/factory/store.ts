@@ -101,12 +101,16 @@ export class FactoryStore {
    * Open a factory.
    */
   async open(factoryId: string): Promise<void> {
+    const wasNew = !this.state.factories[factoryId];
     const record = this.getOrCreateRecord(factoryId);
     if (!record.isOpen) {
       record.isOpen = true;
       delete record.closedBy;
       delete record.closedAtMs;
       delete record.reason;
+      this.saveState();
+    } else if (wasNew) {
+      // Always persist newly created records, even if already open by default
       this.saveState();
     }
   }
@@ -165,6 +169,13 @@ export class FactoryStore {
    */
   canStartNewIssue(factoryId: string): boolean {
     return this.isOpen(factoryId);
+  }
+
+  /**
+   * Get all known factories and their state records.
+   */
+  getAll(): Record<string, FactoryStateRecord> {
+    return { ...this.state.factories };
   }
 
   /**
