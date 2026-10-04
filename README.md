@@ -11,6 +11,21 @@ The design lives in the [Model Routing Plan](https://claude.ai/code/artifact/aae
 3. **Phase 2: visual factory.** The seed builds the 3D client.
 4. **Phase 3: switch over.** Genesis Engine runs its own loop; cubefarm is retired.
 
+## Development
+
+Requires Node 22+ LTS.
+
+```sh
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+node dist/cli.js --version
+```
+
+Scripts: `build`, `typecheck`, `lint`, `test`, `format`.
+
 ## Tools
 
 - [tools/start-headroom.ps1](tools/start-headroom.ps1): starts the single Headroom proxy on port 8787. Claude traffic goes to Anthropic and OpenCode traffic (Muse Spark) goes to OpenCode Zen. OpenCode reaches it through `provider.opencode.options.baseURL` in `~/.config/opencode/opencode.jsonc`.
