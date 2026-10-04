@@ -15,6 +15,7 @@ import { FactoryStore } from '../factory/store.js';
 import { EventLog } from '../events/index.js';
 import type { LadderConfig } from '../escalation/ladder.js';
 import { testConfig } from '../config/test-config.js';
+import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../approvals/index.js';
 
 /** Get a free port for testing. */
 async function getRandomPort(): Promise<number> {
@@ -172,6 +173,74 @@ describe('GenesisServer', () => {
     expect(response.status).toBe(409);
     const data = await response.json() as { ok: boolean };
     expect(data.ok).toBe(false);
+  });
+
+  describe('approval commands', () => {
+    let store: ApprovalStore;
+    let id: string;
+
+    const post = (body: unknown) =>
+      fetch(`http://127.0.0.1:${port}/api/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:5717' },
+        body: JSON.stringify(body),
+      });
+
+    beforeEach(() => {
+      store = new ApprovalStore({ stateDir: tempDir });
+      deps.approvals = new Approvals({
+        policy: new ApprovalPolicy(DEFAULT_APPROVALS),
+        store,
+        events: deps.eventLog,
+      });
+      server = new GenesisServer(config, deps);
+      id = store.create({
+        factory: 'acme/web',
+        requestedBy: 'worker-1',
+        action: { kind: 'usage', op: 'raise-limit' },
+        kind: 'usage',
+        subject: 'raise-limit',
+        summary: 'raise the usage limit',
+        why: 'weekly meter at 49%',
+      }).id;
+    });
+
+    it('approves a pending request over POST /api/commands', async () => {
+      await server.start();
+      const response = await post({ type: 'approval.approve', requestId: id });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true });
+      expect(store.get(id)).toMatchObject({ status: 'approved', via: 'client' });
+    });
+
+    it('denies a pending request with a note', async () => {
+      await server.start();
+      const response = await post({ type: 'approval.deny', requestId: id, note: 'wait for Monday' });
+      expect(response.status).toBe(200);
+      expect(store.get(id)).toMatchObject({ status: 'denied', note: 'wait for Monday' });
+    });
+
+    it('answers 404 for an unknown request and 409 once decided', async () => {
+      await server.start();
+      const unknown = await post({ type: 'approval.approve', requestId: 'apr-missing' });
+      expect(unknown.status).toBe(404);
+      expect(await unknown.json()).toMatchObject({ ok: false, error: { reason: 'request_unknown' } });
+      await post({ type: 'approval.approve', requestId: id });
+      const again = await post({ type: 'approval.deny', requestId: id });
+      expect(again.status).toBe(409);
+      expect(await again.json()).toMatchObject({ ok: false, error: { reason: 'already_decided' } });
+    });
+
+    it('answers 503 approvals_unavailable when no approvals service is wired', async () => {
+      server = new GenesisServer(config, { ...deps, approvals: undefined });
+      await server.start();
+      const response = await post({ type: 'approval.approve', requestId: id });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({
+        ok: false,
+        error: { command: 'approval.approve', reason: 'approvals_unavailable' },
+      });
+    });
   });
 
   it('refuses to listen on 0.0.0.0', async () => {

@@ -384,6 +384,7 @@ export class GenesisServer {
             'factory.open', 'factory.close', 'factory.openAll', 'factory.closeAll',
             'usage.raiseLimit', 'usage.keepClosed',
             'needsYou.retry', 'needsYou.dismiss',
+            'approval.approve', 'approval.deny',
           ];
           if (!validTypes.includes(cmd.type)) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -398,6 +399,7 @@ export class GenesisServer {
             eventLog: this.deps.eventLog,
             usageState: this.deps.usageState,
             ladderConfig: this.deps.ladderConfig,
+            approvals: this.deps.approvals,
           });
 
           if (result.ok) {
@@ -411,8 +413,14 @@ export class GenesisServer {
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: true, events: result.events }));
           } else {
-            // Determine if this is a 409 (not allowed) or 400 (validation error)
-            const statusCode = result.error.reason === 'factory_not_closed' ? 409 : 400;
+            // 409 for a state conflict, 404 for an unknown approval, 503 with no approvals service, else 400.
+            const statusByReason: Record<string, number> = {
+              factory_not_closed: 409,
+              already_decided: 409,
+              request_unknown: 404,
+              approvals_unavailable: 503,
+            };
+            const statusCode = statusByReason[result.error.reason] ?? 400;
             res.writeHead(statusCode, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: false, error: result.error }));
           }
