@@ -33,6 +33,19 @@ export type RoleName =
 /** Factory tiers from the plan. */
 export type TierName = 'bronze' | 'silver' | 'gold';
 
+/** Classifier choice: rules engine or model-backed (future). */
+export type ClassifierName = 'rules';
+
+/** Configuration for the rules-based classifier. */
+export interface RulesClassifierConfig {
+  /** Issue keywords that flag an issue as risky. */
+  risk_keywords: string[];
+  /** Issue labels that flag an issue as risky. */
+  risk_labels: string[];
+  /** Issue keywords that mark an issue as small. */
+  small_keywords: string[];
+}
+
 export interface LimitsConfig {
   /** Hard cap: any role asking for more effort is clamped. */
   claude_max_effort: Effort;
@@ -121,6 +134,13 @@ export interface ContextConfig {
   clear_on_issue_done: boolean;
 }
 
+export interface DispatcherConfig {
+  /** Which classifier to use for sizing and risk flagging. */
+  classifier: ClassifierName;
+  /** Configuration for the rules-based classifier. */
+  rules?: RulesClassifierConfig;
+}
+
 /** Root orchestrator config: one file holds every model/role/tier/limit assignment. */
 export interface GenesisConfig {
   limits: LimitsConfig;
@@ -131,4 +151,5 @@ export interface GenesisConfig {
   tiers: TiersConfig;
   usage: UsageConfig;
   context: ContextConfig;
+  dispatcher: DispatcherConfig;
 }

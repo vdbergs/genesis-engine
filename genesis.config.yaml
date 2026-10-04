@@ -59,3 +59,37 @@ usage:
 context:
   compact_at: 0.70 # local models: harness writes a handoff note and restarts
   clear_on_issue_done: true
+
+dispatcher:
+  classifier: rules
+  rules:
+    risk_keywords:
+      - auth
+      - password
+      - token
+      - credential
+      - secret
+      - payment
+      - billing
+      - charge
+      - stripe
+      - migration
+      - delete
+      - drop
+      - remove
+    risk_labels:
+      - risk:auth
+      - risk:payment
+      - risk:migration
+      - risk:delete
+    small_keywords:
+      - typo
+      - spelling
+      - comment
+      - docs
+      - format
+      - lint
+      - rename
+      - whitespace
+    # Labels that indicate size; these override the keyword rules
+    # (no explicit small_labels needed; just check for size:small label)
