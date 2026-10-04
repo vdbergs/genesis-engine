@@ -10,6 +10,8 @@ __pycache__/
 
 # Node
 node_modules/
+dist/
+coverage/
 
 # OS / editor
 .DS_Store
