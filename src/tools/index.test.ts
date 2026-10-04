@@ -291,6 +291,16 @@ describe('run_command', () => {
     expect(result.toLowerCase()).toContain('hello');
   });
 
+  it('throws when the command exits non-zero', () => {
+    writeFileSync(
+      path.join(fixture.worktreeRoot, 'package.json'),
+      JSON.stringify({ scripts: { test: 'node -e "process.exit(3)"' } }),
+    );
+    expect(() =>
+      handleRunCommand({ command: 'test' }, fixture.worktreeRoot, fixture.config),
+    ).toThrow(/exited with code 3/);
+  });
+
   it('rejects non-allow-listed commands', () => {
     expect(() => {
       handleRunCommand({ command: 'curl', args: ['https://example.com'] }, fixture.worktreeRoot, fixture.config);

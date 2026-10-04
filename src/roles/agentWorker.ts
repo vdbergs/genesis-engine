@@ -1,0 +1,285 @@
+/**
+ * Worker role on the Claude Agent SDK: issue to commits in a worktree.
+ *
+ * Runs the worker as a Claude Code session with cwd set to the issue's
+ * worktree, using Claude Code's built-in file and shell tools, so it runs on
+ * the Max subscription. Keeps the {@link runWorker} contract: turn counting
+ * (the 40-turn early trigger), the test step after the model says it is done,
+ * stop handling, and the handoff note in the prompt. The result has the same
+ * shape and outcomes as `runWorker`.
+ *
+ * Tool use is restricted to the worktree by {@link guardToolUse}, which gates
+ * every call through the SDK's `canUseTool`.
+ */
+
+import path from 'node:path';
+import { realpathSync } from 'node:fs';
+import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { RoleAssignment, ToolsConfig } from '../config/types.js';
+import type { GitHubIssue } from '../github/types.js';
+import {
+  agentEffortOption,
+  agentMessageError,
+  buildAgentEnv,
+  defaultAgentQuery,
+  mapAgentError,
+  resolveModelId,
+  resultUsage,
+  type AgentQuery,
+  type ClaudeAgentConfig,
+} from '../providers/claude-agent.js';
+import { executeTool, ToolError } from '../tools/index.js';
+import type { WorkerResult } from './worker.js';
+import { buildUserPrompt } from './worker.js';
+
+/** Claude Code's built-in tools a worker may use. */
+export const WORKER_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'];
+
+/** Parameters for running a worker on the Agent SDK. */
+export interface RunAgentWorkerParams {
+  issue: GitHubIssue;
+  worktree: string;
+  /** Claude models, Headroom proxy URL and auth mode. */
+  config: ClaudeAgentConfig;
+  roleConfig: RoleAssignment;
+  rejectionNotes?: string[];
+  handoffNote?: string;
+  /** Stop signal: honoured at the next turn boundary (finish the turn, then stop). */
+  stop?: AbortSignal;
+  toolsConfig?: ToolsConfig;
+  turnLimit?: number;
+  testCommand?: string;
+  /** Agent SDK `query`, injected for testing. */
+  query?: AgentQuery;
+  /** Base environment for the session; defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+}
+
+/** Verdict from {@link guardToolUse}. */
+export type GuardVerdict = { behavior: 'allow' } | { behavior: 'deny'; message: string };
+
+const PATH_TOOLS: Record<string, string[]> = {
+  Read: ['file_path'],
+  Write: ['file_path'],
+  Edit: ['file_path'],
+  Glob: ['path'],
+  Grep: ['path'],
+};
+
+/** Resolve through symlinks as far as the path exists, so links can't escape. */
+function realish(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    const parent = path.dirname(target);
+    return parent === target ? target : path.join(realish(parent), path.basename(target));
+  }
+}
+
+function insideWorktree(worktree: string, target: string): boolean {
+  const rel = path.relative(realish(worktree), realish(path.resolve(worktree, target)));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+const BLOCKED_COMMANDS = /(^|[\s;&|(])(git\s+push|gh|curl|wget)(\s|$)/;
+
+/**
+ * Best-effort restriction of a Claude Code tool call to the worktree.
+ *
+ * File tools must target paths inside it (symlinks resolved). Shell commands
+ * run with the worktree as cwd; they are denied when they name a path outside
+ * it (absolute or `..`), push, or reach the network or GitHub. Every other
+ * tool is denied. A shell is not a sandbox: this blocks the obvious escapes,
+ * it does not replace review of what the worker commits.
+ */
+export function guardToolUse(
+  worktree: string,
+  toolName: string,
+  input: Record<string, unknown>,
+): GuardVerdict {
+  const deny = (message: string): GuardVerdict => ({ behavior: 'deny', message });
+
+  const pathFields = PATH_TOOLS[toolName];
+  if (pathFields) {
+    for (const field of pathFields) {
+      const value = input[field];
+      if (typeof value === 'string' && !insideWorktree(worktree, value)) {
+        return deny(`${toolName} ${field} "${value}" is outside the worktree`);
+      }
+    }
+    return { behavior: 'allow' };
+  }
+
+  if (toolName === 'Bash') {
+    const command = typeof input.command === 'string' ? input.command : '';
+    if (BLOCKED_COMMANDS.test(command)) {
+      return deny('git push, gh, curl and wget are not allowed; the orchestrator publishes your work');
+    }
+    for (const token of command.split(/[\s"'=<>|;&()]+/)) {
+      if (token === '' || token === '/dev/null') {
+        continue;
+      }
+      const absolute = path.isAbsolute(token) || /^[A-Za-z]:[\\/]/.test(token) || token.startsWith('~');
+      const escapes = /(^|[\\/])\.\.([\\/]|$)/.test(token);
+      if ((absolute || escapes) && !insideWorktree(worktree, token)) {
+        return deny(`Bash path "${token}" is outside the worktree; use relative paths inside it`);
+      }
+    }
+    return { behavior: 'allow' };
+  }
+
+  return deny(`${toolName} is not available to workers`);
+}
+
+/** Build the system prompt appended for the worker session. */
+function buildSystemPrompt(rejectionNotes: string[], handoffNote?: string): string {
+  const parts: string[] = [
+    'You are a software factory worker. Your job is to solve GitHub issues by writing code.',
+    'Your working directory is a git worktree of the repository. Stay inside it: use relative paths.',
+    'Do not push, open pull requests or call GitHub; the orchestrator publishes your work.',
+    'When you are done making changes, stop; the tests will be run to verify your work.',
+  ];
+  if (handoffNote) {
+    parts.push('', 'Previous session notes:', handoffNote);
+  }
+  if (rejectionNotes.length > 0) {
+    parts.push('', 'Previous rejection notes from reviewer/critic:');
+    rejectionNotes.forEach((note) => parts.push(`- ${note}`));
+    parts.push('', 'Address these issues in your changes.');
+  }
+  return parts.join('\n');
+}
+
+/** Test-step tools config used when the caller gives none (matches `runWorker`). */
+function defaultToolsConfig(): ToolsConfig {
+  return {
+    command_timeout_ms: 30000,
+    allowed_commands: ['test', 'lint', 'typecheck', 'build'],
+    max_output_bytes: 100000,
+  };
+}
+
+/**
+ * Run a worker as an Agent SDK session in the worktree until tests pass, turn
+ * limit, stop, or error. When the tests fail the same session is resumed with
+ * the failure output, within the shared turn budget.
+ */
+export async function runAgentWorker(params: RunAgentWorkerParams): Promise<WorkerResult> {
+  const {
+    issue,
+    worktree,
+    config,
+    roleConfig,
+    rejectionNotes = [],
+    handoffNote,
+    stop,
+    toolsConfig = defaultToolsConfig(),
+    turnLimit = 40,
+    testCommand = 'test',
+  } = params;
+  const runQuery = params.query ?? defaultAgentQuery;
+  const modelId = resolveModelId(config, roleConfig.model);
+  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote);
+
+  let turns = 0;
+  let sessionId: string | undefined;
+  let input = 0;
+  let output = 0;
+  let testOutput = '';
+  let prompt = buildUserPrompt(issue);
+
+  const result = (outcome: WorkerResult['outcome'], extra: Partial<WorkerResult> = {}): WorkerResult => ({
+    outcome,
+    turns,
+    usage: { input, output },
+    testOutput,
+    ...extra,
+  });
+
+  while (turns < turnLimit) {
+    if (stop?.aborted) {
+      return result('stopped');
+    }
+
+    const abortController = new AbortController();
+    const options: Options = {
+      model: modelId,
+      ...agentEffortOption(modelId, roleConfig.effort),
+      cwd: worktree,
+      tools: WORKER_TOOLS,
+      permissionMode: 'default',
+      canUseTool: async (toolName, toolInput) => {
+        const verdict = guardToolUse(worktree, toolName, toolInput);
+        return verdict.behavior === 'allow' ? { behavior: 'allow', updatedInput: toolInput } : verdict;
+      },
+      maxTurns: turnLimit - turns,
+      settingSources: [],
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: systemPrompt },
+      env: buildAgentEnv(config.proxyUrl, config.auth, params.env),
+      abortController,
+      ...(sessionId && { resume: sessionId }),
+    };
+
+    // One assistant message per API call carries a distinct message id; a
+    // streamed turn may split into several messages with the same id.
+    const turnIds = new Set<string>();
+    let finished: Extract<SDKMessage, { type: 'result' }> | undefined;
+    let sessionError: string | undefined;
+    let stoppedMidRun = false;
+
+    try {
+      for await (const message of runQuery({ prompt, options })) {
+        sessionError ??= agentMessageError(message);
+        sessionId = ('session_id' in message ? message.session_id : undefined) ?? sessionId;
+        if (message.type === 'assistant' && !turnIds.has(message.message.id)) {
+          // A new turn is starting; the previous one (and its tool calls) is complete.
+          if (stop?.aborted) {
+            stoppedMidRun = true;
+            abortController.abort();
+            break;
+          }
+          turnIds.add(message.message.id);
+        } else if (message.type === 'result') {
+          finished = message;
+        }
+      }
+    } catch (error) {
+      turns += turnIds.size;
+      if (stop?.aborted) {
+        return result('stopped');
+      }
+      return result('error', { errorCode: mapAgentError(sessionError ?? error).code });
+    }
+
+    turns += Math.max(1, turnIds.size);
+    if (stoppedMidRun) {
+      return result('stopped');
+    }
+    if (!finished) {
+      return result('error', { errorCode: mapAgentError(sessionError ?? 'no result').code });
+    }
+
+    const usage = resultUsage(finished);
+    input += usage.input;
+    output += usage.output;
+
+    if (finished.subtype === 'error_max_turns') {
+      return result('turn_limit');
+    }
+    if (finished.subtype !== 'success' || finished.is_error) {
+      const detail = finished.subtype === 'success' ? finished.result : finished.errors.join('; ');
+      return result('error', { errorCode: mapAgentError(sessionError ?? detail).code });
+    }
+
+    // The model says it is done: run the tests to verify.
+    try {
+      testOutput = executeTool({ name: 'run_command', input: { command: testCommand } }, worktree, toolsConfig);
+      return result('done', { commitSha: '' });
+    } catch (error) {
+      testOutput = error instanceof ToolError ? error.message : String(error);
+      prompt = `Test command failed:\n${testOutput}\nPlease try again or make further changes.`;
+    }
+  }
+
+  return result('turn_limit');
+}

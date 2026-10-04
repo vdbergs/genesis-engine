@@ -159,6 +159,9 @@ const rulesClassifierSchema = z.object({
 });
 
 const configSchema = z.object({
+  claude_auth: z
+    .enum(['subscription', 'api_key'], { error: 'claude_auth must be "subscription" or "api_key"' })
+    .default('subscription'),
   limits: z.object({
     claude_max_effort: capSchema,
   }),

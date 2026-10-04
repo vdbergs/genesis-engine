@@ -5,6 +5,8 @@
 # swapping a model is a one-line change. The orchestrator reads this file on
 # start via src/config/load.ts. Override the path with GENESIS_CONFIG.
 
+claude_auth: subscription # subscription = Claude Code login on the Max plan (no API key); api_key = ANTHROPIC_API_KEY
+
 limits:
   claude_max_effort: medium # hard cap: any role asking for more is clamped
 

@@ -278,3 +278,26 @@ describe('clampEffort', () => {
     expect(warn).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('claude_auth', () => {
+  it('defaults to subscription when omitted', () => {
+    const file = writeVariant((cfg) => {
+      delete (cfg as unknown as Record<string, unknown>).claude_auth;
+    });
+    expect(loadConfig(file).claude_auth).toBe('subscription');
+  });
+
+  it('accepts api_key', () => {
+    const file = writeVariant((cfg) => {
+      (cfg as unknown as Record<string, unknown>).claude_auth = 'api_key';
+    });
+    expect(loadConfig(file).claude_auth).toBe('api_key');
+  });
+
+  it('rejects other values', () => {
+    const file = writeVariant((cfg) => {
+      (cfg as unknown as Record<string, unknown>).claude_auth = 'token';
+    });
+    expect(() => loadConfig(file)).toThrow(/claude_auth/);
+  });
+});
