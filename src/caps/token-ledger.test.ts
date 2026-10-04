@@ -67,13 +67,13 @@ describe('TokenLedger', () => {
         clock: () => now,
       });
 
-      // First factory uses 80000
+      // First factory uses 80000 of its 100000 budget
       ledger.record('factory-1', 'claude', { input: 40000, output: 40000 });
       expect(ledger.canSpend('factory-1', 'claude')).toEqual({ allowed: true });
 
-      // Second factory tries to use 40000, which brings total to 120000, exceeding budget
+      // Second factory has its own 100000 budget, uses 40000 (allowed)
       ledger.record('factory-2', 'claude', { input: 20000, output: 20000 });
-      expect(ledger.canSpend('factory-2', 'claude')).toEqual({ allowed: false, reason: 'daily_budget_reached' });
+      expect(ledger.canSpend('factory-2', 'claude')).toEqual({ allowed: true });
 
       expect(ledger.getCurrentUsage('factory-1', 'claude')).toBe(80000);
       expect(ledger.getCurrentUsage('factory-2', 'claude')).toBe(40000);
@@ -284,13 +284,15 @@ describe('TokenLedger', () => {
       ledger.record('factory-2', 'claude', { input: 10000, output: 10000 });
       ledger.record('factory-2', 'opencode', { input: 10000, output: 10000 });
 
-      // claude: factory-1 (50000) + factory-2 (20000) = 70000 >= 50000 budget
-      // opencode: factory-1 (30000) + factory-2 (20000) = 50000 >= 30000 budget
-      // Both providers' budgets are exhausted after recording all usage
+      // Each factory has its own budget per provider
+      // factory-1 claude: 50000 / 50000 (exhausted)
+      // factory-1 opencode: 30000 / 30000 (exhausted)
+      // factory-2 claude: 20000 / 50000 (allowed, under budget)
+      // factory-2 opencode: 20000 / 30000 (allowed, under budget)
       expect(ledger.canSpend('factory-1', 'claude')).toEqual({ allowed: false, reason: 'daily_budget_reached' });
       expect(ledger.canSpend('factory-1', 'opencode')).toEqual({ allowed: false, reason: 'daily_budget_reached' });
-      expect(ledger.canSpend('factory-2', 'claude')).toEqual({ allowed: false, reason: 'daily_budget_reached' });
-      expect(ledger.canSpend('factory-2', 'opencode')).toEqual({ allowed: false, reason: 'daily_budget_reached' });
+      expect(ledger.canSpend('factory-2', 'claude')).toEqual({ allowed: true });
+      expect(ledger.canSpend('factory-2', 'opencode')).toEqual({ allowed: true });
     });
   });
 });

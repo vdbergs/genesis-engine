@@ -57,7 +57,7 @@ export class TokenLedger {
   /**
    * Record token usage for a factory and provider class.
    * Automatically resets daily counters at local midnight.
-   * Per-factory usage is tracked for diagnostics; the budget is global per provider class.
+   * Each factory gets its own daily budget per provider class.
    */
   record(factory: string, providerClass: string, usage: TokenUsage): void {
     const now = this.clock();
@@ -72,24 +72,18 @@ export class TokenLedger {
 
     const tokensUsed = usage.input + usage.output;
 
-    // Record per-factory usage for diagnostics.
+    // Record per-factory usage.
     const factoryKey = `${factory}:${providerClass}:${midnight}`;
     const currentFactory = this.usage.get(factoryKey) ?? 0;
     this.usage.set(factoryKey, currentFactory + tokensUsed);
-
-    // Also track global usage for budget checking (sum across all factories).
-    const globalKey = `__global__:${providerClass}:${midnight}`;
-    const currentGlobal = this.usage.get(globalKey) ?? 0;
-    this.usage.set(globalKey, currentGlobal + tokensUsed);
   }
 
   /**
-   * Check if spending is allowed for a provider class based on the global daily budget.
-   * The budget is shared across all factories for a given provider class.
-   * The factory parameter is accepted for API consistency but the budget check is global.
-   * Returns true if the global budget has not been exhausted, false with a reason if it has.
+   * Check if spending is allowed for a factory and provider class based on the daily budget.
+   * Each factory gets its own per-factory daily token budget for each provider class.
+   * Returns true if that factory's budget has not been exhausted, false with a reason if it has.
    */
-  canSpend(_factory: string, providerClass: string): CanSpendResult {
+  canSpend(factory: string, providerClass: string): CanSpendResult {
     const now = this.clock();
     const midnight = this.computeLocalMidnightUtc(now);
     const budget = this.dailyBudgets[providerClass];
@@ -99,8 +93,8 @@ export class TokenLedger {
       return { allowed: true };
     }
 
-    const globalKey = `__global__:${providerClass}:${midnight}`;
-    const used = this.usage.get(globalKey) ?? 0;
+    const factoryKey = `${factory}:${providerClass}:${midnight}`;
+    const used = this.usage.get(factoryKey) ?? 0;
 
     if (used >= budget) {
       return { allowed: false, reason: 'daily_budget_reached' };
