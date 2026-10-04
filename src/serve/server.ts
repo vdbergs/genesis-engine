@@ -8,11 +8,47 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readFileSync, statSync } from 'node:fs';
-import { resolve, join, normalize } from 'node:path';
+import nodePath from 'node:path';
 import { buildSnapshot, mapEventToWorldEvent } from '../world/snapshot.js';
 import { handleCommand } from '../world/commands.js';
 import type { WorldEvent, WorldCommand } from '../world/index.js';
 import type { ServeConfig, ServeDependencies } from './types.js';
+
+type PathImpl = Pick<typeof nodePath, 'resolve' | 'join' | 'sep'>;
+
+/**
+ * Map a URL pathname onto a file under staticDir, or null if it would escape it.
+ *
+ * The pathname is split on '/' (URL semantics) before any OS path function sees
+ * it, so Windows separators can't change its meaning. Segments that decode to
+ * '..', contain a separator, a drive/stream colon or a null byte are rejected.
+ * `path` is injectable so tests can exercise win32 behaviour on POSIX CI.
+ */
+export function resolveStaticPath(
+  staticDir: string,
+  pathname: string,
+  path: PathImpl = nodePath,
+): string | null {
+  const segments: string[] = [];
+  for (const raw of pathname.split('/')) {
+    let segment: string;
+    try {
+      segment = decodeURIComponent(raw);
+    } catch {
+      return null;
+    }
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..' || /[\\/:\0]/.test(segment)) return null;
+    segments.push(segment);
+  }
+
+  const baseDir = path.resolve(staticDir);
+  const resolved = path.join(baseDir, ...segments);
+  if (resolved !== baseDir && !resolved.startsWith(baseDir.endsWith(path.sep) ? baseDir : baseDir + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
 
 /** Server implementation. */
 export class GenesisServer {
@@ -84,7 +120,7 @@ export class GenesisServer {
 
     // Close all WebSocket connections
     for (const ws of this.listeners) {
-      ws.close();
+      ws.terminate();
     }
     this.listeners.clear();
 
@@ -99,6 +135,7 @@ export class GenesisServer {
         return;
       }
       this.server.close((err) => {
+        this.server = null;
         this.isRunning = false;
         if (err) {
           reject(err);
@@ -310,12 +347,8 @@ export class GenesisServer {
       return;
     }
 
-    // Normalize and resolve the path to prevent path traversal
-    const normalized = normalize(pathname);
-    const resolvedPath = resolve(this.serveConfig.staticDir, normalized.startsWith('/') ? normalized.slice(1) : normalized);
-    const baseDir = resolve(this.serveConfig.staticDir);
-
-    if (!resolvedPath.startsWith(baseDir)) {
+    const resolvedPath = resolveStaticPath(this.serveConfig.staticDir, pathname);
+    if (resolvedPath === null) {
       // Path traversal attempt
       res.writeHead(403, { 'Content-Type': 'text/plain' });
       res.end('Forbidden');
@@ -327,9 +360,9 @@ export class GenesisServer {
 
       if (stats.isDirectory()) {
         // Try to serve index.html for directories
-        const indexPath = join(resolvedPath, 'index.html');
+        const indexPath = nodePath.join(resolvedPath, 'index.html');
         try {
-          const content = readFileSync(indexPath, 'utf-8');
+          const content = readFileSync(indexPath);
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(content);
           return;
@@ -342,7 +375,8 @@ export class GenesisServer {
       }
 
       if (stats.isFile()) {
-        const content = readFileSync(resolvedPath, 'utf-8');
+        // Read as bytes: images and other binary assets must not be decoded as UTF-8.
+        const content = readFileSync(resolvedPath);
         const ext = resolvedPath.toLowerCase();
         let contentType = 'text/plain; charset=utf-8';
 
@@ -377,10 +411,10 @@ export class GenesisServer {
       // File not found or other error
       // Try serving index.html as fallback for SPA
       try {
-        const indexPath = resolve(this.serveConfig.staticDir, 'index.html');
+        const indexPath = nodePath.resolve(this.serveConfig.staticDir, 'index.html');
         const indexStats = statSync(indexPath);
         if (indexStats.isFile()) {
-          const content = readFileSync(indexPath, 'utf-8');
+          const content = readFileSync(indexPath);
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(content);
           return;
