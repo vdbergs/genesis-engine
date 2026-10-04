@@ -79,14 +79,22 @@ export class OctokitGitHubClient implements GitHubClient {
   }
 
   async listOpenIssues(labels: string[] = []): Promise<GitHubIssue[]> {
-    const query = new URLSearchParams({ state: 'open', per_page: '100' });
-    if (labels.length > 0) query.set('labels', labels.join(','));
-    const items = await this.request<RestIssue[]>(
-      'GET',
-      `/repos/${this.owner}/${this.repo}/issues?${query.toString()}`,
-    );
+    const all: RestIssue[] = [];
+    let page = 1;
+    for (;;) {
+      const query = new URLSearchParams({ state: 'open', per_page: '100', page: String(page) });
+      if (labels.length > 0) query.set('labels', labels.join(','));
+      const items = await this.request<RestIssue[]>(
+        'GET',
+        `/repos/${this.owner}/${this.repo}/issues?${query.toString()}`,
+      );
+      all.push(...items);
+      // Last page: GitHub returns fewer than per_page items.
+      if (items.length < 100) break;
+      page += 1;
+    }
     // The issues endpoint also returns pull requests; Phase 1 lists issues.
-    return items
+    return all
       .filter((item) => item.pull_request === undefined)
       .map((item) => this.toIssue(item));
   }
@@ -104,9 +112,13 @@ export class OctokitGitHubClient implements GitHubClient {
         `/repos/${this.owner}/${this.repo}/issues/${issueNumber}/labels/${encodeURIComponent(label)}`,
       );
     } catch (error) {
-      // Removing a label that is not there is a no-op (matches the fake).
-      if (error instanceof GitHubNotFoundError) return;
-      throw error;
+      // A 404 means either the label is not on the issue (a no-op, matching
+      // the fake) or the issue/PR itself does not exist (a NotFound, also
+      // matching the fake). Disambiguate with a read: a missing target
+      // rethrows, an existing target with an absent label resolves.
+      if (!(error instanceof GitHubNotFoundError)) throw error;
+      await this.request('GET', `/repos/${this.owner}/${this.repo}/issues/${issueNumber}`);
+      return;
     }
   }
 
@@ -133,11 +145,53 @@ export class OctokitGitHubClient implements GitHubClient {
       'GET',
       `/repos/${this.owner}/${this.repo}/pulls/${prNumber}`,
     );
-    const runs = await this.request<{ check_runs: RestCheckRun[] }>(
-      'GET',
-      `/repos/${this.owner}/${this.repo}/commits/${pull.head.sha}/check-runs`,
-    );
-    return summarizeChecks(runs.check_runs);
+    // Paginate check-runs (default page size is 30): a partial first page
+    // must never report success while a failing run hides on a later page.
+    const collected: RestCheckRun[] = [];
+    let expected: number | null = null;
+    let page = 1;
+    for (;;) {
+      const query = new URLSearchParams({ per_page: '100', page: String(page) });
+      const payload = await this.request<{ total_count?: number; check_runs: RestCheckRun[] }>(
+        'GET',
+        `/repos/${this.owner}/${this.repo}/commits/${pull.head.sha}/check-runs?${query.toString()}`,
+      );
+      const runs = payload.check_runs ?? [];
+      if (expected === null) {
+        expected =
+          typeof payload.total_count === 'number' ? payload.total_count : runs.length;
+      }
+      collected.push(...runs);
+      if (collected.length >= (expected ?? 0)) break;
+      // Empty page before reaching total_count: stop instead of looping forever.
+      if (runs.length === 0) break;
+      page += 1;
+    }
+    const total = expected ?? collected.length;
+    if (collected.length < total) {
+      // Truncated list: never report success from a partial page. A failure
+      // already seen still reports failure; otherwise stay pending and count
+      // the unseen runs as pending so `total` matches the server's count.
+      const partial = summarizeChecks(collected);
+      if (partial.failed > 0) {
+        return {
+          state: 'failure',
+          total,
+          succeeded: partial.succeeded,
+          failed: partial.failed,
+          pending: partial.pending + (total - collected.length),
+        };
+      }
+      return {
+        state: 'pending',
+        total,
+        succeeded: partial.succeeded,
+        failed: partial.failed,
+        pending: partial.pending + (total - collected.length),
+      };
+    }
+    const summary = summarizeChecks(collected);
+    return { ...summary, total };
   }
 
   async mergePullRequest(prNumber: number, options: MergePullRequestOptions = {}): Promise<void> {

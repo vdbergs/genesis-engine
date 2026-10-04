@@ -119,9 +119,24 @@ describe('OctokitGitHubClient', () => {
   });
 
   it('treats removing an absent label as a no-op', async () => {
-    const { client, seen } = clientFor([jsonResponse({ message: 'Not Found' }, 404)]);
+    const { client, seen } = clientFor([
+      jsonResponse({ message: 'Not Found' }, 404),
+      jsonResponse({ number: 3, title: 't', body: '', state: 'open', labels: [] }),
+    ]);
     await expect(client.removeLabel(3, 'bug')).resolves.toBeUndefined();
     expect(seen[0]?.method).toBe('DELETE');
+    expect(seen[1]).toMatchObject({
+      method: 'GET',
+      url: expect.stringContaining('/issues/3') as string,
+    });
+  });
+
+  it('rejects removing a label from an unknown issue like the fake', async () => {
+    const { client } = clientFor([
+      jsonResponse({ message: 'Not Found' }, 404),
+      jsonResponse({ message: 'Not Found' }, 404),
+    ]);
+    await expect(client.removeLabel(99, 'bug')).rejects.toBeInstanceOf(GitHubNotFoundError);
   });
 
   it('opens a pull request', async () => {
@@ -194,6 +209,85 @@ describe('OctokitGitHubClient', () => {
     ]);
 
     await expect(client.getPullRequestChecks(7)).resolves.toMatchObject({ state: 'success' });
+  });
+
+  it('pages through check runs so a failure past the first page is not missed', async () => {
+    const page1 = Array.from({ length: 30 }, () => ({
+      status: 'completed',
+      conclusion: 'success',
+    }));
+    const { client, seen } = clientFor([
+      jsonResponse({
+        number: 7,
+        title: 't',
+        body: '',
+        head: { ref: 'feat', sha: 'sha2' },
+        base: { ref: 'main' },
+        state: 'open',
+        merged: false,
+        labels: [],
+      }),
+      jsonResponse({ total_count: 31, check_runs: page1 }),
+      jsonResponse({
+        total_count: 31,
+        check_runs: [{ status: 'completed', conclusion: 'failure' }],
+      }),
+    ]);
+
+    const checks = await client.getPullRequestChecks(7);
+
+    expect(checks).toEqual({ state: 'failure', total: 31, succeeded: 30, failed: 1, pending: 0 });
+    expect(seen[1]?.url).toContain('per_page=100');
+    expect(seen[1]?.url).toContain('page=1');
+    expect(seen[2]?.url).toContain('page=2');
+  });
+
+  it('stays pending when the server reports more runs than it returned', async () => {
+    const page1 = Array.from({ length: 30 }, () => ({
+      status: 'completed',
+      conclusion: 'success',
+    }));
+    const { client } = clientFor([
+      jsonResponse({
+        number: 7,
+        title: 't',
+        body: '',
+        head: { ref: 'feat', sha: 'sha3' },
+        base: { ref: 'main' },
+        state: 'open',
+        merged: false,
+        labels: [],
+      }),
+      jsonResponse({ total_count: 31, check_runs: page1 }),
+      jsonResponse({ total_count: 31, check_runs: [] }),
+    ]);
+
+    const checks = await client.getPullRequestChecks(7);
+
+    expect(checks).toEqual({ state: 'pending', total: 31, succeeded: 30, failed: 0, pending: 1 });
+  });
+
+  it('pages listOpenIssues past the first page', async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      number: i + 1,
+      title: `issue ${i + 1}`,
+      body: '',
+      state: 'open',
+      labels: [],
+    }));
+    const { client, seen } = clientFor([
+      jsonResponse(page1),
+      jsonResponse([
+        { number: 101, title: 'last', body: '', state: 'open', labels: [] },
+        { number: 102, title: 'a pr', body: '', state: 'open', labels: [], pull_request: {} },
+      ]),
+    ]);
+
+    const issues = await client.listOpenIssues();
+
+    expect(issues).toHaveLength(101);
+    expect(issues[100]).toMatchObject({ number: 101, title: 'last' });
+    expect(seen[1]?.url).toContain('page=2');
   });
 
   it('merges with the requested method and closes issues', async () => {
