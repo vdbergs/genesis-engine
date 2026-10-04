@@ -12,7 +12,7 @@
  * reported as tool errors, not thrown.
  */
 
-import { readFileSync, readdirSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import type { ToolDefinition, ToolCall } from '../providers/types.js';
@@ -155,6 +155,8 @@ export function handleReadFile(
 export function handleWriteFile(input: WriteFileInput, worktreeRoot: string): string {
   try {
     const target = validatePathInside(worktreeRoot, input.path);
+    const dir = path.dirname(target);
+    mkdirSync(dir, { recursive: true });
     writeFileSync(target, input.content, 'utf8');
     return `Written ${Buffer.byteLength(input.content, 'utf8')} bytes to "${input.path}"`;
   } catch (error) {
@@ -197,7 +199,7 @@ export function handleListFiles(
 
 /**
  * Handler for search tool: search for text or regex in files.
- * For simplicity, this searches in all text files in the worktree.
+ * Optionally filters by glob pattern if provided.
  */
 export function handleSearch(
   input: SearchInput,
@@ -207,7 +209,42 @@ export function handleSearch(
   try {
     const isRegex = input.is_regex ?? false;
     const pattern = isRegex ? new RegExp(input.pattern) : input.pattern;
+    const globPattern = input.glob;
     const results: string[] = [];
+
+    // Simple glob matching (basic * and ** support)
+    function matchesGlob(relPath: string, glob: string): boolean {
+      // Normalize both paths to use forward slashes for comparison
+      const normalizedPath = relPath.replace(/\\/g, '/');
+      const normalizedGlob = glob.replace(/\\/g, '/');
+      const parts = normalizedGlob.split('/');
+      const pathParts = normalizedPath.split('/');
+      let globIdx = 0;
+      let pathIdx = 0;
+
+      while (globIdx < parts.length && pathIdx < pathParts.length) {
+        const globPart = parts[globIdx];
+        if (globPart === '**') {
+          if (globIdx === parts.length - 1) return true;
+          const nextPattern = parts.slice(globIdx + 1).join('/');
+          while (pathIdx <= pathParts.length) {
+            if (matchesGlob(pathParts.slice(pathIdx).join('/'), nextPattern)) return true;
+            pathIdx++;
+          }
+          return false;
+        }
+        const pathPart = pathParts[pathIdx];
+        if (globPart === '*' || pathPart === globPart || globPart.includes('*')) {
+          const regex = new RegExp(`^${globPart.replace(/\./g, '\\.').replace(/\*/g, '.*')}$`);
+          if (!regex.test(pathPart)) return false;
+        } else if (globPart !== pathPart) {
+          return false;
+        }
+        globIdx++;
+        pathIdx++;
+      }
+      return globIdx === parts.length && pathIdx === pathParts.length;
+    }
 
     // Simple recursive file search
     function search(dir: string, maxDepth: number = 10): void {
@@ -221,10 +258,13 @@ export function handleSearch(
             search(fullPath, maxDepth - 1);
           }
         } else if (entry.isFile()) {
+          const relPath = path.relative(worktreeRoot, fullPath);
+          if (globPattern && !matchesGlob(relPath, globPattern)) {
+            continue;
+          }
           try {
             const content = readFileSync(fullPath, 'utf8');
             const lines = content.split('\n');
-            const relPath = path.relative(worktreeRoot, fullPath);
             lines.forEach((line, index) => {
               const lineNum = index + 1;
               let matches = false;
@@ -257,6 +297,7 @@ export function handleSearch(
 
 /**
  * Handler for run_command tool: run allow-listed commands with timeout and output limits.
+ * Supports npm script names (test, lint, typecheck, build) by translating them to `npm run`.
  */
 export function handleRunCommand(
   input: RunCommandInput,
@@ -273,10 +314,19 @@ export function handleRunCommand(
     }
 
     const args = input.args ?? [];
+    let command = input.command;
+    let finalArgs = args;
+
+    // Translate npm script names to npm run commands
+    const npmScripts = ['test', 'lint', 'typecheck', 'build'];
+    if (npmScripts.includes(input.command)) {
+      command = 'npm';
+      finalArgs = ['run', input.command, ...args];
+    }
 
     // Execute the command with no shell interpolation (shell: false)
     try {
-      const result = spawnSync(input.command, args, {
+      const result = spawnSync(command, finalArgs, {
         cwd: worktreeRoot,
         encoding: 'utf8',
         timeout: config.command_timeout_ms,
@@ -284,12 +334,18 @@ export function handleRunCommand(
         shell: false,
       });
 
-      if (result.error) {
-        throw result.error;
+      // Check for timeout first - Node sets both error and signal on timeout
+      const errnoError = result.error as NodeJS.ErrnoException | undefined;
+      if (errnoError && errnoError.code === 'ETIMEDOUT') {
+        throw new ToolError('Timeout', `Command "${input.command}" timed out after ${config.command_timeout_ms}ms`);
       }
 
       if (result.signal) {
         throw new ToolError('Timeout', `Command "${input.command}" timed out after ${config.command_timeout_ms}ms`);
+      }
+
+      if (result.error) {
+        throw result.error;
       }
 
       const output = result.stdout || '';

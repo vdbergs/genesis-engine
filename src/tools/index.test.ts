@@ -34,7 +34,7 @@ function makeFixture(): TestFixture {
   const worktreeRoot = mkdtempSync(path.join(tmpdir(), 'genesis-tools-'));
   const config: ToolsConfig = {
     command_timeout_ms: 5000,
-    allowed_commands: ['test', 'lint', 'typecheck', 'build', 'echo', 'cat'],
+    allowed_commands: ['test', 'lint', 'typecheck', 'build', 'echo', 'cat', 'node'],
     max_output_bytes: 10000,
   };
   const fixture = { worktreeRoot, config };
@@ -172,6 +172,13 @@ describe('write_file', () => {
       handleWriteFile({ path: '../outside.txt', content: 'bad' }, fixture.worktreeRoot);
     }).toThrow(ToolError);
   });
+
+  it('creates parent directories when writing to a new subdirectory', () => {
+    handleWriteFile({ path: 'src/components/App.tsx', content: 'export default App;' }, fixture.worktreeRoot);
+    const file = path.join(fixture.worktreeRoot, 'src', 'components', 'App.tsx');
+    const content = readFileSync(file, 'utf8');
+    expect(content).toBe('export default App;');
+  });
 });
 
 describe('list_files', () => {
@@ -253,6 +260,21 @@ describe('search', () => {
     const result = handleSearch({ pattern: 'package' }, fixture.worktreeRoot, fixture.config);
     expect(result).toBe('No matches found.');
   });
+
+  it('filters results by glob pattern', () => {
+    const srcDir = path.join(fixture.worktreeRoot, 'src');
+    mkdirSync(srcDir);
+    writeFileSync(path.join(srcDir, 'index.ts'), 'export const foo = 123;');
+    writeFileSync(path.join(srcDir, 'index.test.ts'), 'test foo: 123');
+    const testDir = path.join(fixture.worktreeRoot, 'test');
+    mkdirSync(testDir);
+    writeFileSync(path.join(testDir, 'run.ts'), 'run foo: 123');
+    const result = handleSearch({ pattern: 'foo', glob: 'src/*.ts' }, fixture.worktreeRoot, fixture.config);
+    // Normalize path separators for the assertion
+    const normalizedResult = result.replace(/\\/g, '/');
+    expect(normalizedResult).toContain('src/index.ts');
+    expect(normalizedResult).not.toContain('test/run.ts');
+  });
 });
 
 describe('run_command', () => {
@@ -276,16 +298,20 @@ describe('run_command', () => {
 
   it('times out after the configured duration', () => {
     const shortTimeout: ToolsConfig = { ...fixture.config, command_timeout_ms: 100 };
-    // On some systems, 'sleep' may not be available; use a long-running echo or find
-    // Actually, the test just needs to verify the timeout path, not a real timeout
-    // This test may be flaky - we'll document that and skip if needed
-    expect(() => {
+    // Use node with a timeout: node -e "setTimeout(()=>{},5000)" sleeps for 5 seconds
+    try {
       handleRunCommand(
-        { command: 'echo', args: ['test'] },
+        { command: 'node', args: ['-e', 'setTimeout(()=>{},5000)'] },
         fixture.worktreeRoot,
         shortTimeout,
       );
-    }).not.toThrow(); // echo finishes quickly
+      throw new Error('Expected timeout error');
+    } catch (error) {
+      expect(error instanceof ToolError).toBe(true);
+      if (error instanceof ToolError) {
+        expect(error.code).toBe('Timeout');
+      }
+    }
   });
 
   it('passes command arguments without shell interpolation', () => {
@@ -306,6 +332,7 @@ describe('run_command', () => {
     const result = handleRunCommand({ command: 'echo', args: ['a'.repeat(50)] }, fixture.worktreeRoot, smallConfig);
     expect(result).toContain('[... output truncated');
   });
+
 });
 
 describe('executeTool', () => {
