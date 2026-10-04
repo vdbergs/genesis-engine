@@ -1,11 +1,15 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
 import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, ConfigError } from './config/load.js';
 import { RunLoop, FakeIssueRunner } from './run/loop.js';
 import { FakeGitHub } from './github/fake.js';
+import { GenesisServer } from './serve/index.js';
+import { FactoryStore } from './factory/store.js';
+import { EventLog } from './events/index.js';
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -94,6 +98,65 @@ async function main(): Promise<void> {
 
         await loop.start(1000);
       }
+    } catch (error) {
+      const message =
+        error instanceof ConfigError ? error.message : String((error as Error)?.message || error);
+      process.stderr.write(`config error: ${message}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    return;
+  }
+
+  if (args[0] === 'serve') {
+    let configPath: string | undefined;
+    let port = 8790;
+    let staticDir: string | undefined;
+    for (let i = 1; i < args.length; i += 1) {
+      if (args[i] === '--config' && i + 1 < args.length) {
+        configPath = args[i + 1];
+        i += 1;
+      } else if (args[i] === '--port' && i + 1 < args.length) {
+        port = parseInt(args[i + 1], 10);
+        i += 1;
+      } else if (args[i] === '--static' && i + 1 < args.length) {
+        staticDir = args[i + 1];
+        i += 1;
+      }
+    }
+
+    try {
+      const config = loadConfig(configPath);
+
+      // Initialize state directory
+      const stateDir = join(homedir(), '.genesis-engine', 'state');
+      mkdirSync(stateDir, { recursive: true });
+
+      const factoryStore = new FactoryStore({ stateDir });
+      const eventLog = new EventLog({ stateDir });
+
+      const server = new GenesisServer({ port, staticDir }, {
+        config,
+        factoryStore,
+        eventLog,
+        usageState: {
+          weeklyLimit: config.usage?.weekly_limit_default ?? 0.5,
+          weeklyAlertsSentThisWeek: [],
+          pendingAlertBeforeRaisedLimit: false,
+          factoryOpen: true,
+          closedReason: null,
+          lastWeeklyResetsAtMs: Date.now(),
+        },
+        ladderConfig: {
+          escalation: config.escalation ?? [],
+          tiers: config.tiers ?? {},
+          roles: config.roles ?? {},
+          limits: config.limits,
+        },
+        version: getVersion(),
+      });
+
+      await server.start();
     } catch (error) {
       const message =
         error instanceof ConfigError ? error.message : String((error as Error)?.message || error);
