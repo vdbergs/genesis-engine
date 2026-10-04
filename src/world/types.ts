@@ -1,0 +1,148 @@
+/**
+ * World state types: typed snapshot of factories, agents, issues, usage and events.
+ *
+ * Designed for browser import with `import type`. Contains only types; no Node
+ * or runtime imports. Compiles with lib: ["ES2022", "DOM"].
+ */
+
+/** Semantic version of the snapshot schema. */
+export type SchemaVersion = '1.0';
+
+/** Roles visible in the world. */
+export type VisibleRole = 'worker' | 'reviewer' | 'critic' | 'rescue-senior' | 'rescue-chief' | 'cleaning-crew';
+
+/** Nameplate states shown in the world. */
+export type NameplateState = 'normal' | 'paused-awaiting-CEO' | 'needs-you';
+
+/** Agent activity states. */
+export type AgentActivity = 'idle' | 'working' | 'reviewing' | 'walking' | 'compacting';
+
+/** Usage alert levels. */
+export type AlertLevel = 'green' | 'amber' | 'red';
+
+/** Factory tier. */
+export type FactoryTier = 'bronze' | 'silver' | 'gold';
+
+/** Issue state: which model tier is currently handling it, or if it's finished. */
+export interface IssueState {
+  /** Issue number on GitHub. */
+  number: number;
+  /** Issue title. */
+  title: string;
+  /** Current rung index (-1 for local, 0+ for escalation ladder, terminal for needs-you). */
+  rungIndex: number;
+  /** Rounds (rejections) used at the current rung. */
+  roundsUsed: number;
+  /** True if flagged as risky by the dispatcher. */
+  risky: boolean;
+  /** True if flagged as small by the dispatcher. */
+  small: boolean;
+}
+
+/** Agent (zone worker): a role doing work on a single issue or idle. */
+export interface Agent {
+  /** Unique ID (e.g., "worker-1", "reviewer-main"). */
+  id: string;
+  /** Role this agent plays. */
+  role: VisibleRole;
+  /** Model name (e.g., "muse", "sonnet", "qwen"). */
+  model: string;
+  /** Current activity. */
+  activity: AgentActivity;
+  /** Current issue number, or null if idle. */
+  currentIssue: number | null;
+  /** Context fill 0-1 (0 = empty, 1 = full). Drives visual clutter for local models. */
+  contextFill: number;
+}
+
+/** Zone: a factory location where agents work (e.g., "main" for main building). */
+export interface Zone {
+  /** Zone ID (e.g., "main", "backup"). */
+  id: string;
+  /** Agents working in this zone. */
+  agents: Agent[];
+}
+
+/** Pull request in the dock queue waiting for review. */
+export interface DockQueueItem {
+  /** PR number. */
+  number: number;
+  /** PR title. */
+  title: string;
+  /** How long it's been waiting (epoch ms). */
+  waitingMs: number;
+}
+
+/** Factory: one repository. */
+export interface Factory {
+  /** Repository ID (e.g., "owner/repo"). */
+  id: string;
+  /** Repository name. */
+  name: string;
+  /** Repository URL. */
+  repo: string;
+  /** Factory tier. */
+  tier: FactoryTier;
+  /** Whether this factory accepts new issues. */
+  isOpen: boolean;
+  /** Nameplate state shown to users. */
+  nameplate: NameplateState;
+  /** Work zones (agents and their current tasks). */
+  zones: Zone[];
+  /** Pull requests waiting for review. */
+  dockQueue: DockQueueItem[];
+}
+
+/** Current usage metrics and alerts. */
+export interface Usage {
+  /** Weekly usage as fraction 0-1. */
+  weeklyFraction: number;
+  /** Epoch ms when the weekly window resets. */
+  weeklyResetsAtMs: number;
+  /** 5-hour usage as fraction 0-1. */
+  fiveHourFraction: number;
+  /** Epoch ms when the 5-hour window resets. */
+  fiveHourResetsAtMs: number;
+  /** Current weekly limit as fraction 0-1. */
+  currentLimit: number;
+  /** Alert level based on usage. */
+  alertLevel: AlertLevel;
+  /** True if factory is paused awaiting CEO's decision to raise the limit. */
+  awaitingCEO: boolean;
+  /** Tokens saved today by Headroom compression. */
+  headroomTokensSavedToday: number;
+}
+
+/** World event: discriminated union of factory and orchestrator lifecycle events. */
+export type WorldEvent =
+  | { kind: 'issue_started'; factory: string; issue: number; timestamp: number }
+  | { kind: 'issue_finished'; factory: string; issue: number; timestamp: number }
+  | { kind: 'escalation'; factory: string; issue: number; rung: number; reason: string; timestamp: number }
+  | { kind: 'verdict'; factory: string; issue: number; role: VisibleRole; pass: boolean; timestamp: number }
+  | { kind: 'compact'; factory: string; issue: number; reason: string; timestamp: number }
+  | { kind: 'clear'; factory: string; issue: number; timestamp: number }
+  | { kind: 'usage_alert'; level: AlertLevel; message: string; timestamp: number }
+  | { kind: 'limit_reached'; factory: string; timestamp: number }
+  | { kind: 'factory_opened'; factory: string; timestamp: number }
+  | { kind: 'factory_closed'; factory: string; reason: string; timestamp: number }
+  | { kind: 'needs_you'; factory: string; issue: number; timestamp: number }
+  | { kind: 'proxy_down'; message: string; timestamp: number };
+
+/** Snapshot of the factory state at a point in time. */
+export interface WorldSnapshot {
+  /** Schema version for breaking changes. */
+  schemaVersion: SchemaVersion;
+  /** Epoch ms when this snapshot was generated. */
+  generatedAt: number;
+  /** Headquarters state: usage and recent alerts. */
+  hq: {
+    /** Current usage metrics. */
+    usage: Usage;
+    /** Whether Headroom proxy is healthy. */
+    proxyHealthy: boolean;
+  };
+  /** All factories and their current state. */
+  factories: Factory[];
+  /** Recent events (newest first). */
+  events: WorldEvent[];
+}
