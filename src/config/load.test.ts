@@ -122,6 +122,22 @@ describe('loadConfig', () => {
     const config = loadConfig();
     expect(config.roles.worker.effort).toBe('low');
   });
+
+  it('regression: shipped config includes reviewer tier overrides (issue #25)', () => {
+    // Verify that the actual genesis.config.yaml file defines reviewer overrides
+    // for bronze and gold tiers, matching the plan's factory tiers table
+    const config = loadConfig(DEFAULT_PATH);
+
+    // Bronze: Sonnet 5.5 low
+    expect(config.tiers.bronze.reviewer).toBeDefined();
+    expect(config.tiers.bronze.reviewer?.model).toBe('sonnet');
+    expect(config.tiers.bronze.reviewer?.effort).toBe('low');
+
+    // Gold: Opus 5.5 medium
+    expect(config.tiers.gold.reviewer).toBeDefined();
+    expect(config.tiers.gold.reviewer?.model).toBe('opus');
+    expect(config.tiers.gold.reviewer?.effort).toBe('medium');
+  });
 });
 
 describe('clampEffort', () => {

@@ -43,9 +43,9 @@ escalation:
   - needs_you
 
 tiers:
-  bronze: { critic: { model: sonnet, effort: low }, max_rung: sonnet }
+  bronze: { reviewer: { model: sonnet, effort: low }, critic: { model: sonnet, effort: low }, max_rung: sonnet }
   silver: { critic: { model: sonnet, effort: medium } }
-  gold: { critic: { model: opus, effort: medium }, start_rung: opus }
+  gold: { reviewer: { model: opus, effort: medium }, critic: { model: opus, effort: medium }, start_rung: opus }
 
 usage:
   weekly_limit_default: 0.50 # back to this at every weekly reset
