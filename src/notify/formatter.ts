@@ -1,0 +1,72 @@
+/**
+ * Pure formatter: converts notifications to plain-text messages for CEO texts.
+ */
+
+import type {
+  FiveHourPauseNotification,
+  LimitReachedNotification,
+  Notification,
+  NeedsYouNotification,
+  ProxyDownNotification,
+  UsageAlertNotification,
+} from './types.js';
+
+/** Clock for time-based formatting; injected for testing. */
+export interface Clock {
+  now(): number;
+  formatDate(epochMs: number): string;
+}
+
+/** Default clock: uses system time. */
+export const systemClock: Clock = {
+  now: () => Date.now(),
+  formatDate: (epochMs) => new Date(epochMs).toISOString(),
+};
+
+/** Format a usage alert: "Tuesday, 40% used". */
+export function formatUsageAlert(msg: UsageAlertNotification): string {
+  return `${msg.day}, ${msg.percent}% used`;
+}
+
+/** Format a limit reached message with options. */
+export function formatLimitReached(msg: LimitReachedNotification): string {
+  const optionsStr = msg.options.map((opt) => `${Math.round(opt * 100)}%`).join(', ');
+  return `Limit reached at ${msg.percent}%. Raise to ${optionsStr} or stay closed?`;
+}
+
+/** Format a 5-hour pause message. */
+export function formatFiveHourPause(msg: FiveHourPauseNotification): string {
+  const resetDate = new Date(msg.resetsAt);
+  const timeStr = resetDate.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'UTC',
+  });
+  return `Claude paused: 5-hour window full. Resumes at ${timeStr} UTC.`;
+}
+
+/** Format a Needs You message. */
+export function formatNeedsYou(msg: NeedsYouNotification): string {
+  return `Issue #${msg.issue} at factory ${msg.factory} needs you: ${msg.summary}`;
+}
+
+/** Format a proxy down message. */
+export function formatProxyDown(msg: ProxyDownNotification): string {
+  return `Headroom proxy down: ${msg.detail}`;
+}
+
+/** Format any notification to plain-text. */
+export function formatNotification(msg: Notification): string {
+  switch (msg.type) {
+    case 'usage_alert':
+      return formatUsageAlert(msg);
+    case 'limit_reached':
+      return formatLimitReached(msg);
+    case 'five_hour_pause':
+      return formatFiveHourPause(msg);
+    case 'needs_you':
+      return formatNeedsYou(msg);
+    case 'proxy_down':
+      return formatProxyDown(msg);
+  }
+}
