@@ -65,6 +65,8 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     : new FakeGitHub();
 
   // Factory store for canStartNewIssue checks
+  // Note: Open/close event logging would require either a callback mechanism
+  // in FactoryStore or wrapping it. For now, we use the base store directly.
   const factoryStore = new FactoryStore({
     stateDir,
     logger,
@@ -95,9 +97,9 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     pausedByWeekly: false,
   };
 
-  // Subscribe to poller events: emit to notifier and track pause state
+  // Subscribe to poller events: emit to notifier, log to event log, and track pause state
   poller.listen((event: PollerEvent) => {
-    handlePollerEvent(event, notifier, claudePauseState);
+    handlePollerEvent(event, eventLog, notifier, factoryId, claudePauseState);
   });
 
   // Predicates for the RunLoop
@@ -132,18 +134,28 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
 }
 
 /**
- * Handle poller events: emit notifications and track pause state.
+ * Handle poller events: emit notifications, log events, and track pause state.
  * Pause state is tracked separately from factory open/closed state.
  */
 function handlePollerEvent(
   event: PollerEvent,
+  eventLog: EventLog,
   notifier: Notifier,
+  factoryId: string,
   pauseState: { pausedByFiveHour: boolean; pausedByWeekly: boolean },
 ): void {
   // Emit notifications and update pause state
   switch (event.type) {
     case 'alert':
       // Usage alert (at 30%, 40%, 45%)
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'alert',
+        fraction: event.fraction,
+        message: event.message,
+        timestamp: Date.now(),
+      });
       notifier.send({
         type: 'usage_alert',
         day: new Date().toLocaleDateString('en-US', { weekday: 'long' }),
@@ -154,6 +166,14 @@ function handlePollerEvent(
     case 'weekly_limit_reached':
       // Weekly limit reached: ask to raise or stay paused
       pauseState.pausedByWeekly = true;
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'weekly_limit',
+        fraction: 1.0,
+        message: 'Weekly limit reached',
+        timestamp: Date.now(),
+      });
       notifier.send({
         type: 'limit_reached',
         percent: 100,
@@ -164,6 +184,14 @@ function handlePollerEvent(
     case 'five_hour_pause':
       // 5-hour window limit reached: pause Claude work for the rest of the 5-hour window
       pauseState.pausedByFiveHour = true;
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'five_hour_pause',
+        fraction: 0.8,
+        message: '5-hour pause triggered',
+        timestamp: Date.now(),
+      });
       notifier.send({
         type: 'five_hour_pause',
         resetsAt: Date.now() + 5 * 60 * 60 * 1000, // Approximate reset time
@@ -173,16 +201,36 @@ function handlePollerEvent(
     case 'five_hour_resume':
       // 5-hour window reset: resume Claude work
       pauseState.pausedByFiveHour = false;
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'five_hour_resume',
+        message: '5-hour window reset, resuming',
+        timestamp: Date.now(),
+      });
       break;
 
     case 'weekly_reset':
       // Weekly window reset: clear weekly pause state
       pauseState.pausedByWeekly = false;
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'weekly_reset',
+        message: 'Weekly limit reset',
+        timestamp: Date.now(),
+      });
       break;
 
     case 'readings_unavailable':
       // Usage readings unavailable (file missing, stale, etc.)
-      // Log but don't notify - avoid spam on temporary outages
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'readings_unavailable',
+        message: `Usage readings unavailable: ${event.reason}`,
+        timestamp: Date.now(),
+      });
       break;
   }
 }

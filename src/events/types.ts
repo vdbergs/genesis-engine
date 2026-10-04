@@ -72,6 +72,16 @@ export interface CompactionEvent {
   timestamp: number;
 }
 
+/** Poller alert: usage alert, limit reached, or pause event. */
+export interface PollerAlertEvent {
+  kind: 'poller_alert';
+  factory: string;
+  eventType: 'alert' | 'weekly_limit' | 'five_hour_pause' | 'five_hour_resume' | 'weekly_reset' | 'readings_unavailable';
+  fraction?: number; // Usage fraction for alert/limit events
+  message: string;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -79,4 +89,5 @@ export type Event =
   | ReviewVerdictEvent
   | UsageEvent
   | FactoryOpenCloseEvent
-  | CompactionEvent;
+  | CompactionEvent
+  | PollerAlertEvent;
