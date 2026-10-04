@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { startWorldData } from './data';
+import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
 
 /** Frame and scene stats read by QA's Playwright checks. */
@@ -7,6 +9,8 @@ export interface GenesisStats {
   frames: number;
   fps: number;
   drawCalls: number;
+  /** Current world store state, for QA. */
+  readonly world: WorldState;
 }
 
 declare global {
@@ -94,17 +98,27 @@ window.addEventListener('resize', resize);
 resize();
 
 const frameStats = new FrameStats();
-window.__genesis = { frames: 0, fps: 0, drawCalls: 0 };
+const worldData = startWorldData(window.location.search);
+const genesis: GenesisStats = {
+  frames: 0,
+  fps: 0,
+  drawCalls: 0,
+  get world() {
+    return worldData.store.getState();
+  },
+};
+window.__genesis = genesis;
 
 renderer.setAnimationLoop((now) => {
   controls.update();
   renderer.render(scene, camera);
-  window.__genesis = { ...frameStats.tick(now), drawCalls: renderer.info.render.calls };
+  Object.assign(genesis, frameStats.tick(now), { drawCalls: renderer.info.render.calls });
 });
 
 // Vite HMR: tear the old scene down so reloads don't stack render loops.
 import.meta.hot?.dispose(() => {
   renderer.setAnimationLoop(null);
+  worldData.stop();
   window.removeEventListener('resize', resize);
   controls.dispose();
   for (const mesh of [ground, hqPad]) {

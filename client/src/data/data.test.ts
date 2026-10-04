@@ -1,0 +1,414 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { busySnapshot, limitReachedSnapshot, quietSnapshot } from '@world/fixtures';
+import type { WorldEvent, WorldSnapshot } from '@world/types';
+import { ServerApi, parseEventMessage, type SocketLike } from './api';
+import { BACKOFF_MAX_MS, Connection, backoffDelay } from './connection';
+import { FixturePlayer } from './fixture';
+import { resolveServer, startWorldData } from './index';
+import { WorldStore } from './store';
+
+const BUSY = 'owner/busy-repo';
+const T = 1_000_000;
+
+function busyStore(): WorldStore {
+  const store = new WorldStore();
+  store.applySnapshot(busySnapshot);
+  return store;
+}
+
+const busy = (store: WorldStore) => store.getState().factories.find((f) => f.id === BUSY)!;
+const agents = (store: WorldStore) => busy(store).zones.flatMap((z) => z.agents);
+
+describe('WorldStore', () => {
+  it('applies a snapshot', () => {
+    const store = busyStore();
+    const s = store.getState();
+    expect(s.ready).toBe(true);
+    expect(s.factories).toBe(busySnapshot.factories);
+    expect(s.usage).toBe(busySnapshot.hq.usage);
+    expect(s.events).toHaveLength(busySnapshot.events.length);
+  });
+
+  it('puts every event at the head of the feed, capped', () => {
+    const store = busyStore();
+    for (let i = 0; i < 250; i++) {
+      store.applyEvent({
+        kind: 'verdict',
+        factory: BUSY,
+        issue: i,
+        role: 'critic',
+        pass: true,
+        timestamp: i,
+      });
+    }
+    expect(store.getState().events).toHaveLength(200);
+    expect(store.getState().events[0]).toMatchObject({ issue: 249 });
+  });
+
+  it('issue_started gives the issue to an idle worker; issue_finished frees it', () => {
+    const store = busyStore();
+    // The busy fixture's worker is on #42; free it so there is an idle one.
+    store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 42, timestamp: T });
+    const idleWorkers = agents(store).filter(
+      (a) => a.role === 'worker' && a.currentIssue === null,
+    ).length;
+    store.applyEvent({ kind: 'issue_started', factory: BUSY, issue: 99, timestamp: T });
+    const taken = agents(store).filter((a) => a.currentIssue === 99);
+    expect(idleWorkers).toBeGreaterThan(0);
+    expect(taken).toHaveLength(1);
+    expect(taken[0]).toMatchObject({ role: 'worker', activity: 'working' });
+    store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 99, timestamp: T });
+    expect(agents(store).some((a) => a.currentIssue === 99)).toBe(false);
+  });
+
+  it('compact and clear change the agent on that issue', () => {
+    const store = busyStore();
+    store.applyEvent({ kind: 'compact', factory: BUSY, issue: 42, reason: 'x', timestamp: T });
+    expect(agents(store).find((a) => a.currentIssue === 42)?.activity).toBe('compacting');
+    store.applyEvent({ kind: 'clear', factory: BUSY, issue: 42, timestamp: T });
+    expect(agents(store).find((a) => a.currentIssue === 42)).toMatchObject({
+      activity: 'working',
+      contextFill: 0,
+    });
+  });
+
+  it('needs_you sets the nameplate; issue_finished clears it', () => {
+    const store = busyStore();
+    store.applyEvent({ kind: 'needs_you', factory: BUSY, issue: 39, timestamp: T });
+    expect(busy(store).nameplate).toBe('needs-you');
+    store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 39, timestamp: T });
+    expect(busy(store).nameplate).toBe('normal');
+  });
+
+  it('factory_closed / factory_opened toggle isOpen', () => {
+    const store = busyStore();
+    store.applyEvent({ kind: 'factory_closed', factory: BUSY, reason: 'ceo', timestamp: T });
+    expect(busy(store).isOpen).toBe(false);
+    store.applyEvent({ kind: 'factory_opened', factory: BUSY, timestamp: T });
+    expect(busy(store).isOpen).toBe(true);
+  });
+
+  it('limit_reached pauses the factory and flags awaitingCEO; reopening clears both', () => {
+    const store = busyStore();
+    store.applyEvent({ kind: 'limit_reached', factory: BUSY, timestamp: T });
+    expect(busy(store)).toMatchObject({ isOpen: false, nameplate: 'paused-awaiting-CEO' });
+    expect(store.getState().usage).toMatchObject({ awaitingCEO: true, alertLevel: 'red' });
+    store.applyEvent({ kind: 'factory_opened', factory: BUSY, timestamp: T });
+    expect(busy(store).nameplate).toBe('normal');
+    expect(store.getState().usage?.awaitingCEO).toBe(false);
+  });
+
+  it('usage_alert sets the alert level and proxy_down flags the proxy', () => {
+    const store = busyStore();
+    store.applyEvent({ kind: 'usage_alert', level: 'red', message: 'm', timestamp: T });
+    expect(store.getState().usage?.alertLevel).toBe('red');
+    store.applyEvent({ kind: 'proxy_down', message: 'm', timestamp: T });
+    expect(store.getState().proxyHealthy).toBe(false);
+  });
+
+  it('escalation and verdict only feed the log', () => {
+    const store = busyStore();
+    const before = store.getState().factories;
+    store.applyEvent({
+      kind: 'escalation',
+      factory: BUSY,
+      issue: 1,
+      rung: 2,
+      reason: 'r',
+      timestamp: T,
+    });
+    store.applyEvent({
+      kind: 'verdict',
+      factory: BUSY,
+      issue: 1,
+      role: 'reviewer',
+      pass: false,
+      timestamp: T,
+    });
+    expect(store.getState().factories).toBe(before);
+  });
+
+  it('ignores events for unknown factories', () => {
+    const store = busyStore();
+    expect(() =>
+      store.applyEvent({ kind: 'needs_you', factory: 'nope', issue: 1, timestamp: T }),
+    ).not.toThrow();
+  });
+
+  it('notifies a slice listener only when its slice changes', () => {
+    const store = busyStore();
+    const usage = vi.fn();
+    const factories = vi.fn();
+    const all = vi.fn();
+    const off = store.subscribe('usage', usage);
+    store.subscribe('factories', factories);
+    store.subscribe(null, all);
+    store.applyEvent({ kind: 'needs_you', factory: BUSY, issue: 39, timestamp: T });
+    expect(factories).toHaveBeenCalledTimes(1);
+    expect(usage).not.toHaveBeenCalled();
+    store.applyEvent({ kind: 'usage_alert', level: 'amber', message: 'm', timestamp: T });
+    expect(usage).toHaveBeenCalledTimes(1);
+    off();
+    store.applyEvent({ kind: 'usage_alert', level: 'red', message: 'm', timestamp: T });
+    expect(usage).toHaveBeenCalledTimes(1);
+    expect(all).toHaveBeenCalledTimes(3);
+  });
+});
+
+class FakeSocket implements SocketLike {
+  onopen: SocketLike['onopen'] = null;
+  onmessage: SocketLike['onmessage'] = null;
+  onclose: SocketLike['onclose'] = null;
+  onerror: SocketLike['onerror'] = null;
+  closed = false;
+  close() {
+    this.closed = true;
+  }
+  open() {
+    this.onopen?.({});
+  }
+  send(event: WorldEvent) {
+    this.onmessage?.({ data: JSON.stringify(event) });
+  }
+  drop() {
+    this.onclose?.({});
+  }
+}
+
+describe('Connection', () => {
+  let sockets: FakeSocket[];
+  let snapshots: WorldSnapshot[];
+  let snapshotFails: boolean;
+  let store: WorldStore;
+  let conn: Connection;
+
+  const makeApi = () =>
+    new ServerApi({
+      baseUrl: 'http://127.0.0.1:8790',
+      socket: () => {
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+      fetch: (async () =>
+        snapshotFails
+          ? new Response('no', { status: 503 })
+          : new Response(JSON.stringify(snapshots.shift() ?? quietSnapshot))) as typeof fetch,
+    });
+
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+  const last = () => sockets[sockets.length - 1]!;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    sockets = [];
+    snapshots = [];
+    snapshotFails = false;
+    store = new WorldStore();
+    conn = new Connection(makeApi(), store);
+  });
+  afterEach(() => {
+    conn.stop();
+    vi.useRealTimers();
+  });
+
+  it('backs off 1 s, 2 s, 4 s ... capped at 30 s', () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 20].map(backoffDelay)).toEqual([
+      1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000,
+    ]);
+  });
+
+  it('is reconnecting until the snapshot is applied, then connected', async () => {
+    conn.start();
+    expect(store.getState().connection).toBe('reconnecting');
+    last().open();
+    await flush();
+    expect(store.getState()).toMatchObject({
+      connection: 'connected',
+      source: 'server',
+      ready: true,
+    });
+  });
+
+  it('applies live events once synced, and buffered ones newer than the snapshot', async () => {
+    snapshots.push({ ...busySnapshot, generatedAt: 5000 });
+    conn.start();
+    last().open();
+    last().send({ kind: 'needs_you', factory: BUSY, issue: 39, timestamp: 4000 }); // already in the snapshot
+    last().send({ kind: 'factory_closed', factory: BUSY, reason: 'ceo', timestamp: 6000 });
+    await flush();
+    expect(busy(store).isOpen).toBe(false);
+    expect(busy(store).nameplate).not.toBe('needs-you');
+    last().send({ kind: 'needs_you', factory: BUSY, issue: 39, timestamp: 7000 });
+    expect(busy(store).nameplate).toBe('needs-you');
+  });
+
+  it('reconnects with growing backoff and resyncs from a fresh snapshot', async () => {
+    conn.start();
+    last().open();
+    await flush();
+    last().drop();
+    expect(store.getState().connection).toBe('reconnecting');
+    expect(sockets).toHaveLength(1);
+
+    // First retry after 1 s; it fails, so the next wait is 2 s.
+    await vi.advanceTimersByTimeAsync(999);
+    expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(2);
+    last().drop();
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(sockets).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(3);
+
+    // This one succeeds, with state that changed while we were away.
+    snapshots.push({ ...limitReachedSnapshot });
+    last().open();
+    await flush();
+    expect(store.getState().connection).toBe('connected');
+    expect(store.getState().factories).toEqual(limitReachedSnapshot.factories);
+
+    // Backoff restarts at 1 s after a good sync.
+    last().drop();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sockets).toHaveLength(4);
+  });
+
+  it('retries when the snapshot request fails, and caps the wait at 30 s', async () => {
+    snapshotFails = true;
+    conn.start();
+    last().open();
+    await flush();
+    expect(store.getState().connection).toBe('reconnecting');
+    for (let i = 0; i < 8; i++) {
+      await vi.advanceTimersByTimeAsync(BACKOFF_MAX_MS);
+      last().open();
+      await flush();
+    }
+    const count = sockets.length;
+    await vi.advanceTimersByTimeAsync(BACKOFF_MAX_MS - 1);
+    expect(sockets).toHaveLength(count);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(count + 1);
+  });
+
+  it('does not retry after stop()', async () => {
+    conn.start();
+    last().open();
+    await flush();
+    conn.stop();
+    expect(last().closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it('reports an initial failure instead of retrying when asked to', async () => {
+    const onInitialFailure = vi.fn();
+    const c = new Connection(makeApi(), store, { onInitialFailure });
+    c.start();
+    last().drop();
+    expect(onInitialFailure).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+});
+
+describe('ServerApi', () => {
+  it('posts commands as JSON and returns the typed result', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, events: [] })));
+    const api = new ServerApi({ fetch: fetchMock as unknown as typeof fetch });
+    const result = await api.sendCommand({ type: 'factory.close', factoryId: BUSY });
+    expect(result).toEqual({ ok: true, events: [] });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:8790/command',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ type: 'factory.close', factoryId: BUSY }),
+      }),
+    );
+  });
+
+  it('parses bare and enveloped events and drops junk', () => {
+    const event = { kind: 'proxy_down', message: 'm', timestamp: 1 };
+    expect(parseEventMessage(JSON.stringify(event))).toEqual(event);
+    expect(parseEventMessage(JSON.stringify({ event }))).toEqual(event);
+    expect(parseEventMessage('not json')).toBeNull();
+    expect(parseEventMessage('{"x":1}')).toBeNull();
+  });
+
+  it('only accepts loopback servers', () => {
+    expect(resolveServer('http://localhost:9000')).toBe('http://localhost:9000');
+    expect(resolveServer('http://evil.example')).toBe('http://127.0.0.1:8790');
+    expect(resolveServer(null)).toBe('http://127.0.0.1:8790');
+  });
+});
+
+describe('FixturePlayer', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const play = async (ms: number) => {
+    const store = new WorldStore();
+    const player = new FixturePlayer('busy', store);
+    player.start();
+    await vi.advanceTimersByTimeAsync(ms);
+    player.stop();
+    return store.getState();
+  };
+
+  it('loads the snapshot immediately and reports offline fixture mode', () => {
+    const store = new WorldStore();
+    new FixturePlayer('quiet', store).start();
+    expect(store.getState()).toMatchObject({
+      ready: true,
+      connection: 'offline',
+      source: 'fixture',
+    });
+    expect(store.getState().factories).toBe(quietSnapshot.factories);
+  });
+
+  it('replays the same events at the same times every run', async () => {
+    const a = await play(15_000);
+    vi.setSystemTime(T);
+    const b = await play(15_000);
+    expect(a).toEqual(b);
+    expect(a.events[0]).toMatchObject({ kind: 'escalation', timestamp: T + 14_000 });
+  });
+
+  it('resets to the snapshot and replays on a loop', async () => {
+    const afterOne = await play(19_999);
+    expect(afterOne.events[0]!.kind).toBe('needs_you');
+    vi.setSystemTime(T);
+    const justAfterReset = await play(20_000);
+    expect(justAfterReset.events).toHaveLength(busySnapshot.events.length);
+    vi.setSystemTime(T);
+    const secondLoop = await play(22_000);
+    expect(secondLoop.events[0]).toMatchObject({ kind: 'verdict', timestamp: T + 20_000 + 2000 });
+  });
+
+  it('answers commands with events, not direct state edits', async () => {
+    const store = new WorldStore();
+    const player = new FixturePlayer('busy', store);
+    player.start();
+    const before = store.getState().events.length;
+    await expect(
+      player.sendCommand({ type: 'factory.close', factoryId: BUSY }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(store.getState().events.length).toBe(before + 1);
+    expect(store.getState().factories.find((f) => f.id === BUSY)?.isOpen).toBe(false);
+    player.stop();
+  });
+});
+
+describe('startWorldData', () => {
+  it('?fixture= plays a fixture without touching the network', () => {
+    const data = startWorldData('?fixture=limit');
+    expect(data.store.getState()).toMatchObject({ source: 'fixture', connection: 'offline' });
+    expect(data.store.getState().usage?.awaitingCEO).toBe(true);
+    data.stop();
+  });
+});
