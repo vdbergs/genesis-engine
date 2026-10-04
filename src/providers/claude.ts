@@ -47,10 +47,10 @@ export class ClaudeProvider implements ModelProvider {
   private readonly config: ClaudeProviderConfig;
   private readonly onRateLimitWarning?: (event: ClaudeRateLimitWarning) => void;
 
-  constructor(config: ClaudeProviderConfig, options: ClaudeProviderOptions = {}) {
+  constructor(client: Anthropic, config: ClaudeProviderConfig, options: ClaudeProviderOptions = {}) {
+    this.client = client;
     this.config = config;
     this.onRateLimitWarning = options.onRateLimitWarning;
-    this.client = options.client ?? new Anthropic({ baseURL: undefined });
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
@@ -201,5 +201,5 @@ export function createClaudeProvider(
   options?: ClaudeProviderOptions,
 ): ClaudeProvider {
   const client = options?.client ?? new Anthropic({ baseURL: proxyUrl });
-  return new ClaudeProvider(config, { ...options, client });
+  return new ClaudeProvider(client, config, options);
 }

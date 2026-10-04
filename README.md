@@ -29,4 +29,5 @@ Scripts: `build`, `typecheck`, `lint`, `test`, `format`.
 ## Tools
 
 - [tools/start-headroom.ps1](tools/start-headroom.ps1): starts the single Headroom proxy on port 8787. Claude traffic goes to Anthropic and OpenCode traffic (Muse Spark) goes to OpenCode Zen. OpenCode reaches it through `provider.opencode.options.baseURL` in `~/.config/opencode/opencode.jsonc`.
+- [tools/smoke-claude.mjs](tools/smoke-claude.mjs): Manual smoke test for Claude adapter. Run `npm run smoke:claude` to verify Claude routing through Headroom (requires Headroom running at http://127.0.0.1:8787).
 - [tools/headroom-lan](tools/headroom-lan): read-only, password-protected gateway that serves the Headroom dashboard on the home network (port 8788).

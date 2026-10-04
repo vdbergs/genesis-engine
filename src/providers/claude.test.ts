@@ -40,7 +40,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), { client: fakeClient });
+    const provider = new ClaudeProvider(fakeClient, createTestConfig());
     await provider.complete({ model: 'sonnet', prompt: 'hello' });
 
     expect(mockCreate).toHaveBeenCalledWith(
@@ -58,7 +58,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), { client: fakeClient });
+    const provider = new ClaudeProvider(fakeClient, createTestConfig());
 
     await provider.complete({ model: 'sonnet', prompt: 'test', effort: 'high' });
     expect(mockCreate).toHaveBeenCalledWith(
@@ -83,7 +83,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), { client: fakeClient });
+    const provider = new ClaudeProvider(fakeClient, createTestConfig());
     await provider.complete({ model: 'haiku', prompt: 'test' });
 
     const callArgs = mockCreate.mock.calls[0]?.[0];
@@ -97,7 +97,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), { client: fakeClient });
+    const provider = new ClaudeProvider(fakeClient, createTestConfig());
 
     await expect(provider.complete({ model: 'sonnet', prompt: 'test' })).rejects.toThrow(ProviderError);
     try {
@@ -116,7 +116,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), { client: fakeClient });
+    const provider = new ClaudeProvider(fakeClient, createTestConfig());
 
     await expect(provider.complete({ model: 'sonnet', prompt: 'test' })).rejects.toMatchObject({
       code: 'ProviderError',
@@ -132,7 +132,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), { client: fakeClient });
+    const provider = new ClaudeProvider(fakeClient, createTestConfig());
 
     await expect(provider.complete({ model: 'sonnet', prompt: 'test' })).rejects.toMatchObject({
       code: 'ProxyUnavailable',
@@ -149,7 +149,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), { client: fakeClient });
+    const provider = new ClaudeProvider(fakeClient, createTestConfig());
     const response = await provider.complete({ model: 'sonnet', prompt: 'test' });
 
     expect(response.usage.input).toBe(100);
@@ -168,8 +168,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), {
-      client: fakeClient,
+    const provider = new ClaudeProvider(fakeClient, createTestConfig(), {
       onRateLimitWarning,
     });
 
@@ -202,7 +201,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), { client: fakeClient });
+    const provider = new ClaudeProvider(fakeClient, createTestConfig());
     const response = await provider.complete({
       model: 'sonnet',
       prompt: 'test',
@@ -221,7 +220,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), { client: fakeClient });
+    const provider = new ClaudeProvider(fakeClient, createTestConfig());
 
     mockCreate.mockResolvedValue(createFakeMessage({ stop_reason: 'end_turn' }));
     let response = await provider.complete({ model: 'sonnet', prompt: 'test' });
@@ -242,7 +241,7 @@ describe('ClaudeProvider', () => {
       messages: { create: mockCreate },
     } as unknown as Anthropic;
 
-    const provider = new ClaudeProvider(createTestConfig(), { client: fakeClient });
+    const provider = new ClaudeProvider(fakeClient, createTestConfig());
 
     await expect(provider.complete({ model: 'unknown', prompt: 'test' })).rejects.toMatchObject({
       code: 'ProviderError',
