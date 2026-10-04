@@ -21,7 +21,7 @@ import {
 
 function makeLadder(): LadderConfig {
   const escalation: EscalationConfig = [
-    { model: 'muse', effort: 'medium', max_rounds: 3 },
+    { model: 'haiku', max_rounds: 3 },
     { model: 'sonnet', effort: 'medium', max_rounds: 2 },
     { model: 'opus', effort: 'medium', max_rounds: 2 },
     'needs_you',
@@ -36,8 +36,8 @@ function makeLadder(): LadderConfig {
     ceo_plan: { model: 'opus', effort: 'medium' },
     ceo_chat: { model: 'opus', effort: 'low' },
     dispatcher: { model: 'laya' },
-    manager: { model: 'muse', effort: 'medium' },
-    worker: { model: 'muse', effort: 'medium' },
+    manager: { model: 'haiku' },
+    worker: { model: 'haiku' },
     chores: { model: 'gemma' },
     small_edits: { model: 'gemma' },
     reviewer: { model: 'sonnet', effort: 'medium' },
@@ -82,13 +82,13 @@ describe('escalation ladder full climbs', () => {
   it.each([
     {
       tier: 'bronze' as TierName,
-      // Muse 3, Sonnet 2, then needs_you: Bronze never reaches Opus.
-      sequence: ['muse', 'muse', 'muse', 'sonnet', 'sonnet', 'needs_you'],
+      // Haiku 3, Sonnet 2, then needs_you: Bronze never reaches Opus.
+      sequence: ['haiku', 'haiku', 'haiku', 'sonnet', 'sonnet', 'needs_you'],
     },
     {
       tier: 'silver' as TierName,
-      // Muse 3, Sonnet 2, Opus 2, then needs_you.
-      sequence: ['muse', 'muse', 'muse', 'sonnet', 'sonnet', 'opus', 'opus', 'needs_you'],
+      // Haiku 3, Sonnet 2, Opus 2, then needs_you.
+      sequence: ['haiku', 'haiku', 'haiku', 'sonnet', 'sonnet', 'opus', 'opus', 'needs_you'],
     },
     {
       tier: 'gold' as TierName,
@@ -124,7 +124,7 @@ describe('startRung flags', () => {
     const assignment = currentAssignment(start, ladder);
     expect(assignment).toEqual({ kind: 'model', model: 'gemma', effort: 'medium' });
     expect(modelAt(reject(start, ladder, 1), ladder)).toBe('gemma');
-    expect(modelAt(reject(start, ladder, LOCAL_MAX_ROUNDS), ladder)).toBe('muse');
+    expect(modelAt(reject(start, ladder, LOCAL_MAX_ROUNDS), ladder)).toBe('haiku');
   });
 
   it('follows the small_edits role from config', () => {
@@ -236,7 +236,7 @@ describe('startRung flags', () => {
     const ladder = makeLadder();
     const start = startRung('silver', {}, ladder);
     expect(reject(start, ladder, 1).roundsUsed).toBe(1);
-    expect(modelAt(reject(start, ladder, 1), ladder)).toBe('muse');
+    expect(modelAt(reject(start, ladder, 1), ladder)).toBe('haiku');
     expect(reject(start, ladder, 2).roundsUsed).toBe(2);
   });
 
@@ -303,7 +303,7 @@ describe('effort clamp', () => {
     const ladder = makeLadder();
     expect(currentAssignment(startRung('silver', {}, ladder), ladder)).toEqual({
       kind: 'model',
-      model: 'muse',
+      model: 'haiku',
       effort: 'medium',
     });
   });
@@ -362,12 +362,12 @@ describe('config-driven rungs', () => {
     const base = makeLadder();
     const tiers: TiersConfig = {
       ...base.tiers,
-      bronze: { critic: { model: 'sonnet', effort: 'low' }, max_rung: 'haiku' },
+      bronze: { critic: { model: 'sonnet', effort: 'low' }, max_rung: 'unknown' as any },
     };
     expect(walk('bronze', { ...base, tiers }, 7)).toEqual([
-      'muse',
-      'muse',
-      'muse',
+      'haiku',
+      'haiku',
+      'haiku',
       'sonnet',
       'sonnet',
       'opus',
