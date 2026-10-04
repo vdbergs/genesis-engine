@@ -53,12 +53,36 @@ export function createLimitPrompt(options: LimitPromptOptions): {
     margin-bottom: 1.5rem;
     font-size: 0.875rem;
   `;
+
+  const usageDiv = document.createElement('div');
+  usageDiv.style.marginBottom = '0.5rem';
+  const usageLabel = document.createElement('strong');
+  usageLabel.textContent = 'Current usage: ';
+  const usageValue = document.createTextNode(`${Math.round(usage.weeklyFraction * 100)}%`);
+  usageDiv.appendChild(usageLabel);
+  usageDiv.appendChild(usageValue);
+
+  const limitDiv = document.createElement('div');
+  limitDiv.style.marginBottom = '0.5rem';
+  const limitLabel = document.createElement('strong');
+  limitLabel.textContent = 'Weekly limit: ';
+  const limitValue = document.createTextNode(`${Math.round(usage.currentLimit * 100)}%`);
+  limitDiv.appendChild(limitLabel);
+  limitDiv.appendChild(limitValue);
+
+  const resetDiv = document.createElement('div');
+  const resetLabel = document.createElement('strong');
+  resetLabel.textContent = 'Resets: ';
   const weeklyResetDate = new Date(usage.weeklyResetsAtMs);
-  infoBox.innerHTML = `
-    <div style="margin-bottom: 0.5rem;"><strong>Current usage:</strong> ${Math.round(usage.weeklyFraction * 100)}%</div>
-    <div style="margin-bottom: 0.5rem;"><strong>Weekly limit:</strong> ${Math.round(usage.currentLimit * 100)}%</div>
-    <div><strong>Resets:</strong> ${weeklyResetDate.toLocaleDateString()} at ${weeklyResetDate.toLocaleTimeString()}</div>
-  `;
+  const resetValue = document.createTextNode(
+    `${weeklyResetDate.toLocaleDateString()} at ${weeklyResetDate.toLocaleTimeString()}`,
+  );
+  resetDiv.appendChild(resetLabel);
+  resetDiv.appendChild(resetValue);
+
+  infoBox.appendChild(usageDiv);
+  infoBox.appendChild(limitDiv);
+  infoBox.appendChild(resetDiv);
   content.appendChild(infoBox);
 
   // Raise options

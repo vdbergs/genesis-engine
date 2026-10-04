@@ -43,11 +43,28 @@ export function createNeedsYouPrompt(options: NeedsYouPromptOptions): {
     margin-bottom: 1.5rem;
     border-radius: 0.375rem;
   `;
-  summary.innerHTML = `
-    <div style="font-weight: 600; margin-bottom: 0.25rem;">Issue #${issueNumber}</div>
-    <div style="color: #374151; margin-bottom: 0.75rem;">${issueTitle}</div>
-    <div style="font-size: 0.875rem; color: #6b7280;">Factory: <strong>${factoryName}</strong> (${factoryTier})</div>
-  `;
+
+  const issueNumDiv = document.createElement('div');
+  issueNumDiv.style.cssText = 'font-weight: 600; margin-bottom: 0.25rem;';
+  issueNumDiv.textContent = `Issue #${issueNumber}`;
+
+  const issueTitleDiv = document.createElement('div');
+  issueTitleDiv.style.cssText = 'color: #374151; margin-bottom: 0.75rem;';
+  issueTitleDiv.textContent = issueTitle;
+
+  const factoryInfoDiv = document.createElement('div');
+  factoryInfoDiv.style.cssText = 'font-size: 0.875rem; color: #6b7280;';
+  const factoryLabel = document.createTextNode('Factory: ');
+  const factoryNameEl = document.createElement('strong');
+  factoryNameEl.textContent = factoryName;
+  const factoryTierEl = document.createTextNode(` (${factoryTier})`);
+  factoryInfoDiv.appendChild(factoryLabel);
+  factoryInfoDiv.appendChild(factoryNameEl);
+  factoryInfoDiv.appendChild(factoryTierEl);
+
+  summary.appendChild(issueNumDiv);
+  summary.appendChild(issueTitleDiv);
+  summary.appendChild(factoryInfoDiv);
   content.appendChild(summary);
 
   // Message

@@ -85,10 +85,27 @@ export function createFactoryPanel(options: FactoryPanelOptions): HTMLElement {
     font-size: 0.75rem;
     color: #6b7280;
   `;
-  details.innerHTML = `
-    <div>Tier: <strong>${factory.tier.toUpperCase()}</strong></div>
-    <div style="margin-top: 0.25rem;"><a href="${factory.repo}" target="_blank" rel="noopener" style="color: #0066cc; text-decoration: underline;">View Repo</a></div>
-  `;
+
+  const tierDiv = document.createElement('div');
+  const tierLabel = document.createElement('span');
+  tierLabel.textContent = 'Tier: ';
+  const tierValue = document.createElement('strong');
+  tierValue.textContent = factory.tier.toUpperCase();
+  tierDiv.appendChild(tierLabel);
+  tierDiv.appendChild(tierValue);
+
+  const repoDiv = document.createElement('div');
+  repoDiv.style.marginTop = '0.25rem';
+  const repoLink = document.createElement('a');
+  repoLink.href = factory.repo;
+  repoLink.target = '_blank';
+  repoLink.rel = 'noopener';
+  repoLink.style.cssText = 'color: #0066cc; text-decoration: underline;';
+  repoLink.textContent = 'View Repo';
+  repoDiv.appendChild(repoLink);
+
+  details.appendChild(tierDiv);
+  details.appendChild(repoDiv);
 
   header.appendChild(headerTop);
   header.appendChild(details);
@@ -140,10 +157,17 @@ export function createFactoryPanel(options: FactoryPanelOptions): HTMLElement {
         padding: 0.5rem 0;
         border-bottom: 1px solid #f3f4f6;
       `;
-      li.innerHTML = `
-        <div style="font-weight: 500;">#${item.issue}</div>
-        <div style="color: #6b7280; font-size: 0.75rem;">Agent: ${item.agent}</div>
-      `;
+
+      const issueNum = document.createElement('div');
+      issueNum.style.fontWeight = '500';
+      issueNum.textContent = `#${item.issue}`;
+
+      const agentInfo = document.createElement('div');
+      agentInfo.style.cssText = 'color: #6b7280; font-size: 0.75rem;';
+      agentInfo.textContent = `Agent: ${item.agent}`;
+
+      li.appendChild(issueNum);
+      li.appendChild(agentInfo);
       issuesList.appendChild(li);
     });
   }
@@ -186,11 +210,18 @@ export function createFactoryPanel(options: FactoryPanelOptions): HTMLElement {
         padding: 0.5rem 0;
         border-bottom: 1px solid #f3f4f6;
       `;
+
+      const prNum = document.createElement('div');
+      prNum.style.fontWeight = '500';
+      prNum.textContent = `PR #${pr.number}`;
+
       const waitingText = formatWaitingTime(pr.waitingMs);
-      li.innerHTML = `
-        <div style="font-weight: 500;">PR #${pr.number}</div>
-        <div style="color: #6b7280; font-size: 0.75rem;">Waiting ${waitingText}</div>
-      `;
+      const waitInfo = document.createElement('div');
+      waitInfo.style.cssText = 'color: #6b7280; font-size: 0.75rem;';
+      waitInfo.textContent = `Waiting ${waitingText}`;
+
+      li.appendChild(prNum);
+      li.appendChild(waitInfo);
       dockList.appendChild(li);
     });
   }
