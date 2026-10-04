@@ -364,6 +364,22 @@ export class WorktreeManager {
   }
 
   /**
+   * Committed changes on an issue's branch since it left the default branch
+   * (`git diff <base>...HEAD`), i.e. what its pull request shows. The base is
+   * the remote tracking ref when it exists, else the local default branch.
+   */
+  async diff(issueNumber: number): Promise<string> {
+    assertValidIssueNumber(issueNumber);
+    const target = this.worktreePath(issueNumber);
+    await this.requireRegistered(target);
+    const remoteRef = `refs/remotes/${this.remote}/${this.defaultBranch}`;
+    const base = (await this.refExists(remoteRef))
+      ? `${this.remote}/${this.defaultBranch}`
+      : this.defaultBranch;
+    return this.exec(['diff', `${base}...HEAD`], target);
+  }
+
+  /**
    * Remove an issue's worktree. Refuses when the worktree has uncommitted
    * changes (`DirtyWorktree`) or commits the remote does not have yet
    * (`UnpushedChanges`), unless `force` is passed. `force` never bypasses
