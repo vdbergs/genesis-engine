@@ -377,9 +377,16 @@ describe('npmInvocation', () => {
   });
 
   it('runs npm-cli.js with node on Windows instead of the npm.cmd shim', () => {
-    const inv = npmInvocation('win32', process.execPath, null);
-    expect(inv.command).toBe(process.execPath);
-    expect(inv.prefix[0]).toMatch(/npm-cli\.js$/i);
+    // A fake Windows Node install: node.exe with node_modules/npm/bin/npm-cli.js beside it.
+    const nodeDir = mkdtempSync(path.join(tmpdir(), 'fake-node-'));
+    const cli = path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    mkdirSync(path.dirname(cli), { recursive: true });
+    writeFileSync(cli, '');
+    const nodeExe = path.join(nodeDir, 'node.exe');
+
+    const inv = npmInvocation('win32', nodeExe, null);
+    expect(inv.command).toBe(nodeExe);
+    expect(inv.prefix).toEqual([cli]);
   });
 
   it('refuses rather than falling back to a shell when npm-cli.js is missing', () => {
