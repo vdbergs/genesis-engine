@@ -105,6 +105,7 @@ export type EscalationConfig = EscalationStep[];
 
 export interface TierOverride {
   critic: RoleAssignment;
+  reviewer?: RoleAssignment;
   /** Highest rung this tier may climb to (e.g. Bronze never uses Opus). */
   max_rung?: ModelName;
   /** Rung this tier starts at (e.g. Gold starts at Opus for risky issues). */

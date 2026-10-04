@@ -147,6 +147,7 @@ const escalationSchema = z.array(z.union([escalationRungSchema, z.literal('needs
 
 const tierOverrideSchema = z.object({
   critic: roleAssignmentSchema,
+  reviewer: roleAssignmentSchema.optional(),
   max_rung: z.string().min(1, 'max_rung must not be empty').optional(),
   start_rung: z.string().min(1, 'start_rung must not be empty').optional(),
 });
@@ -328,6 +329,9 @@ export function loadConfig(explicitPath?: string): GenesisConfig {
   });
   for (const [tier, override] of Object.entries(config.tiers)) {
     checkModelRef(override.critic.model, knownModels, `tiers.${tier}.critic.model`);
+    if (override.reviewer) {
+      checkModelRef(override.reviewer.model, knownModels, `tiers.${tier}.reviewer.model`);
+    }
     if (override.max_rung !== undefined) {
       checkModelRef(override.max_rung, knownModels, `tiers.${tier}.max_rung`);
     }
@@ -369,6 +373,13 @@ export function loadConfig(explicitPath?: string): GenesisConfig {
       cap,
       `tiers.${tier}.critic.effort`,
     ) as RawEffort | undefined;
+    if (override.reviewer) {
+      override.reviewer.effort = clampEffort(
+        override.reviewer.effort,
+        cap,
+        `tiers.${tier}.reviewer.effort`,
+      ) as RawEffort | undefined;
+    }
   }
 
   return config as unknown as GenesisConfig;
