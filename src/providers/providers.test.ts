@@ -4,9 +4,9 @@
  * No network access: every provider under test is a FakeProvider or an
  * in-memory stub.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createFakeResponse, FakeProvider } from './fake.js';
-import { createProvider, type RegistryConfig } from './registry.js';
+import { createClaudeBackends, createProvider, type RegistryConfig } from './registry.js';
 import { clampClaudeEffort, ProviderError } from './types.js';
 
 function makeConfig(): RegistryConfig {
@@ -176,5 +176,43 @@ describe('createProvider', () => {
     const provider = createProvider('qwen', makeConfig(), { ollama: injected }, { compression });
     const result = await provider.complete({ model: 'qwen', prompt: 'hi' });
     expect(result.text).toBe('injected');
+  });
+});
+
+describe('createClaudeBackends', () => {
+  const models: RegistryConfig['models'] = {
+    sonnet: { provider: 'claude', id: 'claude-sonnet-5-5' },
+    haiku: { provider: 'claude', id: 'claude-haiku-4-5-20251001' },
+    muse: { provider: 'opencode', id: 'opencode/muse-spark-1.3-contributor-free' },
+  };
+
+  it('refuses to build a Claude backend without the Headroom proxy', () => {
+    expect(() => createClaudeBackends({ models })).toThrow(/compression\.proxy/);
+  });
+
+  it('builds one Claude backend, routed through the proxy, for the Claude models only', () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'test-key-not-used');
+    try {
+      const backends = createClaudeBackends({
+        models,
+        compression: { proxy: 'http://127.0.0.1:8787', route: 'all', output_shaper: false, on_proxy_down: 'restart_then_pause' },
+      } as RegistryConfig);
+
+      expect(Object.keys(backends)).toEqual(['claude']);
+      const client = (backends.claude as unknown as { client: { baseURL: string } }).client;
+      expect(client.baseURL).toBe('http://127.0.0.1:8787');
+      const known = (backends.claude as unknown as { config: { models: Record<string, unknown> } }).config.models;
+      expect(Object.keys(known).sort()).toEqual(['haiku', 'sonnet']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('builds no Claude backend when no model uses Claude', () => {
+    const backends = createClaudeBackends({
+      models: { muse: models.muse! },
+      compression: { proxy: 'http://127.0.0.1:8787', route: 'all', output_shaper: false, on_proxy_down: 'restart_then_pause' },
+    } as RegistryConfig);
+    expect(backends).toEqual({});
   });
 });
