@@ -166,4 +166,11 @@ export class FactoryStore {
   canStartNewIssue(factoryId: string): boolean {
     return this.isOpen(factoryId);
   }
+
+  /**
+   * Get the list of known factory IDs.
+   */
+  knownFactoryIds(): string[] {
+    return Object.keys(this.state.factories);
+  }
 }

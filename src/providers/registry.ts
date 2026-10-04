@@ -10,6 +10,7 @@
  * Claude models are wrapped so every request carries an explicit effort,
  * clamped to the medium cap (plan principle 3).
  */
+import { createClaudeProvider } from './claude.js';
 import type { CompressionConfig } from '../config/types.js';
 import { OllamaProvider } from './ollama.js';
 import { OpenCodeProvider } from './opencode.js';
@@ -37,6 +38,9 @@ export interface RegistryModelEntry {
 /** Minimal shape of the config the registry needs. */
 export interface RegistryConfig {
   models: Record<string, RegistryModelEntry>;
+  compression?: {
+    proxy: string;
+  };
 }
 
 /**
@@ -85,6 +89,37 @@ class UnimplementedAdapter implements ModelProvider {
 export interface CreateProviderOptions {
   /** Compression config for Ollama and other local providers (optional for testing). */
   compression?: CompressionConfig;
+}
+
+/**
+ * Create the Claude provider backend from the config.
+ *
+ * Builds a Claude provider that can handle all Claude models in the config,
+ * routing through the Headroom proxy. Returns a ProviderBackends object that
+ * can be passed to `createProvider`.
+ *
+ * @throws Error if `compression.proxy` is not set in the config.
+ */
+export function createClaudeBackends(config: RegistryConfig): ProviderBackends {
+  const proxyUrl = config.compression?.proxy;
+  if (!proxyUrl) {
+    throw new Error('compression.proxy must be set to create Claude backends');
+  }
+
+  const backends: ProviderBackends = {};
+  const claudeModels: Record<string, { id: string }> = {};
+
+  for (const [modelKey, entry] of Object.entries(config.models)) {
+    if (entry.provider === 'claude') {
+      claudeModels[modelKey] = { id: entry.id };
+    }
+  }
+
+  if (Object.keys(claudeModels).length > 0) {
+    backends.claude = createClaudeProvider({ models: claudeModels }, proxyUrl);
+  }
+
+  return backends;
 }
 
 /**

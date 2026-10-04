@@ -87,6 +87,7 @@ class Guard:
         self.raised_for: str | None = None  # weekly reset time the raise applies to
         self.level = "open"  # open | soft | hard
         self.saved: dict | None = None
+        self.stopped: list[dict] = []  # agents a hard stop stopped: {id, name, issue}
 
     def weekly_limit(self, week_reset: str | None) -> float:
         if self.raised is None:
@@ -94,11 +95,11 @@ class Guard:
         new = parse_time(week_reset)
         if self.raised_for is None:
             self.raised_for = new
-        # A real weekly reset moves the reset time on by days. Small jitter or a
-        # missing value in one poll must never end the raise early.
-        passed = self.raised_for is not None and datetime.now(timezone.utc) >= self.raised_for
+        # Only a fresh reading whose reset time has moved on by days ends the raise.
+        # Not the clock: until Headroom polls again, the reading still describes the
+        # old week, and comparing its usage against the new limit stops everything.
         moved = new is not None and self.raised_for is not None and new - self.raised_for > timedelta(days=1)
-        if passed or moved:
+        if moved:
             log(f"Weekly usage reset: limit back to {DEFAULT_WEEKLY:.0f}%")
             self.raised = None
             return DEFAULT_WEEKLY
@@ -121,6 +122,7 @@ class Guard:
             for a in state["agents"]:
                 if a["status"] in BUSY:
                     send("POST", f"/api/agents/{a['id']}/stop")
+                    self.stopped.append({"id": a["id"], "name": a["name"], "issue": a.get("issueNumber")})
                     log(f"  stopped {a['name']} (#{a.get('issueNumber')})")
             log(f"HARD STOP ({why})")
             self.level = "hard"
@@ -131,13 +133,25 @@ class Guard:
         send("PATCH", "/api/settings", {"ceoHeartbeatMin": self.saved["heartbeat"]})
         for rid, auto in self.saved["repos"].items():
             send("PATCH", f"/api/repos/{urllib.parse.quote(rid, safe='')}", {"autoAssign": auto})
-        log(f"REOPENED ({why}). Stopped agents need a reset before they take work again.")
-        self.level, self.saved = "open", None
+        log(f"REOPENED ({why})")
+        for a in self.stopped:
+            try:
+                send("POST", f"/api/agents/{a['id']}/reset")
+                if a["issue"]:
+                    send("POST", f"/api/agents/{a['id']}/assign", {"issueNumber": a["issue"], "note": "Resumed after a usage stop."})
+                log(f"  resumed {a['name']}" + (f" on #{a['issue']}" if a["issue"] else ""))
+            except Exception as e:  # already busy, issue closed, etc.
+                log(f"  could not resume {a['name']}: {e}")
+        self.level, self.saved, self.stopped = "open", None, []
 
     def tick(self) -> None:
         r = readings()
         if r is None:
             log("no usage reading from Headroom yet")
+            return
+        week_reset = parse_time(r["week_reset"])
+        if week_reset is not None and week_reset <= datetime.now(timezone.utc):
+            log(f"stale reading (weekly window ended {r['week_reset']}); waiting for Headroom's next poll")
             return
         limit = self.weekly_limit(r["week_reset"])
         status = f"weekly {r['week']:.0f}%/{limit:.0f}%  5-hour {r['five']:.0f}%/{FIVE_HOUR_PAUSE:.0f}%"

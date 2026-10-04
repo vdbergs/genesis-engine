@@ -144,11 +144,33 @@ export interface ContextConfig {
   clear_on_issue_done: boolean;
 }
 
+export interface ToolsConfig {
+  /** Milliseconds before a run_command call times out. */
+  command_timeout_ms: number;
+  /** Allow-listed commands that run_command can execute (e.g. test, lint, typecheck, build). */
+  allowed_commands: string[];
+  /** Maximum number of bytes to return from a single tool call result. */
+  max_output_bytes: number;
+}
+
 export interface DispatcherConfig {
   /** Which classifier to use for sizing and risk flagging. */
   classifier: ClassifierName;
   /** Configuration for the rules-based classifier. */
   rules?: RulesClassifierConfig;
+}
+
+export interface WatchdogConfig {
+  /** Number of turns to keep in the session summary (default: 10). */
+  summary_window?: number;
+  /** Turns without file changes before flagging stuck (default: 5). */
+  no_change_threshold?: number;
+  /** Error repeats before flagging stuck (default: 3). */
+  error_repeat_threshold?: number;
+  /** After which turn to start checking (default: 5, to let agents warm up). */
+  check_after_turn?: number;
+  /** Check every M turns after check_after_turn (default: 10). */
+  check_interval?: number;
 }
 
 /** Root orchestrator config: one file holds every model/role/tier/limit assignment. */
@@ -162,5 +184,7 @@ export interface GenesisConfig {
   tiers: TiersConfig;
   usage: UsageConfig;
   context: ContextConfig;
+  tools: ToolsConfig;
   dispatcher: DispatcherConfig;
+  watchdog?: WatchdogConfig;
 }
