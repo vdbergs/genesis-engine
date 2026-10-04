@@ -13,6 +13,7 @@
 import { createClaudeProvider } from './claude.js';
 import type { CompressionConfig } from '../config/types.js';
 import { OllamaProvider } from './ollama.js';
+import { OpenCodeProvider } from './opencode.js';
 import {
   clampClaudeEffort,
   type ModelProvider,
@@ -155,6 +156,15 @@ export function createProvider(
           provider: 'ollama',
           id: ollamaEntry.id,
           num_ctx: ollamaEntry.num_ctx ?? 65536,
+        },
+      );
+    } else if (entry.provider === 'opencode' && options.compression) {
+      const opencodeEntry = entry as RegistryModelEntry & { provider: 'opencode' };
+      backend = new OpenCodeProvider(
+        options.compression,
+        {
+          provider: 'opencode',
+          id: opencodeEntry.id,
         },
       );
     } else {
