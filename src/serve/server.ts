@@ -1,0 +1,444 @@
+/**
+ * HTTP server: snapshot, events, commands, health endpoints.
+ *
+ * Listens on 127.0.0.1 only, refuses 0.0.0.0. WebSocket sends hello + heartbeat.
+ * Commands are validated against origin (127.0.0.1 or localhost only).
+ */
+
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { readFileSync, statSync } from 'node:fs';
+import nodePath from 'node:path';
+import { buildSnapshot, mapEventToWorldEvent } from '../world/snapshot.js';
+import { handleCommand } from '../world/commands.js';
+import type { WorldEvent, WorldCommand } from '../world/index.js';
+import type { ServeConfig, ServeDependencies } from './types.js';
+
+type PathImpl = Pick<typeof nodePath, 'resolve' | 'join' | 'sep'>;
+
+/**
+ * Map a URL pathname onto a file under staticDir, or null if it would escape it.
+ *
+ * The pathname is split on '/' (URL semantics) before any OS path function sees
+ * it, so Windows separators can't change its meaning. Segments that decode to
+ * '..', contain a separator, a drive/stream colon or a null byte are rejected.
+ * `path` is injectable so tests can exercise win32 behaviour on POSIX CI.
+ */
+export function resolveStaticPath(
+  staticDir: string,
+  pathname: string,
+  path: PathImpl = nodePath,
+): string | null {
+  const segments: string[] = [];
+  for (const raw of pathname.split('/')) {
+    let segment: string;
+    try {
+      segment = decodeURIComponent(raw);
+    } catch {
+      return null;
+    }
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..' || /[\\/:\0]/.test(segment)) return null;
+    segments.push(segment);
+  }
+
+  const baseDir = path.resolve(staticDir);
+  const resolved = path.join(baseDir, ...segments);
+  if (resolved !== baseDir && !resolved.startsWith(baseDir.endsWith(path.sep) ? baseDir : baseDir + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+/** Server implementation. */
+export class GenesisServer {
+  private server: ReturnType<typeof createServer> | null = null;
+  private wss: WebSocketServer | null = null;
+  private listeners: Set<WebSocket> = new Set();
+  private heartbeatInterval: NodeJS.Timeout | null = null;
+  private isRunning = false;
+
+  constructor(
+    private serveConfig: ServeConfig,
+    private deps: ServeDependencies,
+  ) {}
+
+  /** Start the server. */
+  async start(): Promise<void> {
+    if (this.isRunning) {
+      throw new Error('Server is already running');
+    }
+
+    // Validate hostname
+    const hostname = this.serveConfig.hostname || '127.0.0.1';
+    if (hostname !== '127.0.0.1' && hostname !== 'localhost') {
+      throw new Error(`Invalid hostname: ${hostname}. Only 127.0.0.1 and localhost are allowed.`);
+    }
+
+    this.server = createServer((req, res) => this.handleRequest(req, res));
+    this.wss = new WebSocketServer({ noServer: true });
+
+    // Handle WebSocket upgrade
+    this.server.on('upgrade', (req, socket, head) => {
+      const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+      if (pathname === '/api/events') {
+        // Validate origin on WebSocket upgrade
+        const origin = req.headers.origin;
+        if (!this.isAllowedOrigin(origin)) {
+          socket.destroy();
+          return;
+        }
+        this.wss!.handleUpgrade(req, socket, head, (ws) => {
+          this.handleWebSocket(ws);
+        });
+      } else {
+        socket.destroy();
+      }
+    });
+
+    return new Promise((resolve, reject) => {
+      this.server!.listen(this.serveConfig.port, hostname, () => {
+        this.isRunning = true;
+        console.log(`Server listening on ${hostname}:${this.serveConfig.port}`);
+        this.startHeartbeat();
+        resolve();
+      });
+      this.server!.once('error', reject);
+    });
+  }
+
+  /** Stop the server. */
+  async stop(): Promise<void> {
+    if (!this.isRunning) {
+      return;
+    }
+
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = null;
+    }
+
+    // Close all WebSocket connections
+    for (const ws of this.listeners) {
+      ws.terminate();
+    }
+    this.listeners.clear();
+
+    if (this.wss) {
+      this.wss.close();
+      this.wss = null;
+    }
+
+    return new Promise((resolve, reject) => {
+      if (!this.server) {
+        resolve();
+        return;
+      }
+      this.server.close((err) => {
+        this.server = null;
+        this.isRunning = false;
+        if (err) {
+          reject(err);
+        } else {
+          resolve();
+        }
+      });
+    });
+  }
+
+  /** Handle HTTP requests. */
+  private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+
+    try {
+      if (req.method === 'GET' && pathname === '/api/snapshot') {
+        const snapshot = await buildSnapshot({
+          factoryStore: this.deps.factoryStore.getState(),
+          usageLimits: this.deps.usageState,
+          escalation: this.deps.ladderConfig.escalation,
+          queuedIssues: [],
+          activeIssues: [],
+          eventLog: this.deps.eventLog.getAll(),
+          factoryTiers: { default: 'silver' },
+          headroomTokensSavedToday: 0,
+          proxyHealthy: true,
+          nowMs: Date.now(),
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(snapshot));
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/health') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, version: this.deps.version }));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/commands') {
+        await this.handleCommand(req, res);
+        return;
+      }
+
+      // Try to serve static files if staticDir is configured
+      if (req.method === 'GET' && this.serveConfig.staticDir) {
+        await this.handleStaticFile(pathname, res);
+        return;
+      }
+
+      // 404 for unknown endpoints
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: message }));
+    }
+  }
+
+  /** Handle POST /api/commands. */
+  private async handleCommand(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // Check origin
+    const origin = req.headers.origin;
+    if (!this.isAllowedOrigin(origin)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Origin not allowed' }));
+      return;
+    }
+
+    // Read body
+    return new Promise<void>((resolve) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
+      req.on('end', async () => {
+        try {
+          const body = Buffer.concat(chunks).toString('utf-8');
+          const parsed = JSON.parse(body) as unknown;
+
+          // Validate it's an object with a type property
+          if (!parsed || typeof parsed !== 'object' || !('type' in parsed)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Invalid command: missing type' }));
+            resolve();
+            return;
+          }
+
+          const cmd = parsed as WorldCommand;
+
+          // Validate command type is known
+          const validTypes = [
+            'factory.open', 'factory.close', 'factory.openAll', 'factory.closeAll',
+            'usage.raiseLimit', 'usage.keepClosed',
+            'needsYou.retry', 'needsYou.dismiss',
+          ];
+          if (!validTypes.includes(cmd.type)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Unknown command type' }));
+            resolve();
+            return;
+          }
+
+          const result = await handleCommand(cmd, {
+            config: this.deps.config,
+            factoryStore: this.deps.factoryStore,
+            eventLog: this.deps.eventLog,
+            usageState: this.deps.usageState,
+            ladderConfig: this.deps.ladderConfig,
+          });
+
+          if (result.ok) {
+            // Broadcast all emitted events to WebSocket clients
+            for (const event of result.events) {
+              const worldEvent = mapEventToWorldEvent(event);
+              if (worldEvent) {
+                this.broadcastEvent(worldEvent);
+              }
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, events: result.events }));
+          } else {
+            // Determine if this is a 409 (not allowed) or 400 (validation error)
+            const statusCode = result.error.reason === 'factory_not_closed' ? 409 : 400;
+            res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: result.error }));
+          }
+        } catch (err) {
+          // Check if it's a JSON parse error or unknown command type
+          const isJsonError = err instanceof SyntaxError;
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          const message = isJsonError ? 'Invalid JSON' : 'Invalid command';
+          res.end(JSON.stringify({ ok: false, error: message }));
+        }
+        resolve();
+      });
+      req.on('error', () => {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Request error' }));
+        resolve();
+      });
+    });
+  }
+
+  /** Handle WebSocket connection. */
+  private async handleWebSocket(ws: WebSocket): Promise<void> {
+    this.listeners.add(ws);
+
+    // Send hello with current snapshot
+    try {
+      const snapshot = await buildSnapshot({
+        factoryStore: this.deps.factoryStore.getState(),
+        usageLimits: this.deps.usageState,
+        escalation: this.deps.ladderConfig.escalation,
+        queuedIssues: [],
+        activeIssues: [],
+        eventLog: this.deps.eventLog.getAll(),
+        factoryTiers: { 'default': 'silver' },
+        headroomTokensSavedToday: 0,
+        proxyHealthy: true,
+        nowMs: Date.now(),
+      });
+      ws.send(JSON.stringify({ type: 'hello', snapshot }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ws.send(JSON.stringify({ type: 'error', message }));
+      ws.close();
+      this.listeners.delete(ws);
+      return;
+    }
+
+    ws.on('close', () => {
+      this.listeners.delete(ws);
+    });
+
+    ws.on('error', (error: Error) => {
+      console.error('WebSocket error:', error);
+      this.listeners.delete(ws);
+    });
+  }
+
+  /** Start heartbeat for all WebSocket listeners. */
+  private startHeartbeat(): void {
+    this.heartbeatInterval = setInterval(() => {
+      for (const ws of this.listeners) {
+        if (ws.readyState === 1) { // 1 = OPEN
+          ws.send(JSON.stringify({ type: 'heartbeat' }));
+        }
+      }
+    }, 15000); // 15 seconds
+  }
+
+  /** Broadcast event to all WebSocket listeners. */
+  broadcastEvent(event: WorldEvent): void {
+    const msg = JSON.stringify({ type: 'event', event });
+    for (const ws of this.listeners) {
+      if (ws.readyState === 1) { // 1 = OPEN
+        ws.send(msg);
+      }
+    }
+  }
+
+  /** Serve static files from staticDir. */
+  private async handleStaticFile(pathname: string, res: ServerResponse): Promise<void> {
+    if (!this.serveConfig.staticDir) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+      return;
+    }
+
+    const resolvedPath = resolveStaticPath(this.serveConfig.staticDir, pathname);
+    if (resolvedPath === null) {
+      // Path traversal attempt
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      res.end('Forbidden');
+      return;
+    }
+
+    try {
+      const stats = statSync(resolvedPath);
+
+      if (stats.isDirectory()) {
+        // Try to serve index.html for directories
+        const indexPath = nodePath.join(resolvedPath, 'index.html');
+        try {
+          const content = readFileSync(indexPath);
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(content);
+          return;
+        } catch {
+          // Directory exists but no index.html
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          res.end('Not Found');
+          return;
+        }
+      }
+
+      if (stats.isFile()) {
+        // Read as bytes: images and other binary assets must not be decoded as UTF-8.
+        const content = readFileSync(resolvedPath);
+        const ext = resolvedPath.toLowerCase();
+        let contentType = 'text/plain; charset=utf-8';
+
+        if (ext.endsWith('.html')) {
+          contentType = 'text/html; charset=utf-8';
+        } else if (ext.endsWith('.css')) {
+          contentType = 'text/css; charset=utf-8';
+        } else if (ext.endsWith('.js')) {
+          contentType = 'application/javascript; charset=utf-8';
+        } else if (ext.endsWith('.json')) {
+          contentType = 'application/json; charset=utf-8';
+        } else if (ext.endsWith('.svg')) {
+          contentType = 'image/svg+xml; charset=utf-8';
+        } else if (ext.endsWith('.png')) {
+          contentType = 'image/png';
+        } else if (ext.endsWith('.jpg') || ext.endsWith('.jpeg')) {
+          contentType = 'image/jpeg';
+        } else if (ext.endsWith('.gif')) {
+          contentType = 'image/gif';
+        } else if (ext.endsWith('.ico')) {
+          contentType = 'image/x-icon';
+        }
+
+        res.writeHead(200, { 'Content-Type': contentType });
+        res.end(content);
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+    } catch {
+      // File not found or other error
+      // Try serving index.html as fallback for SPA
+      try {
+        const indexPath = nodePath.resolve(this.serveConfig.staticDir, 'index.html');
+        const indexStats = statSync(indexPath);
+        if (indexStats.isFile()) {
+          const content = readFileSync(indexPath);
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(content);
+          return;
+        }
+      } catch {
+        // index.html doesn't exist either
+      }
+
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+    }
+  }
+
+  /** Check if origin is allowed. */
+  private isAllowedOrigin(origin: string | undefined): boolean {
+    if (!origin) {
+      return false;
+    }
+    try {
+      const url = new URL(origin);
+      const hostname = url.hostname;
+      return hostname === '127.0.0.1' || hostname === 'localhost';
+    } catch {
+      return false;
+    }
+  }
+}

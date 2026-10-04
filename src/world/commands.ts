@@ -75,7 +75,7 @@ export type WorldCommand =
 /** Typed error results for each command. */
 export type CommandError =
   | { command: 'factory.open' | 'factory.close'; reason: 'factory_id_unknown' }
-  | { command: 'usage.raiseLimit'; reason: 'invalid_raise_value' }
+  | { command: 'usage.raiseLimit'; reason: 'invalid_raise_value' | 'factory_not_closed' }
   | { command: 'needsYou.retry'; reason: 'tier_cannot_reach_rung' | 'rung_index_invalid' };
 
 /** Success result with emitted events. */
@@ -174,6 +174,15 @@ export async function handleCommand(
     }
 
     case 'usage.raiseLimit': {
+      if (deps.usageState.factoryOpen) {
+        return {
+          ok: false,
+          error: {
+            command: 'usage.raiseLimit',
+            reason: 'factory_not_closed',
+          },
+        };
+      }
       const validOptions = deps.config.usage.raise_options;
       if (!validOptions.includes(cmd.newLimit)) {
         return {

@@ -184,4 +184,11 @@ export class FactoryStore {
   knownFactoryIds(): string[] {
     return Object.keys(this.state.factories);
   }
+
+  /**
+   * Get the current state (for snapshot building).
+   */
+  getState(): FactoryStoreState {
+    return this.state;
+  }
 }
