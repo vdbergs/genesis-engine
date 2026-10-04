@@ -46,7 +46,7 @@ export class FakeEventLog {
       callsPerRoleModel: {},
       tokensPerModel: {},
       issuesPerRung: {},
-      passRatePerRole: {},
+      passRatePerRung: {},
     };
   }
 }

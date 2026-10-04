@@ -27,10 +27,10 @@ export interface SummaryResult {
   callsPerRoleModel: Record<string, Record<string, number>>;
   /** Total tokens consumed per model. */
   tokensPerModel: Record<string, number>;
-  /** How many issues reached each rung (by rung index). */
-  issuesPerRung: Record<number, number>;
-  /** Pass rate per role (0–1). */
-  passRatePerRole: Record<string, number>;
+  /** How many unique issues reached each rung (by rung index). */
+  issuesPerRung: Record<number, Set<number>>;
+  /** Pass rate per rung (by rung index, 0–1). */
+  passRatePerRung: Record<number, number>;
 }
 
 export class EventLog {
@@ -76,7 +76,7 @@ export class EventLog {
       callsPerRoleModel: {},
       tokensPerModel: {},
       issuesPerRung: {},
-      passRatePerRole: {},
+      passRatePerRung: {},
     };
 
     // Build set of dates to check (inclusive range)
@@ -87,9 +87,9 @@ export class EventLog {
       dates.push(d.toISOString().split('T')[0]);
     }
 
-    // Track pass/fail counts per role for rate calculation
-    const passCountPerRole: Record<string, number> = {};
-    const failCountPerRole: Record<string, number> = {};
+    // Track pass/fail counts per rung for rate calculation
+    const passCountPerRung: Record<number, number> = {};
+    const failCountPerRung: Record<number, number> = {};
 
     // Read and parse events from each daily file
     for (const dateStr of dates) {
@@ -134,42 +134,48 @@ export class EventLog {
           const totalTokens = callEvent.inputTokens + callEvent.outputTokens;
           summary.tokensPerModel[model] = (summary.tokensPerModel[model] ?? 0) + totalTokens;
         } else if (event.kind === 'escalation') {
-          // Track max rung reached per issue (we'll count unique max rungs)
+          // Track unique issues per rung
           const toRung = event.toRung;
-          summary.issuesPerRung[toRung] = (summary.issuesPerRung[toRung] ?? 0) + 1;
+          const issueNum = event.issue;
+          if (!summary.issuesPerRung[toRung]) {
+            summary.issuesPerRung[toRung] = new Set<number>();
+          }
+          summary.issuesPerRung[toRung].add(issueNum);
         } else if (event.kind === 'review_verdict') {
           const verdictEvent = event as ReviewVerdictEvent;
-          const role = verdictEvent.role;
+          const rung = verdictEvent.rung;
 
           // Track pass/fail for rate calculation
-          if (!passCountPerRole[role]) {
-            passCountPerRole[role] = 0;
+          if (!passCountPerRung[rung]) {
+            passCountPerRung[rung] = 0;
           }
-          if (!failCountPerRole[role]) {
-            failCountPerRole[role] = 0;
+          if (!failCountPerRung[rung]) {
+            failCountPerRung[rung] = 0;
           }
 
           if (verdictEvent.pass) {
-            passCountPerRole[role]++;
+            passCountPerRung[rung]++;
           } else {
-            failCountPerRole[role]++;
+            failCountPerRung[rung]++;
           }
         }
       }
     }
 
-    // Calculate pass rates
-    for (const role in passCountPerRole) {
-      const pass = passCountPerRole[role];
-      const fail = failCountPerRole[role] ?? 0;
+    // Calculate pass rates per rung
+    for (const rung in passCountPerRung) {
+      const rungNum = parseInt(rung, 10);
+      const pass = passCountPerRung[rungNum];
+      const fail = failCountPerRung[rungNum] ?? 0;
       const total = pass + fail;
-      summary.passRatePerRole[role] = total > 0 ? pass / total : 0;
+      summary.passRatePerRung[rungNum] = total > 0 ? pass / total : 0;
     }
 
-    // Also include roles with only failures
-    for (const role in failCountPerRole) {
-      if (!summary.passRatePerRole[role]) {
-        summary.passRatePerRole[role] = 0;
+    // Also include rungs with only failures
+    for (const rung in failCountPerRung) {
+      const rungNum = parseInt(rung, 10);
+      if (!summary.passRatePerRung[rungNum]) {
+        summary.passRatePerRung[rungNum] = 0;
       }
     }
 

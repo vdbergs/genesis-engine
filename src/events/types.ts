@@ -40,6 +40,7 @@ export interface ReviewVerdictEvent {
   factory: string;
   issue: number;
   role: RoleName;
+  rung: number;
   pass: boolean;
   timestamp: number;
 }

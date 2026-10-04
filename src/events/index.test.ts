@@ -7,7 +7,7 @@
 
 import { readFileSync, rmSync, existsSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { EventLog } from './index.js';
 import type { Event } from './types.js';
 
@@ -223,7 +223,7 @@ describe('EventLog', () => {
       expect(summary.tokensPerModel).toEqual({ muse: 450 });
     });
 
-    it('counts issues per rung from escalation events', () => {
+    it('counts unique issues per rung from escalation events', () => {
       const log = new EventLog({ stateDir: tempDir });
       const baseDate = new Date('2026-10-04').getTime();
 
@@ -263,11 +263,12 @@ describe('EventLog', () => {
 
       const summary = log.summarize('2026-10-04', '2026-10-04');
 
-      // Two escalations to rung 1, one to rung 2
-      expect(summary.issuesPerRung).toEqual({ 1: 2, 2: 1 });
+      // Two issues reached rung 1 (issue 1 and 2), one reached rung 2 (issue 1)
+      expect(summary.issuesPerRung[1]?.size).toBe(2);
+      expect(summary.issuesPerRung[2]?.size).toBe(1);
     });
 
-    it('calculates pass rate per role', () => {
+    it('calculates pass rate per rung', () => {
       const log = new EventLog({ stateDir: tempDir });
       const baseDate = new Date('2026-10-04').getTime();
 
@@ -277,6 +278,7 @@ describe('EventLog', () => {
           factory: 'test',
           issue: 1,
           role: 'reviewer',
+          rung: 0,
           pass: true,
           timestamp: baseDate,
         },
@@ -285,6 +287,7 @@ describe('EventLog', () => {
           factory: 'test',
           issue: 2,
           role: 'reviewer',
+          rung: 0,
           pass: true,
           timestamp: baseDate + 1000,
         },
@@ -293,6 +296,7 @@ describe('EventLog', () => {
           factory: 'test',
           issue: 3,
           role: 'reviewer',
+          rung: 0,
           pass: false,
           timestamp: baseDate + 2000,
         },
@@ -301,6 +305,7 @@ describe('EventLog', () => {
           factory: 'test',
           issue: 4,
           role: 'critic',
+          rung: 1,
           pass: false,
           timestamp: baseDate + 3000,
         },
@@ -312,19 +317,20 @@ describe('EventLog', () => {
 
       const summary = log.summarize('2026-10-04', '2026-10-04');
 
-      expect(summary.passRatePerRole).toEqual({
-        reviewer: 2 / 3, // 2 pass, 1 fail
-        critic: 0, // 0 pass, 1 fail
+      expect(summary.passRatePerRung).toEqual({
+        0: 2 / 3, // 2 pass, 1 fail on rung 0
+        1: 0, // 0 pass, 1 fail on rung 1
       });
     });
 
     it('handles multi-day date ranges', () => {
-      const log = new EventLog({ stateDir: tempDir });
-      const date1 = new Date('2026-10-04').getTime();
-      const date2 = new Date('2026-10-05').getTime();
+      vi.useFakeTimers();
+      try {
+        const log = new EventLog({ stateDir: tempDir });
 
-      const events: Event[] = [
-        {
+        // Set clock to 2026-10-04 and record first event
+        vi.setSystemTime(new Date('2026-10-04T10:00:00Z'));
+        const event1: Event = {
           kind: 'model_call',
           factory: 'test',
           issue: 1,
@@ -335,9 +341,13 @@ describe('EventLog', () => {
           outputTokens: 50,
           durationMs: 500,
           viaProxy: true,
-          timestamp: date1,
-        },
-        {
+          timestamp: Date.now(),
+        };
+        log.record(event1);
+
+        // Advance clock to 2026-10-05 and record second event
+        vi.setSystemTime(new Date('2026-10-05T10:00:00Z'));
+        const event2: Event = {
           kind: 'model_call',
           factory: 'test',
           issue: 2,
@@ -348,85 +358,94 @@ describe('EventLog', () => {
           outputTokens: 100,
           durationMs: 1000,
           viaProxy: true,
-          timestamp: date2,
-        },
-      ];
+          timestamp: Date.now(),
+        };
+        log.record(event2);
 
-      for (const event of events) {
-        log.record(event);
+        const summary = log.summarize('2026-10-04', '2026-10-05');
+
+        // Both events should be aggregated from two different daily files
+        expect(summary.callsPerRoleModel).toEqual({ worker: { muse: 2 } });
+        expect(summary.tokensPerModel).toEqual({ muse: 450 });
+      } finally {
+        vi.useRealTimers();
       }
-
-      const summary = log.summarize('2026-10-04', '2026-10-05');
-
-      // Both events should be aggregated
-      expect(summary.callsPerRoleModel).toEqual({ worker: { muse: 2 } });
-      expect(summary.tokensPerModel).toEqual({ muse: 450 });
     });
 
     it('skips missing date files gracefully', () => {
-      const log = new EventLog({ stateDir: tempDir });
-      const date1 = new Date('2026-10-04').getTime();
+      vi.useFakeTimers();
+      try {
+        const log = new EventLog({ stateDir: tempDir });
 
-      const event: Event = {
-        kind: 'model_call',
-        factory: 'test',
-        issue: 1,
-        role: 'worker',
-        model: 'muse',
-        effort: 'medium',
-        inputTokens: 100,
-        outputTokens: 50,
-        durationMs: 500,
-        viaProxy: true,
-        timestamp: date1,
-      };
+        // Record event on 2026-10-04
+        vi.setSystemTime(new Date('2026-10-04T10:00:00Z'));
+        const event: Event = {
+          kind: 'model_call',
+          factory: 'test',
+          issue: 1,
+          role: 'worker',
+          model: 'muse',
+          effort: 'medium',
+          inputTokens: 100,
+          outputTokens: 50,
+          durationMs: 500,
+          viaProxy: true,
+          timestamp: Date.now(),
+        };
+        log.record(event);
 
-      log.record(event);
+        // Summarize over range that includes missing dates (2026-10-03 and 2026-10-05)
+        const summary = log.summarize('2026-10-03', '2026-10-05');
 
-      // Summarize over range that includes missing dates
-      const summary = log.summarize('2026-10-03', '2026-10-05');
-
-      expect(summary.callsPerRoleModel).toEqual({ worker: { muse: 1 } });
+        expect(summary.callsPerRoleModel).toEqual({ worker: { muse: 1 } });
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('skips malformed JSON lines with a warning', () => {
-      const log = new EventLog({ stateDir: tempDir });
-      const baseDate = new Date('2026-10-04').getTime();
+      vi.useFakeTimers();
+      try {
+        const log = new EventLog({ stateDir: tempDir });
 
-      const event: Event = {
-        kind: 'model_call',
-        factory: 'test',
-        issue: 1,
-        role: 'worker',
-        model: 'muse',
-        effort: 'medium',
-        inputTokens: 100,
-        outputTokens: 50,
-        durationMs: 500,
-        viaProxy: true,
-        timestamp: baseDate,
-      };
+        vi.setSystemTime(new Date('2026-10-04T10:00:00Z'));
+        const event: Event = {
+          kind: 'model_call',
+          factory: 'test',
+          issue: 1,
+          role: 'worker',
+          model: 'muse',
+          effort: 'medium',
+          inputTokens: 100,
+          outputTokens: 50,
+          durationMs: 500,
+          viaProxy: true,
+          timestamp: Date.now(),
+        };
 
-      log.record(event);
+        log.record(event);
 
-      // Manually append a malformed line
-      const dateStr = new Date(baseDate).toISOString().split('T')[0];
-      const filePath = join(tempDir, `events.${dateStr}.jsonl`);
-      appendFileSync(filePath, 'not valid json at all\n');
+        // Manually append a malformed line
+        const dateStr = '2026-10-04';
+        const filePath = join(tempDir, `events.${dateStr}.jsonl`);
+        appendFileSync(filePath, 'not valid json at all\n');
 
-      // Should skip the bad line and process the good one
-      const consoleSpy = { warned: false };
-      const originalWarn = console.warn;
-      console.warn = () => {
-        consoleSpy.warned = true;
-      };
+        // Should skip the bad line and process the good one
+        const consoleSpy = { warned: false };
+        const originalWarn = console.warn;
+        console.warn = () => {
+          consoleSpy.warned = true;
+        };
 
-      const summary = log.summarize('2026-10-04', '2026-10-04');
+        const summary = log.summarize('2026-10-04', '2026-10-04');
 
-      console.warn = originalWarn;
+        console.warn = originalWarn;
 
-      expect(consoleSpy.warned).toBe(true);
-      expect(summary.callsPerRoleModel).toEqual({ worker: { muse: 1 } });
+        expect(consoleSpy.warned).toBe(true);
+        expect(summary.callsPerRoleModel).toEqual({ worker: { muse: 1 } });
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('handles empty date range', () => {
@@ -438,79 +457,87 @@ describe('EventLog', () => {
       expect(summary.callsPerRoleModel).toEqual({});
       expect(summary.tokensPerModel).toEqual({});
       expect(summary.issuesPerRung).toEqual({});
-      expect(summary.passRatePerRole).toEqual({});
+      expect(summary.passRatePerRung).toEqual({});
     });
 
     it('records all event types without error', () => {
-      const log = new EventLog({ stateDir: tempDir });
-      const baseDate = new Date('2026-10-04').getTime();
+      vi.useFakeTimers();
+      try {
+        const log = new EventLog({ stateDir: tempDir });
 
-      const events: Event[] = [
-        {
-          kind: 'model_call',
-          factory: 'test',
-          issue: 1,
-          role: 'worker',
-          model: 'muse',
-          effort: 'medium',
-          inputTokens: 100,
-          outputTokens: 50,
-          durationMs: 500,
-          viaProxy: true,
-          timestamp: baseDate,
-        },
-        {
-          kind: 'escalation',
-          factory: 'test',
-          issue: 1,
-          fromRung: 0,
-          toRung: 1,
-          reason: 'max_rounds_exceeded',
-          timestamp: baseDate + 1000,
-        },
-        {
-          kind: 'review_verdict',
-          factory: 'test',
-          issue: 1,
-          role: 'reviewer',
-          pass: true,
-          timestamp: baseDate + 2000,
-        },
-        {
-          kind: 'usage_event',
-          factory: 'test',
-          provider: 'claude',
-          tokens: 500,
-          timestamp: baseDate + 3000,
-        },
-        {
-          kind: 'factory_open_close',
-          factory: 'test',
-          event: 'open',
-          timestamp: baseDate + 4000,
-        },
-        {
-          kind: 'compaction',
-          factory: 'test',
-          issue: 1,
-          model: 'muse',
-          reason: 'context_full',
-          timestamp: baseDate + 5000,
-        },
-      ];
+        vi.setSystemTime(new Date('2026-10-04T10:00:00Z'));
+        const now = Date.now();
 
-      for (const event of events) {
-        log.record(event);
-      }
+        const events: Event[] = [
+          {
+            kind: 'model_call',
+            factory: 'test',
+            issue: 1,
+            role: 'worker',
+            model: 'muse',
+            effort: 'medium',
+            inputTokens: 100,
+            outputTokens: 50,
+            durationMs: 500,
+            viaProxy: true,
+            timestamp: now,
+          },
+          {
+            kind: 'escalation',
+            factory: 'test',
+            issue: 1,
+            fromRung: 0,
+            toRung: 1,
+            reason: 'max_rounds_exceeded',
+            timestamp: now + 1000,
+          },
+          {
+            kind: 'review_verdict',
+            factory: 'test',
+            issue: 1,
+            role: 'reviewer',
+            rung: 0,
+            pass: true,
+            timestamp: now + 2000,
+          },
+          {
+            kind: 'usage_event',
+            factory: 'test',
+            provider: 'claude',
+            tokens: 500,
+            timestamp: now + 3000,
+          },
+          {
+            kind: 'factory_open_close',
+            factory: 'test',
+            event: 'open',
+            timestamp: now + 4000,
+          },
+          {
+            kind: 'compaction',
+            factory: 'test',
+            issue: 1,
+            model: 'muse',
+            reason: 'context_full',
+            timestamp: now + 5000,
+          },
+        ];
 
-      const dateStr = new Date(baseDate).toISOString().split('T')[0];
-      const filePath = join(tempDir, `events.${dateStr}.jsonl`);
-      const content = readFileSync(filePath, 'utf8');
-      const lines = content.split('\n').filter((l) => l.length > 0);
+        for (const event of events) {
+          log.record(event);
+        }
 
-      expect(lines).toHaveLength(6);
-      for (let i = 0; i < events.length; i++) {
-        expect(JSON.parse(lines[i])).toEqual(events[i]);
+        const dateStr = '2026-10-04';
+        const filePath = join(tempDir, `events.${dateStr}.jsonl`);
+        const content = readFileSync(filePath, 'utf8');
+        const lines = content.split('\n').filter((l) => l.length > 0);
+
+        expect(lines).toHaveLength(6);
+        for (let i = 0; i < events.length; i++) {
+          expect(JSON.parse(lines[i])).toEqual(events[i]);
+        }
+      } finally {
+        vi.useRealTimers();
       }
     });
   });
