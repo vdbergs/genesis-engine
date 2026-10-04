@@ -10,6 +10,8 @@ import { FactoryStore } from './factory/store.js';
 import { EventLog } from './events/index.js';
 import { FactoryCommand } from './commands/factory.js';
 import { EventsCommand } from './commands/events.js';
+import { ApprovalsCommand } from './commands/approvals.js';
+import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from './approvals/index.js';
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -133,13 +135,14 @@ async function main(): Promise<void> {
       // Same state directory as `genesis run`, so the world shows what the orchestrator is doing.
       const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
       mkdirSync(stateDir, { recursive: true });
+      const eventLog = new EventLog({ stateDir });
 
       const server = new GenesisServer(
         { port, staticDir },
         {
           config,
           factoryStore: new FactoryStore({ stateDir }),
-          eventLog: new EventLog({ stateDir }),
+          eventLog,
           usageState: {
             weeklyLimit: config.usage?.weekly_limit_default ?? 0.5,
             weeklyAlertsSentThisWeek: [],
@@ -155,6 +158,11 @@ async function main(): Promise<void> {
             limits: config.limits,
           },
           version: getVersion(),
+          approvals: new Approvals({
+            policy: new ApprovalPolicy(config.approvals ?? DEFAULT_APPROVALS, config.tools.allowed_commands),
+            store: new ApprovalStore({ stateDir }),
+            events: eventLog,
+          }),
           configPath: resolveConfigPath(configPath),
         },
       );
@@ -181,6 +189,12 @@ async function main(): Promise<void> {
     const events = new EventsCommand();
     const exitCode = await events.execute(args.slice(1));
     process.exitCode = exitCode;
+    return;
+  }
+
+  if (args[0] === 'approvals') {
+    const approvals = new ApprovalsCommand();
+    process.exitCode = await approvals.execute(args.slice(1));
     return;
   }
 

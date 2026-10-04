@@ -72,6 +72,36 @@ export interface CompactionEvent {
   timestamp: number;
 }
 
+/** An agent asked the owner for permission (an ask-level action). */
+export interface ApprovalRequestedEvent {
+  kind: 'approval_requested';
+  factory: string;
+  issue?: number;
+  requestId: string;
+  requestedBy: string;
+  /** The command or change, secrets redacted. */
+  action: string;
+  why: string;
+  timestamp: number;
+}
+
+/** An approval was decided: by the owner (ask) or by the policy (deny). */
+export interface ApprovalDecisionEvent {
+  kind: 'approval_decision';
+  factory: string;
+  issue?: number;
+  /** Absent for policy denials, which never become a request. */
+  requestId?: string;
+  requestedBy: string;
+  action: string;
+  decision: 'approve' | 'deny';
+  /** `owner` or `policy`. */
+  decidedBy: string;
+  via: 'client' | 'cli' | 'notifier' | 'policy';
+  note?: string;
+  timestamp: number;
+}
+
 /** Poller alert: usage alert, limit reached, or pause event. */
 export interface PollerAlertEvent {
   kind: 'poller_alert';
@@ -90,4 +120,6 @@ export type Event =
   | UsageEvent
   | FactoryOpenCloseEvent
   | CompactionEvent
+  | ApprovalRequestedEvent
+  | ApprovalDecisionEvent
   | PollerAlertEvent;

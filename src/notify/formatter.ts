@@ -3,6 +3,7 @@
  */
 
 import type {
+  ApprovalNeededNotification,
   FiveHourPauseNotification,
   LimitReachedNotification,
   Notification,
@@ -50,6 +51,11 @@ export function formatNeedsYou(msg: NeedsYouNotification): string {
   return `Issue #${msg.issue} at factory ${msg.factory} needs you: ${msg.summary}`;
 }
 
+/** Format an approval request: who wants what, why, and how to answer. */
+export function formatApprovalNeeded(msg: ApprovalNeededNotification): string {
+  return `${msg.requestedBy} at ${msg.factory} wants to: ${msg.summary} (${msg.why}). Reply: genesis approvals approve|deny ${msg.requestId}`;
+}
+
 /** Format a proxy down message. */
 export function formatProxyDown(msg: ProxyDownNotification): string {
   return `Headroom proxy down: ${msg.detail}`;
@@ -66,6 +72,8 @@ export function formatNotification(msg: Notification): string {
       return formatFiveHourPause(msg);
     case 'needs_you':
       return formatNeedsYou(msg);
+    case 'approval_needed':
+      return formatApprovalNeeded(msg);
     case 'proxy_down':
       return formatProxyDown(msg);
   }

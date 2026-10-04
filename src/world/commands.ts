@@ -11,6 +11,7 @@ import type { EventLog } from '../events/index.js';
 import type { Event } from '../events/types.js';
 import type { UsageLimitsState } from '../usage/limits.js';
 import { raiseLimit, setFactoryOpen } from '../usage/limits.js';
+import type { Approvals } from '../approvals/index.js';
 import type { LadderConfig } from '../escalation/ladder.js';
 import { capIndexFor, terminalIndex } from '../escalation/ladder.js';
 
@@ -61,6 +62,19 @@ export interface NeedsYouDismissCommand {
   issueNumber: number;
 }
 
+/** Approval.approve: let a paused task run the action it asked about. */
+export interface ApprovalApproveCommand {
+  type: 'approval.approve';
+  requestId: string;
+}
+
+/** Approval.deny: refuse; the task gets the note back as feedback. */
+export interface ApprovalDenyCommand {
+  type: 'approval.deny';
+  requestId: string;
+  note?: string;
+}
+
 /** Discriminated union of all command types. */
 export type WorldCommand =
   | FactoryOpenCommand
@@ -70,13 +84,19 @@ export type WorldCommand =
   | UsageRaiseLimitCommand
   | UsageKeepClosedCommand
   | NeedsYouRetryCommand
-  | NeedsYouDismissCommand;
+  | NeedsYouDismissCommand
+  | ApprovalApproveCommand
+  | ApprovalDenyCommand;
 
 /** Typed error results for each command. */
 export type CommandError =
   | { command: 'factory.open' | 'factory.close'; reason: 'factory_id_unknown' }
   | { command: 'usage.raiseLimit'; reason: 'invalid_raise_value' | 'factory_not_closed' }
-  | { command: 'needsYou.retry'; reason: 'tier_cannot_reach_rung' | 'rung_index_invalid' };
+  | { command: 'needsYou.retry'; reason: 'tier_cannot_reach_rung' | 'rung_index_invalid' }
+  | {
+      command: 'approval.approve' | 'approval.deny';
+      reason: 'approvals_unavailable' | 'request_unknown' | 'already_decided';
+    };
 
 /** Success result with emitted events. */
 export interface CommandSuccess {
@@ -100,6 +120,8 @@ export interface CommandDependencies {
   eventLog: EventLog;
   usageState: UsageLimitsState;
   ladderConfig: LadderConfig;
+  /** Approval requests; required for the approval.* commands. */
+  approvals?: Approvals;
 }
 
 /**
@@ -240,6 +262,33 @@ export async function handleCommand(
     }
 
     case 'needsYou.dismiss': {
+      break;
+    }
+
+    case 'approval.approve':
+    case 'approval.deny': {
+      if (!deps.approvals) {
+        return {
+          ok: false,
+          error: { command: cmd.type, reason: 'approvals_unavailable' },
+        };
+      }
+      // Approvals records its own decision event, so nothing is pushed here.
+      const result = deps.approvals.decide(
+        cmd.requestId,
+        cmd.type === 'approval.approve' ? 'approve' : 'deny',
+        'client',
+        cmd.type === 'approval.deny' ? cmd.note : undefined,
+      );
+      if (!result.ok) {
+        return {
+          ok: false,
+          error: {
+            command: cmd.type,
+            reason: result.reason === 'not_found' ? 'request_unknown' : 'already_decided',
+          },
+        };
+      }
       break;
     }
   }
