@@ -3,3 +3,5 @@ export * from './types.js';
 export * from './fake.js';
 export * from './registry.js';
 export * from './headroom.js';
+export * from './ollama.js';
+export * from './context.js';
