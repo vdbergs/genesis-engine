@@ -81,7 +81,10 @@ async function expectWorktreeError(
   return error as WorktreeError;
 }
 
-describe('worktree lifecycle (integration, local bare remote)', () => {
+// Real git spawns are slow on Windows under a parallel suite; 5s is too tight.
+const GIT_TIMEOUT = { timeout: 20_000 };
+
+describe('worktree lifecycle (integration, local bare remote)', GIT_TIMEOUT, () => {
   it('creates a branch genesis/issue-<n> from the default branch', async () => {
     const { manager, seedDir } = makeFixture();
     const created = await manager.create(7);
@@ -170,7 +173,7 @@ describe('worktree lifecycle (integration, local bare remote)', () => {
   });
 });
 
-describe('safe cleanup refusals', () => {
+describe('safe cleanup refusals', GIT_TIMEOUT, () => {
   it('refuses to remove a dirty worktree, then allows it after commit+push', async () => {
     const { manager } = makeFixture();
     const created = await manager.create(2);
