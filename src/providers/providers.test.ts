@@ -1,0 +1,159 @@
+/**
+ * Tests for the model provider interface, FakeProvider and registry.
+ *
+ * No network access: every provider under test is a FakeProvider or an
+ * in-memory stub.
+ */
+import { describe, expect, it } from 'vitest';
+import { createFakeResponse, FakeProvider } from './fake.js';
+import { createProvider, type RegistryConfig } from './registry.js';
+import { clampClaudeEffort, ProviderError } from './types.js';
+
+function makeConfig(): RegistryConfig {
+  return {
+    models: {
+      sonnet: { provider: 'claude', id: 'claude-sonnet-5-5' },
+      muse: { provider: 'opencode', id: 'opencode/muse-spark-1-3-contributor-free' },
+      qwen: { provider: 'ollama', id: 'qwen3.5:9b', num_ctx: 131072 },
+      laya: { provider: 'local-systemone', id: 'laya' },
+    },
+  };
+}
+
+describe('FakeProvider', () => {
+  it('returns scripted responses in order', async () => {
+    const fake = new FakeProvider([
+      createFakeResponse({ text: 'first' }),
+      createFakeResponse({ text: 'second' }),
+    ]);
+    const first = await fake.complete({
+      model: 'muse',
+      messages: [{ role: 'user', content: 'hello' }],
+    });
+    const second = await fake.complete({
+      model: 'muse',
+      messages: [{ role: 'user', content: 'again' }],
+    });
+    expect(first.text).toBe('first');
+    expect(second.text).toBe('second');
+    expect(fake.pending).toBe(0);
+  });
+
+  it('replays scripted errors', async () => {
+    const rateLimited = new ProviderError('RateLimited', 'slow down', { retryAfterMs: 1000 });
+    const fake = new FakeProvider([rateLimited, createFakeResponse({ text: 'recovered' })]);
+    await expect(fake.complete({ model: 'muse', prompt: 'hi' })).rejects.toBe(rateLimited);
+    const next = await fake.complete({ model: 'muse', prompt: 'hi' });
+    expect(next.text).toBe('recovered');
+  });
+
+  it('records every request it receives', async () => {
+    const fake = new FakeProvider([createFakeResponse(), createFakeResponse()]);
+    await fake.complete({
+      model: 'qwen',
+      messages: [{ role: 'user', content: 'one' }],
+      effort: 'low',
+      tools: [{ name: 'read' }],
+    });
+    await fake.complete({ model: 'qwen', prompt: 'two' });
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests[0]?.model).toBe('qwen');
+    expect(fake.requests[0]?.messages).toEqual([{ role: 'user', content: 'one' }]);
+    expect(fake.requests[0]?.effort).toBe('low');
+    expect(fake.requests[0]?.tools).toEqual([{ name: 'read' }]);
+    expect(fake.requests[1]?.prompt).toBe('two');
+  });
+
+  it('fails clearly when the script is empty', async () => {
+    const fake = new FakeProvider();
+    const error = await fake
+      .complete({ model: 'muse', prompt: 'hi' })
+      .catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(ProviderError);
+    expect((error as ProviderError).code).toBe('ProviderError');
+    // The request is still recorded even though nothing was scripted.
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('supports enqueueing after construction', async () => {
+    const fake = new FakeProvider();
+    fake.enqueue(createFakeResponse({ text: 'late' }));
+    fake.enqueueMany([new ProviderError('ContextOverflow', 'too big')]);
+    expect(fake.pending).toBe(2);
+    await expect(fake.complete({ model: 'gemma', prompt: 'a' })).resolves.toMatchObject({
+      text: 'late',
+    });
+    await expect(fake.complete({ model: 'gemma', prompt: 'b' })).rejects.toMatchObject({
+      code: 'ContextOverflow',
+    });
+  });
+});
+
+describe('clampClaudeEffort', () => {
+  it('defaults missing effort to medium', () => {
+    expect(clampClaudeEffort(undefined)).toBe('medium');
+  });
+
+  it('clamps high to medium and keeps low', () => {
+    expect(clampClaudeEffort('high')).toBe('medium');
+    expect(clampClaudeEffort('medium')).toBe('medium');
+    expect(clampClaudeEffort('low')).toBe('low');
+  });
+
+  it('falls back to medium for unknown values', () => {
+    expect(clampClaudeEffort('max')).toBe('medium');
+    expect(clampClaudeEffort('')).toBe('medium');
+  });
+});
+
+describe('createProvider', () => {
+  it('sends an explicit medium effort for Claude requests with no effort', async () => {
+    const claude = new FakeProvider([createFakeResponse()]);
+    const provider = createProvider('sonnet', makeConfig(), { claude });
+    await provider.complete({ model: 'sonnet', prompt: 'review this' });
+    expect(claude.requests).toHaveLength(1);
+    expect(claude.requests[0]?.effort).toBe('medium');
+  });
+
+  it('clamps a high Claude effort to medium', async () => {
+    const claude = new FakeProvider([createFakeResponse()]);
+    const provider = createProvider('sonnet', makeConfig(), { claude });
+    await provider.complete({ model: 'sonnet', prompt: 'review this', effort: 'high' });
+    expect(claude.requests[0]?.effort).toBe('medium');
+  });
+
+  it('passes a low Claude effort through untouched', async () => {
+    const claude = new FakeProvider([createFakeResponse()]);
+    const provider = createProvider('sonnet', makeConfig(), { claude });
+    await provider.complete({ model: 'sonnet', prompt: 'quick reply', effort: 'low' });
+    expect(claude.requests[0]?.effort).toBe('low');
+  });
+
+  it('leaves non-Claude effort alone', async () => {
+    const opencode = new FakeProvider([createFakeResponse()]);
+    const provider = createProvider('muse', makeConfig(), { opencode });
+    await provider.complete({ model: 'muse', prompt: 'build this', effort: 'medium' });
+    expect(opencode.requests[0]?.effort).toBe('medium');
+  });
+
+  it('throws a clear error for an unknown model key', () => {
+    expect(() => createProvider('nope', makeConfig())).toThrow(/Unknown model "nope"/);
+    expect(() => createProvider('nope', makeConfig())).toThrow(/Known models: /);
+  });
+
+  it('throws a clear error for an unknown provider kind', () => {
+    const config: RegistryConfig = {
+      models: { weird: { provider: 'carrier-pigeon', id: 'pigeon-1' } },
+    };
+    expect(() => createProvider('weird', config)).toThrow(
+      /Unknown provider kind "carrier-pigeon".*Known kinds: claude, opencode, ollama, local-systemone/,
+    );
+  });
+
+  it('fails calls without a backend instead of touching the network', async () => {
+    const provider = createProvider('muse', makeConfig());
+    await expect(provider.complete({ model: 'muse', prompt: 'hi' })).rejects.toMatchObject({
+      code: 'ProviderError',
+    });
+  });
+});
