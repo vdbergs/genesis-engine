@@ -108,7 +108,7 @@ function fakeConfig(overrides?: Partial<GenesisConfig>): GenesisConfig {
     },
     context: { compact_at: 0.7, clear_on_issue_done: true },
   };
-  return { ...defaults, ...overrides };
+  return { ...defaults, ...overrides } as GenesisConfig;
 }
 
 /** Helper: run git command and return stdout. */
