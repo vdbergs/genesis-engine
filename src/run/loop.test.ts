@@ -81,7 +81,6 @@ describe('RunLoop', () => {
       };
 
       let callCount = 0;
-      const pickedIssues = new Set<number>();
 
       mockRunner = {
         run: vi.fn(async () => {
@@ -92,20 +91,8 @@ describe('RunLoop', () => {
         }),
       };
 
-      // After an issue is picked, don't return it again (simulating real queue behavior)
-      mockGitHub.listOpenIssues = vi.fn(async () => {
-        if (pickedIssues.has(issue.number)) {
-          return [];
-        }
-        return [issue];
-      });
-
-      // Track which issues were picked
-      const originalRun = mockRunner.run.bind(mockRunner);
-      mockRunner.run = vi.fn(async (issue: GitHubIssue, signal: AbortSignal) => {
-        pickedIssues.add(issue.number);
-        return originalRun(issue, signal);
-      });
+      // Realistically, GitHub returns the same open issue every time
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue]);
 
       const loop = new RunLoop({
         factoryId: 'test-factory',
@@ -121,15 +108,17 @@ describe('RunLoop', () => {
       expect(callCount).toBe(1);
 
       // Second tick (while first is still running): should not start another
+      // because the issue is already in flight
       await loop.tickOnce();
       expect(callCount).toBe(1);
 
       // Wait for the first to finish
       await new Promise((resolve) => setTimeout(resolve, 100));
 
-      // Third tick: queue is now empty
+      // Third tick: issue is no longer in flight, so it could be picked again
+      // but the queue still has only one issue
       await loop.tickOnce();
-      expect(callCount).toBe(1); // Still 1 because issue was already picked
+      expect(callCount).toBe(2);
     });
 
     it('handles runner errors without killing the loop', async () => {
@@ -187,9 +176,11 @@ describe('RunLoop', () => {
 
       let activeCount = 0;
       let maxActive = 0;
+      const ranIssueNumbers = new Set<number>();
 
       mockRunner = {
-        run: vi.fn(async () => {
+        run: vi.fn(async (issue: GitHubIssue) => {
+          ranIssueNumbers.add(issue.number);
           activeCount += 1;
           maxActive = Math.max(maxActive, activeCount);
           await new Promise((resolve) => setTimeout(resolve, 30));
@@ -198,6 +189,7 @@ describe('RunLoop', () => {
         }),
       };
 
+      // Realistically, GitHub always returns all open issues
       mockGitHub.listOpenIssues = vi.fn(async () => [issue1, issue2]);
 
       const loop = new RunLoop({
@@ -214,6 +206,7 @@ describe('RunLoop', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
 
       expect(maxActive).toBeLessThanOrEqual(2);
+      expect(ranIssueNumbers).toEqual(new Set([1, 2]));
     });
 
     it('does not pick an issue when there is none available', async () => {
@@ -235,6 +228,64 @@ describe('RunLoop', () => {
       await loop.tickOnce();
 
       expect(mockRunner.run).not.toHaveBeenCalled();
+    });
+
+    it('does not re-pick issues already in flight (regression test)', async () => {
+      const issue1: GitHubIssue = {
+        number: 1,
+        title: 'Test 1',
+        body: 'Independent',
+        labels: [],
+        state: 'open',
+      };
+
+      const issue2: GitHubIssue = {
+        number: 2,
+        title: 'Test 2',
+        body: 'Independent',
+        labels: [],
+        state: 'open',
+      };
+
+      const ranIssueNumbers = new Map<number, number>();
+
+      mockRunner = {
+        run: vi.fn(async (issue: GitHubIssue) => {
+          ranIssueNumbers.set(issue.number, (ranIssueNumbers.get(issue.number) ?? 0) + 1);
+          // Simulate work in progress
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          return 'success' as const;
+        }),
+      };
+
+      // Realistically, GitHub always returns all open issues, never removes them until they're closed/merged
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue1, issue2]);
+
+      const loop = new RunLoop({
+        factoryId: 'test-factory',
+        github: mockGitHub,
+        runner: mockRunner,
+        canStartNewIssue,
+        isClaudePaused,
+        maxConcurrent: 2,
+      });
+
+      // First tick: picks issue #1
+      await loop.tickOnce();
+      expect(ranIssueNumbers.get(1)).toBe(1);
+      expect(ranIssueNumbers.get(2)).toBeUndefined();
+
+      // Second tick: while issue #1 is in flight, should pick issue #2, NOT issue #1 again
+      await loop.tickOnce();
+      expect(ranIssueNumbers.get(1)).toBe(1); // Still 1, not 2
+      expect(ranIssueNumbers.get(2)).toBe(1);
+
+      // Wait for them to finish
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      // Each issue should have been run exactly once
+      expect(ranIssueNumbers.get(1)).toBe(1);
+      expect(ranIssueNumbers.get(2)).toBe(1);
     });
   });
 

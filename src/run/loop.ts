@@ -63,6 +63,7 @@ interface RunState {
   isShuttingDown: boolean;
   controller: AbortController;
   activeCount: number;
+  activeIssueNumbers: Set<number>;
 }
 
 /**
@@ -82,6 +83,7 @@ export class RunLoop {
       isShuttingDown: false,
       controller: new AbortController(),
       activeCount: 0,
+      activeIssueNumbers: new Set(),
     };
   }
 
@@ -148,9 +150,12 @@ export class RunLoop {
       return; // At concurrency limit.
     }
 
-    // Pick the next issue from the queue.
-    const issues = await this.options.github.listOpenIssues();
-    const nextIssue = await pickNextIssue(issues, this.options.github);
+    // Pick the next issue from the queue, excluding issues already in flight.
+    const allIssues = await this.options.github.listOpenIssues();
+    const availableIssues = allIssues.filter(
+      (issue) => !this.state.activeIssueNumbers.has(issue.number),
+    );
+    const nextIssue = await pickNextIssue(availableIssues, this.options.github);
 
     if (!nextIssue) {
       return; // Nothing to do.
@@ -158,6 +163,7 @@ export class RunLoop {
 
     // Run the issue in the background.
     this.state.activeCount += 1;
+    this.state.activeIssueNumbers.add(nextIssue.number);
     this.runIssueInBackground(nextIssue).catch((error) => {
       console.error(`Error running issue #${nextIssue.number}:`, error);
     });
@@ -175,6 +181,7 @@ export class RunLoop {
       }
     } finally {
       this.state.activeCount -= 1;
+      this.state.activeIssueNumbers.delete(issue.number);
     }
   }
 
