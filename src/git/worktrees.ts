@@ -1,0 +1,504 @@
+/**
+ * Git worktree manager: one worktree per issue, with safe cleanup.
+ *
+ * Each issue is built in its own worktree on a branch `genesis/issue-<n>`
+ * based on the default branch. Cleanup at the end of an issue must never
+ * destroy unpushed work: `remove()` refuses a worktree with uncommitted or
+ * unpushed changes unless `force` is passed, and it only ever deletes paths
+ * inside the configured worktrees folder.
+ *
+ * All git access goes through an injectable {@link GitRunner} that receives
+ * argument arrays (never shell strings), so paths with spaces and Windows
+ * backslashes are passed verbatim and everything is testable offline: unit
+ * tests inject {@link FakeGitRunner}, integration tests run real git against
+ * a temporary local bare repo.
+ */
+import { spawn } from 'node:child_process';
+import { mkdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+
+/** Result of one git invocation. */
+export interface GitResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+}
+
+/**
+ * Runs one git command. `args` is an argument array passed to the git
+ * binary directly (no shell), so no quoting or escaping is ever needed.
+ */
+export type GitRunner = (args: readonly string[], options: { cwd: string }) => Promise<GitResult>;
+
+/**
+ * Default runner: spawns the real `git` binary with `shell: false`, so
+ * argument arrays reach the process verbatim on every platform (including
+ * Windows paths with spaces or backslashes).
+ */
+export async function spawnGitRunner(
+  args: readonly string[],
+  options: { cwd: string },
+): Promise<GitResult> {
+  return new Promise<GitResult>((resolve, reject) => {
+    const child = spawn('git', [...args], {
+      cwd: options.cwd,
+      shell: false,
+      windowsHide: true,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', (error: Error) => {
+      reject(error);
+    });
+    child.on('close', (code: number | null) => {
+      resolve({ stdout, stderr, exitCode: code ?? 1 });
+    });
+  });
+}
+
+/** Scripted in-memory git runner for offline unit tests. */
+export class FakeGitRunner {
+  /** Every invocation received, in order. */
+  readonly calls: Array<{ args: readonly string[]; cwd: string }> = [];
+
+  private readonly queue: GitResult[] = [];
+
+  constructor(script: readonly GitResult[] = []) {
+    this.queue.push(...script);
+  }
+
+  /** Append a scripted result. */
+  enqueue(result: GitResult): void {
+    this.queue.push(result);
+  }
+
+  /** Number of scripted results still queued. */
+  get pending(): number {
+    return this.queue.length;
+  }
+
+  async run(args: readonly string[], options: { cwd: string }): Promise<GitResult> {
+    this.calls.push({ args: [...args], cwd: options.cwd });
+    const next = this.queue.shift();
+    if (next === undefined) {
+      return { stdout: '', stderr: 'FakeGitRunner script is empty.', exitCode: 1 };
+    }
+    return next;
+  }
+
+  /** Adapter so the fake can be injected wherever a {@link GitRunner} fits. */
+  get runner(): GitRunner {
+    return (args, options) => this.run(args, options);
+  }
+}
+
+/** Build a git result with sensible defaults; override only what the test needs. */
+export function createGitResult(overrides?: Partial<GitResult>): GitResult {
+  return {
+    stdout: overrides?.stdout ?? '',
+    stderr: overrides?.stderr ?? '',
+    exitCode: overrides?.exitCode ?? 0,
+  };
+}
+
+/** Typed failure codes for worktree operations. */
+export type WorktreeErrorCode =
+  | 'InvalidIssueNumber'
+  | 'EmptyMessage'
+  | 'AlreadyExists'
+  | 'NotFound'
+  | 'DirtyWorktree'
+  | 'UnpushedChanges'
+  | 'UnsafePath'
+  | 'GitFailed';
+
+/** Typed worktree failure. */
+export class WorktreeError extends Error {
+  readonly code: WorktreeErrorCode;
+
+  constructor(code: WorktreeErrorCode, message: string, options?: { cause?: unknown }) {
+    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
+    this.name = 'WorktreeError';
+    this.code = code;
+  }
+}
+
+/** Branch name for an issue's worktree. */
+export function branchForIssue(issueNumber: number): string {
+  return `genesis/issue-${issueNumber}`;
+}
+
+/** Directory name for an issue's worktree inside the worktrees folder. */
+export function dirNameForIssue(issueNumber: number): string {
+  return `issue-${issueNumber}`;
+}
+
+/**
+ * Parse an issue number back out of a branch (`genesis/issue-<n>`) or a
+ * worktree directory name (`issue-<n>`); `null` when it does not match.
+ */
+export function parseIssueNumber(ref: string): number | null {
+  const match = /(?:^|\/)issue-(\d+)$/.exec(ref.trim());
+  if (match?.[1] === undefined) {
+    return null;
+  }
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+/** True when `target` resolves to a location strictly inside `dir`. */
+export function isPathInsideDir(dir: string, target: string): boolean {
+  const resolvedDir = path.resolve(dir);
+  const resolvedTarget = path.resolve(target);
+  const relative = path.relative(resolvedDir, resolvedTarget);
+  if (relative === '' || relative === '.' || path.isAbsolute(relative)) {
+    return false;
+  }
+  const segments = relative.split(path.sep);
+  if (segments[0] === '..') {
+    return false;
+  }
+  if (process.platform === 'win32') {
+    // Windows paths are case-insensitive: compare the resolved absolute
+    // forms so `C:\Work` and `c:\work` count as the same location.
+    if (resolvedTarget.toLowerCase() === resolvedDir.toLowerCase()) {
+      return false;
+    }
+    if (!resolvedTarget.toLowerCase().startsWith(resolvedDir.toLowerCase() + path.sep)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Throw `UnsafePath` unless `target` is strictly inside `dir`. Exported so
+ * the boundary rule ("only ever deletes paths inside the configured
+ * worktrees folder") is unit-testable without touching git.
+ */
+export function assertPathInsideDir(dir: string, target: string): void {
+  if (!isPathInsideDir(dir, target)) {
+    throw new WorktreeError(
+      'UnsafePath',
+      `Refusing to touch "${target}": it is not inside the worktrees folder "${dir}".`,
+    );
+  }
+}
+
+function assertValidIssueNumber(issueNumber: number): void {
+  if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
+    throw new WorktreeError(
+      'InvalidIssueNumber',
+      `Invalid issue number "${String(issueNumber)}": expected a positive integer.`,
+    );
+  }
+}
+
+/** Worktrees-folder settings. A future config loader can populate these. */
+export interface WorktreesConfig {
+  /** Absolute (or cwd-relative) path of the main repository checkout. */
+  repoRoot: string;
+  /** Folder worktrees live in, e.g. `<repo>/.genesis/worktrees`. Set by config. */
+  worktreesDir: string;
+  /** Branch new issue branches start from. Defaults to `main`. */
+  defaultBranch?: string;
+  /** Remote to push to. Defaults to `origin`. */
+  remote?: string;
+}
+
+/** Options for {@link WorktreeManager}. */
+export interface WorktreeManagerOptions extends WorktreesConfig {
+  /** Git runner override (tests). Defaults to spawning real git. */
+  runner?: GitRunner;
+}
+
+/** One entry of `git worktree list`. */
+export interface WorktreeInfo {
+  /** Absolute path of the worktree checkout. */
+  path: string;
+  /** Current commit, if reported. */
+  commit: string | null;
+  /** Checked-out branch short name (`main`, `genesis/issue-6`), if any. */
+  branch: string | null;
+  /** Parsed issue number for `genesis/issue-<n>` / `issue-<n>`, else null. */
+  issueNumber: number | null;
+  bare: boolean;
+}
+
+/** Handle returned by `create()`. */
+export interface CreatedWorktree {
+  issueNumber: number;
+  branch: string;
+  path: string;
+}
+
+/**
+ * One worktree per issue, with safe cleanup.
+ *
+ * `commitAll`/`push` take the issue number explicitly so a single manager
+ * serves every issue in the factory; the names match the issue spec.
+ */
+export class WorktreeManager {
+  private readonly repoRoot: string;
+  private readonly worktreesDir: string;
+  private readonly defaultBranch: string;
+  private readonly remote: string;
+  private readonly runner: GitRunner;
+
+  constructor(options: WorktreeManagerOptions) {
+    this.repoRoot = path.resolve(options.repoRoot);
+    this.worktreesDir = path.resolve(options.worktreesDir);
+    this.defaultBranch = options.defaultBranch ?? 'main';
+    this.remote = options.remote ?? 'origin';
+    this.runner = options.runner ?? spawnGitRunner;
+  }
+
+  /** Absolute path of the worktree for an issue (validated, inside the folder). */
+  worktreePath(issueNumber: number): string {
+    assertValidIssueNumber(issueNumber);
+    const target = path.join(this.worktreesDir, dirNameForIssue(issueNumber));
+    assertPathInsideDir(this.worktreesDir, target);
+    return target;
+  }
+
+  /**
+   * Create a worktree for an issue: branch `genesis/issue-<n>` based on the
+   * freshest default-branch ref (the remote tracking ref when it exists,
+   * else the local default branch), checked out under the worktrees folder.
+   * Reuses the branch when it already exists (e.g. after a prior cleanup,
+   * which keeps the branch).
+   */
+  async create(issueNumber: number): Promise<CreatedWorktree> {
+    assertValidIssueNumber(issueNumber);
+    const branch = branchForIssue(issueNumber);
+    const target = this.worktreePath(issueNumber);
+
+    try {
+      statSync(target);
+      throw new WorktreeError(
+        'AlreadyExists',
+        `Worktree for issue ${issueNumber} already exists at "${target}".`,
+      );
+    } catch (error) {
+      if (error instanceof WorktreeError) {
+        throw error;
+      }
+      // Path does not exist: proceed.
+    }
+
+    mkdirSync(this.worktreesDir, { recursive: true });
+
+    // Best-effort freshness: a fetch failure (offline, no remote) must not
+    // block local work; creation falls back to the local default branch.
+    await this.tryExec(['fetch', this.remote, this.defaultBranch], this.repoRoot);
+
+    const remoteRef = `refs/remotes/${this.remote}/${this.defaultBranch}`;
+    const startPoint = (await this.refExists(remoteRef))
+      ? `${this.remote}/${this.defaultBranch}`
+      : this.defaultBranch;
+    if (startPoint === this.defaultBranch) {
+      // Local fallback: surface a clear error instead of git's raw "unknown revision".
+      await this.exec(['rev-parse', '--verify', startPoint], this.repoRoot);
+    }
+
+    if (await this.refExists(`refs/heads/${branch}`)) {
+      await this.exec(['worktree', 'add', target, branch], this.repoRoot);
+    } else {
+      await this.exec(['worktree', 'add', target, '-b', branch, startPoint], this.repoRoot);
+    }
+    return { issueNumber, branch, path: target };
+  }
+
+  /** List every registered worktree, with issue numbers parsed where possible. */
+  async list(): Promise<WorktreeInfo[]> {
+    const stdout = await this.exec(['worktree', 'list', '--porcelain'], this.repoRoot);
+    return parseWorktreeList(stdout);
+  }
+
+  /**
+   * Stage everything and commit in an issue's worktree. Clean trees are a
+   * no-op returning `{ committed: false }` instead of failing.
+   */
+  async commitAll(
+    issueNumber: number,
+    message: string,
+    options?: { authorName?: string; authorEmail?: string },
+  ): Promise<{ committed: boolean; commit: string | null }> {
+    assertValidIssueNumber(issueNumber);
+    if (message.trim() === '') {
+      throw new WorktreeError('EmptyMessage', 'Commit message must not be empty.');
+    }
+    const target = this.worktreePath(issueNumber);
+    await this.requireRegistered(target);
+    await this.exec(['add', '-A'], target);
+    const status = await this.exec(['status', '--porcelain=v1'], target);
+    if (status.trim() === '') {
+      return { committed: false, commit: null };
+    }
+    const commitArgs = ['commit', '-m', message];
+    if (options?.authorName !== undefined) {
+      commitArgs.splice(1, 0, '-c', `user.name=${options.authorName}`);
+    }
+    if (options?.authorEmail !== undefined) {
+      commitArgs.splice(1, 0, '-c', `user.email=${options.authorEmail}`);
+    }
+    await this.exec(commitArgs, target);
+    const commit = (await this.exec(['rev-parse', 'HEAD'], target)).trim();
+    return { committed: true, commit };
+  }
+
+  /** Push an issue's branch to the remote, setting the upstream. */
+  async push(issueNumber: number): Promise<{ branch: string; remote: string }> {
+    assertValidIssueNumber(issueNumber);
+    const branch = branchForIssue(issueNumber);
+    const target = this.worktreePath(issueNumber);
+    await this.requireRegistered(target);
+    await this.exec(['push', '-u', this.remote, branch], target);
+    return { branch, remote: this.remote };
+  }
+
+  /**
+   * Remove an issue's worktree. Refuses when the worktree has uncommitted
+   * changes (`DirtyWorktree`) or commits the remote does not have yet
+   * (`UnpushedChanges`), unless `force` is passed. `force` never bypasses
+   * the inside-folder check, and the branch ref itself is kept, so committed
+   * work always survives cleanup in the main repo.
+   */
+  async remove(
+    issueNumber: number,
+    options?: { force?: boolean },
+  ): Promise<{ removed: boolean; path: string }> {
+    assertValidIssueNumber(issueNumber);
+    const force = options?.force ?? false;
+    const target = this.worktreePath(issueNumber);
+    await this.requireRegistered(target);
+
+    let dirMissing = false;
+    try {
+      statSync(target);
+    } catch {
+      dirMissing = true;
+    }
+
+    if (!dirMissing && !force) {
+      const status = await this.exec(['status', '--porcelain=v1'], target);
+      if (status.trim() !== '') {
+        throw new WorktreeError(
+          'DirtyWorktree',
+          `Refusing to remove the worktree for issue ${issueNumber}: it has uncommitted changes. Commit or stash them, or pass force.`,
+        );
+      }
+      const unpushed = await this.exec(
+        ['rev-list', '--count', 'HEAD', '--not', `--remotes=${this.remote}`, '--'],
+        target,
+      );
+      if (Number.parseInt(unpushed.trim(), 10) > 0) {
+        throw new WorktreeError(
+          'UnpushedChanges',
+          `Refusing to remove the worktree for issue ${issueNumber}: it has commits not on ${this.remote}. Push them, or pass force.`,
+        );
+      }
+    }
+
+    await this.exec(['worktree', 'remove', ...(force ? ['--force'] : []), target], this.repoRoot);
+    return { removed: true, path: target };
+  }
+
+  private async exec(args: string[], cwd: string): Promise<string> {
+    let result: GitResult;
+    try {
+      result = await this.runner(args, { cwd });
+    } catch (error) {
+      throw new WorktreeError('GitFailed', `git ${args.join(' ')} failed to run.`, {
+        cause: error,
+      });
+    }
+    if (result.exitCode !== 0) {
+      const detail = result.stderr.trim() || result.stdout.trim() || 'unknown error';
+      throw new WorktreeError('GitFailed', `git ${args.join(' ')} failed: ${detail}`);
+    }
+    return result.stdout;
+  }
+
+  private async tryExec(args: string[], cwd: string): Promise<GitResult | null> {
+    try {
+      const result = await this.runner(args, { cwd });
+      return result.exitCode === 0 ? result : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async refExists(ref: string): Promise<boolean> {
+    const result = await this.tryExec(['rev-parse', '--verify', ref], this.repoRoot);
+    return result !== null;
+  }
+
+  private async requireRegistered(target: string): Promise<void> {
+    const infos = await this.list();
+    if (!infos.some((info) => samePath(info.path, target))) {
+      throw new WorktreeError(
+        'NotFound',
+        `No registered worktree at "${target}". Only registered worktrees inside the worktrees folder can be managed.`,
+      );
+    }
+  }
+}
+
+/** Parse `git worktree list --porcelain` output. Exported for testing. */
+export function parseWorktreeList(stdout: string): WorktreeInfo[] {
+  const infos: WorktreeInfo[] = [];
+  let current: {
+    path?: string;
+    commit?: string;
+    branch?: string;
+    bare?: boolean;
+  } | null = null;
+  const flush = (): void => {
+    if (current?.path !== undefined) {
+      const branch = current.branch ?? null;
+      const fromBranch = branch === null ? null : parseIssueNumber(branch);
+      const fromDir = parseIssueNumber(path.basename(current.path));
+      infos.push({
+        path: current.path,
+        commit: current.commit ?? null,
+        branch,
+        issueNumber: fromBranch ?? fromDir,
+        bare: current.bare ?? false,
+      });
+    }
+    current = null;
+  };
+  for (const line of stdout.split('\n')) {
+    if (line.startsWith('worktree ')) {
+      flush();
+      current = { path: line.slice('worktree '.length).trim() };
+    } else if (current !== null && line.startsWith('HEAD ')) {
+      current.commit = line.slice('HEAD '.length).trim() || undefined;
+    } else if (current !== null && line.startsWith('branch ')) {
+      const full = line.slice('branch '.length).trim();
+      current.branch = full.startsWith('refs/heads/') ? full.slice('refs/heads/'.length) : full;
+    } else if (current !== null && line.trim() === 'bare') {
+      current.bare = true;
+    } else if (line.trim() === '') {
+      flush();
+    }
+  }
+  flush();
+  return infos;
+}
+
+function samePath(a: string, b: string): boolean {
+  const resolvedA = path.resolve(a);
+  const resolvedB = path.resolve(b);
+  if (resolvedA === resolvedB) {
+    return true;
+  }
+  return process.platform === 'win32' && resolvedA.toLowerCase() === resolvedB.toLowerCase();
+}
