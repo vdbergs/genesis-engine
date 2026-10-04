@@ -6,7 +6,7 @@
  * network access.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, beforeEach } from 'vitest';
@@ -368,6 +368,46 @@ describe('run_command', () => {
     }
 
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe('symlink and junction escapes (QA round 5)', () => {
+  let fixture: TestFixture;
+  let outside: string;
+
+  beforeEach(() => {
+    fixture = makeFixture();
+    outside = mkdtempSync(path.join(tmpdir(), 'genesis-outside-'));
+    writeFileSync(path.join(outside, 'secret.txt'), 'outside secret');
+    // 'junction' needs no admin rights on Windows; elsewhere Node makes a normal directory symlink.
+    symlinkSync(outside, path.join(fixture.worktreeRoot, 'escape'), 'junction');
+  });
+
+  it('read_file refuses a path through a link that points outside', () => {
+    expect(() => handleReadFile({ path: 'escape/secret.txt' }, fixture.worktreeRoot, fixture.config)).toThrow(ToolError);
+  });
+
+  it('write_file refuses, and nothing is written outside', () => {
+    expect(() => handleWriteFile({ path: 'escape/new.txt', content: 'x' }, fixture.worktreeRoot)).toThrow(ToolError);
+    expect(existsSync(path.join(outside, 'new.txt'))).toBe(false);
+  });
+
+  it('list_files refuses to list the linked directory', () => {
+    expect(() => handleListFiles({ path: 'escape' }, fixture.worktreeRoot, fixture.config)).toThrow(ToolError);
+  });
+
+  it('write_file refuses a dangling link instead of creating its target outside', () => {
+    const target = path.join(outside, 'not-yet');
+    symlinkSync(target, path.join(fixture.worktreeRoot, 'dangling'), 'junction');
+    expect(() => handleWriteFile({ path: 'dangling/x.txt', content: 'x' }, fixture.worktreeRoot)).toThrow(ToolError);
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it('still allows a link that stays inside the worktree', () => {
+    mkdirSync(path.join(fixture.worktreeRoot, 'real'));
+    writeFileSync(path.join(fixture.worktreeRoot, 'real', 'a.txt'), 'inside');
+    symlinkSync(path.join(fixture.worktreeRoot, 'real'), path.join(fixture.worktreeRoot, 'alias'), 'junction');
+    expect(handleReadFile({ path: 'alias/a.txt' }, fixture.worktreeRoot, fixture.config)).toContain('inside');
   });
 });
 

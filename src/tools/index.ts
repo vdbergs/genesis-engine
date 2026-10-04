@@ -12,7 +12,7 @@
  * reported as tool errors, not thrown.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import type { ToolDefinition, ToolCall } from '../providers/types.js';
@@ -92,26 +92,38 @@ function validatePathInside(worktreeRoot: string, target: string): string {
     }
   }
 
-  // Check for symlinks pointing outside the worktree
+  // Symlinks and Windows junctions: compare where the path really lands on disk, not
+  // its spelling. The nearest existing ancestor is resolved with realpath (which
+  // follows every link and junction in the chain); the parts that don't exist yet
+  // (write_file creating new files) can't be links, so they are appended as-is.
+  const realRoot = realpathSync.native(resolvedRoot);
+  let existing = resolvedTarget;
+  const missing: string[] = [];
+  // lstat, not exists: a dangling link must count as present, or write_file would
+  // create its target wherever the link points.
+  while (!lstatSync(existing, { throwIfNoEntry: false }) && existing !== path.dirname(existing)) {
+    missing.unshift(path.basename(existing));
+    existing = path.dirname(existing);
+  }
+  let realExisting: string;
   try {
-    let current = resolvedTarget;
-    while (current !== resolvedRoot && current !== path.dirname(current)) {
-      const stat = statSync(current, { throwIfNoEntry: false });
-      if (stat?.isSymbolicLink?.()) {
-        const linkTarget = path.resolve(path.dirname(current), readlinkSync(current));
-        if (!linkTarget.startsWith(resolvedRoot + path.sep) && linkTarget !== resolvedRoot) {
-          throw new ToolError('SymlinkEscape', `Symlink at "${current}" points outside the worktree.`);
-        }
-      }
-      current = path.dirname(current);
-    }
-  } catch (error) {
-    if (error instanceof ToolError) {
-      throw error;
-    }
+    realExisting = realpathSync.native(existing);
+  } catch {
+    throw new ToolError('SymlinkEscape', `Path "${target}" goes through a broken symlink or junction.`);
+  }
+  const realTarget = path.join(realExisting, ...missing);
+  if (!isInside(realRoot, realTarget)) {
+    throw new ToolError('SymlinkEscape', `Path "${target}" resolves outside the worktree through a symlink or junction.`);
   }
 
   return resolvedTarget;
+}
+
+/** True when `candidate` is `root` or below it (case-insensitive on Windows). */
+function isInside(root: string, candidate: string): boolean {
+  const rel = path.relative(root, candidate);
+  const norm = process.platform === 'win32' ? rel.toLowerCase() : rel;
+  return norm === '' || (!path.isAbsolute(norm) && norm.split(path.sep)[0] !== '..');
 }
 
 /**
