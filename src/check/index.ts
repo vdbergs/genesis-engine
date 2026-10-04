@@ -21,6 +21,7 @@ export interface CheckReport {
   headroom: CheckResult;
   github: CheckResult;
   all_ok: boolean;
+  config_obj?: GenesisConfig;
 }
 
 /** Format a result line for CLI output. */
@@ -102,12 +103,11 @@ export async function runChecks(
   githubFetch?: typeof fetch,
 ): Promise<CheckReport> {
   const config_result = checkConfig(configPath);
-  let config: GenesisConfig;
+  let config: GenesisConfig | null = null;
   try {
     config = loadConfig(configPath);
   } catch {
     // Config failed to load; continue with stubs for other checks
-    config = null as unknown as GenesisConfig;
   }
 
   const headroom_result = config
@@ -122,7 +122,25 @@ export async function runChecks(
     headroom: headroom_result,
     github: github_result,
     all_ok: config_result.ok && headroom_result.ok && github_result.ok,
+    config_obj: config ?? undefined,
   };
+}
+
+/** Print the model and role table with clamped efforts. */
+function printConfigTable(config: GenesisConfig): void {
+  process.stdout.write('\nModels:\n');
+  for (const [name, def] of Object.entries(config.models)) {
+    const provider = def.provider.padEnd(15);
+    const id = def.id.padEnd(20);
+    process.stdout.write(`  ${name.padEnd(10)} ${provider} ${id}\n`);
+  }
+
+  process.stdout.write('\nRoles:\n');
+  for (const [name, assignment] of Object.entries(config.roles)) {
+    const model = assignment.model.padEnd(10);
+    const effort = (assignment.effort ?? '(none)').padEnd(10);
+    process.stdout.write(`  ${name.padEnd(20)} model=${model} effort=${effort}\n`);
+  }
 }
 
 /**
@@ -132,5 +150,10 @@ export function printChecks(report: CheckReport): number {
   process.stdout.write(formatResult('config', report.config) + '\n');
   process.stdout.write(formatResult('headroom', report.headroom) + '\n');
   process.stdout.write(formatResult('github', report.github) + '\n');
+
+  if (report.config_obj) {
+    printConfigTable(report.config_obj);
+  }
+
   return report.all_ok ? 0 : 1;
 }

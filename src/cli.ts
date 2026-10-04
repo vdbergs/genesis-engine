@@ -20,7 +20,8 @@ async function main(): Promise<void> {
 
   if (args.includes('--version') || args.includes('-V')) {
     process.stdout.write(`${getVersion()}\n`);
-    process.exit(0);
+    process.exitCode = 0;
+    return;
   }
 
   if (args[0] === 'check') {
@@ -33,15 +34,16 @@ async function main(): Promise<void> {
     }
     const report = await runChecks(configPath);
     const exitCode = printChecks(report);
-    process.exit(exitCode);
+    process.exitCode = exitCode;
+    return;
   }
 
   process.stdout.write('genesis-engine: no command given. Try --version or check.\n');
-  process.exit(0);
+  process.exitCode = 0;
 }
 
 main().catch((error: unknown) => {
   const detail = error instanceof Error ? error.message : String(error);
   process.stderr.write(`error: ${detail}\n`);
-  process.exit(1);
+  process.exitCode = 1;
 });
