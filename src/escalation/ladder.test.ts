@@ -6,11 +6,10 @@
  * over the `escalation`/`tiers` config, so no models or GitHub are touched.
  */
 import { describe, expect, it } from 'vitest';
-import type { EscalationConfig, TierName, TiersConfig } from '../config/types.js';
+import type { EscalationConfig, RolesConfig, TierName, TiersConfig } from '../config/types.js';
 import {
   clampRungEffort,
   currentAssignment,
-  DEFAULT_LOCAL_MODEL,
   isNeedsYou,
   LOCAL_MAX_ROUNDS,
   onRoundResult,
@@ -32,7 +31,20 @@ function makeLadder(): LadderConfig {
     silver: { critic: { model: 'sonnet', effort: 'medium' } },
     gold: { critic: { model: 'opus', effort: 'medium' }, start_rung: 'opus' },
   };
-  return { escalation, tiers, limits: { claude_max_effort: 'medium' } };
+  const roles: RolesConfig = {
+    visual_app: { model: 'opus', effort: 'medium' },
+    ceo_plan: { model: 'opus', effort: 'medium' },
+    ceo_chat: { model: 'opus', effort: 'low' },
+    dispatcher: { model: 'laya' },
+    manager: { model: 'muse', effort: 'medium' },
+    worker: { model: 'muse', effort: 'medium' },
+    chores: { model: 'gemma' },
+    small_edits: { model: 'gemma' },
+    reviewer: { model: 'sonnet', effort: 'medium' },
+    critic: { model: 'sonnet', effort: 'medium' },
+    qa_report: { model: 'haiku' },
+  };
+  return { escalation, tiers, roles, limits: { claude_max_effort: 'medium' } };
 }
 
 /** Model key at the current rung, or 'needs_you'. */
@@ -110,9 +122,33 @@ describe('startRung flags', () => {
     const ladder = makeLadder();
     const start = startRung('silver', { small: true }, ladder);
     const assignment = currentAssignment(start, ladder);
-    expect(assignment).toEqual({ kind: 'model', model: DEFAULT_LOCAL_MODEL });
-    expect(modelAt(reject(start, ladder, 1), ladder)).toBe(DEFAULT_LOCAL_MODEL);
+    expect(assignment).toEqual({ kind: 'model', model: 'gemma', effort: 'medium' });
+    expect(modelAt(reject(start, ladder, 1), ladder)).toBe('gemma');
     expect(modelAt(reject(start, ladder, LOCAL_MAX_ROUNDS), ladder)).toBe('muse');
+  });
+
+  it('follows the small_edits role from config', () => {
+    const ladder = makeLadder();
+    const start = startRung('silver', { small: true }, ladder);
+    // Default small_edits is gemma
+    expect(currentAssignment(start, ladder)).toEqual({ kind: 'model', model: 'gemma', effort: 'medium' });
+    // When config changes small_edits to qwen, the local rung uses it
+    const customRoles: RolesConfig = { ...ladder.roles, small_edits: { model: 'qwen' } };
+    const customLadder = { ...ladder, roles: customRoles };
+    expect(currentAssignment(start, customLadder)).toEqual({ kind: 'model', model: 'qwen', effort: 'medium' });
+  });
+
+  it('clamps local rung effort to medium when small_edits uses a Claude model', () => {
+    const ladder = makeLadder();
+    const start = startRung('silver', { small: true }, ladder);
+    // When small_edits points to sonnet (a Claude model), it gets effort 'medium'
+    const customRoles: RolesConfig = { ...ladder.roles, small_edits: { model: 'sonnet' } };
+    const customLadder = { ...ladder, roles: customRoles };
+    expect(currentAssignment(start, customLadder)).toEqual({
+      kind: 'model',
+      model: 'sonnet',
+      effort: 'medium',
+    });
   });
 
   it('lets callers override the local model key', () => {
@@ -121,11 +157,12 @@ describe('startRung flags', () => {
     expect(currentAssignment(start, ladder, { localModel: 'qwen' })).toEqual({
       kind: 'model',
       model: 'qwen',
+      effort: 'medium',
     });
   });
 
   it.each(['silver', 'bronze'] as TierName[])(
-    'starts risky %s issues at Sonnet, skipping local',
+    'starts risky %s issues at index 1 (second rung), skipping local',
     (tier) => {
       const ladder = makeLadder();
       const start = startRung(tier, { risky: true }, ladder);
@@ -141,6 +178,46 @@ describe('startRung flags', () => {
     const ladder = makeLadder();
     const start = startRung('silver', { small: true, risky: true }, ladder);
     expect(modelAt(start, ladder)).toBe('sonnet');
+  });
+
+  it('starts risky at index 1 when available', () => {
+    const base = makeLadder();
+    // With [muse, muse, needs_you], risky starts at index 1 (second muse)
+    const ladder: LadderConfig = {
+      escalation: [
+        { model: 'muse', effort: 'medium', max_rounds: 1 },
+        { model: 'muse', effort: 'medium', max_rounds: 1 },
+        'needs_you',
+      ],
+      tiers: base.tiers,
+      roles: base.roles,
+    };
+    const start = startRung('silver', { risky: true }, ladder);
+    expect(modelAt(start, ladder)).toBe('muse');
+  });
+
+  it('starts risky at the first model rung when no rung exists at index 1', () => {
+    const base = makeLadder();
+    // With [muse, needs_you], risky falls back to index 0 (first available)
+    const ladder: LadderConfig = {
+      escalation: [{ model: 'muse', effort: 'medium', max_rounds: 2 }, 'needs_you'],
+      tiers: base.tiers,
+      roles: base.roles,
+    };
+    const start = startRung('silver', { risky: true }, ladder);
+    expect(modelAt(start, ladder)).toBe('muse');
+  });
+
+  it('starts risky at first model when only one rung exists', () => {
+    const base = makeLadder();
+    // With [opus, needs_you], risky starts at opus (the only option)
+    const ladder: LadderConfig = {
+      escalation: [{ model: 'opus', effort: 'medium', max_rounds: 2 }, 'needs_you'],
+      tiers: base.tiers,
+      roles: base.roles,
+    };
+    const start = startRung('silver', { risky: true }, ladder);
+    expect(modelAt(start, ladder)).toBe('opus');
   });
 
   it('starts Gold at Opus even without flags', () => {
@@ -251,7 +328,7 @@ describe('config-driven rungs', () => {
     const keys = new Set(
       ladder.escalation.flatMap((step) => (typeof step === 'string' ? [] : [step.model])),
     );
-    keys.add(DEFAULT_LOCAL_MODEL);
+    keys.add(ladder.roles.small_edits.model);
     for (const tier of ['bronze', 'silver', 'gold'] as TierName[]) {
       let state = startRung(tier, {}, ladder);
       for (let i = 0; i < 8; i++) {
@@ -268,13 +345,15 @@ describe('config-driven rungs', () => {
   });
 
   it('follows a custom escalation order instead of hard-coded rungs', () => {
+    const base = makeLadder();
     const ladder: LadderConfig = {
       escalation: [
         { model: 'haiku', effort: 'low', max_rounds: 1 },
         { model: 'muse', effort: 'medium', max_rounds: 1 },
         'needs_you',
       ],
-      tiers: makeLadder().tiers,
+      tiers: base.tiers,
+      roles: base.roles,
     };
     expect(walk('silver', ladder, 2)).toEqual(['haiku', 'muse', 'needs_you']);
   });

@@ -17,9 +17,11 @@
  * Assumptions (recorded for review):
  * - The conditional local rung is not part of `escalation` in the config
  *   sketch, so the ladder synthesises it with {@link LOCAL_MAX_ROUNDS}
- *   attempts. Its model key defaults to {@link DEFAULT_LOCAL_MODEL} (the
- *   `small_edits` role model for typo/rename/lint small tasks) and can be
- *   overridden per call via {@link LadderOptions.localModel}.
+ *   attempts. Its model key comes from the `small_edits` role in config
+ *   and can be overridden per call via {@link LadderOptions.localModel}.
+ * - Risky work starts at escalation index 1 (the second rung by position,
+ *   i.e. after the first). If no rung exists at index 1, it starts at
+ *   the first available model rung.
  * - Priority when flags combine: tier `start_rung` (Gold) beats `risky`,
  *   which beats `small` (risky work skips local), which beats the default.
  * - A tier `max_rung` is enforced by position: any rung after the last
@@ -32,6 +34,7 @@ import type {
   EscalationConfig,
   LimitsConfig,
   ModelName,
+  RolesConfig,
   TierName,
   TiersConfig,
 } from '../config/types.js';
@@ -45,15 +48,6 @@ export const LOCAL_MAX_ROUNDS = 2;
 /** Worker turns without passing tests that move an issue up one rung early. */
 export const STUCK_TURN_THRESHOLD = 40;
 
-/**
- * Default model key for the conditional local rung. A key, not an ID; see
- * the `models:` config section for the ID it maps to.
- */
-export const DEFAULT_LOCAL_MODEL: ModelName = 'gemma';
-
-/** Model key the risky flag starts at ("rung 3" in the plan). */
-export const RISKY_START_MODEL: ModelName = 'sonnet';
-
 /** Dispatcher flags that pick the starting rung. */
 export interface IssueFlags {
   /** Small chores start on the local rung. Skipped when `risky` or Gold. */
@@ -66,6 +60,8 @@ export interface IssueFlags {
 export interface LadderConfig {
   escalation: EscalationConfig;
   tiers: TiersConfig;
+  /** `roles.small_edits.model` is used for the local rung. */
+  roles: RolesConfig;
   /** `limits.claude_max_effort` caps rung effort; defaults to medium. */
   limits?: LimitsConfig;
 }
@@ -181,7 +177,7 @@ function advanceIndex(
 
 /**
  * Initial ladder state for an issue. Local only when flagged small, the
- * tier `start_rung` (Gold: Opus) when configured, Sonnet when flagged risky,
+ * tier `start_rung` (Gold: Opus) when configured, index 1 when flagged risky,
  * otherwise the first `escalation` rung. A start above the tier `max_rung`
  * normalises to `needs_you`.
  */
@@ -196,8 +192,7 @@ export function startRung(tier: TierName, flags: IssueFlags, ladder: LadderConfi
   } else if (tier === 'gold') {
     rungIndex = lastModelIndex(escalation, terminal);
   } else if (flags.risky) {
-    const at = indexOfModel(escalation, RISKY_START_MODEL);
-    rungIndex = at >= 0 ? at : Math.min(1, lastModelIndex(escalation, terminal));
+    rungIndex = 1 < terminal ? 1 : firstModelIndex(escalation, terminal);
   } else if (flags.small) {
     rungIndex = LOCAL_RUNG_INDEX;
   } else {
@@ -277,23 +272,25 @@ export function onRoundResult(
 /**
  * Model key and effort for the current rung, with effort clamped to
  * `limits.claude_max_effort` (medium by default). The local rung reports the
- * local model key with no effort.
+ * local model key with effort clamped to the cap (principle 3: explicit effort).
  */
 export function currentAssignment(
   state: LadderState,
   ladder: LadderConfig,
   options?: LadderOptions,
 ): RungAssignment {
-  const { escalation, limits } = ladder;
+  const { escalation, limits, roles } = ladder;
+  const cap: Effort = limits?.claude_max_effort ?? 'medium';
   if (isNeedsYou(state, escalation)) {
     return { kind: 'needs_you' };
   }
   if (state.rungIndex === LOCAL_RUNG_INDEX) {
-    return { kind: 'model', model: options?.localModel ?? DEFAULT_LOCAL_MODEL };
+    const localModel = options?.localModel ?? roles.small_edits.model;
+    const localEffort = roles.small_edits.effort;
+    return { kind: 'model', model: localModel, effort: clampRungEffort(localEffort, cap) };
   }
   const step = escalation[state.rungIndex];
   if (typeof step !== 'string' && step !== undefined) {
-    const cap: Effort = limits?.claude_max_effort ?? 'medium';
     return { kind: 'model', model: step.model, effort: clampRungEffort(step.effort, cap) };
   }
   return { kind: 'needs_you' };
