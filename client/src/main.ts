@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrameStats } from './frame-stats';
+import type { WorldSnapshot } from '@world/types';
+import { limitReachedSnapshot } from '@world/fixtures';
+import { createFactoryPanel } from './ui/factory-panel';
+import { createHQPanel } from './ui/hq-panel';
+import { createLimitPrompt } from './ui/limit-prompt';
+import { createNeedsYouPrompt } from './ui/needs-you-prompt';
+import { defaultCommandSender } from './commands';
 
 /** Frame and scene stats read by QA's Playwright checks. */
 export interface GenesisStats {
@@ -12,6 +19,7 @@ export interface GenesisStats {
 declare global {
   interface Window {
     __genesis: GenesisStats;
+    __worldSnapshot?: WorldSnapshot;
   }
 }
 
@@ -95,6 +103,68 @@ resize();
 
 const frameStats = new FrameStats();
 window.__genesis = { frames: 0, fps: 0, drawCalls: 0 };
+
+// Use fixture snapshot for testing UI before server integration
+window.__worldSnapshot = limitReachedSnapshot;
+const snapshot = window.__worldSnapshot;
+
+// Initialize UI
+const hud = document.getElementById('hud');
+if (!hud) throw new Error('HUD div missing from index.html');
+
+// HQ panel
+const hqPanel = createHQPanel({ sendCommand: defaultCommandSender });
+hud.appendChild(hqPanel);
+
+// Factory panel (showing first factory from snapshot)
+let activeFactoryPanel: HTMLElement | null = null;
+if (snapshot.factories.length > 0) {
+  const factory = snapshot.factories[0];
+  activeFactoryPanel = createFactoryPanel({
+    factory,
+    onClose: () => {
+      if (activeFactoryPanel && activeFactoryPanel.parentNode) {
+        hud.removeChild(activeFactoryPanel);
+        activeFactoryPanel = null;
+      }
+    },
+    sendCommand: defaultCommandSender,
+  });
+  hud.appendChild(activeFactoryPanel);
+}
+
+// Limit prompt (shown when awaitingCEO)
+if (snapshot.hq.usage.awaitingCEO) {
+  const limitPrompt = createLimitPrompt({
+    usage: snapshot.hq.usage,
+    raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
+    sendCommand: defaultCommandSender,
+  });
+  hud.appendChild(limitPrompt.element);
+  limitPrompt.show();
+}
+
+// Needs-you prompt is available via window.__needsYouPrompt for testing
+declare global {
+  interface Window {
+    __needsYouPrompt?: ReturnType<typeof createNeedsYouPrompt>;
+  }
+}
+
+if (snapshot.factories.some((f) => f.nameplate === 'needs-you')) {
+  const factory = snapshot.factories.find((f) => f.nameplate === 'needs-you') || snapshot.factories[0];
+  const firstAgent = factory.zones[0]?.agents[0];
+  if (firstAgent?.currentIssue) {
+    window.__needsYouPrompt = createNeedsYouPrompt({
+      issueNumber: firstAgent.currentIssue,
+      issueTitle: 'Sample issue needing intervention',
+      factoryName: factory.name,
+      factoryTier: factory.tier,
+      maxRungIndex: factory.tier === 'bronze' ? 0 : factory.tier === 'silver' ? 2 : 3,
+      sendCommand: defaultCommandSender,
+    });
+  }
+}
 
 renderer.setAnimationLoop((now) => {
   controls.update();
