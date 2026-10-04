@@ -7,11 +7,16 @@
   "engines": {
     "node": ">=22"
   },
+  "workspaces": [
+    "client"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "dev": "npm run dev -w client",
+    "build": "tsc -p tsconfig.build.json && npm run build -w client",
+    "typecheck": "tsc --noEmit && npm run typecheck -w client",
     "lint": "eslint .",
-    "test": "vitest run",
+    "test": "vitest run && npm test -w client",
+    "test:e2e": "npm run test:e2e -w client",
     "format": "prettier --write .",
     "smoke:claude": "node tools/smoke-claude.mjs"
   },
