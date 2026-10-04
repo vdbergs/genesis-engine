@@ -2,10 +2,12 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkConfig, checkGitHub, checkHeadroom, runChecks } from './index.js';
+import { checkClaudeAuth, checkConfig, checkGitHub, checkHeadroom, runChecks } from './index.js';
 import { loadConfig } from '../config/index.js';
 
 const DEFAULT_CONFIG_PATH = join(process.cwd(), 'genesis.config.yaml');
+
+const okClaude = async (): Promise<{ ok: boolean; message: string }> => ({ ok: true, message: 'claude ok' });
 
 describe('check', () => {
   afterEach(() => {
@@ -150,7 +152,7 @@ describe('check', () => {
         // Headroom health check
         return new Response('ok', { status: 200 });
       };
-      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch);
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude);
       expect(report.all_ok).toBe(true);
       expect(report.config.ok).toBe(true);
       expect(report.headroom.ok).toBe(true);
@@ -178,7 +180,7 @@ describe('check', () => {
         }
         throw new Error('Headroom proxy down');
       };
-      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch);
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude);
       expect(report.all_ok).toBe(false);
       expect(report.config.ok).toBe(true);
       expect(report.headroom.ok).toBe(false);
@@ -194,7 +196,7 @@ describe('check', () => {
         // Headroom is up
         return new Response('ok', { status: 200 });
       };
-      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch);
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude);
       expect(report.all_ok).toBe(false);
       expect(report.config.ok).toBe(true);
       expect(report.headroom.ok).toBe(true);
@@ -210,10 +212,60 @@ describe('check', () => {
         }
         return new Response('ok', { status: 200 });
       };
-      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch);
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude);
       expect(report.all_ok).toBe(false);
       expect(report.github.ok).toBe(false);
       expect(report.github.message).toContain('GITHUB_OWNER');
+    });
+  });
+
+  describe('checkClaudeAuth', () => {
+    const config = loadConfig(DEFAULT_CONFIG_PATH);
+
+    it('reports the subscription login when Claude Code is logged in', async () => {
+      const result = await checkClaudeAuth(config, async () => ({ subscriptionType: 'max' }));
+      expect(result.ok).toBe(true);
+      expect(result.message).toContain('subscription');
+      expect(result.message).toContain('no API key');
+    });
+
+    it('fails clearly when Claude Code is not logged in', async () => {
+      const result = await checkClaudeAuth(config, async () => ({ tokenSource: 'none' }));
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('not logged in');
+    });
+
+    it('fails clearly when the login cannot be read', async () => {
+      const result = await checkClaudeAuth(config, async () => {
+        throw new Error('spawn failed');
+      });
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('spawn failed');
+    });
+
+    it('needs ANTHROPIC_API_KEY only in api_key mode', async () => {
+      const apiConfig = { ...config, claude_auth: 'api_key' as const };
+      vi.stubEnv('ANTHROPIC_API_KEY', '');
+      expect((await checkClaudeAuth(apiConfig)).ok).toBe(false);
+      vi.stubEnv('ANTHROPIC_API_KEY', 'sk-test');
+      const result = await checkClaudeAuth(apiConfig);
+      expect(result.ok).toBe(true);
+      expect(result.message).toContain('api_key');
+    });
+
+    it('makes runChecks fail when the Claude check fails', async () => {
+      vi.stubEnv('GITHUB_OWNER', 'test-owner');
+      vi.stubEnv('GITHUB_REPO', 'test-repo');
+      const fakeFetch: typeof fetch = async (input: string | URL | Request) =>
+        String(input).includes('/repos/')
+          ? new Response(JSON.stringify([]), { status: 200 })
+          : new Response('ok', { status: 200 });
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, async () => ({
+        ok: false,
+        message: 'not logged in',
+      }));
+      expect(report.claude.ok).toBe(false);
+      expect(report.all_ok).toBe(false);
     });
   });
 });

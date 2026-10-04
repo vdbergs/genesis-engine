@@ -5,12 +5,20 @@ import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
 import { mountHud } from './hud/hud';
 import { fixtureSource } from './hud/source';
+import { demoFactoryCount, withDemoFactories } from './world/demo';
+import { WorldManager } from './world/manager';
 
 /** Frame and scene stats read by QA's Playwright checks. */
 export interface GenesisStats {
   frames: number;
   fps: number;
   drawCalls: number;
+  /** Live GPU geometries and textures, to check removed buildings are disposed. */
+  geometries: number;
+  textures: number;
+  /** Factory buildings in the scene and the selected one. */
+  factories: number;
+  selected: string | null;
   /** Current world store state, for QA. */
   readonly world: WorldState;
 }
@@ -101,10 +109,28 @@ resize();
 
 const frameStats = new FrameStats();
 const worldData = startWorldData(window.location.search);
+
+// HQ and the factory buildings follow the store; `?factories=N` pads the town for perf checks.
+const worldManager = new WorldManager(scene, camera, canvas);
+const demoCount = demoFactoryCount(window.location.search);
+const syncFactories = (): void =>
+  worldManager.sync(withDemoFactories(worldData.store.getState().factories, demoCount));
+const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().usage);
+const unsubscribeWorld = [
+  worldData.store.subscribe('factories', syncFactories),
+  worldData.store.subscribe('usage', syncUsage),
+];
+syncFactories();
+syncUsage();
+
 const genesis: GenesisStats = {
   frames: 0,
   fps: 0,
   drawCalls: 0,
+  geometries: 0,
+  textures: 0,
+  factories: 0,
+  selected: null,
   get world() {
     return worldData.store.getState();
   },
@@ -113,16 +139,25 @@ window.__genesis = genesis;
 
 renderer.setAnimationLoop((now) => {
   controls.update();
+  worldManager.update(now);
   renderer.render(scene, camera);
-  Object.assign(genesis, frameStats.tick(now), { drawCalls: renderer.info.render.calls });
+  Object.assign(genesis, frameStats.tick(now), {
+    drawCalls: renderer.info.render.calls,
+    geometries: renderer.info.memory.geometries,
+    textures: renderer.info.memory.textures,
+    factories: worldManager.factoryIds.length,
+    selected: worldManager.selectedId,
+  });
 });
 
 // Vite HMR: tear the old scene down so reloads don't stack render loops.
 import.meta.hot?.dispose(() => {
   renderer.setAnimationLoop(null);
+  unsubscribeWorld.forEach((off) => off());
   worldData.stop();
   window.removeEventListener('resize', resize);
   controls.dispose();
+  worldManager.dispose();
   for (const mesh of [ground, hqPad]) {
     mesh.geometry.dispose();
     mesh.material.dispose();

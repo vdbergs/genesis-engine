@@ -4,6 +4,7 @@ export * from './fake.js';
 export * from './registry.js';
 export * from './headroom.js';
 export * from './claude.js';
+export * from './claude-agent.js';
 export * from './ollama.js';
 export * from './opencode.js';
 export * from './context.js';
