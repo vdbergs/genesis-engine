@@ -117,20 +117,22 @@ export class UsagePoller {
     this.readingsUnavailableEmitted = false;
 
     // Detect weekly reset: the reset time changed.
+    // Only consider it a reset if both the previous and current reset times are non-null.
     const weeklyReset =
       this.state &&
       this.state.lastWeeklyResetsAtMs !== null &&
+      reading.weeklyResetsAtMs !== null &&
       this.state.lastWeeklyResetsAtMs !== reading.weeklyResetsAtMs;
 
     // Compute new state and events.
-    // Use nowMs as fallback for null reset times (they won't match real future resets).
+    // Pass reset times through as nullable; the limits engine will skip reset detection when null.
     const { state: newState, events } = computeUsageLimits(
       this.state,
       {
         weeklyFraction: reading.weekly,
-        weeklyResetsAtMs: reading.weeklyResetsAtMs ?? nowMs,
+        weeklyResetsAtMs: reading.weeklyResetsAtMs,
         fiveHourFraction: reading.fiveHour,
-        fiveHourResetsAtMs: reading.fiveHourResetsAtMs ?? nowMs,
+        fiveHourResetsAtMs: reading.fiveHourResetsAtMs,
         nowMs,
       },
       this.config,

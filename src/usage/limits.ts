@@ -4,12 +4,12 @@ import type { UsageConfig } from '../config/types.js';
 export interface UsageReadings {
   /** Weekly usage as fraction 0..1, or null if unknown. */
   weeklyFraction: number | null;
-  /** Epoch ms when the weekly window resets. */
-  weeklyResetsAtMs: number;
+  /** Epoch ms when the weekly window resets, or null if unknown. */
+  weeklyResetsAtMs: number | null;
   /** 5-hour usage as fraction 0..1, or null if unknown. */
   fiveHourFraction: number | null;
-  /** Epoch ms when the 5-hour window resets. */
-  fiveHourResetsAtMs: number;
+  /** Epoch ms when the 5-hour window resets, or null if unknown. */
+  fiveHourResetsAtMs: number | null;
   /** Current time in epoch ms. */
   nowMs: number;
 }
@@ -69,9 +69,11 @@ export function computeUsageLimits(
 
   // Check if weekly window has reset: compare the reset time from last computation.
   // A reset is detected when the weeklyResetsAtMs value changes (new week started).
+  // Only consider it a reset if both the previous and current reset times are non-null.
   if (
     prevState &&
     prevState.lastWeeklyResetsAtMs !== null &&
+    readings.weeklyResetsAtMs !== null &&
     prevState.lastWeeklyResetsAtMs !== readings.weeklyResetsAtMs
   ) {
     // Weekly window has changed (new week started).
@@ -85,8 +87,11 @@ export function computeUsageLimits(
     };
   }
 
-  // Track the current reset time for next computation.
-  state = { ...state, lastWeeklyResetsAtMs: readings.weeklyResetsAtMs };
+  // Track the current reset time for next computation, but only if it's non-null.
+  // When reset time is unknown, keep the previous value to avoid false resets on every poll.
+  if (readings.weeklyResetsAtMs !== null) {
+    state = { ...state, lastWeeklyResetsAtMs: readings.weeklyResetsAtMs };
+  }
 
   // Handle 5-hour pause and resume.
   if (
