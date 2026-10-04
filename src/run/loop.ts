@@ -1,0 +1,187 @@
+/**
+ * Run loop: polls the dispatcher queue and hands issues to a pluggable runner.
+ *
+ * On each tick:
+ * - Takes the next issue from the queue respecting dependencies
+ * - Checks if the factory is open
+ * - Checks if Claude work is paused
+ * - Respects the concurrency limit
+ * - Hands the issue to an IssueRunner
+ *
+ * Gracefully shuts down on SIGINT/SIGTERM: stops taking work, signals
+ * running issues via AbortSignal, waits for them to finish (up to timeout).
+ */
+
+import type { GitHubIssue } from '../github/types.js';
+import { pickNextIssue } from '../dispatcher/queue.js';
+import type { GitHubClient } from '../github/types.js';
+
+/** Outcome of an issue run. */
+export type Outcome = 'success' | 'failure';
+
+/** Issue runner interface: takes an issue and returns an outcome. */
+export interface IssueRunner {
+  run(issue: GitHubIssue, signal: AbortSignal): Promise<Outcome>;
+}
+
+/** Fake issue runner for testing. */
+export class FakeIssueRunner implements IssueRunner {
+  constructor(private outcome: Outcome = 'success') {}
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async run(_issue: GitHubIssue, _signal: AbortSignal): Promise<Outcome> {
+    return this.outcome;
+  }
+}
+
+/** Checks whether the factory can start a new issue. */
+export type CanStartNewIssueFn = (factoryId: string) => boolean;
+
+/** Checks whether Claude work is paused. */
+export type IsClaudePausedFn = () => boolean;
+
+/** Options for creating a RunLoop. */
+export interface RunLoopOptions {
+  /** The factory identifier (used in canStartNewIssue checks). */
+  factoryId: string;
+  /** GitHub client for fetching issues. */
+  github: GitHubClient;
+  /** Issue runner that executes each issue. */
+  runner: IssueRunner;
+  /** Checks if the factory is open for new issues. */
+  canStartNewIssue: CanStartNewIssueFn;
+  /** Checks if Claude work is paused (usage limits). */
+  isClaudePaused: IsClaudePausedFn;
+  /** Maximum concurrent issues running at once. */
+  maxConcurrent: number;
+  /** Timeout (ms) to wait for running issues to finish on shutdown. */
+  shutdownTimeoutMs?: number;
+}
+
+/** RunLoop state during execution. */
+interface RunState {
+  isShuttingDown: boolean;
+  controller: AbortController;
+  activeCount: number;
+}
+
+/**
+ * The run loop: polls the queue, respects limits, and hands issues to the runner.
+ *
+ * Use start() to begin polling, stop() for graceful shutdown.
+ * For testing, tickOnce() processes a single tick without polling.
+ */
+export class RunLoop {
+  private options: RunLoopOptions;
+  private state: RunState;
+  private pollingInterval: NodeJS.Timeout | null = null;
+
+  constructor(options: RunLoopOptions) {
+    this.options = options;
+    this.state = {
+      isShuttingDown: false,
+      controller: new AbortController(),
+      activeCount: 0,
+    };
+  }
+
+  /**
+   * Start polling the queue with the given interval (ms).
+   * Returns a promise that resolves when polling stops (via stop() call or error).
+   */
+  start(intervalMs: number = 1000): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.pollingInterval = setInterval(async () => {
+        try {
+          await this.tickOnce();
+          if (this.state.isShuttingDown && this.state.activeCount === 0) {
+            this.stopPolling();
+            resolve();
+          }
+        } catch (error) {
+          this.stopPolling();
+          reject(error);
+        }
+      }, intervalMs);
+    });
+  }
+
+  /** Stop polling and gracefully shut down. */
+  async stop(timeoutMs: number = this.options.shutdownTimeoutMs ?? 5000): Promise<void> {
+    this.state.isShuttingDown = true;
+    this.state.controller.abort();
+
+    const startTime = Date.now();
+    while (this.state.activeCount > 0 && Date.now() - startTime < timeoutMs) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    if (this.state.activeCount > 0) {
+      console.warn(
+        `Shutdown timeout: ${this.state.activeCount} issues still running after ${timeoutMs}ms`,
+      );
+    }
+
+    this.stopPolling();
+  }
+
+  /**
+   * Process a single queue tick without polling.
+   * Used for testing and the --once flag.
+   */
+  async tickOnce(): Promise<void> {
+    // Don't take new work if shutting down.
+    if (this.state.isShuttingDown) {
+      return;
+    }
+
+    // Check preconditions.
+    if (!this.options.canStartNewIssue(this.options.factoryId)) {
+      return; // Factory is closed.
+    }
+
+    if (this.options.isClaudePaused()) {
+      return; // Claude work is paused.
+    }
+
+    if (this.state.activeCount >= this.options.maxConcurrent) {
+      return; // At concurrency limit.
+    }
+
+    // Pick the next issue from the queue.
+    const issues = await this.options.github.listOpenIssues();
+    const nextIssue = await pickNextIssue(issues, this.options.github);
+
+    if (!nextIssue) {
+      return; // Nothing to do.
+    }
+
+    // Run the issue in the background.
+    this.state.activeCount += 1;
+    this.runIssueInBackground(nextIssue).catch((error) => {
+      console.error(`Error running issue #${nextIssue.number}:`, error);
+    });
+  }
+
+  private async runIssueInBackground(issue: GitHubIssue): Promise<void> {
+    try {
+      const outcome = await this.options.runner.run(issue, this.state.controller.signal);
+      console.log(`Issue #${issue.number} completed with outcome: ${outcome}`);
+    } catch (error) {
+      if (this.state.controller.signal.aborted) {
+        console.log(`Issue #${issue.number} was aborted during shutdown`);
+      } else {
+        console.error(`Issue #${issue.number} failed:`, error);
+      }
+    } finally {
+      this.state.activeCount -= 1;
+    }
+  }
+
+  private stopPolling(): void {
+    if (this.pollingInterval !== null) {
+      clearInterval(this.pollingInterval);
+      this.pollingInterval = null;
+    }
+  }
+}

@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { printChecks, runChecks } from './check/index.js';
+import { loadConfig, ConfigError } from './config/load.js';
+import { RunLoop, FakeIssueRunner } from './run/loop.js';
+import { FakeGitHub } from './github/fake.js';
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -35,6 +38,69 @@ async function main(): Promise<void> {
     const report = await runChecks(configPath);
     const exitCode = printChecks(report);
     process.exitCode = exitCode;
+    return;
+  }
+
+  if (args[0] === 'run') {
+    let configPath: string | undefined;
+    let once = false;
+    for (let i = 1; i < args.length; i += 1) {
+      if (args[i] === '--config' && i + 1 < args.length) {
+        configPath = args[i + 1];
+        i += 1;
+      } else if (args[i] === '--once') {
+        once = true;
+      }
+    }
+
+    try {
+      const config = loadConfig(configPath);
+      const github = new FakeGitHub();
+      const maxConcurrent = config.caps?.max_concurrent_claude_sessions ?? 1;
+
+      if (once) {
+        // For --once, we just create a minimal loop and tick once
+        const loop = new RunLoop({
+          factoryId: 'default',
+          github,
+          runner: new FakeIssueRunner('success'),
+          canStartNewIssue: () => true,
+          isClaudePaused: () => false,
+          maxConcurrent,
+        });
+        await loop.tickOnce();
+        process.exitCode = 0;
+      } else {
+        // Full run mode
+        const loop = new RunLoop({
+          factoryId: 'default',
+          github,
+          runner: new FakeIssueRunner('success'),
+          canStartNewIssue: () => true,
+          isClaudePaused: () => false,
+          maxConcurrent,
+        });
+
+        // Graceful shutdown handlers
+        const signals = ['SIGINT', 'SIGTERM'] as const;
+        signals.forEach((sig) => {
+          process.on(sig, async () => {
+            console.log(`\nReceived ${sig}, shutting down...`);
+            await loop.stop();
+            process.exitCode = 0;
+            process.exit(0);
+          });
+        });
+
+        await loop.start(1000);
+      }
+    } catch (error) {
+      const message =
+        error instanceof ConfigError ? error.message : String((error as Error)?.message || error);
+      process.stderr.write(`config error: ${message}\n`);
+      process.exitCode = 1;
+      return;
+    }
     return;
   }
 
