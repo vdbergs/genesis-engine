@@ -129,6 +129,18 @@ describe('worktree lifecycle (integration, local bare remote)', () => {
     expect((await manager.list()).some((info) => info.issueNumber === 1)).toBe(false);
   });
 
+  it('diffs committed branch changes against the default branch', async () => {
+    const { manager } = makeFixture();
+    const created = await manager.create(5);
+    expect(await manager.diff(5)).toBe('');
+
+    writeFileSync(path.join(created.path, 'fix.txt'), 'fixed\n');
+    await manager.commitAll(5, 'issue 5: fix');
+    const diff = await manager.diff(5);
+    expect(diff).toContain('fix.txt');
+    expect(diff).toContain('+fixed');
+  });
+
   it('commitAll is a no-op on a clean tree', async () => {
     const { manager } = makeFixture();
     await manager.create(11);

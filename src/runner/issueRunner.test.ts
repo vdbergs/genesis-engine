@@ -2,22 +2,23 @@
  * Tests for the issue runner.
  *
  * End-to-end happy path (approve first round, merged), two rejections then
- * approve, full climb to needs_you, risk-flagged starting at rung 3, Bronze
- * never reaching Opus, checks failing, guard stop mid-run. All fakes: no real
- * GitHub, models or network.
+ * approve, full climb to needs_you, risk-flagged starting at rung 3 (Sonnet),
+ * Bronze never reaching Opus, checks failing, guard stop mid-run. All fakes:
+ * no real GitHub, models or network. The worker's test step runs a real
+ * allow-listed command (`node` with no script) in a real temp directory.
  */
 
-import { describe, expect, it, vi } from 'vitest';
-import { FakeGitHub } from '../github/fake.js';
-import { FakeProvider, createFakeResponse } from '../providers/fake.js';
-import { FakeGitRunner } from '../git/worktrees.js';
-import { WorktreeManager } from '../git/worktrees.js';
-import { runIssue } from './issueRunner.js';
-import type { GenesisConfig } from '../config/types.js';
-import type { GitHubIssue } from '../github/types.js';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
+import { FakeGitHub, type FakeGitHubSeed } from '../github/fake.js';
+import type { CheckState, GitHubIssue, PullRequestChecksStatus } from '../github/types.js';
+import { FakeProvider, createFakeResponse } from '../providers/fake.js';
+import type { ModelRequest, ModelResponse } from '../providers/types.js';
+import { branchForIssue, type CreatedWorktree } from '../git/worktrees.js';
+import type { GenesisConfig } from '../config/types.js';
+import { runIssue, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
 
 /** Test config matching the role-assignment defaults. */
 function createTestConfig(): GenesisConfig {
@@ -85,7 +86,7 @@ function createTestConfig(): GenesisConfig {
     },
     tools: {
       command_timeout_ms: 30000,
-      allowed_commands: ['test', 'lint', 'typecheck', 'build', 'echo'],
+      allowed_commands: ['test', 'lint', 'typecheck', 'build', 'node'],
       max_output_bytes: 100000,
     },
     dispatcher: {
@@ -99,527 +100,338 @@ function createTestConfig(): GenesisConfig {
   };
 }
 
-/** Setup for each test. */
-interface TestFixture {
-  github: FakeGitHub;
-  provider: FakeProvider;
-  gitRunner: FakeGitRunner;
-  worktreeManager: WorktreeManager;
-  worktreesDir: string;
-  issue: GitHubIssue;
-  config: GenesisConfig;
+const FAKE_DIFF = [
+  'diff --git a/src/fix.ts b/src/fix.ts',
+  '--- a/src/fix.ts',
+  '+++ b/src/fix.ts',
+  '@@ -1 +1 @@',
+  '-export const fixed = false;',
+  '+export const fixed = true;',
+  '',
+].join('\n');
+
+/**
+ * In-memory workspace: real temp directories (so the worker's test command
+ * runs somewhere real), scripted commits and a fixed branch diff.
+ */
+class FakeWorkspace implements IssueWorkspace {
+  readonly root = mkdtempSync(path.join(tmpdir(), 'genesis-runner-'));
+  readonly commits: string[] = [];
+  pushes = 0;
+  removed = false;
+  diffText = FAKE_DIFF;
+
+  async create(issueNumber: number): Promise<CreatedWorktree> {
+    const dir = path.join(this.root, `issue-${issueNumber}`);
+    mkdirSync(dir);
+    return { issueNumber, branch: branchForIssue(issueNumber), path: dir };
+  }
+
+  async commitAll(_issueNumber: number, message: string): Promise<{ committed: boolean; commit: string | null }> {
+    this.commits.push(message);
+    return { committed: true, commit: `sha${this.commits.length}` };
+  }
+
+  async push(): Promise<void> {
+    this.pushes++;
+  }
+
+  async diff(): Promise<string> {
+    return this.diffText;
+  }
+
+  async remove(issueNumber: number): Promise<void> {
+    rmSync(path.join(this.root, `issue-${issueNumber}`), { recursive: true, force: true });
+    this.removed = true;
+  }
 }
 
-function setupFixture(): TestFixture {
-  const github = new FakeGitHub({
-    issues: [{ title: 'Fix issue', body: 'Please fix this bug', labels: [] }],
-  });
+/** FakeGitHub whose checks follow a script of states, then `fallback`. */
+class ScriptedChecksGitHub extends FakeGitHub {
+  readonly checkStates: CheckState[] = [];
+  fallback: CheckState = 'success';
+  checkCalls = 0;
+
+  constructor(seed: FakeGitHubSeed) {
+    super(seed);
+  }
+
+  override async getPullRequestChecks(prNumber: number): Promise<PullRequestChecksStatus> {
+    await super.getPullRequestChecks(prNumber);
+    this.checkCalls++;
+    const state = this.checkStates.shift() ?? this.fallback;
+    return {
+      state,
+      total: 1,
+      succeeded: state === 'success' ? 1 : 0,
+      failed: state === 'failure' ? 1 : 0,
+      pending: state === 'pending' ? 1 : 0,
+    };
+  }
+}
+
+const workerDone = (text = 'Changes made. DONE'): ModelResponse =>
+  createFakeResponse({ text, toolCalls: [], stopReason: 'stop' });
+
+const verdict = (v: 'approve' | 'reject', notes: string[] = []): ModelResponse =>
+  createFakeResponse({ text: JSON.stringify({ verdict: v, notes }) });
+
+/** Worker requests are the ones sent with tool definitions. */
+const workerRequests = (provider: FakeProvider): ModelRequest[] =>
+  provider.requests.filter((request) => request.tools !== undefined);
+
+const systemPrompt = (request: ModelRequest | undefined): string =>
+  request?.messages?.find((message) => message.role === 'system')?.content ?? '';
+
+interface Fixture {
+  github: ScriptedChecksGitHub;
+  provider: FakeProvider;
+  workspace: FakeWorkspace;
+  issue: GitHubIssue;
+  run: (overrides?: Partial<RunIssueParams>) => ReturnType<typeof runIssue>;
+}
+
+const fixtures: Fixture[] = [];
+
+function setupFixture(issue: { title: string; body: string; labels?: string[] } = {
+  title: 'Fix issue',
+  body: 'Please fix this bug',
+}): Fixture {
+  const github = new ScriptedChecksGitHub({ issues: [issue] });
   const provider = new FakeProvider();
-  const worktreesDir = mkdtempSync(path.join(tmpdir(), 'genesis-runner-'));
-
-  // Enough git responses for worktree creation, commit, and push
-  const gitRunner = new FakeGitRunner([
-    { stdout: '', stderr: '', exitCode: 0 }, // fetch origin main (tryExec, can fail)
-    { stdout: 'abc123', stderr: '', exitCode: 0 }, // rev-parse refs/remotes/origin/main
-    { stdout: '', stderr: 'not found', exitCode: 1 }, // rev-parse refs/heads/genesis/issue-1 (refExists, should fail)
-    { stdout: '', stderr: '', exitCode: 0 }, // rev-parse refs/heads/main
-    { stdout: '', stderr: '', exitCode: 0 }, // worktree add -b
-    { stdout: '', stderr: '', exitCode: 0 }, // add -A
-    { stdout: '', stderr: '', exitCode: 0 }, // status --porcelain
-    { stdout: '', stderr: '', exitCode: 0 }, // push -u origin
-    // Extra responses for multiple rounds
-    { stdout: '', stderr: '', exitCode: 0 },
-    { stdout: '', stderr: '', exitCode: 0 },
-    { stdout: '', stderr: '', exitCode: 0 },
-    { stdout: '', stderr: '', exitCode: 0 },
-    { stdout: '', stderr: '', exitCode: 0 },
-  ]);
-  const worktreeManager = new WorktreeManager({
-    repoRoot: '/repo',
-    worktreesDir,
-    runner: gitRunner.runner,
-  });
-
-  return {
+  const workspace = new FakeWorkspace();
+  const config = createTestConfig();
+  const fixture: Fixture = {
     github,
     provider,
-    gitRunner,
-    worktreeManager,
-    worktreesDir,
-    issue: github.getIssue(1)!,
-    config: createTestConfig(),
+    workspace,
+    issue: github.getIssue(1),
+    run: (overrides) =>
+      runIssue({
+        issue: fixture.issue,
+        config,
+        github,
+        provider,
+        worktreeManager: workspace,
+        testCommand: 'node',
+        checkPollMs: 1,
+        checkTimeoutMs: 1000,
+        ...overrides,
+      }),
   };
+  fixtures.push(fixture);
+  return fixture;
 }
 
-function cleanupFixture(fixture: TestFixture): void {
-  try {
-    rmSync(fixture.worktreesDir, { recursive: true, force: true });
-  } catch {
-    // ignore
+afterEach(() => {
+  for (const fixture of fixtures.splice(0)) {
+    rmSync(fixture.workspace.root, { recursive: true, force: true });
+  }
+});
+
+/** Script `rounds` worker rounds that the reviewer rejects. */
+function enqueueReviewerRejections(provider: FakeProvider, rounds: number, note: string): void {
+  for (let i = 0; i < rounds; i++) {
+    provider.enqueueMany([workerDone(), verdict('reject', [note])]);
   }
 }
 
 describe('runIssue', () => {
-  it.skip('happy path: approve first round and merge', async () => {
-    // TODO: This test needs proper worktree and git runner setup.
-    // The runner orchestrates the full flow correctly, but the test
-    // infrastructure for mocking git and provider needs refinement.
+  it('happy path: approve first round, merged, issue closed', async () => {
     const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
 
-    // Setup provider: worker does work, reviewer approves, critic approves
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: 'I fixed the bug',
-        toolCalls: [],
-        stopReason: 'stop',
-      })
-    );
-    // Reviewer verdict
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
-    // Critic verdict
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
-
-    const result = await runIssue({
-      issue: fixture.issue,
-      config: fixture.config,
-      github: fixture.github,
-      provider: fixture.provider,
-      worktreeManager: fixture.worktreeManager,
-      tier: 'silver',
-    });
+    const result = await fixture.run();
 
     expect(result.outcome).toBe('merged');
-    expect(result.prNumber).toBe(2); // PR is #2 (issue is #1)
-
-    // Verify the PR was created and merged
+    expect(result.prNumber).toBe(2); // PR numbers share the issue sequence
     const pr = fixture.github.getPullRequest(2);
     expect(pr.merged).toBe(true);
-
-    cleanupFixture(fixture);
+    expect(pr.head).toBe('genesis/issue-1');
+    const issue = fixture.github.getIssue(1);
+    expect(issue.state).toBe('closed');
+    expect(issue.labels).toEqual(['genesis:merged']);
+    expect(fixture.provider.pending).toBe(0);
+    expect(fixture.workspace.commits).toHaveLength(1);
+    expect(fixture.workspace.pushes).toBe(1);
+    expect(fixture.workspace.removed).toBe(true);
   });
 
-  it.skip('two rejections then approve', async () => {
+  it('reviewer and critic see the real branch diff', async () => {
     const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
 
-    // First round: reviewer rejects
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: 'First attempt at fix',
-        toolCalls: [],
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "reject", "notes": ["incomplete"]}',
-        stopReason: 'stop',
-      })
-    );
+    await fixture.run();
 
-    // Second round: worker tries again, critic rejects
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: 'Second attempt',
-        toolCalls: [],
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "reject", "notes": ["tests still fail"]}',
-        stopReason: 'stop',
-      })
-    );
+    const [, reviewer, critic] = fixture.provider.requests;
+    expect(reviewer?.messages?.at(-1)?.content).toContain('+export const fixed = true;');
+    expect(critic?.messages?.at(-1)?.content).toContain('+export const fixed = true;');
+  });
 
-    // Third round: finally approve
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: 'Third attempt, fixed now',
-        toolCalls: [],
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
+  it('two rejections then approve, feeding notes to the worker', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([
+      workerDone(),
+      verdict('reject', ['incomplete: handle the empty case']),
+      workerDone(),
+      verdict('approve'),
+      verdict('reject', ['tests still fail']),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
 
-    const result = await runIssue({
-      issue: fixture.issue,
-      config: fixture.config,
-      github: fixture.github,
-      provider: fixture.provider,
-      worktreeManager: fixture.worktreeManager,
-    });
+    const result = await fixture.run();
 
     expect(result.outcome).toBe('merged');
-
-    cleanupFixture(fixture);
+    expect(fixture.provider.pending).toBe(0);
+    const workers = workerRequests(fixture.provider);
+    expect(workers).toHaveLength(3);
+    expect(systemPrompt(workers[0])).not.toContain('rejection notes');
+    expect(systemPrompt(workers[1])).toContain('Reviewer: incomplete: handle the empty case');
+    expect(systemPrompt(workers[2])).toContain('Critic: tests still fail');
+    // Two rejections stay within Muse's three rounds.
+    expect(workers.map((request) => request.model)).toEqual(['muse', 'muse', 'muse']);
+    // The same PR carries every round.
+    expect(result.prNumber).toBe(2);
+    expect(fixture.workspace.pushes).toBe(3);
   });
 
-  it.skip('risk-flagged issue starts at rung 1 (Sonnet)', async () => {
+  it('full climb to needs_you: label, comment, notify, no merge', async () => {
     const fixture = setupFixture();
-    // Create a risky issue
-    fixture.github = new FakeGitHub({
-      issues: [
-        {
-          title: 'Fix auth bug',
-          body: 'There is an authentication vulnerability that needs fixing',
-          labels: [],
-        },
-      ],
-    });
-    const riskyIssue = fixture.github.getIssue(1)!;
+    enqueueReviewerRejections(fixture.provider, 7, 'still wrong');
+    const notify = vi.fn(async () => {});
 
-    // Worker (on Sonnet rung due to risky flag)
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: 'Fixed the auth vulnerability',
-        toolCalls: [],
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
-
-    const result = await runIssue({
-      issue: riskyIssue,
-      config: fixture.config,
-      github: fixture.github,
-      provider: fixture.provider,
-      worktreeManager: fixture.worktreeManager,
-    });
-
-    expect(result.outcome).toBe('merged');
-
-    cleanupFixture(fixture);
-  });
-
-  it.skip('Bronze tier never reaches Opus', async () => {
-    const fixture = setupFixture();
-
-    // Muse: 3 max_rounds of rejections at reviewer level
-    for (let i = 0; i < 3; i++) {
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: `Muse attempt ${i + 1}`,
-          toolCalls: [],
-          stopReason: 'stop',
-        })
-      );
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: '{"verdict": "reject", "notes": ["reviewer failed"]}',
-          stopReason: 'stop',
-        })
-      );
-    }
-
-    // Sonnet: 2 max_rounds of rejections, then should hit needs_you (Bronze max_rung: sonnet)
-    for (let i = 0; i < 2; i++) {
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: `Sonnet attempt ${i + 1}`,
-          toolCalls: [],
-          stopReason: 'stop',
-        })
-      );
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: '{"verdict": "reject", "notes": ["reviewer failed"]}',
-          stopReason: 'stop',
-        })
-      );
-    }
-
-    // Add a few extra responses just in case
-    for (let i = 0; i < 3; i++) {
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: 'Extra response',
-          toolCalls: [],
-          stopReason: 'stop',
-        })
-      );
-    }
-
-    const notify = vi.fn();
-    const result = await runIssue({
-      issue: fixture.issue,
-      config: fixture.config,
-      github: fixture.github,
-      provider: fixture.provider,
-      worktreeManager: fixture.worktreeManager,
-      tier: 'bronze',
-      notify,
-    });
+    const result = await fixture.run({ notify });
 
     expect(result.outcome).toBe('needs_you');
-    expect(fixture.github.getIssue(1)!.labels).toContain('needs-you');
-
-    cleanupFixture(fixture);
+    expect(fixture.provider.pending).toBe(0);
+    expect(workerRequests(fixture.provider).map((request) => request.model)).toEqual([
+      'muse', 'muse', 'muse', 'sonnet', 'sonnet', 'opus', 'opus',
+    ]);
+    const issue = fixture.github.getIssue(1);
+    expect(issue.labels).toEqual(['needs-you']);
+    expect(issue.state).toBe('open');
+    expect(fixture.github.getComments(1).join('\n')).toContain('Escalation Summary');
+    expect(notify).toHaveBeenCalledOnce();
+    expect(fixture.github.getPullRequest(2).merged).toBe(false);
+    expect(fixture.workspace.removed).toBe(true);
   });
 
-  it.skip('checks failing causes retry', async () => {
-    const fixture = setupFixture();
-
-    let prCreated = false;
-
-    // Create a wrapper GitHub that sets checks to failure on first PR, success on second
-    class CheckFailingGitHub extends FakeGitHub {
-      async openPullRequest(options: { title: string; head: string; base: string; body?: string }) {
-        const pr = await super.openPullRequest(options);
-        if (!prCreated) {
-          prCreated = true;
-          // First PR: checks fail
-          this.setPullRequestChecks(pr.number, {
-            state: 'failure',
-            total: 1,
-            succeeded: 0,
-            failed: 1,
-            pending: 0,
-          });
-        } else {
-          // Second PR: checks pass
-          this.setPullRequestChecks(pr.number, {
-            state: 'success',
-            total: 1,
-            succeeded: 1,
-            failed: 0,
-            pending: 0,
-          });
-        }
-        return pr;
-      }
-    }
-
-    const github = new CheckFailingGitHub({
-      issues: [{ title: 'Fix issue', body: 'Please fix this bug', labels: [] }],
+  it('risk-flagged issue starts at rung 3 (Sonnet)', async () => {
+    const fixture = setupFixture({
+      title: 'Fix auth bug',
+      body: 'There is an auth vulnerability that needs fixing',
     });
-    fixture.github = github;
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
 
-    // First round: worker approves, but checks fail
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: 'First attempt',
-        toolCalls: [],
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
-
-    // Second round: reviewer approves, critic approves
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: 'Second attempt',
-        toolCalls: [],
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: '{"verdict": "approve", "notes": []}',
-        stopReason: 'stop',
-      })
-    );
-
-    const result = await runIssue({
-      issue: github.getIssue(1)!,
-      config: fixture.config,
-      github,
-      provider: fixture.provider,
-      worktreeManager: fixture.worktreeManager,
-    });
+    const result = await fixture.run();
 
     expect(result.outcome).toBe('merged');
+    expect(workerRequests(fixture.provider)[0]?.model).toBe('sonnet');
+  });
 
-    cleanupFixture(fixture);
+  it('Bronze tier never reaches Opus', async () => {
+    const fixture = setupFixture();
+    enqueueReviewerRejections(fixture.provider, 5, 'reviewer failed');
+
+    const result = await fixture.run({ tier: 'bronze' });
+
+    expect(result.outcome).toBe('needs_you');
+    expect(fixture.provider.pending).toBe(0);
+    expect(workerRequests(fixture.provider).map((request) => request.model)).toEqual([
+      'muse', 'muse', 'muse', 'sonnet', 'sonnet',
+    ]);
+    expect(fixture.provider.requests.some((request) => request.model === 'opus')).toBe(false);
+    expect(fixture.github.getIssue(1).labels).toContain('needs-you');
+  });
+
+  it('checks failing causes a retry with the failure fed back', async () => {
+    const fixture = setupFixture();
+    fixture.github.checkStates.push('pending', 'pending', 'failure');
+    fixture.provider.enqueueMany([
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+
+    const result = await fixture.run();
+
+    expect(result.outcome).toBe('merged');
+    expect(result.prNumber).toBe(2);
+    // Pending was polled through: 3 polls in round one, 1 in round two.
+    expect(fixture.github.checkCalls).toBe(4);
+    const workers = workerRequests(fixture.provider);
+    expect(workers).toHaveLength(2);
+    expect(systemPrompt(workers[1])).toContain('CI checks failed');
+  });
+
+  it('checks that never resolve are not merged', async () => {
+    const fixture = setupFixture();
+    fixture.github.fallback = 'pending';
+    // Bronze: 5 rounds (Muse x3, Sonnet x2), each approved but stuck on checks.
+    for (let i = 0; i < 5; i++) {
+      fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    }
+
+    const result = await fixture.run({ tier: 'bronze', checkTimeoutMs: 5 });
+
+    expect(result.outcome).toBe('needs_you');
+    expect(fixture.github.getPullRequest(2).merged).toBe(false);
+    expect(systemPrompt(workerRequests(fixture.provider)[1])).toContain('did not finish in time');
   });
 
   it('guard stop mid-run', async () => {
     const fixture = setupFixture();
+    fixture.provider.enqueue(workerDone());
+    // Calls: before start, before round 1, after the worker -> stop there.
+    let calls = 0;
+    const guard = vi.fn(async () => ++calls >= 3);
 
-    // Setup provider with enough responses
-    fixture.provider.enqueue(
-      createFakeResponse({
-        text: 'Starting work...',
-        toolCalls: [],
-        stopReason: 'stop',
-      })
-    );
-
-    // Guard function that stops mid-run
-    let callCount = 0;
-    const guard = vi.fn(async () => {
-      callCount++;
-      return callCount > 1; // Stop after first call
-    });
-
-    const result = await runIssue({
-      issue: fixture.issue,
-      config: fixture.config,
-      github: fixture.github,
-      provider: fixture.provider,
-      worktreeManager: fixture.worktreeManager,
-      guard,
-    });
+    const result = await fixture.run({ guard });
 
     expect(result.outcome).toBe('stopped');
-    expect(guard).toHaveBeenCalled();
-
-    cleanupFixture(fixture);
+    expect(guard).toHaveBeenCalledTimes(3);
+    expect(workerRequests(fixture.provider)).toHaveLength(1);
+    expect(fixture.workspace.pushes).toBe(0);
+    expect(fixture.workspace.removed).toBe(true);
   });
 
   it('already blocked with needs-you label', async () => {
-    const fixture = setupFixture();
+    const fixture = setupFixture({ title: 'Fix issue', body: 'Please fix', labels: ['needs-you'] });
 
-    // Add needs-you label to issue
-    await fixture.github.addLabels(fixture.issue.number, ['needs-you']);
-    const blockedIssue = fixture.github.getIssue(1)!;
-
-    const result = await runIssue({
-      issue: blockedIssue,
-      config: fixture.config,
-      github: fixture.github,
-      provider: fixture.provider,
-      worktreeManager: fixture.worktreeManager,
-    });
+    const result = await fixture.run();
 
     expect(result.outcome).toBe('needs_you');
+    expect(fixture.provider.requests).toHaveLength(0);
+  });
+});
 
-    cleanupFixture(fixture);
+describe('waitForChecks', () => {
+  it('keeps polling while pending and returns success', async () => {
+    const github = new ScriptedChecksGitHub({ pulls: [{ title: 'PR', head: 'h', base: 'main' }] });
+    github.checkStates.push('pending', 'pending', 'pending');
+
+    await expect(waitForChecks(github, 1, { pollMs: 1, timeoutMs: 1000 })).resolves.toBe('success');
+    expect(github.checkCalls).toBe(4);
   });
 
-  it.skip('full climb to needs_you', async () => {
-    const fixture = setupFixture();
+  it('returns timeout, not success, when checks never resolve', async () => {
+    const github = new ScriptedChecksGitHub({ pulls: [{ title: 'PR', head: 'h', base: 'main' }] });
+    github.fallback = 'pending';
 
-    // Muse: 3 attempts with reviewer rejections
-    for (let i = 0; i < 3; i++) {
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: `Muse attempt ${i + 1}`,
-          toolCalls: [],
-          stopReason: 'stop',
-        })
-      );
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: '{"verdict": "reject", "notes": ["incomplete"]}',
-          stopReason: 'stop',
-        })
-      );
-    }
+    await expect(waitForChecks(github, 1, { pollMs: 1, timeoutMs: 10 })).resolves.toBe('timeout');
+  });
 
-    // Sonnet: 2 attempts with reviewer rejections
-    for (let i = 0; i < 2; i++) {
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: `Sonnet attempt ${i + 1}`,
-          toolCalls: [],
-          stopReason: 'stop',
-        })
-      );
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: '{"verdict": "reject", "notes": ["failed"]}',
-          stopReason: 'stop',
-        })
-      );
-    }
+  it('stops polling when a stop is requested', async () => {
+    const github = new ScriptedChecksGitHub({ pulls: [{ title: 'PR', head: 'h', base: 'main' }] });
+    github.fallback = 'pending';
 
-    // Opus: 2 attempts with reviewer rejections
-    for (let i = 0; i < 2; i++) {
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: `Opus attempt ${i + 1}`,
-          toolCalls: [],
-          stopReason: 'stop',
-        })
-      );
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: '{"verdict": "reject", "notes": ["still wrong"]}',
-          stopReason: 'stop',
-        })
-      );
-    }
-
-    // Add extra responses as buffer
-    for (let i = 0; i < 3; i++) {
-      fixture.provider.enqueue(
-        createFakeResponse({
-          text: 'Extra buffer response',
-          toolCalls: [],
-          stopReason: 'stop',
-        })
-      );
-    }
-
-    const notify = vi.fn();
-    const result = await runIssue({
-      issue: fixture.issue,
-      config: fixture.config,
-      github: fixture.github,
-      provider: fixture.provider,
-      worktreeManager: fixture.worktreeManager,
-      tier: 'silver',
-      notify,
-    });
-
-    expect(result.outcome).toBe('needs_you');
-    expect(fixture.github.getIssue(1)!.labels).toContain('needs-you');
-
-    cleanupFixture(fixture);
+    await expect(
+      waitForChecks(github, 1, { pollMs: 1, timeoutMs: 1000, shouldStop: async () => true }),
+    ).resolves.toBe('stopped');
   });
 });
