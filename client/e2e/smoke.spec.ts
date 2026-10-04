@@ -23,6 +23,10 @@ test('renders the world canvas and keeps drawing frames', async ({ page }) => {
 test('factory panel toggle close with confirm dialog', async ({ page }) => {
   await page.goto('/?fixture=limit');
 
+  // Dismiss the auto-opened limit-prompt modal first so it doesn't block clicks
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+
   // Factory panel should be visible
   const factoryPanel = page.locator('.factory-panel');
   await expect(factoryPanel).toBeVisible();
@@ -41,17 +45,21 @@ test('factory panel toggle close with confirm dialog', async ({ page }) => {
   const closeFactoryBtn = factoryPanel.locator('button:has-text("Close Factory")');
   await expect(closeFactoryBtn).toBeVisible();
 
-  // Click to close the factory
-  await closeFactoryBtn.click();
-
-  // A confirm dialog should appear - handle it
+  // Set up dialog handler BEFORE triggering the action
+  const dialogCapture1: { message: string } = { message: '' };
   page.once('dialog', async (dialog) => {
-    expect(dialog.message).toBeTruthy();
+    dialogCapture1.message = String(dialog.message);
     await dialog.accept();
   });
 
+  // Click to close the factory (this triggers the confirm dialog)
+  await closeFactoryBtn.click();
+
   // Wait a bit for state to update
   await page.waitForTimeout(100);
+
+  // Verify the dialog was triggered
+  expect(dialogCapture1.message).toBeTruthy();
 
   // After dismissing, the toggle button should be back to its original state
   // (the fixture had it closed, so we toggled open, then closed, so back to closed)
@@ -61,6 +69,10 @@ test('factory panel toggle close with confirm dialog', async ({ page }) => {
 
 test('hq panel close all with confirm dialog', async ({ page }) => {
   await page.goto('/?fixture=limit');
+
+  // Dismiss the auto-opened limit-prompt modal first so it doesn't block clicks
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
 
   // HQ panel should be visible
   const hqPanel = page.locator('.hq-panel');
@@ -77,17 +89,21 @@ test('hq panel close all with confirm dialog', async ({ page }) => {
   const closeAllBtn = hqPanel.locator('button:has-text("Close All")');
   await expect(closeAllBtn).toBeVisible();
 
-  // Click Close All
-  await closeAllBtn.click();
-
-  // A confirm dialog should appear
+  // Set up dialog handler BEFORE triggering the action
+  const dialogCapture2: { message: string } = { message: '' };
   page.once('dialog', async (dialog) => {
-    expect(dialog.message).toContain('Close');
+    dialogCapture2.message = String(dialog.message);
     await dialog.accept();
   });
 
+  // Click Close All (this triggers the confirm dialog)
+  await closeAllBtn.click();
+
   // Wait for any state change after confirming
   await page.waitForTimeout(100);
+
+  // Verify the dialog was triggered
+  expect(dialogCapture2.message).toContain('Close');
 
   // Button should be back to Open All
   const openAllBtnAfter = hqPanel.locator('button:has-text("Open All")');
@@ -158,6 +174,10 @@ test('dialog closes with Escape key', async ({ page }) => {
 test('keyboard navigation for factory close toggle', async ({ page }) => {
   await page.goto('/?fixture=limit');
 
+  // Dismiss the auto-opened limit-prompt modal first so it doesn't block focus
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+
   // Find the toggle button
   const toggleBtn = page.locator('.factory-panel').locator('button:has-text("Open Factory")');
   await expect(toggleBtn).toBeVisible();
@@ -170,17 +190,22 @@ test('keyboard navigation for factory close toggle', async ({ page }) => {
   const closeBtn = page.locator('.factory-panel').locator('button:has-text("Close Factory")');
   await expect(closeBtn).toBeVisible();
 
-  // Use Tab and Enter to close
-  await closeBtn.focus();
-  await page.keyboard.press('Enter');
-
-  // Handle the confirm dialog with keyboard
+  // Set up dialog handler BEFORE triggering the action
+  let dialogClosed = false;
   page.once('dialog', async (dialog) => {
+    dialogClosed = true;
     await dialog.accept();
   });
 
+  // Use Tab and Enter to close (this triggers the confirm dialog)
+  await closeBtn.focus();
+  await page.keyboard.press('Enter');
+
   // Wait for any state change
   await page.waitForTimeout(100);
+
+  // Verify the dialog was triggered
+  expect(dialogClosed).toBe(true);
 
   // Should be back to "Open Factory"
   const openBtn = page.locator('.factory-panel').locator('button:has-text("Open Factory")');
