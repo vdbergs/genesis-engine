@@ -15,7 +15,8 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["vite/client", "node"],
     "paths": {
-      "@world/*": ["../src/world/*"]
+      "@world/*": ["../src/world/*"],
+      "@config/*": ["../src/config/*"]
     }
   },
   "include": ["src", "e2e", "vite.config.ts", "playwright.config.ts"]
