@@ -6,7 +6,7 @@
  * network access.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, beforeEach } from 'vitest';
@@ -18,6 +18,7 @@ import {
   handleRunCommand,
   handleSearch,
   handleWriteFile,
+  npmInvocation,
   ToolError,
 } from './index.js';
 import type { ToolsConfig } from '../config/types.js';
@@ -351,6 +352,39 @@ describe('run_command', () => {
     expect(result).toContain('ok');
   });
 
+  it('does not let npm script arguments run shell commands (QA round 3 exploit)', () => {
+    const packageJson = { name: 'test-pkg', version: '1.0.0', scripts: { test: 'node -e "console.log(\'ok\')"' } };
+    writeFileSync(path.join(fixture.worktreeRoot, 'package.json'), JSON.stringify(packageJson, null, 2));
+    const marker = path.join(fixture.worktreeRoot, 'INJECTED.txt');
+
+    try {
+      handleRunCommand(
+        { command: 'test', args: ['&&', 'echo', 'INJECTED', '>', marker] },
+        fixture.worktreeRoot,
+        fixture.config,
+      );
+    } catch {
+      // The script may reject the extra arguments; all that matters is nothing was injected.
+    }
+
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe('npmInvocation', () => {
+  it('runs npm directly on non-Windows platforms', () => {
+    expect(npmInvocation('linux', '/usr/bin/node', null)).toEqual({ command: 'npm', prefix: [] });
+  });
+
+  it('runs npm-cli.js with node on Windows instead of the npm.cmd shim', () => {
+    const inv = npmInvocation('win32', process.execPath, null);
+    expect(inv.command).toBe(process.execPath);
+    expect(inv.prefix[0]).toMatch(/npm-cli\.js$/i);
+  });
+
+  it('refuses rather than falling back to a shell when npm-cli.js is missing', () => {
+    expect(() => npmInvocation('win32', path.join('Z:', 'nowhere', 'node.exe'), null)).toThrow(ToolError);
+  });
 });
 
 describe('executeTool', () => {

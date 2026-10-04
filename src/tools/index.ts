@@ -12,7 +12,7 @@
  * reported as tool errors, not thrown.
  */
 
-import { mkdirSync, readFileSync, readdirSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import type { ToolDefinition, ToolCall } from '../providers/types.js';
@@ -296,8 +296,33 @@ export function handleSearch(
 }
 
 /**
+ * How to start npm without a shell. On Windows `npm` is a `.cmd` shim, and Node refuses
+ * to spawn `.cmd` files without `shell: true`, which would hand the arguments to cmd.exe
+ * (`&&`, `|`, `>` would run). Instead run npm's own entry point with this Node binary.
+ */
+export function npmInvocation(
+  platform: NodeJS.Platform = process.platform,
+  execPath: string = process.execPath,
+  npmExecPath: string | null = process.env.npm_execpath ?? null,
+): { command: string; prefix: string[] } {
+  if (platform !== 'win32') {
+    return { command: 'npm', prefix: [] };
+  }
+  const candidates = [
+    npmExecPath && /npm-cli\.js$/i.test(npmExecPath) ? npmExecPath : undefined,
+    path.join(path.dirname(execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ];
+  const cli = candidates.find((c): c is string => !!c && existsSync(c));
+  if (!cli) {
+    throw new ToolError('ExecutionFailed', 'Could not find npm-cli.js next to Node; refusing to run npm through a shell.');
+  }
+  return { command: execPath, prefix: [cli] };
+}
+
+/**
  * Handler for run_command tool: run allow-listed commands with timeout and output limits.
  * Supports npm script names (test, lint, typecheck, build) by translating them to `npm run`.
+ * Nothing ever runs through a shell, on any platform.
  */
 export function handleRunCommand(
   input: RunCommandInput,
@@ -317,25 +342,22 @@ export function handleRunCommand(
     let command = input.command;
     let finalArgs = args;
 
-    // Translate npm script names to npm run commands
+    // Translate npm script names to npm run commands. `--` keeps worker-supplied
+    // arguments away from npm's own options (--prefix, --userconfig, --script-shell).
     const npmScripts = ['test', 'lint', 'typecheck', 'build'];
-    let useShell = false;
     if (npmScripts.includes(input.command)) {
-      command = 'npm';
-      finalArgs = ['run', input.command, ...args];
-      // On Windows, npm is a .cmd shim that requires shell:true. Using shell:true with
-      // an array of args still prevents shell interpolation of the array elements.
-      useShell = process.platform === 'win32';
+      const npm = npmInvocation();
+      command = npm.command;
+      finalArgs = [...npm.prefix, 'run', input.command, ...(args.length ? ['--', ...args] : [])];
     }
 
-    // Execute the command with no shell interpolation for non-npm commands
     try {
       const result = spawnSync(command, finalArgs, {
         cwd: worktreeRoot,
         encoding: 'utf8',
         timeout: config.command_timeout_ms,
         stdio: ['pipe', 'pipe', 'pipe'],
-        shell: useShell,
+        shell: false,
       });
 
       // Check for timeout first - Node sets both error and signal on timeout
