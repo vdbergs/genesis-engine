@@ -6,7 +6,7 @@
  * over the `escalation`/`tiers` config, so no models or GitHub are touched.
  */
 import { describe, expect, it } from 'vitest';
-import type { EscalationConfig, RolesConfig, TierName, TiersConfig } from '../config/types.js';
+import type { EscalationConfig, ModelName, RolesConfig, TierName, TiersConfig } from '../config/types.js';
 import {
   clampRungEffort,
   currentAssignment,
@@ -362,7 +362,7 @@ describe('config-driven rungs', () => {
     const base = makeLadder();
     const tiers: TiersConfig = {
       ...base.tiers,
-      bronze: { critic: { model: 'sonnet', effort: 'low' }, max_rung: 'unknown' as any },
+      bronze: { critic: { model: 'sonnet', effort: 'low' }, max_rung: 'unknown' as ModelName },
     };
     expect(walk('bronze', { ...base, tiers }, 7)).toEqual([
       'haiku',
