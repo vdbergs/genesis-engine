@@ -92,7 +92,7 @@ export type RolesConfig = Record<RoleName, RoleAssignment>;
 /** One rung of the escalation ladder: a model takes over with full rejection notes. */
 export interface EscalationRung {
   model: ModelName;
-  effort: Effort;
+  effort?: Effort;
   max_rounds: number;
 }
 
@@ -173,8 +173,16 @@ export interface WatchdogConfig {
   check_interval?: number;
 }
 
+/**
+ * How Claude models authenticate: the owner's Claude Code login on the Max
+ * subscription (Agent SDK, no API key) or a pay-per-token ANTHROPIC_API_KEY.
+ */
+export type ClaudeAuth = 'subscription' | 'api_key';
+
 /** Root orchestrator config: one file holds every model/role/tier/limit assignment. */
 export interface GenesisConfig {
+  /** Claude auth mode; the loader fills in `subscription` when omitted. */
+  claude_auth?: ClaudeAuth;
   limits: LimitsConfig;
   caps?: CapsConfig;
   compression: CompressionConfig;

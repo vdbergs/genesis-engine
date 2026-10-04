@@ -222,7 +222,7 @@ function buildSystemPrompt(
 }
 
 /** Build the initial user prompt from the issue. */
-function buildUserPrompt(issue: GitHubIssue): string {
+export function buildUserPrompt(issue: GitHubIssue): string {
   return `Solve GitHub issue #${issue.number}:\n\nTitle: ${issue.title}\n\nDescription:\n${issue.body}`;
 }
 

@@ -6,7 +6,9 @@
  * All success: exit 0. Any failure: exit 1.
  */
 
+import { query, type AccountInfo, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { checkHealth, normalizeProxyUrl } from '../providers/headroom.js';
+import { buildAgentEnv } from '../providers/claude-agent.js';
 import { loadConfig } from '../config/index.js';
 import type { GenesisConfig } from '../config/index.js';
 import { OctokitGitHubClient } from '../github/index.js';
@@ -19,6 +21,7 @@ export interface CheckResult {
 export interface CheckReport {
   config: CheckResult;
   headroom: CheckResult;
+  claude: CheckResult;
   github: CheckResult;
   all_ok: boolean;
   config_obj?: GenesisConfig;
@@ -64,6 +67,75 @@ export async function checkHeadroom(config: GenesisConfig, fetchFn?: typeof fetc
   }
 }
 
+/** Ask Claude Code who is logged in, without sending a model request. */
+export async function fetchClaudeAccount(config: GenesisConfig): Promise<AccountInfo> {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Streaming input mode with no messages: the session initialises and answers
+  // control requests, and ends when released.
+  const noMessages: AsyncIterable<SDKUserMessage> = {
+    [Symbol.asyncIterator]: () => ({
+      next: async () => {
+        await gate;
+        return { done: true, value: undefined };
+      },
+    }),
+  };
+  const session = query({
+    prompt: noMessages,
+    options: {
+      env: buildAgentEnv(config.compression.proxy, 'subscription'),
+      settingSources: [],
+      persistSession: false,
+      tools: [],
+    },
+  });
+  try {
+    return await session.accountInfo();
+  } finally {
+    release();
+    session.close();
+  }
+}
+
+/**
+ * Report which Claude auth is in use, and fail clearly when it can't work:
+ * `subscription` needs a Claude Code login, `api_key` needs ANTHROPIC_API_KEY.
+ * @param config parsed config with claude_auth
+ * @param accountFn optional account lookup (injected for tests)
+ */
+export async function checkClaudeAuth(
+  config: GenesisConfig,
+  accountFn: (config: GenesisConfig) => Promise<AccountInfo> = fetchClaudeAccount,
+): Promise<CheckResult> {
+  const auth = config.claude_auth ?? 'subscription';
+  if (auth === 'api_key') {
+    return process.env.ANTHROPIC_API_KEY
+      ? { ok: true, message: 'claude auth: api_key (ANTHROPIC_API_KEY, billed per token)' }
+      : { ok: false, message: 'claude auth: api_key but ANTHROPIC_API_KEY is not set' };
+  }
+  try {
+    const account = await accountFn(config);
+    const loggedIn =
+      Boolean(account.email ?? account.subscriptionType) ||
+      (account.tokenSource !== undefined && account.tokenSource !== 'none');
+    if (!loggedIn) {
+      return {
+        ok: false,
+        message:
+          'claude auth: subscription, but Claude Code is not logged in: run `claude` and log in with the Max subscription',
+      };
+    }
+    const plan = account.subscriptionType ? ` (${account.subscriptionType} plan)` : '';
+    return { ok: true, message: `claude auth: subscription, Claude Code login${plan}, no API key` };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, message: `claude auth: subscription, could not read the Claude Code login: ${detail}` };
+  }
+}
+
 /**
  * Check GitHub access using a read-only call (listOpenIssues).
  * Repo owner and name come from GITHUB_OWNER and GITHUB_REPO env vars.
@@ -96,11 +168,13 @@ export async function checkGitHub(token?: string, fetchImpl?: typeof fetch): Pro
  * @param configPath optional config file path
  * @param headroomFetch optional fetch for Headroom (injected for tests)
  * @param githubFetch optional fetch for GitHub (injected for tests)
+ * @param claudeCheck optional Claude auth check (injected for tests)
  */
 export async function runChecks(
   configPath?: string,
   headroomFetch?: typeof fetch,
   githubFetch?: typeof fetch,
+  claudeCheck: (config: GenesisConfig) => Promise<CheckResult> = checkClaudeAuth,
 ): Promise<CheckReport> {
   const config_result = checkConfig(configPath);
   let config: GenesisConfig | null = null;
@@ -114,14 +188,19 @@ export async function runChecks(
     ? await checkHeadroom(config, headroomFetch)
     : { ok: false, message: 'skipped: config failed to load' };
 
+  const claude_result = config
+    ? await claudeCheck(config)
+    : { ok: false, message: 'skipped: config failed to load' };
+
   const token = process.env.GITHUB_TOKEN;
   const github_result = config ? await checkGitHub(token, githubFetch) : { ok: false, message: 'skipped: config failed to load' };
 
   return {
     config: config_result,
     headroom: headroom_result,
+    claude: claude_result,
     github: github_result,
-    all_ok: config_result.ok && headroom_result.ok && github_result.ok,
+    all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
   };
 }
@@ -149,6 +228,7 @@ function printConfigTable(config: GenesisConfig): void {
 export function printChecks(report: CheckReport): number {
   process.stdout.write(formatResult('config', report.config) + '\n');
   process.stdout.write(formatResult('headroom', report.headroom) + '\n');
+  process.stdout.write(formatResult('claude', report.claude) + '\n');
   process.stdout.write(formatResult('github', report.github) + '\n');
 
   if (report.config_obj) {

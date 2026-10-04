@@ -134,7 +134,7 @@ const rolesSchema = z
 
 const escalationRungSchema = z.object({
   model: z.string({ error: 'model must be a string' }).min(1, 'model must not be empty'),
-  effort: effortInputSchema,
+  effort: effortInputSchema.optional(),
   max_rounds: z
     .number({ error: 'max_rounds must be a number' })
     .int('max_rounds must be an integer')
@@ -159,6 +159,9 @@ const rulesClassifierSchema = z.object({
 });
 
 const configSchema = z.object({
+  claude_auth: z
+    .enum(['subscription', 'api_key'], { error: 'claude_auth must be "subscription" or "api_key"' })
+    .default('subscription'),
   limits: z.object({
     claude_max_effort: capSchema,
   }),
