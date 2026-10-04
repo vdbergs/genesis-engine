@@ -10,6 +10,7 @@ The design is [docs/model-routing-plan.md](docs/model-routing-plan.md). Read it 
 - **Claude effort is capped at medium.** Always send effort explicitly and clamp anything higher.
 - **Models are config, not code.** Model and role assignments live in one config file, never hard-coded.
 - **Usage limits protect the owner's day job:** 50% of the weekly Claude allowance by default, and a pause at 80% of the 5-hour window.
+- **Tests get their config from `testConfig()`** (`src/config/test-config.ts`): the shipped `genesis.config.yaml` with per-test overrides. Never hand-write a full `GenesisConfig` in a test; a new required field would break it.
 
 ## Not in this repo
 
