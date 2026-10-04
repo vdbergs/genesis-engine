@@ -14,7 +14,7 @@ import type { ServeConfig, ServeDependencies } from './types.js';
 import { FactoryStore } from '../factory/store.js';
 import { EventLog } from '../events/index.js';
 import type { LadderConfig } from '../escalation/ladder.js';
-import type { GenesisConfig } from '../config/types.js';
+import { testConfig } from '../config/test-config.js';
 
 /** Get a free port for testing. */
 async function getRandomPort(): Promise<number> {
@@ -34,16 +34,7 @@ describe('GenesisServer', () => {
     tempDir = mkdtempSync(join(tmpdir(), 'genesis-test-'));
     config = { port, hostname: '127.0.0.1' };
     deps = {
-      config: {
-        escalation: [],
-        limits: { claude_max_effort: 'medium' },
-        compression: { proxy: 'http://127.0.0.1:8787', route: 'all', output_shaper: false, on_proxy_down: 'restart_then_pause' },
-        models: {},
-        roles: { small_edits: { model: 'gemma' } },
-        tiers: {},
-        usage: { weekly_limit_default: 0.5, weekly_alerts: [0.3, 0.4, 0.45], raise_options: [0.6, 0.7, 0.8, 0.9, 0.99], alert_before_limit: 0.05, on_limit: 'graceful_stop', five_hour_pause: 0.8, non_claude_workers_on_stop: 'continue' },
-        context: { compact_at: 0.7, clear_on_issue_done: true },
-      } as unknown as GenesisConfig,
+      config: testConfig(),
       factoryStore: new FactoryStore({ stateDir: tempDir }),
       eventLog: new EventLog({ stateDir: tempDir }),
       usageState: {
@@ -503,9 +494,7 @@ describe('installShutdownHandlers', () => {
     const server = new GenesisServer(
       { port, hostname: '127.0.0.1' },
       {
-        config: {
-          usage: { weekly_limit_default: 0.5, raise_options: [0.6] },
-        } as unknown as GenesisConfig,
+        config: testConfig(),
         factoryStore: new FactoryStore({ stateDir: tempDir }),
         eventLog: new EventLog({ stateDir: tempDir }),
         usageState: {
