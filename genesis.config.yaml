@@ -104,3 +104,95 @@ dispatcher:
       - whitespace
     # Labels that indicate size; these override the keyword rules
     # (no explicit small_labels needed; just check for size:small label)
+
+approvals:
+  # allow: no prompt. ask: pause that task and ask the owner. deny: never.
+  # An action no rule matches is ask. Deny beats ask beats allow. See src/approvals/policy.ts.
+  allow:
+    - { kind: file.edit, match: "inside:**" }
+    - { kind: file.delete, match: "inside:**" }
+    - { kind: command, match: "npm test" }
+    - { kind: command, match: "npm run {allowed_command}" }
+    - { kind: command, match: "git status*" }
+    - { kind: command, match: "git diff*" }
+    - { kind: command, match: "git add*" }
+    - { kind: command, match: "git commit*" }
+    - { kind: command, match: "git push origin swarm/*" }
+    - { kind: command, match: "git push -u origin swarm/*" }
+    - { kind: git, match: "commit swarm/*" }
+    - { kind: git, match: "push swarm/*" }
+    - { kind: git, match: "update-from-main swarm/*" }
+    - { kind: pr, match: "open" }
+    - { kind: pr, match: "requeue-qa" }
+    - { kind: agent, match: "reset" }
+    - { kind: agent, match: "reassign" }
+  ask:
+    - { kind: file.edit, match: "inside:**/package.json" }
+    - { kind: file.delete, match: "inside:**/package.json" }
+    - { kind: file.edit, match: "inside:**/package-lock.json" }
+    - { kind: file.delete, match: "inside:**/package-lock.json" }
+    - { kind: file.edit, match: "inside:**/pnpm-lock.yaml" }
+    - { kind: file.delete, match: "inside:**/pnpm-lock.yaml" }
+    - { kind: file.edit, match: "inside:**/yarn.lock" }
+    - { kind: file.delete, match: "inside:**/yarn.lock" }
+    - { kind: file.edit, match: "inside:.github/**" }
+    - { kind: file.delete, match: "inside:.github/**" }
+    - { kind: file.edit, match: "inside:**/genesis.config.yaml" }
+    - { kind: file.delete, match: "inside:**/genesis.config.yaml" }
+    - { kind: file.edit, match: "inside:**/.env*" }
+    - { kind: file.delete, match: "inside:**/.env*" }
+    - { kind: file.edit, match: "inside:**/*.pem" }
+    - { kind: file.delete, match: "inside:**/*.pem" }
+    - { kind: file.edit, match: "inside:**/*.key" }
+    - { kind: file.delete, match: "inside:**/*.key" }
+    - { kind: file.edit, match: "inside:**/credentials*" }
+    - { kind: file.delete, match: "inside:**/credentials*" }
+    - { kind: file.edit, match: "outside:**" }
+    - { kind: file.delete, match: "outside:**" }
+    - { kind: command, match: "npm install*" }
+    - { kind: command, match: "npm i *" }
+    - { kind: command, match: "npm ci*" }
+    - { kind: command, match: "npm update*" }
+    - { kind: command, match: "npm uninstall*" }
+    - { kind: command, match: "npm remove*" }
+    - { kind: command, match: "npm audit fix*" }
+    - { kind: command, match: "pnpm add*" }
+    - { kind: command, match: "pnpm install*" }
+    - { kind: command, match: "pnpm remove*" }
+    - { kind: command, match: "yarn add*" }
+    - { kind: command, match: "yarn remove*" }
+    - { kind: command, match: "pip install*" }
+    - { kind: command, match: "git push origin --delete*" }
+    - { kind: command, match: "git push*:refs/heads/*" }
+    - { kind: command, match: "git branch -d*" }
+    - { kind: command, match: "git branch -D*" }
+    - { kind: command, match: "rm *" }
+    - { kind: command, match: "curl *" }
+    - { kind: command, match: "wget *" }
+    - { kind: command, match: "iptables*" }
+    - { kind: command, match: "netsh*" }
+    - { kind: command, match: "ufw*" }
+    - { kind: git, match: "delete-branch*" }
+    - { kind: config, match: "*" }
+    - { kind: usage, match: "raise-limit" }
+    - { kind: credential, match: "*" }
+    - { kind: network, match: "*" }
+    - { kind: service, match: "*" }
+  deny:
+    - { kind: git, match: "push-force*" }
+    - { kind: git, match: "push main" }
+    - { kind: git, match: "push master" }
+    - { kind: git, match: "rewrite-history*" }
+    - { kind: git, match: "commit-secrets*" }
+    - { kind: command, match: "git push*--force*" }
+    - { kind: command, match: "git push* -f*" }
+    - { kind: command, match: "git push*+*" }
+    - { kind: command, match: "git push* main" }
+    - { kind: command, match: "git push* master" }
+    - { kind: command, match: "git push*:main" }
+    - { kind: command, match: "git push*:master" }
+    - { kind: command, match: "git filter-branch*" }
+    - { kind: command, match: "git filter-repo*" }
+    - { kind: command, match: "git reset --hard origin/*" }
+    - { kind: config, match: "compression.route" }
+    - { kind: disable, match: "*" }

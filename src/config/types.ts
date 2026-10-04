@@ -173,6 +173,20 @@ export interface WatchdogConfig {
   check_interval?: number;
 }
 
+export interface ApprovalRuleConfig {
+  /** Action kind the rule applies to (e.g. `command`, `file.edit`, `git`, `config`). */
+  kind: string;
+  /** Glob on the action's subject; see src/approvals/policy.ts. */
+  match: string;
+}
+
+/** Approval policy: allow runs unprompted, ask pauses the task for the owner, deny never runs. */
+export interface ApprovalsConfig {
+  allow: ApprovalRuleConfig[];
+  ask: ApprovalRuleConfig[];
+  deny: ApprovalRuleConfig[];
+}
+
 /** Root orchestrator config: one file holds every model/role/tier/limit assignment. */
 export interface GenesisConfig {
   limits: LimitsConfig;
@@ -187,4 +201,6 @@ export interface GenesisConfig {
   tools: ToolsConfig;
   dispatcher: DispatcherConfig;
   watchdog?: WatchdogConfig;
+  /** Approval rules; the built-in defaults apply when absent. */
+  approvals?: ApprovalsConfig;
 }

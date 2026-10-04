@@ -158,6 +158,17 @@ const rulesClassifierSchema = z.object({
   small_keywords: z.array(z.string().min(1), { error: 'dispatcher.rules.small_keywords must be an array of strings' }),
 });
 
+const approvalRuleSchema = z.object({
+  kind: z.string({ error: 'approvals rule kind must be a string' }).min(1, 'approvals rule kind must not be empty'),
+  match: z.string({ error: 'approvals rule match must be a string' }).min(1, 'approvals rule match must not be empty'),
+});
+
+const approvalsSchema = z.object({
+  allow: z.array(approvalRuleSchema, { error: 'approvals.allow must be an array' }),
+  ask: z.array(approvalRuleSchema, { error: 'approvals.ask must be an array' }),
+  deny: z.array(approvalRuleSchema, { error: 'approvals.deny must be an array' }),
+});
+
 const configSchema = z.object({
   limits: z.object({
     claude_max_effort: capSchema,
@@ -227,6 +238,7 @@ const configSchema = z.object({
     classifier: z.literal('rules', { error: 'dispatcher.classifier must be "rules"' }),
     rules: rulesClassifierSchema.optional(),
   }),
+  approvals: approvalsSchema.optional(),
 });
 
 type RawConfig = z.infer<typeof configSchema>;

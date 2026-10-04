@@ -8,6 +8,7 @@ import { RunLoop, FakeIssueRunner } from './run/loop.js';
 import { FakeGitHub } from './github/fake.js';
 import { FactoryCommand } from './commands/factory.js';
 import { EventsCommand } from './commands/events.js';
+import { ApprovalsCommand } from './commands/approvals.js';
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -117,6 +118,12 @@ async function main(): Promise<void> {
     const events = new EventsCommand();
     const exitCode = await events.execute(args.slice(1));
     process.exitCode = exitCode;
+    return;
+  }
+
+  if (args[0] === 'approvals') {
+    const approvals = new ApprovalsCommand();
+    process.exitCode = await approvals.execute(args.slice(1));
     return;
   }
 

@@ -34,6 +34,17 @@ export interface NeedsYouNotification {
   summary: string;
 }
 
+/** An agent action needs the owner's approval. Answer with `genesis approvals`. */
+export interface ApprovalNeededNotification {
+  type: 'approval_needed';
+  factory: string;
+  requestId: string;
+  requestedBy: string;
+  /** The exact command or change, secrets redacted. */
+  summary: string;
+  why: string;
+}
+
 /** Headroom proxy is down. */
 export interface ProxyDownNotification {
   type: 'proxy_down';
@@ -46,6 +57,7 @@ export type Notification =
   | LimitReachedNotification
   | FiveHourPauseNotification
   | NeedsYouNotification
+  | ApprovalNeededNotification
   | ProxyDownNotification;
 
 /** Notifier interface: implementations send notifications to various outputs. */
