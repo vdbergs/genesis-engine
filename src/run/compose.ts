@@ -1,0 +1,188 @@
+/**
+ * Composition of the RunLoop and all its dependencies from config and env.
+ * Every dependency is injectable for testing with fakes.
+ */
+
+import { join } from 'node:path';
+import type { GenesisConfig } from '../config/types.js';
+import { OctokitGitHubClient } from '../github/octokit.js';
+import { FakeGitHub } from '../github/fake.js';
+import type { GitHubClient } from '../github/types.js';
+import { FactoryStore } from '../factory/store.js';
+import { UsagePoller } from '../usage/poller.js';
+import { StatusLineFileSource } from '../usage/readings.js';
+import { EventLog } from '../events/index.js';
+import { ConsoleNotifier, type Notifier } from '../notify/index.js';
+import { RunLoop, type CanStartNewIssueFn, type IsClaudePausedFn, FakeIssueRunner } from './loop.js';
+import type { PollerEvent } from '../usage/poller.js';
+
+export interface BuildRunLoopOptions {
+  config: GenesisConfig;
+  factoryId: string;
+  stateDir: string;
+  useRealGitHub: boolean;
+  /** GitHub owner for the repo. Only used if useRealGitHub is true. */
+  githubOwner?: string;
+  /** GitHub repo name. Only used if useRealGitHub is true. */
+  githubRepo?: string;
+  /** Optional notifier implementation (defaults to ConsoleNotifier). */
+  notifier?: Notifier;
+  /** Optional logger for factory store. */
+  logger?: { warn: (message: string) => void };
+}
+
+export interface BuildRunLoopResult {
+  runLoop: RunLoop;
+  poller: UsagePoller;
+  eventLog: EventLog;
+  notifier: Notifier;
+  cleanup: () => Promise<void>;
+}
+
+/**
+ * Build and wire the RunLoop with all real components: GitHub, FactoryStore,
+ * UsagePoller, EventLog, and Notifier. All dependencies are injectable for
+ * testing with fakes.
+ */
+export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildRunLoopResult> {
+  const {
+    config,
+    factoryId,
+    stateDir,
+    useRealGitHub,
+    githubOwner = 'vdbergs',
+    githubRepo = 'genesis-engine',
+    notifier: injectedNotifier,
+    logger,
+  } = options;
+
+  // GitHub client
+  const github: GitHubClient = useRealGitHub
+    ? new OctokitGitHubClient({
+        owner: githubOwner,
+        repo: githubRepo,
+      })
+    : new FakeGitHub();
+
+  // Factory store for canStartNewIssue checks
+  const factoryStore = new FactoryStore({
+    stateDir,
+    logger,
+  });
+
+  // Event log
+  const eventLog = new EventLog({
+    stateDir,
+  });
+
+  // Notifier
+  const notifier = injectedNotifier ?? new ConsoleNotifier();
+
+  // Usage poller with StatusLineFileSource
+  const statusLineFile = process.env.GENESIS_USAGE_FILE || join(stateDir, 'usage.json');
+  const usageReadingsSource = new StatusLineFileSource({
+    filePath: statusLineFile,
+  });
+
+  const poller = new UsagePoller({
+    source: usageReadingsSource,
+    config: config.usage,
+  });
+
+  // Track the latest pause state: updated by poller events
+  const claudePauseState = {
+    pausedByFiveHour: false,
+    pausedByWeekly: false,
+  };
+
+  // Subscribe to poller events: emit to notifier and track pause state
+  poller.listen((event: PollerEvent) => {
+    handlePollerEvent(event, notifier, claudePauseState);
+  });
+
+  // Predicates for the RunLoop
+  const canStartNewIssue: CanStartNewIssueFn = (id: string) => factoryStore.canStartNewIssue(id);
+  const isClaudePaused: IsClaudePausedFn = () =>
+    claudePauseState.pausedByFiveHour || claudePauseState.pausedByWeekly;
+
+  // Build the RunLoop
+  const runLoop = new RunLoop({
+    factoryId,
+    github,
+    runner: new FakeIssueRunner('success'), // Keep until real runner (#31)
+    canStartNewIssue,
+    isClaudePaused,
+    maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
+  });
+
+  // Cleanup: stop poller, flush event log
+  const cleanup = async () => {
+    poller.stop();
+    await runLoop.stop();
+    // Event log writes synchronously, so no explicit flush needed
+  };
+
+  return {
+    runLoop,
+    poller,
+    eventLog,
+    notifier,
+    cleanup,
+  };
+}
+
+/**
+ * Handle poller events: emit notifications and track pause state.
+ * Pause state is tracked separately from factory open/closed state.
+ */
+function handlePollerEvent(
+  event: PollerEvent,
+  notifier: Notifier,
+  pauseState: { pausedByFiveHour: boolean; pausedByWeekly: boolean },
+): void {
+  // Emit notifications and update pause state
+  switch (event.type) {
+    case 'alert':
+      // Usage alert (at 30%, 40%, 45%)
+      notifier.send({
+        type: 'usage_alert',
+        day: new Date().toLocaleDateString('en-US', { weekday: 'long' }),
+        percent: Math.round(event.fraction * 100),
+      });
+      break;
+
+    case 'weekly_limit_reached':
+      // Weekly limit reached: ask to raise or stay paused
+      pauseState.pausedByWeekly = true;
+      notifier.send({
+        type: 'limit_reached',
+        percent: 100,
+        options: [60, 70, 80, 90, 99],
+      });
+      break;
+
+    case 'five_hour_pause':
+      // 5-hour window limit reached: pause Claude work for the rest of the 5-hour window
+      pauseState.pausedByFiveHour = true;
+      notifier.send({
+        type: 'five_hour_pause',
+        resetsAt: Date.now() + 5 * 60 * 60 * 1000, // Approximate reset time
+      });
+      break;
+
+    case 'five_hour_resume':
+      // 5-hour window reset: resume Claude work
+      pauseState.pausedByFiveHour = false;
+      break;
+
+    case 'weekly_reset':
+      // Weekly window reset: clear weekly pause state
+      pauseState.pausedByWeekly = false;
+      break;
+
+    case 'readings_unavailable':
+      // Usage readings unavailable (file missing, stale, etc.)
+      // Log but don't notify - avoid spam on temporary outages
+      break;
+  }
+}
