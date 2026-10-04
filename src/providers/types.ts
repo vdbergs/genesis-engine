@@ -114,7 +114,8 @@ export type ClaudeEffort = 'low' | 'medium';
  * lands.
  */
 export function clampClaudeEffort(effort: string | undefined): ClaudeEffort {
-  if (effort === 'low') {
+  // The API has no 'minimal'; the nearest level that doesn't exceed it is 'low'.
+  if (effort === 'low' || effort === 'minimal') {
     return 'low';
   }
   return 'medium';

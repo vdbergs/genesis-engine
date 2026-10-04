@@ -10,7 +10,8 @@ import type { Message } from '@anthropic-ai/sdk/resources/messages.mjs';
 import { ClaudeProvider, createClaudeProvider, type ClaudeProviderConfig, type ClaudeRateLimitWarning } from './claude.js';
 import { ProviderError } from './types.js';
 
-function createFakeMessage(overrides?: Partial<Message>): Message {
+/** A fake SDK response; only the fields the provider reads are filled in. */
+function createFakeMessage(overrides: Record<string, unknown> = {}): Message {
   return {
     id: 'msg-123',
     type: 'message',
@@ -33,231 +34,150 @@ function createTestConfig(): ClaudeProviderConfig {
   };
 }
 
+function fakeClient(create = vi.fn().mockResolvedValue(createFakeMessage())) {
+  return { client: { messages: { create } } as unknown as Anthropic, create };
+}
+
+function rateLimitError(retryAfterSeconds: string) {
+  return new Anthropic.RateLimitError(429, undefined, 'Rate limited', new Headers({ 'retry-after': retryAfterSeconds }));
+}
+
 describe('ClaudeProvider', () => {
-  it('routes requests through the proxy base URL', async () => {
-    const mockCreate = vi.fn().mockResolvedValue(createFakeMessage());
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
+  it('sends the configured model ID and a sensible max_tokens', async () => {
+    const { client, create } = fakeClient();
+    await new ClaudeProvider(client, createTestConfig()).complete({ model: 'sonnet', prompt: 'hello' });
 
-    const provider = new ClaudeProvider(fakeClient, createTestConfig());
-    await provider.complete({ model: 'sonnet', prompt: 'hello' });
-
-    expect(mockCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        model: 'claude-sonnet-5-5',
-        max_tokens: 4096,
-        messages: expect.any(Array),
-      }),
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'claude-sonnet-5-5', max_tokens: 16000, messages: expect.any(Array) }),
     );
   });
 
-  it('always sends effort explicitly, clamped to medium', async () => {
-    const mockCreate = vi.fn().mockResolvedValue(createFakeMessage());
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
+  it.each([
+    ['sonnet', undefined, 'medium'],
+    ['opus', undefined, 'medium'],
+    ['sonnet', 'high', 'medium'],
+    ['opus', 'max', 'medium'],
+    ['sonnet', 'medium', 'medium'],
+    ['sonnet', 'low', 'low'],
+    ['opus', 'minimal', 'low'],
+  ])('sends %s an explicit output_config.effort (requested %s -> %s)', async (model, requested, expected) => {
+    const { client, create } = fakeClient();
+    await new ClaudeProvider(client, createTestConfig()).complete({ model, prompt: 'test', effort: requested });
 
-    const provider = new ClaudeProvider(fakeClient, createTestConfig());
+    const params = create.mock.calls[0]?.[0];
+    expect(params.output_config).toEqual({ effort: expected });
+  });
 
+  it('never sends a fixed thinking budget (rejected by Opus 5.5 and Sonnet 5.5)', async () => {
+    const { client, create } = fakeClient();
+    const provider = new ClaudeProvider(client, createTestConfig());
     await provider.complete({ model: 'sonnet', prompt: 'test', effort: 'high' });
-    expect(mockCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        thinking: expect.objectContaining({ type: 'enabled' }),
-      }),
-    );
+    await provider.complete({ model: 'opus', prompt: 'test' });
 
-    mockCreate.mockClear();
-
-    await provider.complete({ model: 'sonnet', prompt: 'test', effort: 'low' });
-    expect(mockCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        thinking: expect.objectContaining({ type: 'enabled' }),
-      }),
-    );
-  });
-
-  it('does not send effort for Haiku', async () => {
-    const mockCreate = vi.fn().mockResolvedValue(createFakeMessage());
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
-
-    const provider = new ClaudeProvider(fakeClient, createTestConfig());
-    await provider.complete({ model: 'haiku', prompt: 'test' });
-
-    const callArgs = mockCreate.mock.calls[0]?.[0];
-    expect(callArgs).not.toHaveProperty('thinking');
-  });
-
-  it('maps SDK rate-limit errors to RateLimited', async () => {
-    const error = new Anthropic.RateLimitError(429, 'Rate limited', 'error', { 'retry-after': '30' });
-    const mockCreate = vi.fn().mockRejectedValue(error);
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
-
-    const provider = new ClaudeProvider(fakeClient, createTestConfig());
-
-    await expect(provider.complete({ model: 'sonnet', prompt: 'test' })).rejects.toThrow(ProviderError);
-    try {
-      await provider.complete({ model: 'sonnet', prompt: 'test' });
-    } catch (e) {
-      expect(e).toBeInstanceOf(ProviderError);
-      expect((e as ProviderError).code).toBe('RateLimited');
-      expect((e as ProviderError).retryAfterMs).toBe(30000);
+    for (const [params] of create.mock.calls) {
+      expect(params).not.toHaveProperty('thinking');
     }
   });
 
+  it('sends no effort for Haiku, which rejects the parameter', async () => {
+    const { client, create } = fakeClient();
+    await new ClaudeProvider(client, createTestConfig()).complete({ model: 'haiku', prompt: 'test', effort: 'medium' });
+
+    const params = create.mock.calls[0]?.[0];
+    expect(params).not.toHaveProperty('output_config');
+    expect(params).not.toHaveProperty('thinking');
+  });
+
+  it('maps SDK rate-limit errors to RateLimited with retry-after', async () => {
+    const { client } = fakeClient(vi.fn().mockRejectedValue(rateLimitError('30')));
+    const error = await new ClaudeProvider(client, createTestConfig())
+      .complete({ model: 'sonnet', prompt: 'test' })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ProviderError);
+    expect((error as ProviderError).code).toBe('RateLimited');
+    expect((error as ProviderError).retryAfterMs).toBe(30000);
+  });
+
   it('handles other API errors gracefully', async () => {
-    const error = new Error('Internal server error');
-    const mockCreate = vi.fn().mockRejectedValue(error);
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
-
-    const provider = new ClaudeProvider(fakeClient, createTestConfig());
-
-    await expect(provider.complete({ model: 'sonnet', prompt: 'test' })).rejects.toMatchObject({
+    const { client } = fakeClient(vi.fn().mockRejectedValue(new Error('Internal server error')));
+    await expect(new ClaudeProvider(client, createTestConfig()).complete({ model: 'sonnet', prompt: 'test' })).rejects.toMatchObject({
       code: 'ProviderError',
     });
   });
 
   it('maps connection refused to ProxyUnavailable', async () => {
-    const error = new Anthropic.APIConnectionError({
-      message: 'ECONNREFUSED: Connection refused',
-    });
-    const mockCreate = vi.fn().mockRejectedValue(error);
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
-
-    const provider = new ClaudeProvider(fakeClient, createTestConfig());
-
-    await expect(provider.complete({ model: 'sonnet', prompt: 'test' })).rejects.toMatchObject({
+    const error = new Anthropic.APIConnectionError({ message: 'ECONNREFUSED: Connection refused' });
+    const { client } = fakeClient(vi.fn().mockRejectedValue(error));
+    await expect(new ClaudeProvider(client, createTestConfig()).complete({ model: 'sonnet', prompt: 'test' })).rejects.toMatchObject({
       code: 'ProxyUnavailable',
     });
   });
 
   it('records token usage', async () => {
-    const mockCreate = vi.fn().mockResolvedValue(
-      createFakeMessage({
-        usage: { input_tokens: 100, output_tokens: 50 },
-      }),
-    );
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
-
-    const provider = new ClaudeProvider(fakeClient, createTestConfig());
-    const response = await provider.complete({ model: 'sonnet', prompt: 'test' });
+    const { client } = fakeClient(vi.fn().mockResolvedValue(createFakeMessage({ usage: { input_tokens: 100, output_tokens: 50 } })));
+    const response = await new ClaudeProvider(client, createTestConfig()).complete({ model: 'sonnet', prompt: 'test' });
 
     expect(response.usage.input).toBe(100);
     expect(response.usage.output).toBe(50);
   });
 
-  it('captures rate-limit warnings with usage percentages', async () => {
+  it('reports rate-limit warnings to the callback', async () => {
     const warnings: ClaudeRateLimitWarning[] = [];
-    const onRateLimitWarning = vi.fn((event: ClaudeRateLimitWarning) => {
-      warnings.push(event);
-    });
+    const { client } = fakeClient(vi.fn().mockRejectedValue(rateLimitError('10')));
+    const provider = new ClaudeProvider(client, createTestConfig(), { onRateLimitWarning: (w) => warnings.push(w) });
 
-    const error = new Anthropic.RateLimitError(429, 'Rate limited', 'error', { 'retry-after': '10' });
-    const mockCreate = vi.fn().mockRejectedValue(error);
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
+    await provider.complete({ model: 'sonnet', prompt: 'test' }).catch(() => undefined);
 
-    const provider = new ClaudeProvider(fakeClient, createTestConfig(), {
-      onRateLimitWarning,
-    });
-
-    try {
-      await provider.complete({ model: 'sonnet', prompt: 'test' });
-    } catch {
-      // Expected
-    }
-
-    expect(onRateLimitWarning).toHaveBeenCalled();
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]?.type).toBe('rate_limit_warning');
+    expect(warnings).toEqual([{ type: 'rate_limit_warning', retryAfterMs: 10000 }]);
   });
 
   it('handles tool calls in responses', async () => {
-    const mockCreate = vi.fn().mockResolvedValue(
-      createFakeMessage({
-        content: [
-          { type: 'text', text: 'I will call the tool' },
-          {
-            type: 'tool_use',
-            id: 'tool-1',
-            name: 'read_file',
-            input: { path: '/test' },
-          },
-        ],
-      }),
+    const { client } = fakeClient(
+      vi.fn().mockResolvedValue(
+        createFakeMessage({
+          content: [
+            { type: 'text', text: 'I will call the tool' },
+            { type: 'tool_use', id: 'tool-1', name: 'read_file', input: { path: '/test' } },
+          ],
+        }),
+      ),
     );
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
-
-    const provider = new ClaudeProvider(fakeClient, createTestConfig());
-    const response = await provider.complete({
+    const response = await new ClaudeProvider(client, createTestConfig()).complete({
       model: 'sonnet',
       prompt: 'test',
       tools: [{ name: 'read_file', description: 'Read a file' }],
     });
 
     expect(response.text).toBe('I will call the tool');
-    expect(response.toolCalls).toHaveLength(1);
-    expect(response.toolCalls[0]?.name).toBe('read_file');
-    expect(response.toolCalls[0]?.input).toEqual({ path: '/test' });
+    expect(response.toolCalls).toEqual([{ id: 'tool-1', name: 'read_file', input: { path: '/test' } }]);
   });
 
   it('maps stop reasons correctly', async () => {
-    const mockCreate = vi.fn();
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
+    const create = vi.fn();
+    const provider = new ClaudeProvider(fakeClient(create).client, createTestConfig());
 
-    const provider = new ClaudeProvider(fakeClient, createTestConfig());
-
-    mockCreate.mockResolvedValue(createFakeMessage({ stop_reason: 'end_turn' }));
-    let response = await provider.complete({ model: 'sonnet', prompt: 'test' });
-    expect(response.stopReason).toBe('stop');
-
-    mockCreate.mockResolvedValue(createFakeMessage({ stop_reason: 'tool_use' }));
-    response = await provider.complete({ model: 'sonnet', prompt: 'test' });
-    expect(response.stopReason).toBe('tool_use');
-
-    mockCreate.mockResolvedValue(createFakeMessage({ stop_reason: 'max_tokens' }));
-    response = await provider.complete({ model: 'sonnet', prompt: 'test' });
-    expect(response.stopReason).toBe('max_tokens');
+    for (const [api, ours] of [
+      ['end_turn', 'stop'],
+      ['tool_use', 'tool_use'],
+      ['max_tokens', 'max_tokens'],
+    ] as const) {
+      create.mockResolvedValue(createFakeMessage({ stop_reason: api }));
+      expect((await provider.complete({ model: 'sonnet', prompt: 'test' })).stopReason).toBe(ours);
+    }
   });
 
   it('fails clearly for unknown model keys', async () => {
-    const mockCreate = vi.fn().mockResolvedValue(createFakeMessage());
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
-
-    const provider = new ClaudeProvider(fakeClient, createTestConfig());
-
-    await expect(provider.complete({ model: 'unknown', prompt: 'test' })).rejects.toMatchObject({
+    const { client } = fakeClient();
+    await expect(new ClaudeProvider(client, createTestConfig()).complete({ model: 'unknown', prompt: 'test' })).rejects.toMatchObject({
       code: 'ProviderError',
     });
   });
 });
 
 describe('createClaudeProvider', () => {
-  it('creates a provider with the proxy base URL', () => {
-    const mockCreate = vi.fn().mockResolvedValue(createFakeMessage());
-    const fakeClient = {
-      messages: { create: mockCreate },
-    } as unknown as Anthropic;
-
-    const provider = createClaudeProvider(createTestConfig(), 'http://127.0.0.1:8787', { client: fakeClient });
-
-    expect(provider).toBeInstanceOf(ClaudeProvider);
+  it('uses an injected client', () => {
+    const { client } = fakeClient();
+    expect(createClaudeProvider(createTestConfig(), 'http://127.0.0.1:8787', { client })).toBeInstanceOf(ClaudeProvider);
   });
 });

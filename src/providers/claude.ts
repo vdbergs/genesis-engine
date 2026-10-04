@@ -10,7 +10,7 @@
 import Anthropic, { APIConnectionError, APIError, RateLimitError } from '@anthropic-ai/sdk';
 import type { Message, Tool } from '@anthropic-ai/sdk/resources/messages.mjs';
 import type { ModelProvider, ModelRequest, ModelResponse, StopReason, ToolCall } from './types.js';
-import { ProviderError } from './types.js';
+import { clampClaudeEffort, ProviderError } from './types.js';
 
 export interface ClaudeProviderOptions {
   /** Anthropic SDK client, injected for testing. */
@@ -76,32 +76,24 @@ export class ClaudeProvider implements ModelProvider {
     });
 
     const model = modelEntry.id;
-    const effort = request.effort;
-    const isHaiku = model.includes('haiku');
+    // Haiku 4.5 rejects the effort parameter. Every other Claude model gets an
+    // explicit effort, clamped to medium: omitted, Sonnet 5.5 would run at its
+    // API default of high. Thinking is left adaptive (the default); fixed
+    // budget_tokens is rejected by Opus 5.5 and Sonnet 5.5.
+    const isHaiku = /haiku/i.test(model);
 
     try {
       const response = await this.client.messages.create({
         model,
-        max_tokens: 4096,
+        max_tokens: 16000,
         messages: messages as Parameters<typeof this.client.messages.create>[0]['messages'],
         ...(tools && { tools }),
-        ...(!isHaiku && effort && { thinking: { type: 'enabled', budget_tokens: this.effortToBudget(effort) } }),
+        ...(!isHaiku && { output_config: { effort: clampClaudeEffort(request.effort) } }),
       });
 
       return this.mapResponse(response);
     } catch (error) {
       throw this.mapError(error);
-    }
-  }
-
-  private effortToBudget(effort: string): number {
-    switch (effort) {
-      case 'low':
-        return 5000;
-      case 'medium':
-        return 10000;
-      default:
-        return 10000;
     }
   }
 
@@ -177,9 +169,9 @@ export class ClaudeProvider implements ModelProvider {
   }
 
   private extractRetryAfter(error: RateLimitError): number {
-    const headers = (error as unknown as { headers?: Record<string, string> })?.headers;
-    if (headers?.['retry-after']) {
-      const seconds = parseInt(headers['retry-after'], 10);
+    const retryAfter = error.headers?.get('retry-after');
+    if (retryAfter) {
+      const seconds = parseInt(retryAfter, 10);
       if (!isNaN(seconds)) {
         return seconds * 1000;
       }
