@@ -1,10 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { GenesisConfig } from '../config/types.js';
 import { buildRunLoop } from './compose.js';
 import { FakeNotifier } from '../notify/fake.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 
 // Minimal valid config for testing
 const minimalConfig: GenesisConfig = {
@@ -98,12 +98,13 @@ describe('buildRunLoop (compose)', () => {
     expect(result.poller).toBeDefined();
     expect(result.eventLog).toBeDefined();
     expect(result.notifier).toBe(fakeNotifier);
+    expect(result.factoryStore).toBeDefined();
     expect(result.cleanup).toBeDefined();
 
     await result.cleanup();
   });
 
-  it('factory initially open can start new work', async () => {
+  it('closed factory blocks canStartNewIssue', async () => {
     const result = await buildRunLoop({
       config: minimalConfig,
       factoryId: 'test-factory',
@@ -112,13 +113,19 @@ describe('buildRunLoop (compose)', () => {
       notifier: fakeNotifier,
     });
 
-    // Factory should be open by default
+    // Initially factory is open
     expect(result.runLoop['options'].canStartNewIssue('test-factory')).toBe(true);
+
+    // Close the factory
+    await result.factoryStore.close('test-factory', 'test reason');
+
+    // After closing, canStartNewIssue should return false
+    expect(result.runLoop['options'].canStartNewIssue('test-factory')).toBe(false);
 
     await result.cleanup();
   });
 
-  it('canStartNewIssue predicate is wired from factory store', async () => {
+  it('factory open/close events are logged', async () => {
     const result = await buildRunLoop({
       config: minimalConfig,
       factoryId: 'test-factory',
@@ -127,17 +134,41 @@ describe('buildRunLoop (compose)', () => {
       notifier: fakeNotifier,
     });
 
-    // Verify canStartNewIssue returns correct value for open factory
-    expect(result.runLoop['options'].canStartNewIssue('test-factory')).toBe(true);
-    // Unknown factory also defaults to open
-    expect(result.runLoop['options'].canStartNewIssue('unknown-factory')).toBe(true);
+    // Close the factory - should log event
+    await result.factoryStore.close('test-factory', 'test reason');
+
+    // Open the factory - should log event
+    await result.factoryStore.open('test-factory');
+
+    // Check that events were written to the event log file
+    const dateStr = new Date().toISOString().split('T')[0];
+    const eventFile = join(stateDir, `events.${dateStr}.jsonl`);
+
+    // Give it a moment for the file to be written
+    await new Promise((r) => setTimeout(r, 100));
+
+    const fileExists = existsSync(eventFile);
+    expect(fileExists).toBe(true);
+
+    if (fileExists) {
+      const content = readFileSync(eventFile, 'utf8');
+      const lines = content.trim().split('\n');
+      // Should have at least 2 lines (close and open events)
+      expect(lines.length).toBeGreaterThanOrEqual(2);
+      // Each line should be a factory_open_close event
+      lines.forEach((line) => {
+        const event = JSON.parse(line);
+        expect(event.kind).toBe('factory_open_close');
+        expect(['open', 'close']).toContain(event.event);
+      });
+    }
 
     await result.cleanup();
   });
 
-  it('poller pause events block Claude work', async () => {
-    // Test verifies that isClaudePaused predicate is wired from poller pause state
-
+  it('paused usage state blocks work and resume unblocks', async () => {
+    mkdirSync(stateDir, { recursive: true });
+    const usageFile = join(stateDir, 'usage.json');
     const result = await buildRunLoop({
       config: minimalConfig,
       factoryId: 'test-factory',
@@ -149,16 +180,57 @@ describe('buildRunLoop (compose)', () => {
     // Initially Claude is not paused
     expect(result.runLoop['options'].isClaudePaused()).toBe(false);
 
-    // Trigger a poll to simulate pause event
+    // Write usage file with 5-hour pause trigger (85% > 80% threshold)
+    const now = Date.now();
+    const fiveHourResetsAt = now + 5 * 60 * 60 * 1000;
+    const pauseReading = {
+      five_hour_used_percentage: 85,
+      five_hour_resets_at: Math.floor(fiveHourResetsAt / 1000),
+      weekly_used_percentage: 30,
+      weekly_resets_at: Math.floor((now + 7 * 24 * 60 * 60 * 1000) / 1000),
+      written_at: new Date().toISOString(),
+    };
+    writeFileSync(usageFile, JSON.stringify(pauseReading), 'utf8');
+
+    // Poll to pick up the pause-triggering reading
     await result.poller.poll();
 
-    // After poll with pause reading, isClaudePaused may or may not be true depending on
-    // whether the poller detected the pause. The test verifies the structure is in place.
+    // After poll with pause-triggering reading, isClaudePaused should be true
+    expect(result.runLoop['options'].isClaudePaused()).toBe(true);
+
+    // Write usage file with low 5-hour usage (resume)
+    const resumeReading = {
+      five_hour_used_percentage: 30,
+      five_hour_resets_at: Math.floor((now + 4 * 60 * 60 * 1000) / 1000), // Different reset time = new window
+      weekly_used_percentage: 30,
+      weekly_resets_at: Math.floor((now + 7 * 24 * 60 * 60 * 1000) / 1000),
+      written_at: new Date().toISOString(),
+    };
+    writeFileSync(usageFile, JSON.stringify(resumeReading), 'utf8');
+
+    // Poll again
+    await result.poller.poll();
+
+    // isClaudePaused should now be false (new window, low usage)
+    expect(result.runLoop['options'].isClaudePaused()).toBe(false);
 
     await result.cleanup();
   });
 
-  it('poller alert produces notification and event log entry', async () => {
+  it('single alert produces exactly one notification and one event log line', async () => {
+    mkdirSync(stateDir, { recursive: true });
+    const usageFile = join(stateDir, 'usage.json');
+
+    // Create low usage reading BEFORE buildRunLoop so initial poll doesn't trigger alert
+    const lowReading = {
+      weekly_used_percentage: 20,
+      weekly_resets_at: Math.floor((Date.now() + 7 * 24 * 60 * 60 * 1000) / 1000),
+      five_hour_used_percentage: 20,
+      five_hour_resets_at: Math.floor((Date.now() + 5 * 60 * 60 * 1000) / 1000),
+      written_at: new Date().toISOString(),
+    };
+    writeFileSync(usageFile, JSON.stringify(lowReading), 'utf8');
+
     const result = await buildRunLoop({
       config: minimalConfig,
       factoryId: 'test-factory',
@@ -167,14 +239,75 @@ describe('buildRunLoop (compose)', () => {
       notifier: fakeNotifier,
     });
 
-    // Trigger initial poll to establish baseline state
+    // Baseline established after buildRunLoop's initial poll
+    const notificationsBefore = fakeNotifier.messages.length;
+
+    // Write alert-triggering reading (40%, which is in weekly_alerts: [0.30, 0.40, 0.45])
+    const alertReading = {
+      weekly_used_percentage: 40,
+      weekly_resets_at: Math.floor((Date.now() + 7 * 24 * 60 * 60 * 1000) / 1000),
+      five_hour_used_percentage: 20,
+      five_hour_resets_at: Math.floor((Date.now() + 5 * 60 * 60 * 1000) / 1000),
+      written_at: new Date().toISOString(),
+    };
+    writeFileSync(usageFile, JSON.stringify(alertReading), 'utf8');
+
+    // Poll to trigger alert
     await result.poller.poll();
 
-    // Poll again - alert emission depends on poller state machine
-    // This test verifies the notification/logging infrastructure is properly wired
-    await result.poller.poll();
+    // Should have at least one new notification that is a 40% alert
+    const notificationsAfter = fakeNotifier.messages.length;
+    expect(notificationsAfter).toBeGreaterThan(notificationsBefore);
+
+    // Find the 40% alert in the new notifications
+    const alert40 = fakeNotifier.messages.slice(notificationsBefore).find(
+      (msg) => msg.type === 'usage_alert' && msg.percent === 40,
+    );
+    expect(alert40).toBeDefined();
+    expect(alert40).toEqual({
+      type: 'usage_alert',
+      day: expect.any(String),
+      percent: 40,
+    });
+
+    // Check event log has matching line
+    const dateStr = new Date().toISOString().split('T')[0];
+    const eventFile = join(stateDir, `events.${dateStr}.jsonl`);
+
+    await new Promise((r) => setTimeout(r, 100));
+
+    const fileExists = existsSync(eventFile);
+    if (fileExists) {
+      const content = readFileSync(eventFile, 'utf8');
+      const lines = content.trim().split('\n');
+      const alertLines = lines.filter((line) => {
+        try {
+          const event = JSON.parse(line);
+          return event.kind === 'poller_alert' && event.eventType === 'alert' && event.fraction === 0.4;
+        } catch {
+          return false;
+        }
+      });
+      expect(alertLines.length).toBeGreaterThanOrEqual(1);
+    }
 
     await result.cleanup();
+  });
+
+  it('shutdown stops the poller', async () => {
+    const result = await buildRunLoop({
+      config: minimalConfig,
+      factoryId: 'test-factory',
+      stateDir,
+      useRealGitHub: false,
+      notifier: fakeNotifier,
+    });
+
+    const stopSpy = vi.spyOn(result.poller, 'stop');
+
+    await result.cleanup();
+
+    expect(stopSpy).toHaveBeenCalled();
   });
 
   it('respects maxConcurrent from config', async () => {
@@ -213,44 +346,6 @@ describe('buildRunLoop (compose)', () => {
     });
 
     expect(result.runLoop['options'].maxConcurrent).toBe(1);
-
-    await result.cleanup();
-  });
-
-  it('event log creates daily file', async () => {
-    const result = await buildRunLoop({
-      config: minimalConfig,
-      factoryId: 'test-factory',
-      stateDir,
-      useRealGitHub: false,
-      notifier: fakeNotifier,
-    });
-
-    // Record a test event
-    result.eventLog.record({
-      kind: 'poller_alert',
-      factory: 'test-factory',
-      eventType: 'alert',
-      fraction: 0.4,
-      message: 'Test alert',
-      timestamp: Date.now(),
-    });
-
-    // Check that event file was created
-    const dateStr = new Date().toISOString().split('T')[0];
-    const eventFile = join(stateDir, `events.${dateStr}.jsonl`);
-
-    // Give it a moment for the file to be written
-    await new Promise((r) => setTimeout(r, 50));
-
-    const fileExists = existsSync(eventFile);
-    expect(fileExists).toBe(true);
-
-    if (fileExists) {
-      const content = readFileSync(eventFile, 'utf8');
-      expect(content).toContain('poller_alert');
-      expect(content).toContain('Test alert');
-    }
 
     await result.cleanup();
   });

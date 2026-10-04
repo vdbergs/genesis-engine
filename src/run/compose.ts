@@ -36,6 +36,7 @@ export interface BuildRunLoopResult {
   poller: UsagePoller;
   eventLog: EventLog;
   notifier: Notifier;
+  factoryStore: FactoryStore;
   cleanup: () => Promise<void>;
 }
 
@@ -65,12 +66,62 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     : new FakeGitHub();
 
   // Factory store for canStartNewIssue checks
-  // Note: Open/close event logging would require either a callback mechanism
-  // in FactoryStore or wrapping it. For now, we use the base store directly.
   const factoryStore = new FactoryStore({
     stateDir,
     logger,
   });
+
+  // Wrap factory store methods to log open/close events
+  const originalOpen = factoryStore.open.bind(factoryStore);
+  const originalClose = factoryStore.close.bind(factoryStore);
+  const originalOpenAll = factoryStore.openAll.bind(factoryStore);
+  const originalCloseAll = factoryStore.closeAll.bind(factoryStore);
+
+  factoryStore.open = async (id: string) => {
+    const wasOpen = factoryStore.isOpen(id);
+    await originalOpen(id);
+    if (!wasOpen) {
+      eventLog.record({
+        kind: 'factory_open_close',
+        factory: factoryId,
+        event: 'open',
+        timestamp: Date.now(),
+      });
+    }
+  };
+
+  factoryStore.close = async (id: string, reason: string, closedBy?: string) => {
+    const wasOpen = factoryStore.isOpen(id);
+    await originalClose(id, reason, closedBy);
+    if (wasOpen) {
+      eventLog.record({
+        kind: 'factory_open_close',
+        factory: factoryId,
+        event: 'close',
+        timestamp: Date.now(),
+      });
+    }
+  };
+
+  factoryStore.openAll = async () => {
+    await originalOpenAll();
+    eventLog.record({
+      kind: 'factory_open_close',
+      factory: factoryId,
+      event: 'open',
+      timestamp: Date.now(),
+    });
+  };
+
+  factoryStore.closeAll = async (reason: string, closedBy?: string) => {
+    await originalCloseAll(reason, closedBy);
+    eventLog.record({
+      kind: 'factory_open_close',
+      factory: factoryId,
+      event: 'close',
+      timestamp: Date.now(),
+    });
+  };
 
   // Event log
   const eventLog = new EventLog({
@@ -129,6 +180,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     poller,
     eventLog,
     notifier,
+    factoryStore,
     cleanup,
   };
 }
