@@ -21,7 +21,8 @@ export function parseDependencies(body: string): number[] {
  * Pick the next issue from a list, respecting dependencies.
  *
  * - Skips issues whose dependencies are open (blocking dependencies).
- * - Orders remaining issues so that issues with open blockers are picked last.
+ * - Orders remaining issues so that blockers are picked before independent issues.
+ * - Among issues with no open blockers, prioritizes those that unblock others in the queue.
  *
  * Returns the next issue that can start, or undefined if all have blocking dependencies.
  */
@@ -35,17 +36,37 @@ export async function pickNextIssue(
   const openIssues = await github.listOpenIssues();
   const openSet = new Set(openIssues.map((i) => i.number));
 
+  // Build a map of which queued issue numbers are depended on by others in the queue.
+  const queuedNumbers = new Set(issues.map((i) => i.number));
+  const blockedBy = new Map<number, number>();
+  for (const issue of issues) {
+    const deps = parseDependencies(issue.body);
+    for (const dep of deps) {
+      if (queuedNumbers.has(dep)) {
+        blockedBy.set(issue.number, dep);
+        break;
+      }
+    }
+  }
+  const isBlocker = new Set<number>();
+  for (const dep of blockedBy.values()) {
+    isBlocker.add(dep);
+  }
+
   // Score each issue: 0 = no blockers, 1 = has blockers.
-  // Lower score is picked first.
+  // Secondary score: among score-0 issues, 0 = unblocks others, 1 = independent.
   const scored = issues.map((issue) => {
     const deps = parseDependencies(issue.body);
     const hasBlocker = deps.some((dep) => openSet.has(dep));
-    return { issue, score: hasBlocker ? 1 : 0 };
+    const unblockScore = hasBlocker ? 0 : isBlocker.has(issue.number) ? 0 : 1;
+    return { issue, score: hasBlocker ? 1 : 0, unblockScore };
   });
 
-  // Sort by score (no blockers first), then by issue number (lower first).
+  // Sort by primary score (no blockers first), then unblock score (blockers first),
+  // then by issue number (lower first).
   scored.sort((a, b) => {
     if (a.score !== b.score) return a.score - b.score;
+    if (a.unblockScore !== b.unblockScore) return a.unblockScore - b.unblockScore;
     return a.issue.number - b.issue.number;
   });
 

@@ -42,13 +42,11 @@ export interface IssueClassifier {
  * "Large" is reserved for future use (not assigned by rules).
  */
 export class RuleClassifier implements IssueClassifier {
-  private config: RulesClassifierConfig;
   private riskKeywordSet: Set<string>;
   private riskLabelSet: Set<string>;
   private smallKeywordSet: Set<string>;
 
   constructor(config: RulesClassifierConfig) {
-    this.config = config;
     this.riskKeywordSet = new Set(config.risk_keywords.map((k) => k.toLowerCase()));
     this.riskLabelSet = new Set(config.risk_labels.map((l) => l.toLowerCase()));
     this.smallKeywordSet = new Set(config.small_keywords.map((k) => k.toLowerCase()));

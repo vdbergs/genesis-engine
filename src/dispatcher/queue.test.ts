@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import { parseDependencies, pickNextIssue } from './queue.js';
-import type { GitHubIssue } from '../github/types.js';
 import type { GitHubClient } from '../github/types.js';
 
 describe('parseDependencies', () => {
@@ -285,5 +284,33 @@ describe('pickNextIssue', () => {
     const github = createMockGitHub([5]); // #1 and #2 are closed
     const next = await pickNextIssue([issue], github);
     expect(next?.number).toBe(5);
+  });
+
+  it('picks a high-numbered blocker over a low-numbered independent issue', async () => {
+    const issue1 = {
+      number: 10,
+      title: 'High-numbered blocker',
+      body: '',
+      labels: [],
+      state: 'open' as const,
+    };
+    const issue2 = {
+      number: 11,
+      title: 'Depends on 10',
+      body: 'Depends on #10',
+      labels: [],
+      state: 'open' as const,
+    };
+    const issue3 = {
+      number: 1,
+      title: 'Low-numbered independent',
+      body: '',
+      labels: [],
+      state: 'open' as const,
+    };
+    const github = createMockGitHub([1, 10, 11]);
+    const next = await pickNextIssue([issue3, issue1, issue2], github);
+    // Should pick #10 (blocker) over #1 (independent), not by issue number coincidence
+    expect(next?.number).toBe(10);
   });
 });

@@ -19,6 +19,14 @@ interface MutableConfig {
   usage: { weekly_alerts: number[] };
   escalation: Array<MutableAssignment | string>;
   context: { compact_at: number };
+  dispatcher?: {
+    classifier: string;
+    rules?: {
+      risk_keywords: string[];
+      risk_labels: string[];
+      small_keywords: string[];
+    };
+  };
 }
 
 /** Write a temp config derived from the default file with one mutation. */
@@ -121,6 +129,34 @@ describe('loadConfig', () => {
     vi.stubEnv('GENESIS_CONFIG', file);
     const config = loadConfig();
     expect(config.roles.worker.effort).toBe('low');
+  });
+
+  it('requires dispatcher.rules when dispatcher.classifier=rules', () => {
+    const file = writeVariant((cfg) => {
+      // Remove rules when classifier is rules
+      if (cfg.dispatcher) {
+        cfg.dispatcher.classifier = 'rules';
+        cfg.dispatcher.rules = undefined;
+      }
+    });
+    expect(() => loadConfig(file)).toThrowError(/dispatcher\.classifier=rules requires dispatcher\.rules/);
+  });
+
+  it('allows dispatcher.classifier=rules with valid rules config', () => {
+    const file = writeVariant((cfg) => {
+      if (cfg.dispatcher) {
+        cfg.dispatcher.classifier = 'rules';
+        cfg.dispatcher.rules = {
+          risk_keywords: ['auth', 'payment'],
+          risk_labels: ['risk:auth'],
+          small_keywords: ['typo'],
+        };
+      }
+    });
+    const config = loadConfig(file);
+    expect(config.dispatcher.classifier).toBe('rules');
+    expect(config.dispatcher.rules).toBeDefined();
+    expect(config.dispatcher.rules?.risk_keywords).toContain('auth');
   });
 });
 
