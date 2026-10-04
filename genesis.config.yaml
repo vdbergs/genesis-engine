@@ -59,3 +59,8 @@ usage:
 context:
   compact_at: 0.70 # local models: harness writes a handoff note and restarts
   clear_on_issue_done: true
+
+tools:
+  command_timeout_ms: 30000 # timeout for run_command (30 seconds)
+  allowed_commands: [test, lint, typecheck, build] # allow-listed commands workers can run
+  max_output_bytes: 100000 # cap output size at 100 KB per tool call

@@ -192,6 +192,20 @@ const configSchema = z.object({
     compact_at: fractionSchema('context.compact_at'),
     clear_on_issue_done: z.boolean({ error: 'context.clear_on_issue_done must be a boolean' }),
   }),
+  tools: z.object({
+    command_timeout_ms: z
+      .number({ error: 'tools.command_timeout_ms must be a number' })
+      .int('tools.command_timeout_ms must be an integer')
+      .positive('tools.command_timeout_ms must be > 0'),
+    allowed_commands: z.array(
+      z.string({ error: 'tools.allowed_commands must be strings' }).min(1, 'allowed_commands must not be empty'),
+      { error: 'tools.allowed_commands must be an array' },
+    ),
+    max_output_bytes: z
+      .number({ error: 'tools.max_output_bytes must be a number' })
+      .int('tools.max_output_bytes must be an integer')
+      .positive('tools.max_output_bytes must be > 0'),
+  }),
 });
 
 type RawConfig = z.infer<typeof configSchema>;
