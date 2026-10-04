@@ -1,14 +1,14 @@
 /**
- * World layout: deterministic placement of factories around HQ.
+ * World layout: deterministic, overlap-free placement of factories around HQ.
  *
- * Factories are placed on a ring at a stable distance from HQ, with positions
- * determined by a seeded hash of the factory ID so the layout is consistent
- * regardless of the order factories are added or removed.
+ * Factories sit in fixed slots on concentric rings around HQ (at the origin).
+ * Slot positions never depend on how many factories there are, and a factory
+ * that already has a slot keeps it, so buildings don't jump when another
+ * factory is added or removed. A new factory takes the innermost ring with a
+ * free slot, starting at the slot its id hashes to and probing round the ring.
  */
 
-import type { Factory } from '@world/types';
-
-/** Position in 3D space. */
+/** Position in 3D space; y is up and buildings stand on y = 0. */
 export interface Position {
   x: number;
   y: number;
@@ -18,90 +18,106 @@ export interface Position {
 /** Placement of a factory. */
 export interface FactoryPlacement {
   factoryId: string;
+  slot: number;
   position: Position;
 }
 
-/**
- * Simple deterministic hash of a string, returning a value 0-1.
- * Uses a FNV-1a variant for better distribution.
- */
-function hashString(str: string): number {
-  let hash = 2166136261; // FNV offset basis
-  for (let i = 0; i < str.length; i++) {
-    hash ^= str.charCodeAt(i);
-    hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
+/** Radius of the innermost ring; clears the HQ plinth with room for a path. */
+export const FIRST_RING_RADIUS = 30;
+/** Distance between rings. */
+export const RING_GAP = 18;
+const FIRST_RING_SLOTS = 10;
+const SLOTS_ADDED_PER_RING = 4;
+
+/** Number of slots on ring `ring` (0 = innermost). */
+export function ringSlots(ring: number): number {
+  return FIRST_RING_SLOTS + SLOTS_ADDED_PER_RING * ring;
+}
+
+/** Ring index and index within the ring for a global slot number. */
+function ringOf(slot: number): { ring: number; index: number } {
+  let ring = 0;
+  let index = slot;
+  while (index >= ringSlots(ring)) {
+    index -= ringSlots(ring);
+    ring++;
   }
-  return ((hash >>> 0) % 10000) / 10000;
+  return { ring, index };
+}
+
+/** World position of a global slot number. Odd rings are offset half a slot. */
+export function slotPosition(slot: number): Position {
+  const { ring, index } = ringOf(slot);
+  const radius = FIRST_RING_RADIUS + RING_GAP * ring;
+  const angle = ((index + (ring % 2) * 0.5) / ringSlots(ring)) * Math.PI * 2;
+  return { x: Math.cos(angle) * radius, y: 0, z: Math.sin(angle) * radius };
+}
+
+/** FNV-1a hash of a string as an unsigned 32-bit integer. */
+export function hashId(id: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
 }
 
 /**
- * Place a factory on a ring around HQ at a stable position.
- * The position is determined by the factory ID, not insertion order.
- *
- * @param factoryId - Unique factory identifier
- * @param totalFactories - Total number of factories to place (affects ring radius)
- * @returns Position in world space (HQ is at origin)
+ * Assign every factory id a slot. Ids found in `previous` keep their slot; new
+ * ids are placed in sorted order so the result depends only on the set of ids
+ * (and the previous assignment), not on the order they arrive in.
  */
-export function placeFactory(factoryId: string, totalFactories: number): Position {
-  // Ring radius grows with the number of factories, from 30 to 80 units
-  // This keeps even large factory sets looking reasonable.
-  const minRadius = 30;
-  const maxRadius = 80;
-  const radiusGrowth = (totalFactories - 1) / 20; // 20 factories is the target max
-  const radius = minRadius + (maxRadius - minRadius) * Math.min(radiusGrowth, 1);
-
-  // Hash the factory ID to get a stable angle around the ring
-  const angleHash = hashString(factoryId);
-  const angle = angleHash * Math.PI * 2; // 0 to 2π
-
-  // Position on the ring; y is height (0 = ground), xz is the ring
-  const x = Math.cos(angle) * radius;
-  const z = Math.sin(angle) * radius;
-  const y = 0; // Buildings sit on the ground
-
-  return { x, y, z };
+export function assignSlots(
+  ids: readonly string[],
+  previous: ReadonlyMap<string, number> = new Map(),
+): Map<string, number> {
+  const wanted = new Set(ids);
+  const result = new Map<string, number>();
+  const taken = new Set<number>();
+  for (const [id, slot] of previous) {
+    if (wanted.has(id) && !taken.has(slot)) {
+      result.set(id, slot);
+      taken.add(slot);
+    }
+  }
+  const fresh = [...wanted].filter((id) => !result.has(id)).sort();
+  for (const id of fresh) {
+    const slot = freeSlotFor(id, taken);
+    result.set(id, slot);
+    taken.add(slot);
+  }
+  return result;
 }
 
-/**
- * Place all factories in the world.
- * Returns placements in the same order as the input factories.
- */
-export function placeFactories(factories: Factory[]): FactoryPlacement[] {
-  const totalFactories = factories.length;
-  return factories.map((factory) => ({
-    factoryId: factory.id,
-    position: placeFactory(factory.id, totalFactories),
+function freeSlotFor(id: string, taken: ReadonlySet<number>): number {
+  const hash = hashId(id);
+  for (let ring = 0, first = 0; ; first += ringSlots(ring), ring++) {
+    const size = ringSlots(ring);
+    for (let step = 0; step < size; step++) {
+      const slot = first + ((hash + step) % size);
+      if (!taken.has(slot)) return slot;
+    }
+  }
+}
+
+/** Placements for `ids`, keeping slots from `previous` where possible. */
+export function placeFactories(
+  ids: readonly string[],
+  previous: ReadonlyMap<string, number> = new Map(),
+): FactoryPlacement[] {
+  const slots = assignSlots(ids, previous);
+  return [...slots].map(([factoryId, slot]) => ({
+    factoryId,
+    slot,
+    position: slotPosition(slot),
   }));
 }
 
-/**
- * Check if two positions overlap (distance less than minDist).
- * Used for testing layout stability.
- */
+/** True if two positions are closer than `minDist`. */
 export function positionsOverlap(pos1: Position, pos2: Position, minDist: number): boolean {
   const dx = pos1.x - pos2.x;
   const dy = pos1.y - pos2.y;
   const dz = pos1.z - pos2.z;
-  const distSquared = dx * dx + dy * dy + dz * dz;
-  return distSquared < minDist * minDist;
-}
-
-/**
- * Get the bounding sphere of all factory positions.
- * Used for camera framing.
- */
-export function getBounds(placements: FactoryPlacement[]): { center: Position; radius: number } {
-  if (placements.length === 0) {
-    return { center: { x: 0, y: 0, z: 0 }, radius: 10 };
-  }
-
-  // All factories are on a ring at y=0, so the center is always the origin
-  const center = { x: 0, y: 0, z: 0 };
-
-  // Radius is the distance from origin to any factory, plus a small buffer
-  const firstPos = placements[0].position;
-  const distToFactory = Math.sqrt(firstPos.x * firstPos.x + firstPos.z * firstPos.z);
-  const radius = distToFactory + 10; // 10-unit buffer
-
-  return { center, radius };
+  return dx * dx + dy * dy + dz * dz < minDist * minDist;
 }

@@ -1,315 +1,385 @@
 /**
- * 3D mesh builders for world objects: HQ, factory buildings, nameplates.
- *
- * Uses low-poly placeholder geometry; real assets will be swapped later.
- * All meshes are built with shadow support and are positioned at y=0 (ground level).
+ * Placeholder building meshes: HQ with its fuel gauge, and a factory building
+ * with its nameplate. Procedural low-poly geometry in style-guide colours, to
+ * be swapped for real assets later. Each object updates in place from world
+ * state and disposes everything it created.
  */
 
 import * as THREE from 'three';
-import type { Usage, NameplateState } from '@world/types';
+import type { AlertLevel, Factory, Usage } from '@world/types';
+import { GE, css } from './palette';
+import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nameplate';
 
-// Color palette from main.ts
-const COLORS = {
-  sky: 0xe9dcc3,
-  ground: 0x9fae84,
-  sun: 0xfff1d6,
-  pad: 0xd8cfb8,
-  // Building colors
-  hqBase: 0xa89968,
-  hqTop: 0x6b5b45,
-  factoryBase: 0x8b7355,
-  factoryOpen: 0x4a4a4a,
-  factoryClosed: 0x2d2416,
+/** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
+export type CanvasFactory = () => HTMLCanvasElement;
+
+export const defaultCanvas: CanvasFactory = () => document.createElement('canvas');
+
+/** Top of the HQ plinth in main.ts. */
+const PLINTH_TOP = 0.8;
+
+const GAUGE_COLOR: Record<AlertLevel, number> = {
+  green: GE.gaugeGreen,
+  amber: GE.gaugeAmber,
+  red: GE.gaugeRed,
 };
 
-/**
- * Create the HQ building: a tower with a fuel-gauge prop on top.
- * The gauge needle is positioned and colored based on usage (green, amber, red).
- */
-export function createHQ(usage: Usage): THREE.Group {
-  const hq = new THREE.Group();
-  hq.position.y = 0;
-
-  // HQ base: simple tower
-  const baseGeom = new THREE.BoxGeometry(8, 16, 8);
-  const baseMat = new THREE.MeshLambertMaterial({ color: COLORS.hqBase });
-  const base = new THREE.Mesh(baseGeom, baseMat);
-  base.position.y = 8;
-  base.castShadow = true;
-  base.receiveShadow = true;
-  hq.add(base);
-
-  // HQ roof: cone
-  const roofGeom = new THREE.ConeGeometry(5, 8, 12);
-  const roofMat = new THREE.MeshLambertMaterial({ color: COLORS.hqTop });
-  const roof = new THREE.Mesh(roofGeom, roofMat);
-  roof.position.y = 20;
-  roof.castShadow = true;
-  roof.receiveShadow = true;
-  hq.add(roof);
-
-  // Fuel gauge: a vertical cylinder with a needle
-  const gaugeHeight = 6;
-  const gaugeGeom = new THREE.CylinderGeometry(1.5, 1.5, gaugeHeight, 16);
-  const gaugeColor = getGaugeColor(usage.alertLevel);
-  const gaugeMat = new THREE.MeshLambertMaterial({ color: gaugeColor });
-  const gauge = new THREE.Mesh(gaugeGeom, gaugeMat);
-  gauge.position.set(0, 24, 0);
-  gauge.castShadow = true;
-  gauge.receiveShadow = true;
-  hq.add(gauge);
-
-  // Gauge needle: scales with usage level
-  const needleGeom = new THREE.BoxGeometry(0.3, gaugeHeight * 0.8, 0.3);
-  const needleMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  const needle = new THREE.Mesh(needleGeom, needleMat);
-  // Position needle based on usage fraction (0 = bottom, 1 = top)
-  const needleY = 20.5 + gaugeHeight * (usage.weeklyFraction * 0.8);
-  needle.position.set(0, needleY, 1);
-  needle.castShadow = true;
-  needle.receiveShadow = true;
-  hq.add(needle);
-
-  // Store the needle for updates
-  Object.assign(hq.userData, { needle, gauge });
-
-  return hq;
+/** Needle angle (radians about the dial's axis) for a weekly fraction 0..1: a 270° sweep. */
+export function gaugeAngle(fraction: number): number {
+  const f = Math.min(Math.max(fraction, 0), 1);
+  return (3 * Math.PI) / 4 - f * ((3 * Math.PI) / 2);
 }
 
-/**
- * Create a factory building: a simple structure with open/closed appearance.
- * Open: lights on, shutter up. Closed: lights off, shutter down.
- */
-export function createFactoryBuilding(isOpen: boolean): THREE.Group {
-  const factory = new THREE.Group();
-  factory.position.y = 0;
+export function gaugeColor(usage: Usage | null): number {
+  return GAUGE_COLOR[usage?.alertLevel ?? 'green'];
+}
 
-  // Main building: box
-  const buildingGeom = new THREE.BoxGeometry(6, 8, 6);
-  const buildingColor = isOpen ? COLORS.factoryBase : COLORS.factoryClosed;
-  const buildingMat = new THREE.MeshLambertMaterial({ color: buildingColor });
-  const building = new THREE.Mesh(buildingGeom, buildingMat);
-  building.position.y = 4;
-  building.castShadow = true;
-  building.receiveShadow = true;
-  factory.add(building);
+function lambert(color: number): THREE.MeshLambertMaterial {
+  return new THREE.MeshLambertMaterial({ color });
+}
 
-  // Roof
-  const roofGeom = new THREE.ConeGeometry(4, 4, 8);
-  const roofColor = isOpen ? 0x6b5b45 : 0x3d3428;
-  const roofMat = new THREE.MeshLambertMaterial({ color: roofColor });
-  const roof = new THREE.Mesh(roofGeom, roofMat);
-  roof.position.y = 10;
-  roof.castShadow = true;
-  roof.receiveShadow = true;
-  factory.add(roof);
+function box(w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
 
-  // Shutter: small plane in front, raised if open
-  const shutterGeom = new THREE.BoxGeometry(5, 3, 0.2);
-  const shutterMat = new THREE.MeshLambertMaterial({
-    color: isOpen ? 0xcccccc : 0x4a4a4a,
+/** Dispose every geometry, material and texture under `root`. */
+export function disposeObject(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    // Sprites share one geometry inside three.js, so only mesh geometry is ours.
+    if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Sprite) {
+      const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of materials) {
+        (m as THREE.Material & { map?: THREE.Texture | null }).map?.dispose();
+        m.dispose();
+      }
+    }
   });
-  const shutter = new THREE.Mesh(shutterGeom, shutterMat);
-  shutter.position.set(0, isOpen ? 6 : 2.5, 3.1);
-  shutter.castShadow = true;
-  shutter.receiveShadow = true;
-  factory.add(shutter);
+}
 
-  // Window: lit if open
-  if (isOpen) {
-    const windowGeom = new THREE.BoxGeometry(3, 2, 0.3);
-    const windowMat = new THREE.MeshLambertMaterial({ color: 0xffff99, emissive: 0xffff66 });
-    const window = new THREE.Mesh(windowGeom, windowMat);
-    window.position.set(0, 5, 3.2);
-    factory.add(window);
+/** HQ: a chunky two-storey block with a terracotta roof and a brass fuel gauge on its front. */
+export class HQMesh {
+  readonly group = new THREE.Group();
+  private readonly dialFace = lambert(GE.gaugeGreen);
+  private readonly needle = new THREE.Group();
+  private readonly limitMark = new THREE.Group();
+  private needleTarget = gaugeAngle(0);
+
+  constructor() {
+    const body = box(10, 8, 10, lambert(GE.ochre));
+    body.position.y = PLINTH_TOP + 4;
+    this.group.add(body);
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(8, 5, 4), lambert(GE.terracotta));
+    roof.rotation.y = Math.PI / 4;
+    roof.position.y = PLINTH_TOP + 8 + 2.5;
+    roof.castShadow = true;
+    this.group.add(roof);
+
+    const door = box(2.2, 3, 0.3, lambert(GE.slate));
+    door.position.set(-2.6, PLINTH_TOP + 1.5, 5.05);
+    this.group.add(door);
+
+    // The gauge: brass rim, coloured dial face, ink needle and a limit mark.
+    const gauge = new THREE.Group();
+    gauge.position.set(1.8, PLINTH_TOP + 5, 5);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 0.4, 32), lambert(GE.brass));
+    rim.rotation.x = Math.PI / 2;
+    const face = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 0.5, 32), this.dialFace);
+    face.rotation.x = Math.PI / 2;
+    const needleBar = box(0.28, 1.8, 0.12, lambert(GE.ink));
+    needleBar.position.y = 0.8;
+    this.needle.add(needleBar);
+    this.needle.position.z = 0.32;
+    const mark = box(0.18, 0.5, 0.12, lambert(GE.paper));
+    mark.position.y = 1.7;
+    this.limitMark.add(mark);
+    this.limitMark.position.z = 0.3;
+    gauge.add(rim, face, this.needle, this.limitMark);
+    this.group.add(gauge);
+
+    this.needle.rotation.z = this.needleTarget;
+    this.limitMark.visible = false;
   }
 
-  // Store the state for updates
-  Object.assign(factory.userData, { isOpen, building, shutter });
+  /** Follow usage: dial colour and limit mark change now; the needle eases in `tick`. */
+  setUsage(usage: Usage | null): void {
+    this.dialFace.color.setHex(gaugeColor(usage));
+    this.needleTarget = gaugeAngle(usage?.weeklyFraction ?? 0);
+    this.limitMark.visible = usage !== null;
+    this.limitMark.rotation.z = gaugeAngle(usage?.currentLimit ?? 0);
+  }
 
-  return factory;
+  /** Ease the needle towards its target. */
+  tick(dtSeconds: number): void {
+    const k = 1 - Math.exp(-dtSeconds * 6);
+    this.needle.rotation.z += (this.needleTarget - this.needle.rotation.z) * k;
+  }
+
+  get needleAngle(): number {
+    return this.needle.rotation.z;
+  }
+
+  get dialColor(): number {
+    return this.dialFace.color.getHex();
+  }
+
+  dispose(): void {
+    disposeObject(this.group);
+  }
 }
 
+const PLAQUE_W = 512;
+const PLAQUE_H = 128;
+/** Nameplate size in world units at PLATE_REF_DISTANCE; the name then reads at about 16 px. */
+const PLATE_SCALE = new THREE.Vector2(12, 3);
+const PLATE_REF_DISTANCE = 65;
+
 /**
- * Create a nameplate: a canvas texture with the factory name and state,
- * rendered as a plane that faces the camera (billboard).
+ * Scale factor for a nameplate `distance` from the camera. Growing with distance
+ * keeps text near constant on screen; the clamp lets it shrink a little far away
+ * and grow a little up close, as the style guide's 12-20 px range asks.
  */
-export function createNameplate(name: string, state: NameplateState): THREE.Mesh {
-  // Canvas texture for the nameplate
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
+export function plateScale(distance: number): number {
+  return Math.min(Math.max(distance / PLATE_REF_DISTANCE, 0.8), 1.5);
+}
+const NAME_FONT = '"Zilla Slab", Georgia, serif';
+const STATE_FONT = '"Nunito Sans", "Segoe UI", sans-serif';
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawPlaque(canvas: HTMLCanvasElement, look: NameplateLook): void {
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Failed to create canvas context');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, PLAQUE_W, PLAQUE_H);
+  roundRect(ctx, 6, 6, PLAQUE_W - 12, PLAQUE_H - 12, 22);
+  ctx.fillStyle = css(GE.paper);
+  ctx.fill();
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = css(look.borderColor);
+  ctx.stroke();
 
-  // Background
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  // Text
-  ctx.font = 'bold 24px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-
-  // Text color based on state
-  const textColor = state === 'needs-you' ? '#ff4444' : '#ffffff';
-  ctx.fillStyle = textColor;
-
-  // Factory name
-  ctx.fillText(name, canvas.width / 2, 20);
-
-  // State label
-  ctx.font = '16px sans-serif';
-  let stateLabel = '';
-  if (state === 'paused-awaiting-CEO') {
-    stateLabel = 'Paused · awaiting CEO';
-  } else if (state === 'needs-you') {
-    stateLabel = 'Needs you';
-  } else {
-    stateLabel = 'Normal';
+  let size = 50;
+  ctx.font = `600 ${size}px ${NAME_FONT}`;
+  while (size > 28 && ctx.measureText(look.name).width > PLAQUE_W - 48) {
+    size -= 2;
+    ctx.font = `600 ${size}px ${NAME_FONT}`;
   }
-  ctx.fillText(stateLabel, canvas.width / 2, 48);
+  ctx.fillStyle = css(look.nameColor);
+  ctx.fillText(look.name, PLAQUE_W / 2, 48);
 
-  // Create texture
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearFilter;
-
-  // Create billboard plane
-  const geom = new THREE.PlaneGeometry(6, 1.5);
-  const mat = new THREE.MeshLambertMaterial({
-    map: texture,
-    transparent: true,
-    side: THREE.DoubleSide,
-  });
-
-  const plane = new THREE.Mesh(geom, mat);
-  plane.position.y = 11; // Above the building
-  plane.userData.isBillboard = true;
-  plane.userData.state = state;
-  plane.userData.canvas = canvas;
-
-  return plane;
+  ctx.font = `700 34px ${STATE_FONT}`;
+  ctx.fillStyle = css(look.stateColor);
+  ctx.fillText(look.state, PLAQUE_W / 2, 95);
 }
+
+function drawHalo(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  roundRect(ctx, 4, 4, canvas.width - 8, canvas.height - 8, 30);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+}
+
+const CLOSED_WALL = new THREE.Color(GE.ochre).lerp(new THREE.Color(GE.ink), 0.45).getHex();
+const CLOSED_ROOF = new THREE.Color(GE.terracotta).lerp(new THREE.Color(GE.ink), 0.45).getHex();
+
+const GLOW = new THREE.Color(GE.needsYouGlow);
+
+/** Emissive strength for hover and selection highlights. */
+export const HIGHLIGHT = { none: 0, hover: 0.18, selected: 0.32 } as const;
 
 /**
- * Update a nameplate when the state changes.
+ * A factory building: box with a gable roof, tier trim, chimney, window and
+ * roller shutter, plus a camera-facing nameplate. Open = lit window, shutter
+ * up; closed = dim walls, dark window, shutter down.
  */
-export function updateNameplate(nameplate: THREE.Mesh, name: string, state: NameplateState): void {
-  // Dispose old texture
-  if (nameplate.material instanceof THREE.MeshLambertMaterial) {
-    const mat = nameplate.material as THREE.MeshLambertMaterial & { map: THREE.Texture | null };
-    if (mat.map) mat.map.dispose();
-    nameplate.material.dispose();
-  }
+export class FactoryMesh {
+  readonly group = new THREE.Group();
+  readonly nameplate: THREE.Sprite;
+  readonly halo: THREE.Sprite;
+  private readonly wall = lambert(GE.ochre);
+  private readonly roof = lambert(GE.terracotta);
+  private readonly trim = lambert(GE.tierSilver);
+  private readonly chimney = lambert(GE.slate);
+  private readonly windowMat = new THREE.MeshLambertMaterial({ color: GE.ochre });
+  private readonly shutter: THREE.Mesh;
+  private readonly selectRing: THREE.Mesh;
+  private readonly plaqueCanvas: HTMLCanvasElement;
+  private readonly plaqueTexture: THREE.CanvasTexture;
+  private readonly haloMat: THREE.SpriteMaterial;
+  private drawnKey = '';
+  private pulsing = false;
+  private hovered = false;
+  private selected = false;
+  private open = true;
 
-  // Create new nameplate
-  const newNameplate = createNameplate(name, state);
-  nameplate.geometry = newNameplate.geometry;
-  nameplate.material = newNameplate.material;
-  nameplate.userData = newNameplate.userData;
-}
+  constructor(factory: Factory, createCanvas: CanvasFactory = defaultCanvas) {
+    const body = box(6, 5, 6, this.wall);
+    body.position.y = 2.5;
 
+    // A three-sided cylinder lying along z makes the gable roof.
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.6, 6.4, 3), this.roof);
+    roof.rotation.x = -Math.PI / 2;
+    roof.position.y = 5 + 1.8;
+    roof.castShadow = true;
 
-/**
- * Update a factory building when its open/closed state changes.
- */
-export function updateFactoryBuilding(building: THREE.Group, isOpen: boolean): void {
-  const wasOpen = building.userData.isOpen as boolean;
+    const trim = box(6.4, 0.35, 6.6, this.trim);
+    trim.position.y = 5.1;
 
-  if (wasOpen !== isOpen) {
-    building.userData.isOpen = isOpen;
+    const chimney = box(1, 2.6, 1, this.chimney);
+    chimney.position.set(1.7, 7.6, -1.3);
 
-    const buildingMesh = building.userData.building as THREE.Mesh;
-    const shutter = building.userData.shutter as THREE.Mesh;
+    const window = box(3.2, 1.4, 0.2, this.windowMat);
+    window.position.set(0, 3.5, 3.05);
+    window.castShadow = false;
 
-    if (buildingMesh && buildingMesh.material instanceof THREE.MeshLambertMaterial) {
-      buildingMesh.material.color.setHex(
-        isOpen ? COLORS.factoryBase : COLORS.factoryClosed,
-      );
-    }
+    this.shutter = box(3, 2.2, 0.25, lambert(GE.slate));
+    this.shutter.position.set(0, 1.1, 3.1);
 
-    if (shutter) {
-      shutter.position.y = isOpen ? 6 : 2.5;
-      if (shutter.material instanceof THREE.MeshLambertMaterial) {
-        shutter.material.color.setHex(isOpen ? 0xcccccc : 0x4a4a4a);
-      }
+    this.selectRing = new THREE.Mesh(
+      new THREE.RingGeometry(5.2, 6, 48),
+      new THREE.MeshBasicMaterial({ color: GE.brass }),
+    );
+    this.selectRing.rotation.x = -Math.PI / 2;
+    this.selectRing.position.y = 0.05;
+    this.selectRing.visible = false;
 
-      // Remove old window if any
-      const oldWindow = building.children.find(
-        (c) => c instanceof THREE.Mesh && c !== buildingMesh && c !== shutter,
-      );
-      if (oldWindow) building.remove(oldWindow);
+    this.plaqueCanvas = createCanvas();
+    this.plaqueCanvas.width = PLAQUE_W;
+    this.plaqueCanvas.height = PLAQUE_H;
+    this.plaqueTexture = new THREE.CanvasTexture(this.plaqueCanvas);
+    this.plaqueTexture.colorSpace = THREE.SRGBColorSpace;
+    this.plaqueTexture.anisotropy = 4;
+    // Sprites always face the camera, so the plaque is a true billboard.
+    this.nameplate = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.plaqueTexture,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+      }),
+    );
+    this.nameplate.scale.set(PLATE_SCALE.x, PLATE_SCALE.y, 1);
+    this.nameplate.position.y = 12;
+    this.nameplate.renderOrder = 2;
 
-      // Add window if now open
-      if (isOpen) {
-        const windowGeom = new THREE.BoxGeometry(3, 2, 0.3);
-        const windowMat = new THREE.MeshLambertMaterial({
-          color: 0xffff99,
-          emissive: 0xffff66,
-        });
-        const window = new THREE.Mesh(windowGeom, windowMat);
-        window.position.set(0, 5, 3.2);
-        building.add(window);
-      }
-    }
-  }
-}
-
-/**
- * Get the gauge color based on alert level.
- */
-function getGaugeColor(alertLevel: 'green' | 'amber' | 'red'): number {
-  switch (alertLevel) {
-    case 'green':
-      return 0x4ade80;
-    case 'amber':
-      return 0xfbbf24;
-    case 'red':
-      return 0xf87171;
-  }
-}
-
-interface MaterialWithMap extends THREE.Material {
-  map: THREE.Texture | null;
-}
-
-/**
- * Dispose of all meshes in a group and their geometries/materials.
- */
-export function disposeMeshes(group: THREE.Group | THREE.Mesh): void {
-  if (group instanceof THREE.Group) {
-    group.children.forEach((child) => {
-      if (child instanceof THREE.Mesh) {
-        child.geometry.dispose();
-        if (child.material instanceof THREE.MeshLambertMaterial) {
-          const mat = child.material as MaterialWithMap;
-          if (mat.map) mat.map.dispose();
-          child.material.dispose();
-        } else if (Array.isArray(child.material)) {
-          child.material.forEach((mat) => {
-            const matWithMap = mat as MaterialWithMap;
-            if (matWithMap.map) matWithMap.map.dispose();
-            mat.dispose();
-          });
-        }
-      }
-      if (child instanceof THREE.Group) {
-        disposeMeshes(child);
-      }
+    const haloCanvas = createCanvas();
+    haloCanvas.width = 128;
+    haloCanvas.height = 40;
+    drawHalo(haloCanvas);
+    const haloTexture = new THREE.CanvasTexture(haloCanvas);
+    this.haloMat = new THREE.SpriteMaterial({
+      map: haloTexture,
+      color: GE.needsYou,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
     });
-  } else if (group instanceof THREE.Mesh) {
-    group.geometry.dispose();
-    if (group.material instanceof THREE.MeshLambertMaterial) {
-      const mat = group.material as MaterialWithMap;
-      if (mat.map) mat.map.dispose();
-      group.material.dispose();
-    } else if (Array.isArray(group.material)) {
-      group.material.forEach((mat) => {
-        const matWithMap = mat as MaterialWithMap;
-        if (matWithMap.map) matWithMap.map.dispose();
-        mat.dispose();
-      });
+    this.halo = new THREE.Sprite(this.haloMat);
+    this.halo.scale.set(PLATE_SCALE.x + 1.2, PLATE_SCALE.y + 1, 1);
+    this.halo.position.y = 12;
+    this.halo.renderOrder = 1;
+    this.halo.visible = false;
+
+    this.group.add(body, roof, trim, chimney, window, this.shutter, this.selectRing);
+    this.group.add(this.halo, this.nameplate);
+    this.setFactory(factory);
+  }
+
+  /** Follow a factory's state; redraws the plaque only when its text or colours change. */
+  setFactory(factory: Factory): void {
+    this.setOpen(factory.isOpen);
+    const look = nameplateLook(factory);
+    this.trim.color.setHex(look.tierColor);
+    this.pulsing = look.pulse;
+    this.halo.visible = look.pulse;
+    const key = lookKey(look);
+    if (key !== this.drawnKey) {
+      drawPlaque(this.plaqueCanvas, look);
+      this.plaqueTexture.needsUpdate = true;
+      this.drawnKey = key;
     }
+  }
+
+  private setOpen(open: boolean): void {
+    this.open = open;
+    this.wall.color.setHex(open ? GE.ochre : CLOSED_WALL);
+    this.roof.color.setHex(open ? GE.terracotta : CLOSED_ROOF);
+    this.windowMat.color.setHex(open ? GE.ochre : GE.slate);
+    this.windowMat.emissive.setHex(open ? GE.ochre : 0x000000);
+    this.windowMat.emissiveIntensity = open ? 0.6 : 0;
+    // Rolled up into a thin band above the door when open, down to the ground when closed.
+    this.shutter.scale.y = open ? 0.2 : 1;
+    this.shutter.position.y = open ? 2.0 : 1.1;
+  }
+
+  get isOpen(): boolean {
+    return this.open;
+  }
+
+  get isPulsing(): boolean {
+    return this.pulsing;
+  }
+
+  /** Hover and selection both brighten the building; selection also shows a brass ring. */
+  setHighlight(hovered: boolean, selected: boolean): void {
+    this.hovered = hovered;
+    this.selected = selected;
+    const level = selected ? HIGHLIGHT.selected : hovered ? HIGHLIGHT.hover : HIGHLIGHT.none;
+    for (const m of [this.wall, this.roof, this.trim, this.chimney]) {
+      m.emissive.setHex(GE.ochre);
+      m.emissiveIntensity = level;
+    }
+    this.selectRing.visible = selected;
+  }
+
+  get highlight(): { hovered: boolean; selected: boolean; level: number } {
+    return { hovered: this.hovered, selected: this.selected, level: this.wall.emissiveIntensity };
+  }
+
+  /** Animate the Needs-you halo: 1 Hz pulse between needs-you red and its glow colour. */
+  tick(timeMs: number): void {
+    if (!this.pulsing) return;
+    const p = needsYouPulse(timeMs);
+    this.haloMat.color.setHex(GE.needsYou).lerp(GLOW, p);
+    this.haloMat.opacity = 0.55 + 0.45 * p;
+  }
+
+  /** Size the nameplate for its distance from the camera. */
+  setPlateDistance(distance: number): void {
+    const k = plateScale(distance);
+    this.nameplate.scale.set(PLATE_SCALE.x * k, PLATE_SCALE.y * k, 1);
+    this.halo.scale.set((PLATE_SCALE.x + 1.2) * k, (PLATE_SCALE.y + 1) * k, 1);
+  }
+
+  get haloOpacity(): number {
+    return this.haloMat.opacity;
+  }
+
+  dispose(): void {
+    disposeObject(this.group);
   }
 }

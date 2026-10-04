@@ -1,196 +1,133 @@
 import { describe, it, expect } from 'vitest';
-import { placeFactory, placeFactories, positionsOverlap, getBounds } from './layout.js';
-import type { Factory } from '@world/types';
+import {
+  assignSlots,
+  FIRST_RING_RADIUS,
+  hashId,
+  placeFactories,
+  positionsOverlap,
+  ringSlots,
+  slotPosition,
+} from './layout';
 
-describe('layout', () => {
-  describe('placeFactory', () => {
-    it('returns a position with valid coordinates', () => {
-      const pos = placeFactory('owner/repo-1', 1);
-      expect(typeof pos.x).toBe('number');
-      expect(pos.y).toBe(0);
-      expect(typeof pos.z).toBe('number');
-      expect(Number.isFinite(pos.x)).toBe(true);
-      expect(Number.isFinite(pos.z)).toBe(true);
-    });
+/** Buildings are 6 units wide; keep at least this much between centres. */
+const MIN_SPACING = 8;
 
-    it('places factories on a ring at a stable distance', () => {
-      const pos1 = placeFactory('owner/repo-1', 5);
-      const pos2 = placeFactory('owner/repo-2', 5);
+const ids = (prefix: string, n: number): string[] =>
+  Array.from({ length: n }, (_, i) => `${prefix}/repo-${i}`);
 
-      const dist1 = Math.sqrt(pos1.x * pos1.x + pos1.z * pos1.z);
-      const dist2 = Math.sqrt(pos2.x * pos2.x + pos2.z * pos2.z);
+function minPairwiseDistance(positions: { x: number; y: number; z: number }[]): number {
+  let min = Infinity;
+  for (let i = 0; i < positions.length; i++) {
+    for (let j = i + 1; j < positions.length; j++) {
+      const a = positions[i];
+      const b = positions[j];
+      min = Math.min(min, Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z));
+    }
+  }
+  return min;
+}
 
-      // Both should be at roughly the same distance from origin
-      expect(dist1).toBeCloseTo(dist2, 0.1);
-      // And that distance should be in the expected range
-      expect(dist1).toBeGreaterThanOrEqual(30);
-      expect(dist1).toBeLessThanOrEqual(80);
-    });
-
-    it('returns stable positions for the same factory ID', () => {
-      const pos1 = placeFactory('owner/repo-1', 5);
-      const pos2 = placeFactory('owner/repo-1', 5);
-      const pos3 = placeFactory('owner/repo-1', 10); // Different total count
-
-      // Same ID with same total should give identical positions
-      expect(pos1).toEqual(pos2);
-
-      // Same ID but different total count will have different radius
-      // but should be on the same angle
-      const angle1 = Math.atan2(pos1.z, pos1.x);
-      const angle3 = Math.atan2(pos3.z, pos3.x);
-      expect(angle1).toBeCloseTo(angle3, 5);
-    });
-
-    it('returns different positions for different factory IDs', () => {
-      const pos1 = placeFactory('owner/repo-1', 5);
-      const pos2 = placeFactory('owner/repo-2', 5);
-
-      // Positions should be different (very unlikely to collide)
-      expect(pos1).not.toEqual(pos2);
-    });
-
-    it('spreads factories around a ring', () => {
-      const factories: string[] = [];
-      for (let i = 0; i < 10; i++) {
-        factories.push(`owner/repo-${i}`);
-      }
-
-      const positions = factories.map((id) => placeFactory(id, factories.length));
-      const angles = positions.map((p) => Math.atan2(p.z, p.x));
-
-      // Angles should all be different and spread around the ring
-      const usedAngles = new Set<number>();
-      for (const angle of angles) {
-        expect(usedAngles.has(angle)).toBe(false);
-        usedAngles.add(angle);
-      }
-    });
+describe('slotPosition', () => {
+  it('puts the first ring on the ground at the first radius', () => {
+    for (let slot = 0; slot < ringSlots(0); slot++) {
+      const p = slotPosition(slot);
+      expect(p.y).toBe(0);
+      expect(Math.hypot(p.x, p.z)).toBeCloseTo(FIRST_RING_RADIUS, 6);
+    }
   });
 
-  describe('placeFactories', () => {
-    it('returns placements for all input factories', () => {
-      const factories: Factory[] = [
-        {
-          id: 'owner/repo-1',
-          name: 'repo-1',
-          repo: 'https://github.com/owner/repo-1',
-          tier: 'silver',
-          isOpen: true,
-          nameplate: 'normal',
-          zones: [],
-          dockQueue: [],
-        },
-        {
-          id: 'owner/repo-2',
-          name: 'repo-2',
-          repo: 'https://github.com/owner/repo-2',
-          tier: 'silver',
-          isOpen: true,
-          nameplate: 'normal',
-          zones: [],
-          dockQueue: [],
-        },
-      ];
+  it('keeps every slot at least MIN_SPACING from every other and from HQ', () => {
+    const positions = Array.from({ length: 60 }, (_, s) => slotPosition(s));
+    expect(minPairwiseDistance(positions)).toBeGreaterThanOrEqual(MIN_SPACING);
+    for (const p of positions) expect(Math.hypot(p.x, p.z)).toBeGreaterThan(20);
+  });
+});
 
-      const placements = placeFactories(factories);
-
-      expect(placements).toHaveLength(2);
-      expect(placements[0].factoryId).toBe('owner/repo-1');
-      expect(placements[1].factoryId).toBe('owner/repo-2');
-    });
+describe('assignSlots', () => {
+  it('is independent of input order', () => {
+    const set = ids('owner', 12);
+    const a = assignSlots(set);
+    const b = assignSlots([...set].reverse());
+    expect([...a].sort()).toEqual([...b].sort());
   });
 
-  describe('positionsOverlap', () => {
-    it('returns true for overlapping positions', () => {
-      const pos1 = { x: 0, y: 0, z: 0 };
-      const pos2 = { x: 1, y: 0, z: 0 };
-
-      expect(positionsOverlap(pos1, pos2, 5)).toBe(true);
-    });
-
-    it('returns false for non-overlapping positions', () => {
-      const pos1 = { x: 0, y: 0, z: 0 };
-      const pos2 = { x: 100, y: 0, z: 0 };
-
-      expect(positionsOverlap(pos1, pos2, 5)).toBe(false);
-    });
-
-    it('considers the minDist parameter', () => {
-      const pos1 = { x: 0, y: 0, z: 0 };
-      const pos2 = { x: 5, y: 0, z: 0 };
-
-      expect(positionsOverlap(pos1, pos2, 4)).toBe(false);
-      expect(positionsOverlap(pos1, pos2, 6)).toBe(true);
-    });
+  it('gives every id a distinct slot', () => {
+    const slots = assignSlots(ids('owner', 20));
+    expect(new Set(slots.values()).size).toBe(20);
   });
 
-  describe('layout scales with factory count', () => {
-    it('accommodates up to 20 factories on the ring', () => {
-      const factories: Factory[] = [];
-      for (let i = 0; i < 20; i++) {
-        factories.push({
-          id: `owner/repo-${i}`,
-          name: `repo-${i}`,
-          repo: `https://github.com/owner/repo-${i}`,
-          tier: 'silver',
-          isOpen: true,
-          nameplate: 'normal',
-          zones: [],
-          dockQueue: [],
-        });
+  it('fills the inner ring before the next one', () => {
+    const slots = assignSlots(ids('owner', ringSlots(0)));
+    for (const slot of slots.values()) expect(slot).toBeLessThan(ringSlots(0));
+  });
+
+  it('keeps existing slots when a factory is added', () => {
+    const before = assignSlots(ids('owner', 9));
+    const after = assignSlots([...ids('owner', 9), 'owner/newcomer'], before);
+    for (const [id, slot] of before) expect(after.get(id)).toBe(slot);
+  });
+
+  it('keeps remaining slots when a factory is removed', () => {
+    const before = assignSlots(ids('owner', 10));
+    const remaining = ids('owner', 10).filter((id) => id !== 'owner/repo-3');
+    const after = assignSlots(remaining, before);
+    expect(after.has('owner/repo-3')).toBe(false);
+    for (const id of remaining) expect(after.get(id)).toBe(before.get(id));
+  });
+
+  it('reuses a freed slot for a later factory', () => {
+    const before = assignSlots(ids('owner', ringSlots(0)));
+    const remaining = ids('owner', ringSlots(0)).slice(1);
+    const after = assignSlots([...remaining, 'owner/late'], assignSlots(remaining, before));
+    expect(after.get('owner/late')).toBe(before.get('owner/repo-0'));
+  });
+});
+
+describe('placeFactories', () => {
+  it('returns one placement per id', () => {
+    const placements = placeFactories(ids('owner', 5));
+    expect(placements.map((p) => p.factoryId).sort()).toEqual(ids('owner', 5).sort());
+  });
+
+  it('never overlaps for any set of up to 20 factories', () => {
+    // Many different id sets, so hash collisions between ids are exercised.
+    for (let trial = 0; trial < 300; trial++) {
+      const n = 1 + (trial % 20);
+      const set = Array.from({ length: n }, (_, i) => `org-${trial}/${hashId(`${trial}:${i}`)}`);
+      const positions = placeFactories(set).map((p) => p.position);
+      for (let i = 0; i < positions.length; i++) {
+        for (let j = i + 1; j < positions.length; j++) {
+          expect(positionsOverlap(positions[i], positions[j], MIN_SPACING)).toBe(false);
+        }
       }
-
-      const placements = placeFactories(factories);
-
-      // Verify placements are created for all factories
-      expect(placements).toHaveLength(20);
-
-      // Verify all positions are on the ring (consistent distance from origin)
-      const distances = placements.map((p) => {
-        const dist = Math.sqrt(p.position.x ** 2 + p.position.z ** 2);
-        return dist;
-      });
-
-      // All factories should be at roughly the same distance (on the ring)
-      const firstDist = distances[0];
-      for (const dist of distances) {
-        expect(dist).toBeCloseTo(firstDist, 0.1);
-      }
-
-      // Ring radius should grow with factory count
-      expect(firstDist).toBeGreaterThan(30);
-      expect(firstDist).toBeLessThanOrEqual(80);
-    });
+    }
   });
 
-  describe('getBounds', () => {
-    it('returns center at origin with empty placements', () => {
-      const bounds = getBounds([]);
-      expect(bounds.center).toEqual({ x: 0, y: 0, z: 0 });
-      expect(bounds.radius).toBeGreaterThan(0);
-    });
+  it('stays overlap-free while factories come and go', () => {
+    let previous = new Map<string, number>();
+    const live = new Set<string>();
+    for (let step = 0; step < 200; step++) {
+      const id = `churn/${hashId(String(step)) % 30}`;
+      if (live.has(id)) live.delete(id);
+      else if (live.size < 20) live.add(id);
+      const placements = placeFactories([...live], previous);
+      for (const p of placements) {
+        if (previous.has(p.factoryId)) expect(p.slot).toBe(previous.get(p.factoryId));
+      }
+      if (placements.length > 1) {
+        expect(minPairwiseDistance(placements.map((p) => p.position))).toBeGreaterThanOrEqual(
+          MIN_SPACING,
+        );
+      }
+      previous = new Map(placements.map((p) => [p.factoryId, p.slot]));
+    }
+  });
+});
 
-    it('calculates bounds for factory placements', () => {
-      const factories: Factory[] = [
-        {
-          id: 'owner/repo-1',
-          name: 'repo-1',
-          repo: 'https://github.com/owner/repo-1',
-          tier: 'silver',
-          isOpen: true,
-          nameplate: 'normal',
-          zones: [],
-          dockQueue: [],
-        },
-      ];
-
-      const placements = placeFactories(factories);
-      const bounds = getBounds(placements);
-
-      expect(bounds.center).toEqual({ x: 0, y: 0, z: 0 });
-      expect(bounds.radius).toBeGreaterThan(30);
-      expect(bounds.radius).toBeLessThan(100);
-    });
+describe('positionsOverlap', () => {
+  it('compares distance against minDist', () => {
+    const origin = { x: 0, y: 0, z: 0 };
+    expect(positionsOverlap(origin, { x: 3, y: 0, z: 4 }, 5.01)).toBe(true);
+    expect(positionsOverlap(origin, { x: 3, y: 0, z: 4 }, 5)).toBe(false);
   });
 });

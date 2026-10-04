@@ -1,331 +1,191 @@
 /**
- * World manager: handles building, updating, and disposing the 3D world.
+ * World manager: keeps HQ and one building per factory in the scene in step
+ * with world state, animates them each frame, and handles hover and click.
  *
- * Syncs the world state with a WorldSnapshot, managing factory placements,
- * meshes, nameplates, and user interactions (click, hover).
+ * Fires `select` (a CustomEvent<{ factoryId: string | null }>) whenever the
+ * selection changes, including to null on deselect, for the HUD to listen to.
  */
 
 import * as THREE from 'three';
-import type { WorldSnapshot, Factory } from '@world/types';
-import { placeFactories } from './layout.js';
-import {
-  createHQ,
-  createFactoryBuilding,
-  createNameplate,
-  updateNameplate,
-  updateFactoryBuilding,
-  disposeMeshes,
-} from './meshes.js';
+import type { Factory, Usage } from '@world/types';
+import { placeFactories } from './layout';
+import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from './meshes';
 
-/** Factory placement with its 3D objects. */
-interface WorldFactory {
-  factory: Factory;
-  group: THREE.Group;
-  building: THREE.Group;
-  nameplate: THREE.Mesh;
-  raycasting: boolean; // True if this factory can be raycasted (not disposing)
+export interface SelectDetail {
+  factoryId: string | null;
 }
 
-/** World manager state. */
-export class WorldManager {
-  private scene: THREE.Scene;
-  private camera: THREE.Camera;
-  private raycaster = new THREE.Raycaster();
-  private factories = new Map<string, WorldFactory>();
-  private hq: THREE.Group | null = null;
-  private canvas: HTMLCanvasElement;
-  private selectedFactory: string | null = null;
-  private hoveredFactory: string | null = null;
+/** A click that moved further than this (in px) was an orbit drag, not a pick. */
+const CLICK_SLOP = 5;
 
-  constructor(scene: THREE.Scene, camera: THREE.Camera, canvas: HTMLCanvasElement) {
-    this.scene = scene;
-    this.camera = camera;
-    this.canvas = canvas;
+export class WorldManager extends EventTarget {
+  readonly hq = new HQMesh();
+  private readonly factories = new Map<string, FactoryMesh>();
+  private slots = new Map<string, number>();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointer = new THREE.Vector2();
+  private readonly plateWorld = new THREE.Vector3();
+  private selected: string | null = null;
+  private hovered: string | null = null;
+  private lastTime: number | null = null;
+  private downAt: { x: number; y: number } | null = null;
+  private readonly detach: () => void;
 
-    this.setupEventListeners();
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly camera: THREE.Camera,
+    private readonly dom: HTMLElement,
+    private readonly createCanvas: CanvasFactory = defaultCanvas,
+  ) {
+    super();
+    scene.add(this.hq.group);
+    this.detach = this.listen();
   }
 
-  /**
-   * Sync the world with a new snapshot.
-   * Adds, removes, and updates factories as needed.
-   */
-  public updateSnapshot(snapshot: WorldSnapshot): void {
-    // Update HQ
-    this.updateHQ(snapshot);
-
-    // Track which factories should exist
-    const desiredFactoryIds = new Set(snapshot.factories.map((f) => f.id));
-    const currentFactoryIds = new Set(this.factories.keys());
-
-    // Remove factories that are no longer in the snapshot
-    for (const id of currentFactoryIds) {
-      if (!desiredFactoryIds.has(id)) {
-        this.removeFactory(id);
+  /** Add, update and remove buildings so they match `factories`. */
+  sync(factories: readonly Factory[]): void {
+    const byId = new Map(factories.map((f) => [f.id, f]));
+    for (const id of [...this.factories.keys()]) {
+      if (!byId.has(id)) this.remove(id);
+    }
+    const placements = placeFactories([...byId.keys()], this.slots);
+    this.slots = new Map(placements.map((p) => [p.factoryId, p.slot]));
+    for (const { factoryId, position } of placements) {
+      const factory = byId.get(factoryId)!;
+      const existing = this.factories.get(factoryId);
+      if (existing) {
+        existing.setFactory(factory);
+        continue;
       }
-    }
-
-    // Add or update factories from the snapshot
-    const placements = placeFactories(snapshot.factories);
-
-    for (const placement of placements) {
-      const factory = snapshot.factories.find((f) => f.id === placement.factoryId);
-      if (!factory) continue;
-
-      if (this.factories.has(factory.id)) {
-        // Update existing factory
-        this.updateFactory(factory);
-      } else {
-        // Create new factory
-        this.createFactory(factory, placement);
-      }
+      const mesh = new FactoryMesh(factory, this.createCanvas);
+      mesh.group.position.set(position.x, position.y, position.z);
+      // Face the front (door, window) towards HQ.
+      mesh.group.lookAt(0, 0, 0);
+      // So it can be picked before the next render updates matrices.
+      mesh.group.updateMatrixWorld(true);
+      mesh.group.userData.factoryId = factoryId;
+      this.factories.set(factoryId, mesh);
+      this.scene.add(mesh.group);
     }
   }
 
-  /**
-   * Handle a factory selection event.
-   */
-  public selectFactory(factoryId: string | null): void {
-    if (this.selectedFactory !== factoryId) {
-      // Deselect previous
-      if (this.selectedFactory && this.factories.has(this.selectedFactory)) {
-        const prev = this.factories.get(this.selectedFactory)!;
-        prev.group.children.forEach((child) => {
-          if (child instanceof THREE.Mesh || child instanceof THREE.Group) {
-            // Reset outline/highlight (not implemented yet, but ready for meshes)
-          }
-        });
-      }
+  setUsage(usage: Usage | null): void {
+    this.hq.setUsage(usage);
+  }
 
-      this.selectedFactory = factoryId;
-
-      // Highlight new selection
-      if (factoryId && this.factories.has(factoryId)) {
-        const wf = this.factories.get(factoryId)!;
-        wf.group.children.forEach((child) => {
-          if (child instanceof THREE.Mesh || child instanceof THREE.Group) {
-            // Apply highlight (will be expanded later)
-          }
-        });
-
-        // Fire event
-        const event = new CustomEvent('factory-select', {
-          detail: { factoryId },
-        });
-        this.canvas.dispatchEvent(event);
-      }
+  /** Per-frame animation: Needs-you pulse, gauge needle, nameplate size. Call from the render loop. */
+  update(timeMs: number): void {
+    const dt = this.lastTime === null ? 0 : Math.min((timeMs - this.lastTime) / 1000, 0.1);
+    this.lastTime = timeMs;
+    this.hq.tick(dt);
+    for (const mesh of this.factories.values()) {
+      mesh.tick(timeMs);
+      mesh.setPlateDistance(
+        this.camera.position.distanceTo(mesh.nameplate.getWorldPosition(this.plateWorld)),
+      );
     }
   }
 
-  /**
-   * Dispose all world objects and clean up.
-   */
-  public dispose(): void {
-    for (const wf of this.factories.values()) {
-      this.scene.remove(wf.group);
-      disposeMeshes(wf.group);
-    }
-    this.factories.clear();
-
-    if (this.hq) {
-      this.scene.remove(this.hq);
-      disposeMeshes(this.hq);
-      this.hq = null;
-    }
+  get factoryIds(): string[] {
+    return [...this.factories.keys()];
   }
 
-  private updateHQ(snapshot: WorldSnapshot): void {
-    // Remove old HQ if it exists
-    if (this.hq) {
-      this.scene.remove(this.hq);
-      disposeMeshes(this.hq);
-    }
-
-    // Create new HQ
-    this.hq = createHQ(snapshot.hq.usage);
-    this.scene.add(this.hq);
+  factory(id: string): FactoryMesh | undefined {
+    return this.factories.get(id);
   }
 
-  private createFactory(
-    factory: Factory,
-    placement: { factoryId: string; position: { x: number; y: number; z: number } },
-  ): void {
-    const group = new THREE.Group();
-    group.position.set(placement.position.x, placement.position.y, placement.position.z);
-
-    // Create building mesh
-    const building = createFactoryBuilding(factory.isOpen);
-    group.add(building);
-
-    // Create nameplate
-    const nameplate = createNameplate(factory.name, factory.nameplate);
-    group.add(nameplate);
-
-    // Add to scene and track
-    this.scene.add(group);
-
-    this.factories.set(factory.id, {
-      factory,
-      group,
-      building,
-      nameplate,
-      raycasting: true,
-    });
+  get selectedId(): string | null {
+    return this.selected;
   }
 
-  private updateFactory(factory: Factory): void {
-    const wf = this.factories.get(factory.id);
-    if (!wf) return;
-
-    // Update building if open/closed state changed
-    if (wf.factory.isOpen !== factory.isOpen) {
-      updateFactoryBuilding(wf.building, factory.isOpen);
-    }
-
-    // Update nameplate if state changed
-    if (wf.factory.nameplate !== factory.nameplate) {
-      updateNameplate(wf.nameplate, factory.name, factory.nameplate);
-    }
-
-    // Update reference
-    wf.factory = factory;
+  get hoveredId(): string | null {
+    return this.hovered;
   }
 
-  private removeFactory(factoryId: string): void {
-    const wf = this.factories.get(factoryId);
-    if (!wf) return;
-
-    wf.raycasting = false; // Stop raycast checks
-    this.scene.remove(wf.group);
-    disposeMeshes(wf.group);
-    this.factories.delete(factoryId);
-
-    // Clear selection if this was selected
-    if (this.selectedFactory === factoryId) {
-      this.selectedFactory = null;
-    }
-  }
-
-  private setupEventListeners(): void {
-    this.canvas.addEventListener('click', (e) => this.onCanvasClick(e));
-    this.canvas.addEventListener('mousemove', (e) => this.onCanvasMouseMove(e));
-    this.canvas.addEventListener('mouseleave', () => this.onCanvasMouseLeave());
-  }
-
-  private onCanvasClick(event: MouseEvent): void {
-    const rect = this.canvas.getBoundingClientRect();
-    const x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-    const y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-    this.raycaster.setFromCamera(new THREE.Vector2(x, y), this.camera);
-
-    const raycastObjects: THREE.Object3D[] = [];
-    for (const wf of this.factories.values()) {
-      if (wf.raycasting) {
-        raycastObjects.push(wf.group);
-      }
-    }
-
-    const intersects = this.raycaster.intersectObjects(raycastObjects, true);
-
-    if (intersects.length > 0) {
-      // Find the factory that was clicked
-      for (const intersection of intersects) {
-        let obj: THREE.Object3D | null = intersection.object;
-        while (obj && !this.isFactoryGroup(obj)) {
-          obj = obj.parent;
-        }
-
-        if (obj) {
-          const factoryId = this.findFactoryIdByGroup(obj as THREE.Group);
-          if (factoryId) {
-            this.selectFactory(factoryId);
-            return;
-          }
-        }
-      }
-    } else {
-      // Clicked on empty space
-      this.selectFactory(null);
-    }
-  }
-
-  private onCanvasMouseMove(event: MouseEvent): void {
-    const rect = this.canvas.getBoundingClientRect();
-    const x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-    const y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-    this.raycaster.setFromCamera(new THREE.Vector2(x, y), this.camera);
-
-    const raycastObjects: THREE.Object3D[] = [];
-    for (const wf of this.factories.values()) {
-      if (wf.raycasting) {
-        raycastObjects.push(wf.group);
-      }
-    }
-
-    const intersects = this.raycaster.intersectObjects(raycastObjects, true);
-
-    let hoveredFactory: string | null = null;
-
-    if (intersects.length > 0) {
-      for (const intersection of intersects) {
-        let obj: THREE.Object3D | null = intersection.object;
-        while (obj && !this.isFactoryGroup(obj)) {
-          obj = obj.parent;
-        }
-
-        if (obj) {
-          hoveredFactory = this.findFactoryIdByGroup(obj as THREE.Group);
-          break;
-        }
-      }
-    }
-
-    if (hoveredFactory !== this.hoveredFactory) {
-      // Clear previous hover
-      if (this.hoveredFactory && this.factories.has(this.hoveredFactory)) {
-        const prev = this.factories.get(this.hoveredFactory)!;
-        this.setFactoryHighlight(prev, false);
-      }
-
-      this.hoveredFactory = hoveredFactory;
-
-      // Apply new hover
-      if (hoveredFactory && this.factories.has(hoveredFactory)) {
-        const curr = this.factories.get(hoveredFactory)!;
-        this.setFactoryHighlight(curr, true);
-      }
-    }
-  }
-
-  private onCanvasMouseLeave(): void {
-    if (this.hoveredFactory && this.factories.has(this.hoveredFactory)) {
-      const prev = this.factories.get(this.hoveredFactory)!;
-      this.setFactoryHighlight(prev, false);
-    }
-    this.hoveredFactory = null;
-  }
-
-  private isFactoryGroup(obj: THREE.Object3D): boolean {
-    return obj instanceof THREE.Group && this.findFactoryIdByGroup(obj as THREE.Group) !== null;
-  }
-
-  private findFactoryIdByGroup(group: THREE.Group): string | null {
-    for (const [id, wf] of this.factories) {
-      if (wf.group === group) {
-        return id;
+  /** The factory under a point in normalised device coordinates, if any. */
+  factoryAt(ndc: THREE.Vector2): string | null {
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(
+      [...this.factories.values()].map((m) => m.group),
+      true,
+    );
+    for (const hit of hits) {
+      for (let obj: THREE.Object3D | null = hit.object; obj; obj = obj.parent) {
+        const id = obj.userData.factoryId as string | undefined;
+        if (id && this.factories.has(id)) return id;
       }
     }
     return null;
   }
 
-  private setFactoryHighlight(wf: WorldFactory, highlight: boolean): void {
-    // Modulate building brightness on hover
-    const scale = highlight ? 1.2 : 1 / 1.2;
-    for (const child of wf.building.children) {
-      if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshLambertMaterial) {
-        child.material.color.multiplyScalar(scale);
-      }
+  select(id: string | null): void {
+    const next = id && this.factories.has(id) ? id : null;
+    if (next === this.selected) return;
+    this.selected = next;
+    this.refreshHighlights();
+    this.dispatchEvent(new CustomEvent<SelectDetail>('select', { detail: { factoryId: next } }));
+  }
+
+  hover(id: string | null): void {
+    const next = id && this.factories.has(id) ? id : null;
+    if (next === this.hovered) return;
+    this.hovered = next;
+    this.refreshHighlights();
+    this.dom.style.cursor = next ? 'pointer' : '';
+  }
+
+  dispose(): void {
+    this.detach();
+    for (const id of [...this.factories.keys()]) this.remove(id);
+    this.scene.remove(this.hq.group);
+    this.hq.dispose();
+  }
+
+  private remove(id: string): void {
+    const mesh = this.factories.get(id);
+    if (!mesh) return;
+    this.scene.remove(mesh.group);
+    mesh.dispose();
+    this.factories.delete(id);
+    if (this.hovered === id) this.hover(null);
+    if (this.selected === id) this.select(null);
+  }
+
+  private refreshHighlights(): void {
+    for (const [id, mesh] of this.factories) {
+      mesh.setHighlight(id === this.hovered, id === this.selected);
     }
+  }
+
+  private toNdc(event: MouseEvent): THREE.Vector2 {
+    const rect = this.dom.getBoundingClientRect();
+    return this.pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+  }
+
+  private listen(): () => void {
+    const onDown = (e: PointerEvent): void => {
+      this.downAt = { x: e.clientX, y: e.clientY };
+    };
+    const onClick = (e: MouseEvent): void => {
+      const down = this.downAt;
+      this.downAt = null;
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > CLICK_SLOP) return;
+      this.select(this.factoryAt(this.toNdc(e)));
+    };
+    const onMove = (e: PointerEvent): void => this.hover(this.factoryAt(this.toNdc(e)));
+    const onLeave = (): void => this.hover(null);
+    this.dom.addEventListener('pointerdown', onDown);
+    this.dom.addEventListener('click', onClick);
+    this.dom.addEventListener('pointermove', onMove);
+    this.dom.addEventListener('pointerleave', onLeave);
+    return () => {
+      this.dom.removeEventListener('pointerdown', onDown);
+      this.dom.removeEventListener('click', onClick);
+      this.dom.removeEventListener('pointermove', onMove);
+      this.dom.removeEventListener('pointerleave', onLeave);
+    };
   }
 }
