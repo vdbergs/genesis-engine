@@ -12,7 +12,9 @@ The look of the Phase 2 client: a painterly 3D view of the software factory, one
 - **Soft ink outlines.** Dark warm-brown outlines (`--ge-ink`), slightly wobbly, thicker on silhouettes than on interior edges.
 - **Chunky shapes.** Rounded corners, exaggerated proportions, thick chimneys, big windows. Nothing photoreal and nothing glossy.
 
-**Reference words** (mood only; no images are copied into this repo): _gouache, risograph, storybook, Richard Scarry town, enamel tin toys, Ghibli workshop, woodblock print, Mid-century picture book, brass and soot, linocut shadows._
+**Owner's reference images** are in [references/](references/README.md) and **outrank this guide** where they disagree. Reference 01 ([factory cutaway](references/01-factory-cutaway.md)) sets how a factory looks: a roofless isometric cutaway with visible rooms, warm-lit interiors and a nameplate with a status pill.
+
+**Reference words** (mood only): _gouache, risograph, storybook, Richard Scarry town, enamel tin toys, Ghibli workshop, woodblock print, Mid-century picture book, brass and soot, linocut shadows._
 
 **Avoid:** neon, glassmorphism, pure black or pure white, hard CG specular highlights, lens flare, photoreal textures, cyberpunk.
 
