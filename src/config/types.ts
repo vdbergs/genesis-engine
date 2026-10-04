@@ -132,6 +132,8 @@ export interface UsageConfig {
   five_hour_pause: number;
   /** Muse Spark and local workers carry on with current issues. */
   non_claude_workers_on_stop: NonClaudeOnStop;
+  /** Interval in milliseconds to poll for new usage readings. Defaults to 60s. */
+  polling_interval_ms?: number;
 }
 
 export interface ContextConfig {
