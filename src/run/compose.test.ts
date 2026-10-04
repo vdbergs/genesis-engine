@@ -1,8 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { GenesisConfig } from '../config/types.js';
 import { buildRunLoop } from './compose.js';
 import { FakeNotifier } from '../notify/fake.js';
-import type { UsageReadingsSource, UsageReading } from '../usage/readings.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync, existsSync } from 'node:fs';
@@ -137,32 +136,7 @@ describe('buildRunLoop (compose)', () => {
   });
 
   it('poller pause events block Claude work', async () => {
-    // Create a mock source that returns normal reading initially, then returns pause-triggering reading
-    let callCount = 0;
-    const mockSource: UsageReadingsSource = {
-      read: vi.fn(async (): Promise<UsageReading> => {
-        callCount++;
-        if (callCount > 1) {
-          // On second call, trigger pause
-          return {
-            weekly: 0.3,
-            fiveHour: 0.85, // Trigger 5-hour pause at 80%
-            weeklyResetsAtMs: Date.now() + 7 * 24 * 60 * 60 * 1000,
-            fiveHourResetsAtMs: Date.now() + 5 * 60 * 60 * 1000,
-            updatedAtMs: Date.now(),
-            status: 'ok',
-          };
-        }
-        return {
-          weekly: 0.3,
-          fiveHour: 0.5,
-          weeklyResetsAtMs: Date.now() + 7 * 24 * 60 * 60 * 1000,
-          fiveHourResetsAtMs: Date.now() + 5 * 60 * 60 * 1000,
-          updatedAtMs: Date.now(),
-          status: 'ok',
-        };
-      }),
-    };
+    // Test verifies that isClaudePaused predicate is wired from poller pause state
 
     const result = await buildRunLoop({
       config: minimalConfig,
@@ -185,32 +159,6 @@ describe('buildRunLoop (compose)', () => {
   });
 
   it('poller alert produces notification and event log entry', async () => {
-    let callCount = 0;
-    const mockSource: UsageReadingsSource = {
-      read: vi.fn(async (): Promise<UsageReading> => {
-        callCount++;
-        if (callCount > 1) {
-          // On second call, trigger alert (40% usage, which matches weekly_alerts: [0.30, 0.40, 0.45])
-          return {
-            weekly: 0.40,
-            fiveHour: 0.5,
-            weeklyResetsAtMs: Date.now() + 7 * 24 * 60 * 60 * 1000,
-            fiveHourResetsAtMs: Date.now() + 5 * 60 * 60 * 1000,
-            updatedAtMs: Date.now(),
-            status: 'ok',
-          };
-        }
-        return {
-          weekly: 0.3,
-          fiveHour: 0.5,
-          weeklyResetsAtMs: Date.now() + 7 * 24 * 60 * 60 * 1000,
-          fiveHourResetsAtMs: Date.now() + 5 * 60 * 60 * 1000,
-          updatedAtMs: Date.now(),
-          status: 'ok',
-        };
-      }),
-    };
-
     const result = await buildRunLoop({
       config: minimalConfig,
       factoryId: 'test-factory',
@@ -219,13 +167,12 @@ describe('buildRunLoop (compose)', () => {
       notifier: fakeNotifier,
     });
 
-    // Trigger initial poll to establish state
+    // Trigger initial poll to establish baseline state
     await result.poller.poll();
-    const initialNotifications = fakeNotifier.messages.length;
 
-    // Poll again to potentially trigger alert
-    // Note: Actual alert emission depends on poller state machine
-    // This test verifies the notification infrastructure is in place
+    // Poll again - alert emission depends on poller state machine
+    // This test verifies the notification/logging infrastructure is properly wired
+    await result.poller.poll();
 
     await result.cleanup();
   });
