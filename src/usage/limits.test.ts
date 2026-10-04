@@ -266,7 +266,7 @@ describe('computeUsageLimits', () => {
   describe('raise functionality', () => {
     it('raise() sets a new limit and marks pending alert', () => {
       const state = defaultState();
-      const raised = raiseLimit(state, 0.7, config);
+      const raised = raiseLimit(state, 0.7);
       expect(raised.weeklyLimit).toBe(0.7);
       expect(raised.pendingAlertBeforeRaisedLimit).toBe(true);
     });
@@ -323,7 +323,7 @@ describe('computeUsageLimits', () => {
       );
 
       // Raise and reopen factory.
-      const raised = raiseLimit(state3, 0.7, config);
+      const raised = raiseLimit(state3, 0.7);
       const reopened = setFactoryOpen(raised, true);
 
       // Now at 65% (5% before 70% limit).
@@ -371,7 +371,7 @@ describe('computeUsageLimits', () => {
         },
         config,
       );
-      const raised = raiseLimit(state3, 0.7, config);
+      const raised = raiseLimit(state3, 0.7);
 
       // Reopen factory (simulating CEO's action).
       const reopened = setFactoryOpen(raised, true);
@@ -411,7 +411,7 @@ describe('computeUsageLimits', () => {
       expect(state2.weeklyAlertsSentThisWeek).toContain(0.3);
 
       // Raise the limit.
-      const raised = raiseLimit(state2, 0.7, config);
+      const raised = raiseLimit(state2, 0.7);
       expect(raised.weeklyLimit).toBe(0.7);
 
       // Simulate time passing to weekly reset.
