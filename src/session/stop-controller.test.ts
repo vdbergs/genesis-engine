@@ -107,6 +107,7 @@ function fakeConfig(overrides?: Partial<GenesisConfig>): GenesisConfig {
       non_claude_workers_on_stop: 'continue',
     },
     context: { compact_at: 0.7, clear_on_issue_done: true },
+    tools: { command_timeout_ms: 30000, allowed_commands: ['test', 'lint', 'typecheck', 'build'], max_output_bytes: 100000 },
     dispatcher: { classifier: 'rules', rules: { risk_keywords: ['auth'], risk_labels: [], small_keywords: ['typo'] } },
   };
   return { ...defaults, ...overrides } as GenesisConfig;
