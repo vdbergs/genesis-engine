@@ -43,6 +43,10 @@ export const quietSnapshot: WorldSnapshot = {
               activity: 'idle',
               currentIssue: null,
               contextFill: 0,
+              summary: {
+                text: 'Waiting for the next issue. Its last task finished cleanly and the workspace is tidy.',
+                updatedAt: Date.now() - 20 * 1000,
+              },
             },
             {
               id: 'reviewer-1',
@@ -51,6 +55,10 @@ export const quietSnapshot: WorldSnapshot = {
               activity: 'idle',
               currentIssue: null,
               contextFill: 0,
+              summary: {
+                text: 'Idle. Nothing is waiting for review right now.',
+                updatedAt: Date.now() - 20 * 1000,
+              },
             },
             {
               id: 'critic-1',
@@ -59,6 +67,10 @@ export const quietSnapshot: WorldSnapshot = {
               activity: 'idle',
               currentIssue: null,
               contextFill: 0,
+              summary: {
+                text: 'Idle. The last pull request it checked passed with no complaints.',
+                updatedAt: Date.now() - 20 * 1000,
+              },
             },
           ],
         },
@@ -105,6 +117,10 @@ export const busySnapshot: WorldSnapshot = {
               activity: 'working',
               currentIssue: 42,
               contextFill: 0.62,
+              summary: {
+                text: 'Writing the world state types for issue #42. It has added the agent and zone shapes and is now running the type checker, which reports one small error it is fixing.',
+                updatedAt: Date.now() - 20 * 1000,
+              },
             },
             {
               id: 'reviewer-1',
@@ -113,6 +129,10 @@ export const busySnapshot: WorldSnapshot = {
               activity: 'reviewing',
               currentIssue: 41,
               contextFill: 0.45,
+              summary: {
+                text: 'Reading through the pull request for issue #41. It found a missing test for the empty case and is writing up the rejection.',
+                updatedAt: Date.now() - 20 * 1000,
+              },
             },
             {
               id: 'critic-1',
@@ -121,6 +141,10 @@ export const busySnapshot: WorldSnapshot = {
               activity: 'idle',
               currentIssue: null,
               contextFill: 0,
+              summary: {
+                text: 'Idle. Waiting for a pull request to check.',
+                updatedAt: Date.now() - 20 * 1000,
+              },
             },
             {
               id: 'rescue-senior-1',
@@ -129,6 +153,10 @@ export const busySnapshot: WorldSnapshot = {
               activity: 'working',
               currentIssue: 39,
               contextFill: 0.35,
+              summary: {
+                text: 'Taking over issue #39 after two failed rounds. It is re-reading the failing test and has narrowed the cause to a wrong default in the tokenizer.',
+                updatedAt: Date.now() - 20 * 1000,
+              },
             },
           ],
         },
@@ -217,6 +245,10 @@ export const limitReachedSnapshot: WorldSnapshot = {
               activity: 'walking',
               currentIssue: null,
               contextFill: 0.3,
+              summary: {
+                text: 'Stopped. It was walking back to the lobby when the weekly limit was reached; no work is lost.',
+                updatedAt: Date.now() - 20 * 1000,
+              },
             },
             {
               id: 'reviewer-1',
@@ -225,6 +257,10 @@ export const limitReachedSnapshot: WorldSnapshot = {
               activity: 'idle',
               currentIssue: null,
               contextFill: 0,
+              summary: {
+                text: 'Idle. Reviews are on hold until the limit is raised.',
+                updatedAt: Date.now() - 20 * 1000,
+              },
             },
           ],
         },

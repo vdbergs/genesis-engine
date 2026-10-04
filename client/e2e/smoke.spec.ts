@@ -7,7 +7,7 @@ test('renders the world canvas and keeps drawing frames', async ({ page }) => {
   });
   page.on('pageerror', (err) => errors.push(err.message));
 
-  await page.goto('/');
+  await page.goto('/?fixture=quiet');
   await expect(page.getByTestId('world-canvas')).toBeVisible();
   await expect(page.locator('#hud')).toBeAttached();
 

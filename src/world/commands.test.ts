@@ -55,6 +55,7 @@ const mockConfig: GenesisConfig = {
     reviewer: { model: 'sonnet' },
     critic: { model: 'opus' },
     qa_report: { model: 'haiku' },
+    summariser: { model: 'qwen' },
   },
   escalation: [
     { model: 'muse', effort: 'low', max_rounds: 2 },

@@ -58,6 +58,35 @@ describe('World snapshot', () => {
       expect(snapshot.events).toBeInstanceOf(Array);
     });
 
+    it('puts summaries from the summariser on the matching agents', () => {
+      const summary = { text: 'Running the tests.', updatedAt: 5 };
+      const snapshot = buildSnapshot({
+        factoryStore: {
+          factories: { 'owner/test-repo': { id: 'owner/test-repo', isOpen: true } },
+        } as unknown as FactoryStoreState,
+        usageLimits: {
+          weeklyLimit: 0.5,
+          weeklyAlertsSentThisWeek: [],
+          pendingAlertBeforeRaisedLimit: false,
+          factoryOpen: true,
+          closedReason: null,
+          lastWeeklyResetsAtMs: Date.now(),
+        } as UsageLimitsState,
+        escalation: [],
+        queuedIssues: [],
+        activeIssues: [],
+        eventLog: [],
+        factoryTiers: {},
+        headroomTokensSavedToday: 0,
+        proxyHealthy: true,
+        summaries: { get: (id) => (id === 'worker-1' ? summary : undefined) },
+        nowMs: Date.now(),
+      });
+      const agents = snapshot.factories[0]!.zones.flatMap((z) => z.agents);
+      expect(agents.find((a) => a.id === 'worker-1')?.summary).toEqual(summary);
+      expect(agents.find((a) => a.id === 'reviewer-1')).not.toHaveProperty('summary');
+    });
+
     it('builds factories from factory store', () => {
       const deps: SnapshotDeps = {
         factoryStore: {
