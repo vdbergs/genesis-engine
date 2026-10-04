@@ -1,0 +1,288 @@
+/**
+ * Composition of the RunLoop and all its dependencies from config and env.
+ * Every dependency is injectable for testing with fakes.
+ */
+
+import { join } from 'node:path';
+import type { GenesisConfig } from '../config/types.js';
+import { OctokitGitHubClient } from '../github/octokit.js';
+import { FakeGitHub } from '../github/fake.js';
+import type { GitHubClient } from '../github/types.js';
+import { FactoryStore } from '../factory/store.js';
+import { UsagePoller } from '../usage/poller.js';
+import { StatusLineFileSource } from '../usage/readings.js';
+import { EventLog } from '../events/index.js';
+import { ConsoleNotifier, type Notifier } from '../notify/index.js';
+import { RunLoop, type CanStartNewIssueFn, type IsClaudePausedFn, FakeIssueRunner } from './loop.js';
+import type { PollerEvent } from '../usage/poller.js';
+
+export interface BuildRunLoopOptions {
+  config: GenesisConfig;
+  factoryId: string;
+  stateDir: string;
+  useRealGitHub: boolean;
+  /** GitHub owner for the repo. Only used if useRealGitHub is true. */
+  githubOwner?: string;
+  /** GitHub repo name. Only used if useRealGitHub is true. */
+  githubRepo?: string;
+  /** Optional notifier implementation (defaults to ConsoleNotifier). */
+  notifier?: Notifier;
+  /** Optional logger for factory store. */
+  logger?: { warn: (message: string) => void };
+}
+
+export interface BuildRunLoopResult {
+  runLoop: RunLoop;
+  poller: UsagePoller;
+  eventLog: EventLog;
+  notifier: Notifier;
+  factoryStore: FactoryStore;
+  cleanup: () => Promise<void>;
+}
+
+/**
+ * Build and wire the RunLoop with all real components: GitHub, FactoryStore,
+ * UsagePoller, EventLog, and Notifier. All dependencies are injectable for
+ * testing with fakes.
+ */
+export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildRunLoopResult> {
+  const {
+    config,
+    factoryId,
+    stateDir,
+    useRealGitHub,
+    githubOwner = 'vdbergs',
+    githubRepo = 'genesis-engine',
+    notifier: injectedNotifier,
+    logger,
+  } = options;
+
+  // GitHub client
+  const github: GitHubClient = useRealGitHub
+    ? new OctokitGitHubClient({
+        owner: githubOwner,
+        repo: githubRepo,
+      })
+    : new FakeGitHub();
+
+  // Factory store for canStartNewIssue checks
+  const factoryStore = new FactoryStore({
+    stateDir,
+    logger,
+  });
+
+  // Wrap factory store methods to log open/close events
+  const originalOpen = factoryStore.open.bind(factoryStore);
+  const originalClose = factoryStore.close.bind(factoryStore);
+  const originalOpenAll = factoryStore.openAll.bind(factoryStore);
+  const originalCloseAll = factoryStore.closeAll.bind(factoryStore);
+
+  factoryStore.open = async (id: string) => {
+    const wasOpen = factoryStore.isOpen(id);
+    await originalOpen(id);
+    if (!wasOpen) {
+      eventLog.record({
+        kind: 'factory_open_close',
+        factory: factoryId,
+        event: 'open',
+        timestamp: Date.now(),
+      });
+    }
+  };
+
+  factoryStore.close = async (id: string, reason: string, closedBy?: string) => {
+    const wasOpen = factoryStore.isOpen(id);
+    await originalClose(id, reason, closedBy);
+    if (wasOpen) {
+      eventLog.record({
+        kind: 'factory_open_close',
+        factory: factoryId,
+        event: 'close',
+        timestamp: Date.now(),
+      });
+    }
+  };
+
+  factoryStore.openAll = async () => {
+    await originalOpenAll();
+    eventLog.record({
+      kind: 'factory_open_close',
+      factory: factoryId,
+      event: 'open',
+      timestamp: Date.now(),
+    });
+  };
+
+  factoryStore.closeAll = async (reason: string, closedBy?: string) => {
+    await originalCloseAll(reason, closedBy);
+    eventLog.record({
+      kind: 'factory_open_close',
+      factory: factoryId,
+      event: 'close',
+      timestamp: Date.now(),
+    });
+  };
+
+  // Event log
+  const eventLog = new EventLog({
+    stateDir,
+  });
+
+  // Notifier
+  const notifier = injectedNotifier ?? new ConsoleNotifier();
+
+  // Usage poller with StatusLineFileSource
+  const statusLineFile = process.env.GENESIS_USAGE_FILE || join(stateDir, 'usage.json');
+  const usageReadingsSource = new StatusLineFileSource({
+    filePath: statusLineFile,
+  });
+
+  const poller = new UsagePoller({
+    source: usageReadingsSource,
+    config: config.usage,
+  });
+
+  // Track the latest pause state: updated by poller events
+  const claudePauseState = {
+    pausedByFiveHour: false,
+    pausedByWeekly: false,
+  };
+
+  // Subscribe to poller events: emit to notifier, log to event log, and track pause state
+  poller.listen((event: PollerEvent) => {
+    handlePollerEvent(event, eventLog, notifier, factoryId, claudePauseState);
+  });
+
+  // Predicates for the RunLoop
+  const canStartNewIssue: CanStartNewIssueFn = (id: string) => factoryStore.canStartNewIssue(id);
+  const isClaudePaused: IsClaudePausedFn = () =>
+    claudePauseState.pausedByFiveHour || claudePauseState.pausedByWeekly;
+
+  // Build the RunLoop
+  const runLoop = new RunLoop({
+    factoryId,
+    github,
+    runner: new FakeIssueRunner('success'), // Keep until real runner (#31)
+    canStartNewIssue,
+    isClaudePaused,
+    maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
+  });
+
+  // Cleanup: stop poller, flush event log
+  const cleanup = async () => {
+    poller.stop();
+    await runLoop.stop();
+    // Event log writes synchronously, so no explicit flush needed
+  };
+
+  return {
+    runLoop,
+    poller,
+    eventLog,
+    notifier,
+    factoryStore,
+    cleanup,
+  };
+}
+
+/**
+ * Handle poller events: emit notifications, log events, and track pause state.
+ * Pause state is tracked separately from factory open/closed state.
+ */
+function handlePollerEvent(
+  event: PollerEvent,
+  eventLog: EventLog,
+  notifier: Notifier,
+  factoryId: string,
+  pauseState: { pausedByFiveHour: boolean; pausedByWeekly: boolean },
+): void {
+  // Emit notifications and update pause state
+  switch (event.type) {
+    case 'alert':
+      // Usage alert (at 30%, 40%, 45%)
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'alert',
+        fraction: event.fraction,
+        message: event.message,
+        timestamp: Date.now(),
+      });
+      notifier.send({
+        type: 'usage_alert',
+        day: new Date().toLocaleDateString('en-US', { weekday: 'long' }),
+        percent: Math.round(event.fraction * 100),
+      });
+      break;
+
+    case 'weekly_limit_reached':
+      // Weekly limit reached: ask to raise or stay paused
+      pauseState.pausedByWeekly = true;
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'weekly_limit',
+        fraction: 1.0,
+        message: 'Weekly limit reached',
+        timestamp: Date.now(),
+      });
+      notifier.send({
+        type: 'limit_reached',
+        percent: 100,
+        options: [60, 70, 80, 90, 99],
+      });
+      break;
+
+    case 'five_hour_pause':
+      // 5-hour window limit reached: pause Claude work for the rest of the 5-hour window
+      pauseState.pausedByFiveHour = true;
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'five_hour_pause',
+        fraction: 0.8,
+        message: '5-hour pause triggered',
+        timestamp: Date.now(),
+      });
+      notifier.send({
+        type: 'five_hour_pause',
+        resetsAt: Date.now() + 5 * 60 * 60 * 1000, // Approximate reset time
+      });
+      break;
+
+    case 'five_hour_resume':
+      // 5-hour window reset: resume Claude work
+      pauseState.pausedByFiveHour = false;
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'five_hour_resume',
+        message: '5-hour window reset, resuming',
+        timestamp: Date.now(),
+      });
+      break;
+
+    case 'weekly_reset':
+      // Weekly window reset: clear weekly pause state
+      pauseState.pausedByWeekly = false;
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'weekly_reset',
+        message: 'Weekly limit reset',
+        timestamp: Date.now(),
+      });
+      break;
+
+    case 'readings_unavailable':
+      // Usage readings unavailable (file missing, stale, etc.)
+      eventLog.record({
+        kind: 'poller_alert',
+        factory: factoryId,
+        eventType: 'readings_unavailable',
+        message: `Usage readings unavailable: ${event.reason}`,
+        timestamp: Date.now(),
+      });
+      break;
+  }
+}
