@@ -333,6 +333,24 @@ describe('run_command', () => {
     expect(result).toContain('[... output truncated');
   });
 
+  it('runs a real npm script from the default allow-list', () => {
+    // Create a minimal package.json with a test script
+    const packageJson = {
+      name: 'test-pkg',
+      version: '1.0.0',
+      scripts: {
+        test: 'node -e "console.log(\'ok\')"',
+      },
+    };
+    writeFileSync(path.join(fixture.worktreeRoot, 'package.json'), JSON.stringify(packageJson, null, 2));
+
+    // Run the test script (default allow-listed)
+    const result = handleRunCommand({ command: 'test' }, fixture.worktreeRoot, fixture.config);
+
+    // Verify it succeeded and returned the expected output
+    expect(result).toContain('ok');
+  });
+
 });
 
 describe('executeTool', () => {

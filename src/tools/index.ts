@@ -319,19 +319,23 @@ export function handleRunCommand(
 
     // Translate npm script names to npm run commands
     const npmScripts = ['test', 'lint', 'typecheck', 'build'];
+    let useShell = false;
     if (npmScripts.includes(input.command)) {
       command = 'npm';
       finalArgs = ['run', input.command, ...args];
+      // On Windows, npm is a .cmd shim that requires shell:true. Using shell:true with
+      // an array of args still prevents shell interpolation of the array elements.
+      useShell = process.platform === 'win32';
     }
 
-    // Execute the command with no shell interpolation (shell: false)
+    // Execute the command with no shell interpolation for non-npm commands
     try {
       const result = spawnSync(command, finalArgs, {
         cwd: worktreeRoot,
         encoding: 'utf8',
         timeout: config.command_timeout_ms,
         stdio: ['pipe', 'pipe', 'pipe'],
-        shell: false,
+        shell: useShell,
       });
 
       // Check for timeout first - Node sets both error and signal on timeout
