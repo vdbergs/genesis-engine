@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrameStats } from './frame-stats';
+import { createFactoryScene, updateFactoryScene, type FactorySceneMesh } from './world/factory-scene';
+import { busySnapshot } from '@world/fixtures';
 
 /** Frame and scene stats read by QA's Playwright checks. */
 export interface GenesisStats {
@@ -15,14 +17,11 @@ declare global {
   }
 }
 
-// Placeholder palette until the style guide (docs/visual/) lands: warm paper
-// sky, muted sage ground, soft late-afternoon sun.
-const SKY = 0xe9dcc3;
+const SKY = 0xbfd9d6;
 const GROUND = 0x9fae84;
 const SUN = 0xfff1d6;
 const PAD = 0xd8cfb8;
 
-// The ground disc runs well past the fog so its edge is never visible.
 const GROUND_RADIUS = 600;
 
 const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="world-canvas"]');
@@ -47,7 +46,6 @@ controls.target.set(0, 0, 0);
 controls.enableDamping = true;
 controls.minDistance = 10;
 controls.maxDistance = 180;
-// Stop just above the horizon so the camera never dips under the ground.
 controls.maxPolarAngle = THREE.MathUtils.degToRad(82);
 controls.update();
 
@@ -73,7 +71,6 @@ ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
 
-// Low plinth marking where HQ will stand; gives the orbit a reference point.
 const hqPad = new THREE.Mesh(
   new THREE.CylinderGeometry(8, 8.6, 0.8, 48),
   new THREE.MeshLambertMaterial({ color: PAD }),
@@ -82,6 +79,20 @@ hqPad.position.y = 0.4;
 hqPad.castShadow = true;
 hqPad.receiveShadow = true;
 scene.add(hqPad);
+
+const factoryScenes: FactorySceneMesh[] = [];
+const snapshot = busySnapshot;
+
+for (let i = 0; i < snapshot.factories.length; i++) {
+  const factory = snapshot.factories[i];
+  const angle = (i / snapshot.factories.length) * Math.PI * 2;
+  const distance = 25;
+  const x = Math.cos(angle) * distance;
+  const z = Math.sin(angle) * distance;
+  const factoryScene = createFactoryScene(factory, new THREE.Vector3(x, 0, z));
+  scene.add(factoryScene.group);
+  factoryScenes.push(factoryScene);
+}
 
 function resize(): void {
   const width = window.innerWidth;
@@ -96,13 +107,23 @@ resize();
 const frameStats = new FrameStats();
 window.__genesis = { frames: 0, fps: 0, drawCalls: 0 };
 
+let lastTime = 0;
 renderer.setAnimationLoop((now) => {
+  if (!lastTime) lastTime = now;
+  const deltaTime = (now - lastTime) / 1000;
+  lastTime = now;
+
   controls.update();
+
+  for (let i = 0; i < snapshot.factories.length; i++) {
+    const factory = snapshot.factories[i];
+    updateFactoryScene(factoryScenes[i], factory, deltaTime);
+  }
+
   renderer.render(scene, camera);
   window.__genesis = { ...frameStats.tick(now), drawCalls: renderer.info.render.calls };
 });
 
-// Vite HMR: tear the old scene down so reloads don't stack render loops.
 import.meta.hot?.dispose(() => {
   renderer.setAnimationLoop(null);
   window.removeEventListener('resize', resize);
