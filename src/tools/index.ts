@@ -387,6 +387,15 @@ export function handleRunCommand(
       }
 
       const output = result.stdout || '';
+      if (result.status !== null && result.status !== 0) {
+        // A failing command must not look like a pass: the worker's test step relies on this.
+        const stderr = result.stderr ? '\nStderr:\n' + result.stderr : '';
+        const detail = limitOutput(output + stderr, config.max_output_bytes);
+        throw new ToolError(
+          'ExecutionFailed',
+          `Command "${input.command}" exited with code ${result.status}:\n${detail}`,
+        );
+      }
       if (result.stderr) {
         return limitOutput(output + '\nStderr:\n' + result.stderr, config.max_output_bytes);
       }
