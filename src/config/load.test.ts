@@ -53,7 +53,7 @@ describe('loadConfig', () => {
   it('loads the default config into a typed object', () => {
     const config = loadConfig(DEFAULT_PATH);
     expect(config.limits.claude_max_effort).toBe('medium');
-    expect(config.roles.worker.model).toBe('muse');
+    expect(config.roles.worker.model).toBe('haiku');
     expect(config.roles.reviewer).toEqual({ model: 'sonnet', effort: 'medium' });
     expect(config.compression.proxy).toBe('http://127.0.0.1:8787');
     expect(config.escalation).toHaveLength(4);
@@ -64,7 +64,7 @@ describe('loadConfig', () => {
 
   it('resolves the default path with no argument', () => {
     const config = loadConfig();
-    expect(config.roles.worker.model).toBe('muse');
+    expect(config.roles.worker.model).toBe('haiku');
   });
 
   it('rejects a role model that is not a key in models', () => {

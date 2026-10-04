@@ -34,8 +34,8 @@ roles:
   ceo_plan: { model: opus, effort: medium }
   ceo_chat: { model: opus, effort: low }
   dispatcher: { model: laya }
-  manager: { model: muse, effort: medium }
-  worker: { model: muse, effort: medium }
+  manager: { model: haiku }
+  worker: { model: haiku }
   chores: { model: qwen }
   small_edits: { model: gemma }
   reviewer: { model: sonnet, effort: medium }
@@ -43,7 +43,7 @@ roles:
   qa_report: { model: haiku }
 
 escalation:
-  - { model: muse, effort: medium, max_rounds: 3 }
+  - { model: haiku, max_rounds: 3 }
   - { model: sonnet, effort: medium, max_rounds: 2 }
   - { model: opus, effort: medium, max_rounds: 2 }
   - needs_you

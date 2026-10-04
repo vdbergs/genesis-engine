@@ -92,7 +92,7 @@ export type RolesConfig = Record<RoleName, RoleAssignment>;
 /** One rung of the escalation ladder: a model takes over with full rejection notes. */
 export interface EscalationRung {
   model: ModelName;
-  effort: Effort;
+  effort?: Effort;
   max_rounds: number;
 }
 
