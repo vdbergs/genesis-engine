@@ -101,12 +101,16 @@ export class FactoryStore {
    * Open a factory.
    */
   async open(factoryId: string): Promise<void> {
+    const wasNew = !this.state.factories[factoryId];
     const record = this.getOrCreateRecord(factoryId);
     if (!record.isOpen) {
       record.isOpen = true;
       delete record.closedBy;
       delete record.closedAtMs;
       delete record.reason;
+      this.saveState();
+    } else if (wasNew) {
+      // Always persist newly created records, even if already open by default
       this.saveState();
     }
   }

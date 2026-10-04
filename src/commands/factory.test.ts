@@ -84,6 +84,24 @@ describe('FactoryCommand', () => {
   });
 
   describe('open', () => {
+    it('opens a never-before-seen factory and persists state immediately', async () => {
+      // Do not close beforehand; test opening a completely new factory
+      const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const exitCode = await command.execute(['open', 'brand-new-factory']);
+
+      expect(exitCode).toBe(0);
+      expect(stdout).toHaveBeenCalledWith('Opened factory: brand-new-factory\n');
+
+      // Verify it appears in status immediately
+      stdout.mockClear();
+      const statusExitCode = await command.execute(['status']);
+      const statusCalls = stdout.mock.calls.map((c) => c[0]);
+      const statusOutput = statusCalls.join('');
+
+      expect(statusExitCode).toBe(0);
+      expect(statusOutput).toMatch(/brand-new-factory: open/);
+    });
+
     it('opens a factory by id', async () => {
       const store = new FactoryStore({ stateDir: tempDir });
       await store.close('alpha', 'test');

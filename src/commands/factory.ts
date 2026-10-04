@@ -28,7 +28,7 @@ export class FactoryCommand {
 
     try {
       if (subcommand === 'status') {
-        return await this.status(rest);
+        return await this.status();
       } else if (subcommand === 'open') {
         return await this.open(rest);
       } else if (subcommand === 'close') {
@@ -46,14 +46,7 @@ export class FactoryCommand {
     }
   }
 
-  private async status(args: string[]): Promise<number> {
-    // Parse args (--config is accepted but not required for status)
-    for (let i = 0; i < args.length; i += 1) {
-      if (args[i] === '--config' && i + 1 < args.length) {
-        i += 1;
-      }
-    }
-
+  private async status(): Promise<number> {
     const store = new FactoryStore({ stateDir: this.stateDir });
     const factories = store.getAll();
 
@@ -174,7 +167,7 @@ export class FactoryCommand {
 
   private printUsage(): void {
     process.stdout.write(`Usage:
-  genesis factory status [--config <path>]
+  genesis factory status
   genesis factory open [<id> | --all]
   genesis factory close [<id> | --all]
 `);

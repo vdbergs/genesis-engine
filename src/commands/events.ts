@@ -54,9 +54,13 @@ export class EventsCommand {
       }
     }
 
-    // Determine date range: from --since to today
+    // Determine date range: from --since (or last 14 days) to today
     const today = new Date().toISOString().split('T')[0];
-    const from = sinceDate ?? today;
+    const from =
+      sinceDate ??
+      new Date(Date.now() - 14 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .split('T')[0];
 
     // Validate date format (YYYY-MM-DD)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) {
