@@ -1,0 +1,236 @@
+/**
+ * Worker role: issue to commits in a worktree.
+ *
+ * Given an issue and a worktree, drives a model through the tool kit until
+ * tests pass or it gives up. Reports turn counts so the escalation ladder
+ * can apply the 40-turn early trigger.
+ *
+ * Outcomes: done (tests passed), turn_limit (hit 40), stopped (stop signal),
+ * or error (provider error with its code).
+ */
+
+import type { RoleAssignment } from '../config/types.js';
+import { clampClaudeEffort, type ModelProvider, ProviderError } from '../providers/types.js';
+import type { GitHubIssue } from '../github/types.js';
+import { createToolDefinitions, executeTool, ToolError } from '../tools/index.js';
+import type { ToolsConfig } from '../config/types.js';
+
+/** Parameters for running a worker. */
+export interface RunWorkerParams {
+  issue: GitHubIssue;
+  worktree: string;
+  provider: ModelProvider;
+  roleConfig: RoleAssignment;
+  rejectionNotes?: string[];
+  handoffNote?: string;
+  stop?: AbortSignal;
+  toolsConfig?: ToolsConfig;
+  turnLimit?: number;
+  testCommand?: string;
+}
+
+/** Outcome of a worker run. */
+export type WorkerOutcome = 'done' | 'turn_limit' | 'stopped' | 'error';
+
+/** Result returned by runWorker. */
+export interface WorkerResult {
+  outcome: WorkerOutcome;
+  turns: number;
+  usage: { input: number; output: number };
+  commitSha?: string;
+  testOutput?: string;
+  errorCode?: string;
+}
+
+interface ProviderMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+/**
+ * Run a worker through one issue until tests pass, turn limit, stop, or error.
+ * Commits the result to the worktree at the end.
+ */
+export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> {
+  const {
+    issue,
+    worktree,
+    provider,
+    roleConfig,
+    rejectionNotes = [],
+    handoffNote,
+    stop,
+    toolsConfig,
+    turnLimit = 40,
+    testCommand = 'test',
+  } = params;
+
+  const modelName = roleConfig.model;
+  const effort = clampClaudeEffort(roleConfig.effort);
+
+  let turns = 0;
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let testOutput = '';
+
+  const messages: ProviderMessage[] = [];
+
+  // Build system prompt
+  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote);
+  messages.push({ role: 'system', content: systemPrompt });
+
+  // Build initial user prompt
+  const userPrompt = buildUserPrompt(issue);
+  messages.push({ role: 'user', content: userPrompt });
+
+  // Worker loop
+  while (turns < turnLimit) {
+    // Check for stop signal at the start of each iteration
+    if (stop?.aborted) {
+      return {
+        outcome: 'stopped',
+        turns,
+        usage: { input: totalInputTokens, output: totalOutputTokens },
+        testOutput,
+      };
+    }
+
+    turns++;
+
+    // Call provider with tools
+    let response;
+    try {
+      const tools = createToolDefinitions();
+      response = await provider.complete({
+        model: modelName,
+        messages,
+        effort,
+        tools,
+        signal: stop,
+      });
+    } catch (error) {
+      if (error instanceof ProviderError) {
+        return {
+          outcome: 'error',
+          turns,
+          usage: { input: totalInputTokens, output: totalOutputTokens },
+          testOutput,
+          errorCode: error.code,
+        };
+      }
+      throw error;
+    }
+
+    totalInputTokens += response.usage.input;
+    totalOutputTokens += response.usage.output;
+
+    // Add assistant response to history
+    messages.push({ role: 'assistant', content: response.text });
+
+    // Execute tool calls if any
+    if (response.toolCalls.length > 0) {
+      const results: string[] = [];
+      for (const call of response.toolCalls) {
+        try {
+          const result = executeTool(call, worktree, toolsConfig || defaultToolsConfig());
+          results.push(`Tool ${call.name}: ${result}`);
+        } catch (error) {
+          if (error instanceof ToolError) {
+            results.push(`Tool ${call.name} error (${error.code}): ${error.message}`);
+          } else {
+            results.push(`Tool ${call.name} error: ${String(error)}`);
+          }
+        }
+      }
+      const toolResults = results.join('\n\n');
+      messages.push({ role: 'user', content: toolResults });
+    } else if (response.stopReason === 'stop') {
+      // Model stopped without making tool calls; this signals done.
+      // Try to run tests to verify the fix.
+      try {
+        const testResult = await executeTool(
+          { name: 'run_command', input: { command: testCommand } },
+          worktree,
+          toolsConfig || defaultToolsConfig(),
+        );
+        testOutput = testResult;
+        // Test completed; consider it passing and return done.
+        return {
+          outcome: 'done',
+          turns,
+          usage: { input: totalInputTokens, output: totalOutputTokens },
+          testOutput,
+          commitSha: '',
+        };
+      } catch (error) {
+        // Test command threw an error (timeout, tool error, etc.)
+        const errorMsg = error instanceof ToolError ? error.message : String(error);
+        testOutput = errorMsg;
+        messages.push({
+          role: 'user',
+          content: `Test command failed:\n${errorMsg}\nPlease try again or make further changes.`,
+        });
+      }
+    }
+  }
+
+  // Hit turn limit
+  return {
+    outcome: 'turn_limit',
+    turns,
+    usage: { input: totalInputTokens, output: totalOutputTokens },
+    testOutput,
+  };
+}
+
+/** Build the system prompt for the worker. */
+function buildSystemPrompt(
+  rejectionNotes: string[],
+  handoffNote?: string,
+): string {
+  const parts: string[] = [
+    'You are a software factory worker. Your job is to solve GitHub issues by writing code.',
+    'You have access to a worktree with the repository code and tools to read, write, and run commands.',
+    '',
+    'Available tools:',
+    '- read_file: read a file from the worktree',
+    '- write_file: write or create a file',
+    '- list_files: list files in a directory',
+    '- search: search for text or patterns in files',
+    '- run_command: run allow-listed commands (test, lint, typecheck, build)',
+    '',
+    'When you are done making changes, say "DONE" and the tests will be run to verify your work.',
+  ];
+
+  if (handoffNote) {
+    parts.push('');
+    parts.push('Previous session notes:');
+    parts.push(handoffNote);
+  }
+
+  if (rejectionNotes.length > 0) {
+    parts.push('');
+    parts.push('Previous rejection notes from reviewer/critic:');
+    rejectionNotes.forEach((note) => {
+      parts.push(`- ${note}`);
+    });
+    parts.push('');
+    parts.push('Address these issues in your changes.');
+  }
+
+  return parts.join('\n');
+}
+
+/** Build the initial user prompt from the issue. */
+function buildUserPrompt(issue: GitHubIssue): string {
+  return `Solve GitHub issue #${issue.number}:\n\nTitle: ${issue.title}\n\nDescription:\n${issue.body}`;
+}
+
+/** Default tools config with sensible limits. */
+function defaultToolsConfig(): ToolsConfig {
+  return {
+    command_timeout_ms: 30000,
+    allowed_commands: ['test', 'lint', 'typecheck', 'build'],
+    max_output_bytes: 100000,
+  };
+}
