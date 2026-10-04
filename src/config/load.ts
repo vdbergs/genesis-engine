@@ -129,6 +129,7 @@ const rolesSchema = z
     reviewer: roleAssignmentSchema,
     critic: roleAssignmentSchema,
     qa_report: roleAssignmentSchema,
+    summariser: roleAssignmentSchema,
   })
   .catchall(roleAssignmentSchema);
 

@@ -3,12 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { startWorldData } from './data';
 import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
-import type { WorldSnapshot } from '@world/types';
-import { createFactoryPanel } from './ui/factory-panel';
-import { createHQPanel } from './ui/hq-panel';
-import { createLimitPrompt } from './ui/limit-prompt';
-import { createNeedsYouPrompt } from './ui/needs-you-prompt';
-import { defaultCommandSender } from './commands';
+import { mountAgentPanel } from './hud/agent-panel';
 import { mountHud } from './hud/hud';
 import { fixtureSource } from './hud/source';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
@@ -25,6 +20,8 @@ export interface GenesisStats {
   /** Factory buildings in the scene and the selected one. */
   factories: number;
   selected: string | null;
+  /** Viewport pixel position of a factory building, for QA to click on. */
+  factoryScreen(id: string): { x: number; y: number } | null;
   /** Current world store state, for QA. */
   readonly world: WorldState;
 }
@@ -137,6 +134,7 @@ const genesis: GenesisStats = {
   textures: 0,
   factories: 0,
   selected: null,
+  factoryScreen: (id) => worldManager.screenPosition(id),
   get world() {
     return worldData.store.getState();
   },
@@ -169,228 +167,68 @@ import.meta.hot?.dispose(() => {
     mesh.material.dispose();
   }
   renderer.dispose();
-  unmountOverlays();
 });
 
 // HUD overlay: fixture-backed until the data layer lands (swap the source).
 const hudRoot = document.getElementById('hud');
 if (!hudRoot) throw new Error('#hud missing from index.html');
-mountHud(
+const unmountHud = mountHud(
   hudRoot,
   fixtureSource(new URLSearchParams(location.search).get('fixture')),
 );
+import.meta.hot?.dispose(unmountHud);
 
-// Initialize additional UI components that coexist with the HUD
-const overlaysRoot = document.getElementById('overlays');
-if (!overlaysRoot) throw new Error('#overlays missing from index.html');
+// Right-click panel: what the agents in a factory are doing, in plain words.
+const agentPanel = mountAgentPanel(hudRoot, worldData.store, canvas);
+canvas.tabIndex = 0;
+canvas.setAttribute(
+  'aria-label',
+  'Factory view. Left and right arrows choose a factory; Enter or Shift+F10 opens its agent panel.',
+);
 
-// Create a command sender that uses the real world data connection
-const commandSender: typeof defaultCommandSender = {
-  async send(command: Record<string, unknown> & { type: string }) {
-    // worldData.sendCommand accepts commands with same shape
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await worldData.sendCommand(command as any);
-  },
+let rightDownAt: { x: number; y: number } | null = null;
+const onCanvasPointerDown = (e: PointerEvent): void => {
+  rightDownAt = e.button === 2 ? { x: e.clientX, y: e.clientY } : null;
 };
-
-let activeFactoryPanel: HTMLElement | null = null;
-let activeFactoryListToggle: HTMLButtonElement | null = null;
-let activeFactoryList: HTMLElement | null = null;
-let selectedFactoryId: string | null = null;
-
-function createFactoryList(snapshot: WorldSnapshot): { element: HTMLElement; cleanup: () => void } {
-  const container = document.createElement('div');
-  container.className = 'factory-list';
-  container.setAttribute('role', 'listbox');
-
-  const closeBtn = document.createElement('button');
-  closeBtn.className = 'factory-list-close';
-  closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', 'Close factory list');
-  closeBtn.textContent = 'Close';
-  container.appendChild(closeBtn);
-
-  const listContainer = document.createElement('div');
-  listContainer.className = 'factory-list-items';
-
-  for (const factory of snapshot.factories) {
-    const item = document.createElement('button');
-    item.className = 'factory-list-item';
-    item.type = 'button';
-    item.dataset.factoryId = factory.id;
-    item.textContent = factory.name;
-
-    item.addEventListener('click', () => {
-      selectedFactoryId = factory.id;
-      updateFactoryPanel(snapshot, factory.id);
-      activeFactoryList?.remove();
-      activeFactoryList = null;
-    });
-
-    listContainer.appendChild(item);
+const onCanvasContextMenu = (e: MouseEvent): void => {
+  // Never the browser's own menu over the canvas.
+  e.preventDefault();
+  const down = rightDownAt;
+  rightDownAt = null;
+  // A right-drag pans the camera; only a still right-click picks.
+  if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+  const rect = canvas.getBoundingClientRect();
+  const ndc = new THREE.Vector2(
+    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+    -((e.clientY - rect.top) / rect.height) * 2 + 1,
+  );
+  const id = worldManager.factoryAt(ndc);
+  if (!id) return;
+  worldManager.select(id);
+  agentPanel.open(id, { x: e.clientX, y: e.clientY });
+};
+const onCanvasKeyDown = (e: KeyboardEvent): void => {
+  const ids = worldManager.factoryIds;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    if (ids.length === 0) return;
+    e.preventDefault();
+    const step = e.key === 'ArrowRight' ? 1 : -1;
+    const at = worldManager.selectedId ? ids.indexOf(worldManager.selectedId) : -1;
+    worldManager.select(ids[(at + step + ids.length) % ids.length] ?? null);
+  } else if (e.key === 'Enter' || e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+    e.preventDefault();
+    const id = worldManager.selectedId ?? ids[0];
+    if (!id) return;
+    worldManager.select(id);
+    agentPanel.open(id);
   }
-
-  container.appendChild(listContainer);
-
-  closeBtn.addEventListener('click', () => {
-    container.remove();
-    activeFactoryList = null;
-  });
-
-  return {
-    element: container,
-    cleanup: () => {
-      container.remove();
-    },
-  };
-}
-
-function updateFactoryPanel(snapshot: WorldSnapshot, factoryId: string): void {
-  const factory = snapshot.factories.find((f) => f.id === factoryId);
-  if (!factory) return;
-
-  // Remove old panel if any
-  if (activeFactoryPanel && activeFactoryPanel.parentNode) {
-    overlaysRoot!.removeChild(activeFactoryPanel);
-    activeFactoryPanel = null;
-  }
-
-  // Create new panel
-  activeFactoryPanel = createFactoryPanel({
-    factory,
-    onClose: () => {
-      if (activeFactoryPanel && activeFactoryPanel.parentNode) {
-        overlaysRoot!.removeChild(activeFactoryPanel);
-        activeFactoryPanel = null;
-      }
-    },
-    sendCommand: commandSender,
-  });
-  overlaysRoot!.appendChild(activeFactoryPanel);
-}
-
-function updateUI(snapshot: WorldSnapshot): void {
-  // Update HQ panel
-  const existingHqPanel = overlaysRoot!.querySelector('.hq-panel');
-  if (!existingHqPanel) {
-    const hqPanel = createHQPanel({ sendCommand: commandSender });
-    overlaysRoot!.appendChild(hqPanel);
-  }
-
-  // Create factory selector button if there are multiple factories
-  if (snapshot.factories.length > 1 && !activeFactoryListToggle) {
-    activeFactoryListToggle = document.createElement('button');
-    activeFactoryListToggle.className = 'factory-selector-btn';
-    activeFactoryListToggle.type = 'button';
-    activeFactoryListToggle.textContent = 'Select Factory';
-    activeFactoryListToggle.addEventListener('click', () => {
-      if (activeFactoryList) {
-        activeFactoryList.remove();
-        activeFactoryList = null;
-      } else {
-        const list = createFactoryList(snapshot);
-        overlaysRoot!.appendChild(list.element);
-        activeFactoryList = list.element;
-      }
-    });
-    overlaysRoot!.appendChild(activeFactoryListToggle);
-  }
-
-  // Show factory panel (default to first, or selected one)
-  if (snapshot.factories.length > 0) {
-    const factoryId = selectedFactoryId || snapshot.factories[0].id;
-    // Always update the factory panel to reflect current state
-    updateFactoryPanel(snapshot, factoryId);
-  }
-
-  // Show limit prompt if awaiting CEO
-  if (snapshot.hq.usage.awaitingCEO) {
-    const existingPrompt = overlaysRoot!.querySelector('[role="dialog"]');
-    if (!existingPrompt) {
-      const limitPrompt = createLimitPrompt({
-        usage: snapshot.hq.usage,
-        raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
-        sendCommand: commandSender,
-      });
-      overlaysRoot!.appendChild(limitPrompt.element);
-      limitPrompt.show();
-    }
-  }
-
-  // Show needs-you prompt if applicable
-  const needsYouFactory = snapshot.factories.find((f) => f.nameplate === 'needs-you');
-  if (needsYouFactory) {
-    const firstAgent = needsYouFactory.zones[0]?.agents[0];
-    if (firstAgent?.currentIssue) {
-      const existingNeedsYou = overlaysRoot!.querySelector('[data-testid="needs-you-prompt"]');
-      if (!existingNeedsYou) {
-        const needsYouPrompt = createNeedsYouPrompt({
-          issueNumber: firstAgent.currentIssue,
-          issueTitle: 'Sample issue needing intervention',
-          factoryName: needsYouFactory.name,
-          factoryTier: needsYouFactory.tier,
-          maxRungIndex:
-            needsYouFactory.tier === 'bronze'
-              ? 0
-              : needsYouFactory.tier === 'silver'
-                ? 2
-                : 3,
-          sendCommand: commandSender,
-        });
-        overlaysRoot!.appendChild(needsYouPrompt.element);
-        needsYouPrompt.show();
-      }
-    }
-  }
-}
-
-function unmountOverlays(): void {
-  // Clean up overlays
-  if (activeFactoryPanel && activeFactoryPanel.parentNode) {
-    overlaysRoot!.removeChild(activeFactoryPanel);
-  }
-  if (activeFactoryListToggle && activeFactoryListToggle.parentNode) {
-    overlaysRoot!.removeChild(activeFactoryListToggle);
-  }
-  if (activeFactoryList && activeFactoryList.parentNode) {
-    overlaysRoot!.removeChild(activeFactoryList);
-  }
-}
-
-function stateToSnapshot(state: WorldState): WorldSnapshot {
-  return {
-    schemaVersion: '1.0',
-    generatedAt: state.generatedAt,
-    hq: {
-      usage: state.usage || {
-        weeklyFraction: 0,
-        weeklyResetsAtMs: Date.now(),
-        fiveHourFraction: 0,
-        fiveHourResetsAtMs: Date.now(),
-        currentLimit: 0.5,
-        alertLevel: 'green',
-        awaitingCEO: false,
-        headroomTokensSavedToday: 0,
-      },
-      proxyHealthy: state.proxyHealthy,
-    },
-    factories: state.factories,
-    events: state.events,
-  };
-}
-
-// Subscribe to world state changes to update UI
-worldData.store.subscribe(null, () => {
-  const state = worldData.store.getState();
-  if (state.ready) {
-    const snapshot = stateToSnapshot(state);
-    updateUI(snapshot);
-  }
+};
+canvas.addEventListener('pointerdown', onCanvasPointerDown);
+canvas.addEventListener('contextmenu', onCanvasContextMenu);
+canvas.addEventListener('keydown', onCanvasKeyDown);
+import.meta.hot?.dispose(() => {
+  canvas.removeEventListener('pointerdown', onCanvasPointerDown);
+  canvas.removeEventListener('contextmenu', onCanvasContextMenu);
+  canvas.removeEventListener('keydown', onCanvasKeyDown);
+  agentPanel.destroy();
 });
-
-// Initial render if already ready
-const initialState = worldData.store.getState();
-if (initialState.ready) {
-  const initialSnapshot = stateToSnapshot(initialState);
-  updateUI(initialSnapshot);
-}

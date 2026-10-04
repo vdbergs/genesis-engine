@@ -166,6 +166,7 @@ roles:
   reviewer:    { model: sonnet, effort: medium }
   critic:      { model: sonnet, effort: medium }
   qa_report:   { model: haiku }
+  summariser:  { model: qwen }
 
 escalation:
   - { model: haiku,  max_rounds: 3 }

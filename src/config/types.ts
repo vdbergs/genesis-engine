@@ -28,7 +28,8 @@ export type RoleName =
   | 'small_edits'
   | 'reviewer'
   | 'critic'
-  | 'qa_report';
+  | 'qa_report'
+  | 'summariser';
 
 /** Factory tiers from the plan. */
 export type TierName = 'bronze' | 'silver' | 'gold';

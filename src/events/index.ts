@@ -181,4 +181,37 @@ export class EventLog {
 
     return summary;
   }
+
+  /**
+   * Get all events from today's file (for snapshot building).
+   */
+  getAll(): Event[] {
+    const now = new Date();
+    const dateStr = now.toISOString().split('T')[0]; // YYYY-MM-DD
+    const filename = `${this.filenamePrefix}.${dateStr}.jsonl`;
+    const filePath = join(this.stateDir, filename);
+
+    const events: Event[] = [];
+
+    try {
+      const content = readFileSync(filePath, 'utf8');
+      const lines = content.split('\n').filter((line) => line.trim().length > 0);
+      for (const line of lines) {
+        try {
+          const event = JSON.parse(line) as Event;
+          events.push(event);
+        } catch {
+          // Malformed line: skip with warning
+          console.warn(`Skipped malformed event line in ${filePath}: ${line.substring(0, 100)}`);
+        }
+      }
+    } catch (err) {
+      // File doesn't exist yet, return empty
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw err;
+      }
+    }
+
+    return events;
+  }
 }
