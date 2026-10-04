@@ -27,6 +27,7 @@ export function createLimitPrompt(options: LimitPromptOptions): {
     title: 'Weekly Limit Reached',
     onBackdropClick: () => {},
   });
+  dialog.element.setAttribute('data-testid', 'limit-prompt-dialog');
 
   const content = getDialogContent(dialog.element);
   content.style.cssText += 'max-width: 500px;';

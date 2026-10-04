@@ -30,6 +30,7 @@ export function createNeedsYouPrompt(options: NeedsYouPromptOptions): {
     title: 'Issue Needs You',
     onBackdropClick: () => {},
   });
+  dialog.element.setAttribute('data-testid', 'needs-you-prompt-dialog');
 
   const content = getDialogContent(dialog.element);
   content.style.cssText += 'max-width: 600px;';

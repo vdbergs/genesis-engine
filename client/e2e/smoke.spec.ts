@@ -114,7 +114,7 @@ test('limit prompt raise option selection and submission', async ({ page }) => {
   await page.goto('/?fixture=limit');
 
   // Wait for limit prompt to appear (fixture has awaitingCEO: true)
-  const limitPrompt = page.locator('[role="dialog"]:has-text("Weekly Limit")');
+  const limitPrompt = page.locator('[data-testid="limit-prompt-dialog"]');
   await expect(limitPrompt).toBeVisible();
 
   // Should show usage percentage
@@ -142,7 +142,7 @@ test('limit prompt raise option selection and submission', async ({ page }) => {
 
   // Verify the command was sent by checking if the dialog closed
   // (In the real app, the dialog would close after the CEO decision is sent)
-  const dialogAfter = page.locator('[role="dialog"]');
+  const dialogAfter = page.locator('[data-testid="limit-prompt-dialog"]');
   const isVisible = await dialogAfter.isVisible().catch(() => false);
   // Dialog might still be visible depending on implementation
   // The key is that clicking the button worked without errors
@@ -153,7 +153,7 @@ test('dialog closes with Escape key', async ({ page }) => {
   await page.goto('/?fixture=limit');
 
   // Wait for limit prompt
-  const limitPrompt = page.locator('[role="dialog"]');
+  const limitPrompt = page.locator('[data-testid="limit-prompt-dialog"]');
   await expect(limitPrompt).toBeVisible();
 
   // Get initial display value
