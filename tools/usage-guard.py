@@ -22,7 +22,7 @@ import json
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 HEADROOM = "http://127.0.0.1:8787"
 OFFICE = "http://127.0.0.1:4317"
@@ -49,6 +49,13 @@ def send(method: str, path: str, body: dict | None = None) -> None:
         headers={"Content-Type": "application/json"},
     )
     urllib.request.urlopen(req, timeout=15).read()
+
+
+def parse_time(value: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+    except ValueError:
+        return None
 
 
 def readings() -> dict | None:
@@ -84,9 +91,14 @@ class Guard:
     def weekly_limit(self, week_reset: str | None) -> float:
         if self.raised is None:
             return DEFAULT_WEEKLY
+        new = parse_time(week_reset)
         if self.raised_for is None:
-            self.raised_for = week_reset
-        if week_reset != self.raised_for:
+            self.raised_for = new
+        # A real weekly reset moves the reset time on by days. Small jitter or a
+        # missing value in one poll must never end the raise early.
+        passed = self.raised_for is not None and datetime.now(timezone.utc) >= self.raised_for
+        moved = new is not None and self.raised_for is not None and new - self.raised_for > timedelta(days=1)
+        if passed or moved:
             log(f"Weekly usage reset: limit back to {DEFAULT_WEEKLY:.0f}%")
             self.raised = None
             return DEFAULT_WEEKLY
