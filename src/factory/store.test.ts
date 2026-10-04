@@ -97,6 +97,74 @@ describe('FactoryStore', () => {
     expect(store.isOpen('alpha')).toBe(true);
   });
 
+  it('handles valid JSON with missing factories key', async () => {
+    mkdirSync(tempDir, { recursive: true });
+    const filePath = join(tempDir, 'factory.json');
+    writeFileSync(filePath, '{}', 'utf8');
+
+    const logger = { warn: vi.fn() };
+    const store = new FactoryStore({
+      stateDir: tempDir,
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to load factory state'),
+    );
+    expect(store.isOpen('alpha')).toBe(true);
+  });
+
+  it('handles valid JSON with factories as null', async () => {
+    mkdirSync(tempDir, { recursive: true });
+    const filePath = join(tempDir, 'factory.json');
+    writeFileSync(filePath, '{"factories": null}', 'utf8');
+
+    const logger = { warn: vi.fn() };
+    const store = new FactoryStore({
+      stateDir: tempDir,
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to load factory state'),
+    );
+    expect(store.isOpen('alpha')).toBe(true);
+  });
+
+  it('handles valid JSON with factories as array', async () => {
+    mkdirSync(tempDir, { recursive: true });
+    const filePath = join(tempDir, 'factory.json');
+    writeFileSync(filePath, '{"factories": []}', 'utf8');
+
+    const logger = { warn: vi.fn() };
+    const store = new FactoryStore({
+      stateDir: tempDir,
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to load factory state'),
+    );
+    expect(store.isOpen('alpha')).toBe(true);
+  });
+
+  it('handles valid JSON that is not an object', async () => {
+    mkdirSync(tempDir, { recursive: true });
+    const filePath = join(tempDir, 'factory.json');
+    writeFileSync(filePath, '[]', 'utf8');
+
+    const logger = { warn: vi.fn() };
+    const store = new FactoryStore({
+      stateDir: tempDir,
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to load factory state'),
+    );
+    expect(store.isOpen('alpha')).toBe(true);
+  });
+
   it('calls graceful stopper once when closing', async () => {
     const stopper = {
       requestStop: vi.fn().mockResolvedValue(undefined),

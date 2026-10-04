@@ -41,12 +41,22 @@ export class FactoryStore {
   /**
    * Load state from disk, or return default (all open) if missing or corrupt.
    * Logs a warning if state cannot be loaded.
+   * Validates shape to catch malformed-but-valid-JSON files.
    */
   private loadState(): FactoryStoreState {
     try {
       const content = readFileSync(this.filePath, 'utf8');
-      const loaded = JSON.parse(content) as FactoryStoreState;
-      return loaded;
+      const loaded = JSON.parse(content);
+
+      // Validate shape: must be an object with a 'factories' property that is itself an object
+      if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) {
+        throw new Error('State file is not a JSON object');
+      }
+      if (!loaded.factories || typeof loaded.factories !== 'object' || Array.isArray(loaded.factories)) {
+        throw new Error('State file is missing or malformed \'factories\' property');
+      }
+
+      return loaded as FactoryStoreState;
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
         this.logger.warn(`Factory state file not found at ${this.filePath}, starting with all factories open`);
