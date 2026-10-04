@@ -7,12 +7,18 @@
   "engines": {
     "node": ">=22"
   },
+  "workspaces": [
+    "client"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "dev": "npm run dev -w client",
+    "build": "tsc -p tsconfig.build.json && npm run build -w client",
+    "typecheck": "tsc --noEmit && npm run typecheck -w client",
     "lint": "eslint .",
-    "test": "vitest run",
-    "format": "prettier --write ."
+    "test": "vitest run && npm test -w client",
+    "test:e2e": "npm run test:e2e -w client",
+    "format": "prettier --write .",
+    "smoke:claude": "node tools/smoke-claude.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.7.0",
@@ -25,6 +31,7 @@
     "vitest": "^3.0.0"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.131.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.5"
   }

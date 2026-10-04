@@ -177,4 +177,11 @@ export class FactoryStore {
   getAll(): Record<string, FactoryStateRecord> {
     return { ...this.state.factories };
   }
+
+  /**
+   * Get the list of known factory IDs.
+   */
+  knownFactoryIds(): string[] {
+    return Object.keys(this.state.factories);
+  }
 }

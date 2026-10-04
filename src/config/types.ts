@@ -144,6 +144,15 @@ export interface ContextConfig {
   clear_on_issue_done: boolean;
 }
 
+export interface ToolsConfig {
+  /** Milliseconds before a run_command call times out. */
+  command_timeout_ms: number;
+  /** Allow-listed commands that run_command can execute (e.g. test, lint, typecheck, build). */
+  allowed_commands: string[];
+  /** Maximum number of bytes to return from a single tool call result. */
+  max_output_bytes: number;
+}
+
 export interface DispatcherConfig {
   /** Which classifier to use for sizing and risk flagging. */
   classifier: ClassifierName;
@@ -175,6 +184,7 @@ export interface GenesisConfig {
   tiers: TiersConfig;
   usage: UsageConfig;
   context: ContextConfig;
+  tools: ToolsConfig;
   dispatcher: DispatcherConfig;
   watchdog?: WatchdogConfig;
 }
