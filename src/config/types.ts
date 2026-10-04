@@ -133,6 +133,8 @@ export interface UsageConfig {
   five_hour_pause: number;
   /** Muse Spark and local workers carry on with current issues. */
   non_claude_workers_on_stop: NonClaudeOnStop;
+  /** Interval in milliseconds to poll for new usage readings. Defaults to 60s. */
+  polling_interval_ms?: number;
 }
 
 export interface ContextConfig {
@@ -158,6 +160,19 @@ export interface DispatcherConfig {
   rules?: RulesClassifierConfig;
 }
 
+export interface WatchdogConfig {
+  /** Number of turns to keep in the session summary (default: 10). */
+  summary_window?: number;
+  /** Turns without file changes before flagging stuck (default: 5). */
+  no_change_threshold?: number;
+  /** Error repeats before flagging stuck (default: 3). */
+  error_repeat_threshold?: number;
+  /** After which turn to start checking (default: 5, to let agents warm up). */
+  check_after_turn?: number;
+  /** Check every M turns after check_after_turn (default: 10). */
+  check_interval?: number;
+}
+
 /** Root orchestrator config: one file holds every model/role/tier/limit assignment. */
 export interface GenesisConfig {
   limits: LimitsConfig;
@@ -171,4 +186,5 @@ export interface GenesisConfig {
   context: ContextConfig;
   tools: ToolsConfig;
   dispatcher: DispatcherConfig;
+  watchdog?: WatchdogConfig;
 }

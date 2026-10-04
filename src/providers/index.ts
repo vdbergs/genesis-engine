@@ -4,5 +4,6 @@ export * from './fake.js';
 export * from './registry.js';
 export * from './headroom.js';
 export * from './ollama.js';
+export * from './opencode.js';
 export * from './context.js';
 export * from './handoff.js';
