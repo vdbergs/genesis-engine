@@ -1,0 +1,336 @@
+/**
+ * Config file loader and validator.
+ *
+ * Reads `genesis.config.yaml` (see docs/model-routing-plan.md "Config sketch"),
+ * validates it with a schema, and returns a typed {@link GenesisConfig}.
+ * Every validation error names the bad field and its path.
+ *
+ * Effort clamp (plan principle 3): any effort above
+ * `limits.claude_max_effort` is clamped to the cap with a logged warning,
+ * never rejected silently and never passed through. Providers reuse
+ * {@link clampEffort} before sending effort to a model.
+ */
+
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { parse as parseYaml } from 'yaml';
+import { z } from 'zod';
+import type { Effort, GenesisConfig } from './types.js';
+
+/** Env var that overrides the config file path. */
+export const CONFIG_ENV_VAR = 'GENESIS_CONFIG';
+
+/** Default config file name at the repo root. */
+export const DEFAULT_CONFIG_FILENAME = 'genesis.config.yaml';
+
+/** Effort levels from weakest to strongest reasoning. */
+export const EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+export type RawEffort = (typeof EFFORT_ORDER)[number];
+
+/** Error thrown when the config file is missing, unparsable, or invalid. */
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+/**
+ * Clamp an effort to the cap. Anything above the cap is reduced to the cap
+ * with a logged warning; anything at or below passes through untouched.
+ *
+ * @param effort raw effort from config (may be above the cap)
+ * @param cap hard cap from `limits.claude_max_effort`
+ * @param path dotted field path used in the warning and in errors
+ */
+export function clampEffort(
+  effort: string | undefined,
+  cap: Effort,
+  path = 'effort',
+): string | undefined {
+  if (effort === undefined) return undefined;
+  const order: readonly string[] = EFFORT_ORDER;
+  const rank = order.indexOf(effort);
+  if (rank === -1) {
+    throw new ConfigError(`${path}: unknown effort "${effort}"`);
+  }
+  const capRank = order.indexOf(cap);
+  if (rank > capRank) {
+    console.warn(
+      `Clamping ${path} effort "${effort}" to "${cap}" (limits.claude_max_effort=${cap})`,
+    );
+    return cap;
+  }
+  return effort;
+}
+
+/** Resolve which config file to read: explicit arg, env var, then the default. */
+export function resolveConfigPath(explicitPath?: string): string {
+  const fromEnv = process.env[CONFIG_ENV_VAR];
+  if (explicitPath) return resolve(explicitPath);
+  if (fromEnv) return resolve(fromEnv);
+  return join(process.cwd(), DEFAULT_CONFIG_FILENAME);
+}
+
+const effortInputSchema = z.enum(EFFORT_ORDER, {
+  error: 'effort must be one of: minimal, low, medium, high, xhigh, max',
+});
+
+const capSchema = z.enum(['low', 'medium'], {
+  error: 'limits.claude_max_effort must be "low" or "medium"',
+});
+
+const fractionSchema = (field: string) =>
+  z
+    .number({ error: `${field} must be a number` })
+    .min(0, `${field} must be >= 0`)
+    .max(1, `${field} must be <= 1`);
+
+const modelDefinitionSchema = z.object({
+  provider: z.enum(['claude', 'opencode', 'ollama', 'local-systemone'], {
+    error: 'provider must be one of: claude, opencode, ollama, local-systemone',
+  }),
+  id: z.string({ error: 'id must be a string' }).min(1, 'id must not be empty'),
+  num_ctx: z
+    .number({ error: 'num_ctx must be a number' })
+    .int('num_ctx must be an integer')
+    .positive('num_ctx must be > 0')
+    .optional(),
+});
+
+const modelsSchema = z
+  .object({
+    opus: modelDefinitionSchema,
+    sonnet: modelDefinitionSchema,
+    haiku: modelDefinitionSchema,
+    muse: modelDefinitionSchema,
+    gemma: modelDefinitionSchema,
+    qwen: modelDefinitionSchema,
+    laya: modelDefinitionSchema,
+  })
+  .catchall(modelDefinitionSchema);
+
+const roleAssignmentSchema = z.object({
+  model: z.string({ error: 'model must be a string' }).min(1, 'model must not be empty'),
+  effort: effortInputSchema.optional(),
+});
+
+const rolesSchema = z
+  .object({
+    visual_app: roleAssignmentSchema,
+    ceo_plan: roleAssignmentSchema,
+    ceo_chat: roleAssignmentSchema,
+    dispatcher: roleAssignmentSchema,
+    manager: roleAssignmentSchema,
+    worker: roleAssignmentSchema,
+    chores: roleAssignmentSchema,
+    small_edits: roleAssignmentSchema,
+    reviewer: roleAssignmentSchema,
+    critic: roleAssignmentSchema,
+    qa_report: roleAssignmentSchema,
+  })
+  .catchall(roleAssignmentSchema);
+
+const escalationRungSchema = z.object({
+  model: z.string({ error: 'model must be a string' }).min(1, 'model must not be empty'),
+  effort: effortInputSchema,
+  max_rounds: z
+    .number({ error: 'max_rounds must be a number' })
+    .int('max_rounds must be an integer')
+    .positive('max_rounds must be > 0'),
+});
+
+const escalationSchema = z.array(z.union([escalationRungSchema, z.literal('needs_you')]), {
+  error: 'escalation must be an array',
+});
+
+const tierOverrideSchema = z.object({
+  critic: roleAssignmentSchema,
+  max_rung: z.string().min(1, 'max_rung must not be empty').optional(),
+  start_rung: z.string().min(1, 'start_rung must not be empty').optional(),
+});
+
+const configSchema = z.object({
+  limits: z.object({
+    claude_max_effort: capSchema,
+  }),
+  compression: z.object({
+    proxy: z
+      .string({ error: 'compression.proxy must be a string' })
+      .min(1, 'compression.proxy must not be empty'),
+    route: z.literal('all', { error: 'compression.route must be "all"' }),
+    output_shaper: z.boolean({ error: 'compression.output_shaper must be a boolean' }),
+    on_proxy_down: z.literal('restart_then_pause', {
+      error: 'compression.on_proxy_down must be "restart_then_pause"',
+    }),
+  }),
+  models: modelsSchema,
+  roles: rolesSchema,
+  escalation: escalationSchema,
+  tiers: z.object({
+    bronze: tierOverrideSchema,
+    silver: tierOverrideSchema,
+    gold: tierOverrideSchema,
+  }),
+  usage: z.object({
+    weekly_limit_default: fractionSchema('usage.weekly_limit_default'),
+    weekly_alerts: z.array(fractionSchema('usage.weekly_alerts[]'), {
+      error: 'usage.weekly_alerts must be an array',
+    }),
+    raise_options: z.array(fractionSchema('usage.raise_options[]'), {
+      error: 'usage.raise_options must be an array',
+    }),
+    alert_before_limit: fractionSchema('usage.alert_before_limit'),
+    on_limit: z.literal('graceful_stop', { error: 'usage.on_limit must be "graceful_stop"' }),
+    five_hour_pause: fractionSchema('usage.five_hour_pause'),
+    non_claude_workers_on_stop: z.literal('continue', {
+      error: 'usage.non_claude_workers_on_stop must be "continue"',
+    }),
+  }),
+  context: z.object({
+    compact_at: fractionSchema('context.compact_at'),
+    clear_on_issue_done: z.boolean({ error: 'context.clear_on_issue_done must be a boolean' }),
+  }),
+});
+
+type RawConfig = z.infer<typeof configSchema>;
+
+function formatZodIssues(path: string, error: z.ZodError): string {
+  const parts = error.issues.map((issue) => {
+    const at = issue.path.length > 0 ? issue.path.join('.') : '(root)';
+    return `${at}: ${issue.message}`;
+  });
+  return `Invalid config in ${path}: ${parts.join('; ')}`;
+}
+
+/** Hostnames treated as loopback for `compression.proxy`. */
+function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host === '::1') return true;
+  const v4 = host.split('.');
+  if (
+    v4.length === 4 &&
+    v4[0] === '127' &&
+    v4.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function checkModelRef(value: string, known: Set<string>, path: string): void {
+  if (!known.has(value)) {
+    const options = [...known].sort().join(', ');
+    throw new ConfigError(`${path}: unknown model "${value}" (expected one of: ${options})`);
+  }
+}
+
+function checkAscending(values: number[], path: string): void {
+  for (let i = 1; i < values.length; i += 1) {
+    if (values[i]! <= values[i - 1]!) {
+      throw new ConfigError(`${path}: must be in ascending order (got [${values.join(', ')}])`);
+    }
+  }
+}
+
+/**
+ * Load and validate the orchestrator config.
+ *
+ * @param explicitPath optional path; otherwise `GENESIS_CONFIG`, otherwise
+ *   `<cwd>/genesis.config.yaml`.
+ * @throws ConfigError when the file is missing, is not valid YAML, or fails
+ *   validation. Every error names the bad field and its path.
+ */
+export function loadConfig(explicitPath?: string): GenesisConfig {
+  const resolvedPath = resolveConfigPath(explicitPath);
+
+  let raw: string;
+  try {
+    raw = readFileSync(resolvedPath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new ConfigError(`Config file not found: ${resolvedPath}`);
+    }
+    throw error;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(raw);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new ConfigError(`Invalid YAML in ${resolvedPath}: ${detail}`);
+  }
+
+  const result = configSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new ConfigError(formatZodIssues(resolvedPath, result.error));
+  }
+  const config: RawConfig = result.data;
+
+  // compression.proxy must be a loopback URL (the local Headroom proxy).
+  let proxyUrl: URL;
+  try {
+    proxyUrl = new URL(config.compression.proxy);
+  } catch {
+    throw new ConfigError(`compression.proxy: not a valid URL ("${config.compression.proxy}")`);
+  }
+  if (!isLoopbackHostname(proxyUrl.hostname)) {
+    throw new ConfigError(
+      `compression.proxy: must be a loopback URL (got host "${proxyUrl.hostname}" in "${config.compression.proxy}")`,
+    );
+  }
+
+  // Every model reference must point at a key in `models`.
+  const knownModels = new Set<string>(Object.keys(config.models));
+  for (const [role, assignment] of Object.entries(config.roles)) {
+    checkModelRef(assignment.model, knownModels, `roles.${role}.model`);
+  }
+  config.escalation.forEach((step, index) => {
+    if (typeof step !== 'string') {
+      checkModelRef(step.model, knownModels, `escalation.${index}.model`);
+    }
+  });
+  for (const [tier, override] of Object.entries(config.tiers)) {
+    checkModelRef(override.critic.model, knownModels, `tiers.${tier}.critic.model`);
+    if (override.max_rung !== undefined) {
+      checkModelRef(override.max_rung, knownModels, `tiers.${tier}.max_rung`);
+    }
+    if (override.start_rung !== undefined) {
+      checkModelRef(override.start_rung, knownModels, `tiers.${tier}.start_rung`);
+    }
+  }
+
+  // Usage thresholds are fractions (checked by the schema) in ascending order.
+  checkAscending(config.usage.weekly_alerts, 'usage.weekly_alerts');
+  checkAscending(config.usage.raise_options, 'usage.raise_options');
+
+  // Effort clamp: nothing above the cap passes through; each clamp warns.
+  const cap: Effort = config.limits.claude_max_effort;
+  for (const [role, assignment] of Object.entries(config.roles)) {
+    assignment.effort = clampEffort(
+      assignment.effort,
+      cap,
+      `roles.${role}.effort`,
+    ) as RawConfig['roles'][string]['effort'];
+  }
+  config.escalation.forEach((step, index) => {
+    if (typeof step !== 'string') {
+      step.effort = clampEffort(
+        step.effort,
+        cap,
+        `escalation.${index}.effort`,
+      ) as string as RawEffort;
+    }
+  });
+  for (const [tier, override] of Object.entries(config.tiers)) {
+    override.critic.effort = clampEffort(
+      override.critic.effort,
+      cap,
+      `tiers.${tier}.critic.effort`,
+    ) as RawEffort | undefined;
+  }
+
+  return config as unknown as GenesisConfig;
+}
