@@ -13,6 +13,17 @@ import { buildSnapshot, mapEventToWorldEvent } from '../world/snapshot.js';
 import { handleCommand } from '../world/commands.js';
 import type { WorldEvent, WorldCommand } from '../world/index.js';
 import type { ServeConfig, ServeDependencies } from './types.js';
+import {
+  HOT_RELOAD_SECTIONS,
+  MAX_CONFIG_BODY_BYTES,
+  MAX_WEEKLY_LIMIT,
+  PLAN_FIVE_HOUR_PAUSE,
+  PLAN_WEEKLY_LIMIT,
+  publicConfig,
+  saveConfigPatch,
+  type ConfigSaveRequest,
+} from '../config/index.js';
+import type { FactoryTier } from '../world/types.js';
 
 type PathImpl = Pick<typeof nodePath, 'resolve' | 'join' | 'sep'>;
 
@@ -152,18 +163,7 @@ export class GenesisServer {
 
     try {
       if (req.method === 'GET' && pathname === '/api/snapshot') {
-        const snapshot = await buildSnapshot({
-          factoryStore: this.deps.factoryStore.getState(),
-          usageLimits: this.deps.usageState,
-          escalation: this.deps.ladderConfig.escalation,
-          queuedIssues: [],
-          activeIssues: [],
-          eventLog: this.deps.eventLog.getAll(),
-          factoryTiers: { default: 'silver' },
-          headroomTokensSavedToday: 0,
-          proxyHealthy: true,
-          nowMs: Date.now(),
-        });
+        const snapshot = await this.currentSnapshot();
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(snapshot));
         return;
@@ -172,6 +172,11 @@ export class GenesisServer {
       if (req.method === 'GET' && pathname === '/api/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, version: this.deps.version }));
+        return;
+      }
+
+      if (pathname === '/api/config' && ['GET', 'PUT', 'OPTIONS'].includes(req.method ?? '')) {
+        await this.handleConfig(req, res);
         return;
       }
 
@@ -194,6 +199,153 @@ export class GenesisServer {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: message }));
     }
+  }
+
+  /** Snapshot of the world now; factory tiers come from the config's `factories` section. */
+  private currentSnapshot(): ReturnType<typeof buildSnapshot> {
+    const factoryTiers: Record<string, FactoryTier> = {};
+    for (const [id, settings] of Object.entries(this.deps.config.factories ?? {})) {
+      factoryTiers[id] = settings.tier;
+    }
+    return buildSnapshot({
+      factoryStore: this.deps.factoryStore.getState(),
+      usageLimits: this.deps.usageState,
+      escalation: this.deps.ladderConfig.escalation,
+      queuedIssues: [],
+      activeIssues: [],
+      eventLog: this.deps.eventLog.getAll(),
+      factoryTiers,
+      headroomTokensSavedToday: 0,
+      proxyHealthy: true,
+      nowMs: Date.now(),
+    });
+  }
+
+  /** Send JSON, with CORS headers when the caller's origin is allowed (client dev server on another port). */
+  private sendJson(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): void {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const origin = req.headers.origin;
+    if (origin && this.isAllowedOrigin(origin)) {
+      headers['Access-Control-Allow-Origin'] = origin;
+      headers['Vary'] = 'Origin';
+    }
+    res.writeHead(status, headers);
+    res.end(JSON.stringify(body));
+  }
+
+  /** Handle OPTIONS, GET and PUT on /api/config. */
+  private async handleConfig(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const origin = req.headers.origin;
+    // Host must be loopback (blocks DNS rebinding); a present Origin must be too, and PUT requires one.
+    if (!this.isAllowedHost(req.headers.host) || (origin !== undefined && !this.isAllowedOrigin(origin))) {
+      this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+
+    if (req.method === 'OPTIONS') {
+      if (!origin) {
+        this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+        return;
+      }
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Max-Age': '600',
+        Vary: 'Origin',
+      });
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET') {
+      this.sendJson(req, res, 200, {
+        config: publicConfig(this.deps.config),
+        hotReload: HOT_RELOAD_SECTIONS,
+        plan: {
+          weeklyLimit: PLAN_WEEKLY_LIMIT,
+          fiveHourPause: PLAN_FIVE_HOUR_PAUSE,
+          maxWeeklyLimit: MAX_WEEKLY_LIMIT,
+        },
+      });
+      return;
+    }
+
+    // PUT
+    if (!origin) {
+      this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+    if (!this.deps.configPath) {
+      this.sendJson(req, res, 501, { ok: false, error: 'This server was started without a config file to edit' });
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > MAX_CONFIG_BODY_BYTES) {
+        this.sendJson(req, res, 413, { ok: false, error: 'Request body too large' });
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    }
+
+    let body: unknown;
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+    } catch {
+      this.sendJson(req, res, 400, { ok: false, error: 'Invalid JSON' });
+      return;
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body) || !('changes' in body)) {
+      this.sendJson(req, res, 400, {
+        ok: false,
+        errors: [{ path: 'changes', message: 'is required', kind: 'validation' }],
+      });
+      return;
+    }
+
+    const request = body as ConfigSaveRequest;
+    const result = saveConfigPatch(this.deps.configPath, {
+      changes: request.changes,
+      explicitRaise: request.explicitRaise === true,
+    });
+    if (!result.ok) {
+      this.sendJson(req, res, 400, result);
+      return;
+    }
+
+    this.applyConfig(result.config, result.applied);
+    this.sendJson(req, res, 200, {
+      ok: true,
+      config: publicConfig(result.config),
+      changed: result.changed,
+      applied: result.applied,
+      restartRequired: result.restartRequired,
+    });
+  }
+
+  /** Swap in a saved config. Sections outside HOT_RELOAD_SECTIONS are reported, not applied. */
+  private applyConfig(config: ServeDependencies['config'], applied: string[]): void {
+    const previous = this.deps.config;
+    this.deps.config = config;
+    this.deps.ladderConfig = {
+      ...this.deps.ladderConfig,
+      escalation: config.escalation,
+      tiers: config.tiers,
+      roles: config.roles,
+    };
+    // A limit the owner raised by hand stays; only a limit still at the old default follows the new one.
+    if (
+      applied.includes('usage') &&
+      this.deps.usageState.weeklyLimit === previous.usage.weekly_limit_default
+    ) {
+      this.deps.usageState.weeklyLimit = config.usage.weekly_limit_default;
+    }
+    this.deps.onConfigReload?.(config, applied);
   }
 
   /** Handle POST /api/commands. */
@@ -287,18 +439,7 @@ export class GenesisServer {
 
     // Send hello with current snapshot
     try {
-      const snapshot = await buildSnapshot({
-        factoryStore: this.deps.factoryStore.getState(),
-        usageLimits: this.deps.usageState,
-        escalation: this.deps.ladderConfig.escalation,
-        queuedIssues: [],
-        activeIssues: [],
-        eventLog: this.deps.eventLog.getAll(),
-        factoryTiers: { 'default': 'silver' },
-        headroomTokensSavedToday: 0,
-        proxyHealthy: true,
-        nowMs: Date.now(),
-      });
+      const snapshot = await this.currentSnapshot();
       ws.send(JSON.stringify({ type: 'hello', snapshot }));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -425,6 +566,17 @@ export class GenesisServer {
 
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('Not Found');
+    }
+  }
+
+  /** Check the Host header names a loopback host (any port). */
+  private isAllowedHost(host: string | undefined): boolean {
+    if (!host) return false;
+    try {
+      const hostname = new URL(`http://${host}`).hostname;
+      return hostname === '127.0.0.1' || hostname === 'localhost';
+    } catch {
+      return false;
     }
   }
 

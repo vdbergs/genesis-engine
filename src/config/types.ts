@@ -194,6 +194,11 @@ export interface ApprovalsConfig {
  */
 export type ClaudeAuth = 'subscription' | 'api_key';
 
+/** Per-factory settings, keyed by factory id (`owner/repo`). A factory not listed is Silver. */
+export interface FactorySettings {
+  tier: TierName;
+}
+
 /** Root orchestrator config: one file holds every model/role/tier/limit assignment. */
 export interface GenesisConfig {
   /** Claude auth mode; the loader fills in `subscription` when omitted. */
@@ -205,6 +210,8 @@ export interface GenesisConfig {
   roles: RolesConfig;
   escalation: EscalationConfig;
   tiers: TiersConfig;
+  /** Tier per factory, set from the manager's console. */
+  factories?: Record<string, FactorySettings>;
   usage: UsageConfig;
   context: ContextConfig;
   tools: ToolsConfig;

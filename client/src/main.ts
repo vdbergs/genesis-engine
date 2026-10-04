@@ -4,6 +4,7 @@ import { startWorldData } from './data';
 import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
 import { mountAgentPanel } from './hud/agent-panel';
+import { mountConsole } from './hud/console';
 import { mountHud } from './hud/hud';
 import { fixtureSource } from './hud/source';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
@@ -177,6 +178,10 @@ const unmountHud = mountHud(
   fixtureSource(new URLSearchParams(location.search).get('fixture')),
 );
 import.meta.hot?.dispose(unmountHud);
+
+// Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).
+const managerConsole = mountConsole(hudRoot, { api: worldData.config, store: worldData.store });
+import.meta.hot?.dispose(() => managerConsole.destroy());
 
 // Right-click panel: what the agents in a factory are doing, in plain words.
 const agentPanel = mountAgentPanel(hudRoot, worldData.store, canvas);
