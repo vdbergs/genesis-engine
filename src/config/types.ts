@@ -51,6 +51,13 @@ export interface LimitsConfig {
   claude_max_effort: Effort;
 }
 
+export interface CapsConfig {
+  /** Daily token budgets per factory for each provider class (e.g., claude, opencode). */
+  daily_tokens_per_factory?: Record<string, number>;
+  /** Global limit on concurrent Claude sessions running simultaneously. */
+  max_concurrent_claude_sessions?: number;
+}
+
 export type CompressionRoute = 'all';
 
 export type OnProxyDown = 'restart_then_pause';
@@ -144,6 +151,7 @@ export interface DispatcherConfig {
 /** Root orchestrator config: one file holds every model/role/tier/limit assignment. */
 export interface GenesisConfig {
   limits: LimitsConfig;
+  caps?: CapsConfig;
   compression: CompressionConfig;
   models: ModelsConfig;
   roles: RolesConfig;
