@@ -9,6 +9,8 @@
  * future visuals.
  */
 
+import type { ModelProvider, ProviderMessage } from './types.js';
+
 /**
  * Event emitted when a local model's context is becoming full and compaction
  * is beginning.
@@ -133,4 +135,108 @@ export class ContextManager {
       }
     }
   }
+}
+
+/**
+ * Generate a handoff note by asking the model to summarize the current session.
+ *
+ * Called when context reaches the compaction threshold. Returns a note structure
+ * with goal, files changed, what works, what failed, and next step.
+ */
+export async function generateHandoffNote(
+  modelProvider: ModelProvider,
+  modelKey: string,
+  context: {
+    issueGoal: string;
+    currentDiff: string;
+    filesChanged: string[];
+  },
+): Promise<HandoffNote> {
+  const prompt = `You are helping an AI assistant manage context in a long-running session. The context window is now full and the session will restart with a handoff note.
+
+Issue goal: ${context.issueGoal}
+
+Files changed so far: ${context.filesChanged.length === 0 ? '(none yet)' : context.filesChanged.join(', ')}
+
+Current diff summary: ${context.currentDiff}
+
+Write a concise handoff note for the next session (JSON format with these exact fields):
+{
+  "timestamp": "ISO 8601 timestamp",
+  "goal": "Restate the goal in one sentence",
+  "filesChanged": ["list of changed files"],
+  "whatWorks": "What progress has been made and what should not be changed",
+  "whatFailed": "What approaches failed and why; guidance for what to try next",
+  "nextStep": "The immediate next action to take, one sentence"
+}
+
+Return ONLY the JSON object, no other text.`;
+
+  const response = await modelProvider.complete({
+    model: modelKey,
+    messages: [{ role: 'user', content: prompt }],
+  });
+
+  const text = response.text.trim();
+  // Extract JSON if wrapped in markdown code blocks
+  const jsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || [null, text];
+  const jsonText = jsonMatch[1] || text;
+
+  const note = JSON.parse(jsonText) as HandoffNote;
+  if (!note.timestamp || !note.goal || !note.filesChanged || !note.whatWorks || !note.whatFailed || !note.nextStep) {
+    throw new Error('Model response missing required handoff note fields');
+  }
+  return note;
+}
+
+/**
+ * Fresh session object returned when context compacts.
+ *
+ * Contains the system prompt and initial messages for a new session that
+ * continues from the previous one via a handoff note.
+ */
+export interface FreshSession {
+  systemPrompt: string;
+  initialMessages: ProviderMessage[];
+}
+
+/**
+ * Handle context compaction: ask model for note, write it, return fresh session.
+ *
+ * Called when a local model's context reaches the compaction threshold. Calls
+ * the model for a handoff note, writes it to the worktree, and returns a fresh
+ * session object pre-populated with the note so work can continue.
+ */
+export async function handleCompaction(
+  modelProvider: ModelProvider,
+  modelKey: string,
+  worktreePath: string,
+  systemPrompt: string,
+  issueGoal: string,
+  currentDiff: string,
+  filesChanged: string[],
+): Promise<FreshSession> {
+  // Import here to avoid circular dependencies
+  const { writeHandoffNote } = await import('./handoff.js');
+  const { buildSessionPromptWithNote } = await import('./handoff.js');
+
+  // Ask the model for a handoff note
+  const note = await generateHandoffNote(modelProvider, modelKey, {
+    issueGoal,
+    currentDiff,
+    filesChanged,
+  });
+
+  // Write the note to the worktree
+  await writeHandoffNote(worktreePath, note);
+
+  // Build the fresh session prompt with the note embedded
+  const sessionPrompt = buildSessionPromptWithNote(systemPrompt, note);
+
+  return {
+    systemPrompt: sessionPrompt,
+    initialMessages: [
+      { role: 'user', content: `Issue: ${issueGoal}\n\nCurrent diff:\n${currentDiff}` },
+    ],
+  };
 }
