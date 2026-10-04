@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { printChecks, runChecks } from './check/index.js';
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -14,14 +15,35 @@ function getVersion(): string {
   return pkg.version;
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const args = process.argv.slice(2);
+
   if (args.includes('--version') || args.includes('-V')) {
     process.stdout.write(`${getVersion()}\n`);
-    process.exit(0);
+    process.exitCode = 0;
+    return;
   }
-  process.stdout.write('genesis-engine: no command given. Try --version.\n');
-  process.exit(0);
+
+  if (args[0] === 'check') {
+    let configPath: string | undefined;
+    for (let i = 1; i < args.length; i += 1) {
+      if (args[i] === '--config' && i + 1 < args.length) {
+        configPath = args[i + 1];
+        i += 1;
+      }
+    }
+    const report = await runChecks(configPath);
+    const exitCode = printChecks(report);
+    process.exitCode = exitCode;
+    return;
+  }
+
+  process.stdout.write('genesis-engine: no command given. Try --version or check.\n');
+  process.exitCode = 0;
 }
 
-main();
+main().catch((error: unknown) => {
+  const detail = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`error: ${detail}\n`);
+  process.exitCode = 1;
+});

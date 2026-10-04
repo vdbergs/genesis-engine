@@ -152,10 +152,26 @@ const tierOverrideSchema = z.object({
   start_rung: z.string().min(1, 'start_rung must not be empty').optional(),
 });
 
+const rulesClassifierSchema = z.object({
+  risk_keywords: z.array(z.string().min(1), { error: 'dispatcher.rules.risk_keywords must be an array of strings' }),
+  risk_labels: z.array(z.string().min(1), { error: 'dispatcher.rules.risk_labels must be an array of strings' }),
+  small_keywords: z.array(z.string().min(1), { error: 'dispatcher.rules.small_keywords must be an array of strings' }),
+});
+
 const configSchema = z.object({
   limits: z.object({
     claude_max_effort: capSchema,
   }),
+  caps: z
+    .object({
+      daily_tokens_per_factory: z.record(z.string().min(1), z.number().positive()).optional(),
+      max_concurrent_claude_sessions: z
+        .number({ error: 'caps.max_concurrent_claude_sessions must be a number' })
+        .int('caps.max_concurrent_claude_sessions must be an integer')
+        .positive('caps.max_concurrent_claude_sessions must be > 0')
+        .optional(),
+    })
+    .optional(),
   compression: z.object({
     proxy: z
       .string({ error: 'compression.proxy must be a string' })
@@ -192,6 +208,10 @@ const configSchema = z.object({
   context: z.object({
     compact_at: fractionSchema('context.compact_at'),
     clear_on_issue_done: z.boolean({ error: 'context.clear_on_issue_done must be a boolean' }),
+  }),
+  dispatcher: z.object({
+    classifier: z.literal('rules', { error: 'dispatcher.classifier must be "rules"' }),
+    rules: rulesClassifierSchema.optional(),
   }),
 });
 
@@ -304,6 +324,11 @@ export function loadConfig(explicitPath?: string): GenesisConfig {
     if (override.start_rung !== undefined) {
       checkModelRef(override.start_rung, knownModels, `tiers.${tier}.start_rung`);
     }
+  }
+
+  // Dispatcher config: rules classifier must have rules defined.
+  if (config.dispatcher.classifier === 'rules' && !config.dispatcher.rules) {
+    throw new ConfigError('dispatcher.classifier=rules requires dispatcher.rules to be defined');
   }
 
   // Usage thresholds are fractions (checked by the schema) in ascending order.

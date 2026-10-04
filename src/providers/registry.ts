@@ -10,6 +10,8 @@
  * Claude models are wrapped so every request carries an explicit effort,
  * clamped to the medium cap (plan principle 3).
  */
+import type { CompressionConfig } from '../config/types.js';
+import { OllamaProvider } from './ollama.js';
 import {
   clampClaudeEffort,
   type ModelProvider,
@@ -79,6 +81,11 @@ class UnimplementedAdapter implements ModelProvider {
   }
 }
 
+export interface CreateProviderOptions {
+  /** Compression config for Ollama and other local providers (optional for testing). */
+  compression?: CompressionConfig;
+}
+
 /**
  * Build the provider for a config model key.
  *
@@ -89,6 +96,7 @@ export function createProvider(
   modelKey: string,
   config: RegistryConfig,
   backends: ProviderBackends = {},
+  options: CreateProviderOptions = {},
 ): ModelProvider {
   const entry = config.models[modelKey];
   if (entry === undefined) {
@@ -101,7 +109,24 @@ export function createProvider(
         `Known kinds: ${KNOWN_PROVIDER_KINDS.join(', ')}.`,
     );
   }
-  const backend = backends[entry.provider] ?? new UnimplementedAdapter(entry.provider, modelKey);
+
+  let backend = backends[entry.provider];
+  if (backend === undefined) {
+    if (entry.provider === 'ollama' && options.compression) {
+      const ollamaEntry = entry as RegistryModelEntry & { provider: 'ollama' };
+      backend = new OllamaProvider(
+        options.compression,
+        {
+          provider: 'ollama',
+          id: ollamaEntry.id,
+          num_ctx: ollamaEntry.num_ctx ?? 65536,
+        },
+      );
+    } else {
+      backend = new UnimplementedAdapter(entry.provider, modelKey);
+    }
+  }
+
   if (isClaudeKind(entry.provider)) {
     return new ClaudeEffortProvider(backend);
   }

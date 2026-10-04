@@ -68,6 +68,10 @@ function createTestConfig(overrides?: Partial<GenesisConfig>): GenesisConfig {
       compact_at: 0.7,
       clear_on_issue_done: true,
     },
+    dispatcher: {
+      classifier: 'rules',
+      rules: { risk_keywords: ['auth'], risk_labels: [], small_keywords: ['typo'] },
+    },
     ...overrides,
   };
   return base;

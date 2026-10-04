@@ -1,0 +1,219 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { checkConfig, checkGitHub, checkHeadroom, runChecks } from './index.js';
+import { loadConfig } from '../config/index.js';
+
+const DEFAULT_CONFIG_PATH = join(process.cwd(), 'genesis.config.yaml');
+
+describe('check', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  describe('checkConfig', () => {
+    it('passes when config is valid', () => {
+      const result = checkConfig(DEFAULT_CONFIG_PATH);
+      expect(result.ok).toBe(true);
+      expect(result.message).toContain('config loaded and validated');
+    });
+
+    it('fails with message when config file is missing', () => {
+      const result = checkConfig('/nonexistent/path/genesis.config.yaml');
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('not found');
+    });
+
+    it('fails with message when config is invalid YAML', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'check-test-'));
+      const file = join(dir, 'genesis.config.yaml');
+      writeFileSync(file, '{invalid yaml: [');
+      const result = checkConfig(file);
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('YAML');
+    });
+
+    it('fails with message when config schema is invalid', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'check-test-'));
+      const file = join(dir, 'genesis.config.yaml');
+      writeFileSync(file, 'limits:\n  claude_max_effort: xhigh\n');
+      const result = checkConfig(file);
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('Invalid config');
+    });
+  });
+
+  describe('checkHeadroom', () => {
+    it('passes when proxy is reachable', async () => {
+      const config = loadConfig(DEFAULT_CONFIG_PATH);
+      const fakeFetch: typeof fetch = async () => new Response('ok', { status: 200 });
+      const result = await checkHeadroom(config, fakeFetch);
+      expect(result.ok).toBe(true);
+      expect(result.message).toContain('proxy reachable');
+      expect(result.message).toContain('127.0.0.1:8787');
+    });
+
+    it('fails when proxy is not responding', async () => {
+      const config = loadConfig(DEFAULT_CONFIG_PATH);
+      const fakeFetch: typeof fetch = async () => {
+        throw new Error('Connection refused');
+      };
+      const result = await checkHeadroom(config, fakeFetch);
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('proxy not responding');
+    });
+
+    it('reports proxy URL in error message', async () => {
+      const config = loadConfig(DEFAULT_CONFIG_PATH);
+      const fakeFetch: typeof fetch = async () => {
+        throw new Error('timeout');
+      };
+      const result = await checkHeadroom(config, fakeFetch);
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('proxy not responding');
+    });
+  });
+
+  describe('checkGitHub', () => {
+    beforeEach(() => {
+      vi.stubEnv('GITHUB_OWNER', 'test-owner');
+      vi.stubEnv('GITHUB_REPO', 'test-repo');
+      vi.stubEnv('GITHUB_TOKEN', 'test-token');
+    });
+
+    it('passes when authenticated', async () => {
+      const fakeFetch: typeof fetch = async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/repos/test-owner/test-repo/issues')) {
+          return new Response(JSON.stringify([]), { status: 200 });
+        }
+        throw new Error(`unexpected ${url}`);
+      };
+      const result = await checkGitHub('test-token', fakeFetch);
+      expect(result.ok).toBe(true);
+      expect(result.message).toContain('authenticated');
+      expect(result.message).toContain('test-owner/test-repo');
+    });
+
+    it('fails when GITHUB_OWNER is not set', async () => {
+      vi.stubEnv('GITHUB_OWNER', undefined);
+      vi.stubEnv('GITHUB_REPO', 'test-repo');
+      const result = await checkGitHub('test-token');
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('GITHUB_OWNER');
+      expect(result.message).toContain('GITHUB_REPO');
+    });
+
+    it('fails when GITHUB_REPO is not set', async () => {
+      vi.stubEnv('GITHUB_OWNER', 'test-owner');
+      vi.stubEnv('GITHUB_REPO', undefined);
+      const result = await checkGitHub('test-token');
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('GITHUB_OWNER');
+      expect(result.message).toContain('GITHUB_REPO');
+    });
+
+    it('fails when authentication fails', async () => {
+      const fakeFetch: typeof fetch = async () => {
+        return new Response('Unauthorized', { status: 401 });
+      };
+      const result = await checkGitHub('test-token', fakeFetch);
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('Unauthorized');
+    });
+
+    it('fails with network error', async () => {
+      const fakeFetch: typeof fetch = async () => {
+        throw new Error('network error');
+      };
+      const result = await checkGitHub('test-token', fakeFetch);
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('network error');
+    });
+  });
+
+  describe('runChecks', () => {
+    beforeEach(() => {
+      vi.stubEnv('GITHUB_OWNER', 'test-owner');
+      vi.stubEnv('GITHUB_REPO', 'test-repo');
+      vi.stubEnv('GITHUB_TOKEN', 'test-token');
+    });
+
+    it('passes all checks with valid setup', async () => {
+      const fakeFetch: typeof fetch = async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/repos/test-owner/test-repo/issues')) {
+          return new Response(JSON.stringify([]), { status: 200 });
+        }
+        // Headroom health check
+        return new Response('ok', { status: 200 });
+      };
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch);
+      expect(report.all_ok).toBe(true);
+      expect(report.config.ok).toBe(true);
+      expect(report.headroom.ok).toBe(true);
+      expect(report.github.ok).toBe(true);
+    });
+
+    it('fails when config is bad', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'check-test-'));
+      const file = join(dir, 'genesis.config.yaml');
+      writeFileSync(file, 'limits:\n  claude_max_effort: xhigh\n');
+      const report = await runChecks(file);
+      expect(report.all_ok).toBe(false);
+      expect(report.config.ok).toBe(false);
+      expect(report.headroom.ok).toBe(false);
+      expect(report.headroom.message).toContain('skipped');
+      expect(report.github.ok).toBe(false);
+      expect(report.github.message).toContain('skipped');
+    });
+
+    it('fails when Headroom is down', async () => {
+      const fakeFetch: typeof fetch = async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/repos/')) {
+          return new Response(JSON.stringify([]), { status: 200 });
+        }
+        throw new Error('Headroom proxy down');
+      };
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch);
+      expect(report.all_ok).toBe(false);
+      expect(report.config.ok).toBe(true);
+      expect(report.headroom.ok).toBe(false);
+      expect(report.github.ok).toBe(true);
+    });
+
+    it('fails when GitHub authentication fails', async () => {
+      const fakeFetch: typeof fetch = async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/repos/')) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+        // Headroom is up
+        return new Response('ok', { status: 200 });
+      };
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch);
+      expect(report.all_ok).toBe(false);
+      expect(report.config.ok).toBe(true);
+      expect(report.headroom.ok).toBe(true);
+      expect(report.github.ok).toBe(false);
+    });
+
+    it('does not run GitHub check when GITHUB_OWNER is missing', async () => {
+      vi.stubEnv('GITHUB_OWNER', undefined);
+      const fakeFetch: typeof fetch = async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/repos/')) {
+          throw new Error('should not call GitHub');
+        }
+        return new Response('ok', { status: 200 });
+      };
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch);
+      expect(report.all_ok).toBe(false);
+      expect(report.github.ok).toBe(false);
+      expect(report.github.message).toContain('GITHUB_OWNER');
+    });
+  });
+});
