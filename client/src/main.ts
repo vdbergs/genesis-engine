@@ -299,9 +299,8 @@ function updateUI(snapshot: WorldSnapshot): void {
   // Show factory panel (default to first, or selected one)
   if (snapshot.factories.length > 0) {
     const factoryId = selectedFactoryId || snapshot.factories[0].id;
-    if (!activeFactoryPanel) {
-      updateFactoryPanel(snapshot, factoryId);
-    }
+    // Always update the factory panel to reflect current state
+    updateFactoryPanel(snapshot, factoryId);
   }
 
   // Show limit prompt if awaiting CEO
