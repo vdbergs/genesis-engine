@@ -86,6 +86,14 @@ function insideWorktree(worktree: string, target: string): boolean {
 const BLOCKED_COMMANDS = /(^|[\s;&|(])(git\s+push|gh|curl|wget)(\s|$)/;
 
 /**
+ * Git commands that move branches or worktrees. The orchestrator owns the branch;
+ * on 2026-10-05 a worker's session switched the main checkout to its issue branch.
+ * `git checkout <ref> -- <paths>` (restore files) and `git merge` stay allowed.
+ */
+const BRANCH_COMMANDS =
+  /(^|[\s;&|(])git\s+(?:-c\s+\S+\s+)*(switch|worktree|stash|reset\s+--hard|clean\s+-\S*f|branch\s+-[^\s]*[dDfmM]|checkout(?![^;&|]*\s--(\s|$)))/;
+
+/**
  * Best-effort restriction of a Claude Code tool call to the worktree.
  *
  * File tools must target paths inside it (symlinks resolved). Shell commands
@@ -116,6 +124,12 @@ export function guardToolUse(
     const command = typeof input.command === 'string' ? input.command : '';
     if (BLOCKED_COMMANDS.test(command)) {
       return deny('git push, gh, curl and wget are not allowed; the orchestrator publishes your work');
+    }
+    if (BRANCH_COMMANDS.test(command)) {
+      return deny(
+        'Switching branches, stashing, hard resets and worktree commands are not allowed; stay on the branch you were given. ' +
+          'To bring in another branch use `git merge`; to restore files use `git checkout <ref> -- <paths>`.',
+      );
     }
     for (const token of command.split(/[\s"'=<>|;&()]+/)) {
       if (token === '' || token === '/dev/null') {

@@ -9,6 +9,7 @@
  * - Worktrees live under `<repoRoot>/.genesis/worktrees`.
  */
 
+import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
@@ -91,6 +92,19 @@ export interface RealIssueRunnerOptions {
    */
   activity?: Map<number, number>;
   run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
+  /** Branch checked out in the main checkout; defaults to asking git. */
+  mainBranch?: () => Promise<string>;
+}
+
+/** The main checkout must stay on the default branch: the view and dist are built from it. */
+const MAIN_BRANCH = 'main';
+
+function currentBranch(repoRoot: string): Promise<string> {
+  return new Promise((resolve) => {
+    execFile('git', ['branch', '--show-current'], { cwd: repoRoot }, (error, stdout) => {
+      resolve(error ? '' : stdout.trim());
+    });
+  });
 }
 
 /** The loop's {@link IssueRunner}, backed by {@link runIssue}. */
@@ -129,6 +143,13 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         eventLog: options.eventLog,
       }).finally(() => activity?.delete(issue.number));
       console.log(`Issue #${issue.number}: ${result.outcome} (${result.message})`);
+      // Workers run in their own worktree; if the main checkout moved anyway, say so loudly.
+      const branch = await (options.mainBranch ?? (() => currentBranch(repoRoot)))();
+      if (branch !== '' && branch !== MAIN_BRANCH) {
+        const summary = `The main checkout is on "${branch}", not ${MAIN_BRANCH}, after issue #${issue.number}. Switch it back before rebuilding.`;
+        console.error(`WARNING: ${summary}`);
+        await notifier.send({ type: 'needs_you', factory: factoryId, summary }).catch(() => undefined);
+      }
       if (result.outcome === 'error' || result.outcome === 'stopped') {
         for (const label of IN_PROGRESS_LABELS) {
           await github.removeLabel(issue.number, label).catch(() => undefined);
