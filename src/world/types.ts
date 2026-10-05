@@ -101,6 +101,8 @@ export interface Factory {
   zones: Zone[];
   /** Pull requests waiting for review. */
   dockQueue: DockQueueItem[];
+  /** Open issues waiting on the owner (labelled needs-you, not parked). */
+  needsYou?: number[];
 }
 
 /** Pending CEO proposal summary for display. */

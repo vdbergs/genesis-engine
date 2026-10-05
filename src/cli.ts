@@ -88,7 +88,8 @@ async function main(): Promise<void> {
 
       const { runLoop, poller, chiefEngineer, ceo, cleanup } = await buildRunLoop({
         config,
-        factoryId: 'default',
+        // The same id `genesis serve` shows, so the view matches the run's events.
+        factoryId: `${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,
         stateDir,
         useRealGitHub: !fakeGitHub,
         issueFilter: (issue) =>

@@ -119,6 +119,7 @@ export function pendingNeedsYou(
     if (e.kind !== 'needs_you' || dismissed.has(e.issue)) continue;
     const factory = factories.find((f) => f.id === e.factory);
     if (!factory || factory.nameplate !== 'needs-you') continue;
+    if (factory.needsYou && !factory.needsYou.includes(e.issue)) continue;
     const resolved = events.some(
       (x) =>
         x.kind === 'issue_finished' &&
