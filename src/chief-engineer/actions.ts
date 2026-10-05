@@ -24,18 +24,32 @@ export interface ChiefEngineerActionsOptions {
   /** Model for the fix; `roles.chief_engineer`. */
   role: RoleAssignment;
   testCommand?: string;
+  /** True when the run loop is working this issue; the fix then stands aside. */
+  isActive?: (issue: number) => boolean;
 }
 
 /** Labels that mean Genesis is working an issue; clearing them requeues it. */
 const GENESIS_LABELS = [STATE_LABELS.working, STATE_LABELS.review, STATE_LABELS.approved];
 
-/** Files a unified diff touches. */
-function filesInDiff(diff: string): number {
-  return (diff.match(/^diff --git /gm) ?? []).length;
+/** A unified diff split per file, keyed by its `diff --git` header. */
+function diffByFile(diff: string): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const chunk of diff.split(/^(?=diff --git )/m)) {
+    if (chunk.startsWith('diff --git ')) files.set(chunk.slice(0, chunk.indexOf('\n')), chunk);
+  }
+  return files;
+}
+
+/** Files the fix changed: those whose diff against the base is new or differs from before it. */
+export function filesChangedByFix(before: string, after: string): number {
+  const old = diffByFile(before);
+  let changed = 0;
+  for (const [header, chunk] of diffByFile(after)) if (old.get(header) !== chunk) changed++;
+  return changed;
 }
 
 export function createChiefEngineerActions(options: ChiefEngineerActionsOptions): ChiefEngineerActions {
-  const { github, notifier, factoryId, workspace, worker, provider, role, testCommand } = options;
+  const { github, notifier, factoryId, workspace, worker, provider, role, testCommand, isActive } = options;
 
   const requeue = async (issue: number | undefined): Promise<void> => {
     if (issue === undefined) throw new Error('no issue to requeue');
@@ -55,8 +69,15 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
     async fix(pr, instructions) {
       if (pr.issue === undefined) throw new Error(`PR #${pr.number} has no issue to work in a worktree`);
       const issue = pr.issue;
+      // The worktree and branch are keyed by the issue; pushing there only helps if that is the PR's branch.
+      if (pr.branch !== `genesis/issue-${issue}`) {
+        throw new Error(`PR #${pr.number} is on ${pr.branch}, not genesis/issue-${issue}; cannot fix it in place`);
+      }
+      if (isActive?.(issue)) throw new Error(`issue #${issue} is being worked by the run loop; not touching its worktree`);
+      // Throws when the worktree exists, before the try, so we never remove one we did not create.
       const worktree = await workspace.create(issue);
       try {
+        const before = await workspace.diff(issue);
         const fixIssue: GitHubIssue = {
           number: issue,
           title: `Fix PR #${pr.number}`,
@@ -74,7 +95,7 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
         });
         if (result.outcome !== 'done') throw new Error(`fix worker ended ${result.outcome}`);
         await workspace.commitAll(issue, `Chief Engineer: fix PR #${pr.number}`);
-        const files = filesInDiff(await workspace.diff(issue));
+        const files = filesChangedByFix(before, await workspace.diff(issue));
         if (files > MAX_FIX_FILES) throw new Error(`fix touched ${files} files, more than ${MAX_FIX_FILES}; not pushed`);
         await workspace.push(issue);
       } finally {
@@ -97,7 +118,7 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
     },
 
     async prioritise(issues) {
-      // The queue has no priority field yet: record the order for the owner.
+      // Advisory only: the queue has no priority field yet, so this just records the order for the owner.
       console.log(`Chief Engineer: critical path ${issues.map((n) => `#${n}`).join(', ')}`);
     },
 
@@ -106,7 +127,9 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
         await github.addLabels(target, [NEEDS_YOU_LABEL]);
         await github.comment(target, `**Chief Engineer:** ${message}`);
       }
-      await notifier.send({ type: 'needs_you', factory: factoryId, issue: target ?? 0, summary: message });
+      // The target may be a PR or an issue, so it goes in the summary rather than the issue field.
+      const summary = target === undefined ? message : `#${target}: ${message}`;
+      await notifier.send({ type: 'needs_you', factory: factoryId, summary });
     },
   };
 }

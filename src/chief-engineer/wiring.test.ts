@@ -3,7 +3,7 @@
  * FakeGitHub, the real approvals policy and a fake notifier.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -18,7 +18,7 @@ import { FakeGitHub } from '../github/fake.js';
 import { FakeNotifier } from '../notify/fake.js';
 import { FakeProvider } from '../providers/fake.js';
 import { ChiefEngineer } from './index.js';
-import { createChiefEngineerActions } from './actions.js';
+import { createChiefEngineerActions, filesChangedByFix } from './actions.js';
 import { createChiefEngineerSchedule } from './schedule.js';
 import { buildSnapshot, classifyCiFailure, QA_LABELS, QA_REQUESTED_LABEL } from './snapshot.js';
 
@@ -188,7 +188,7 @@ describe('Chief Engineer wiring', () => {
 
     expect(github.getPullRequest(pr).labels).toContain('needs-you');
     expect(notifier.messages).toEqual([
-      { type: 'needs_you', factory: 'o/r', issue: pr, summary: 'look at this' },
+      { type: 'needs_you', factory: 'o/r', summary: `#${pr}: look at this` },
     ]);
   });
 
@@ -214,5 +214,56 @@ describe('Chief Engineer wiring', () => {
     schedule.start();
     await schedule.stop();
     expect(logs).toEqual([]);
+  });
+});
+
+describe('fix guard and schedule', () => {
+  const chunk = (file: string, body: string) => `diff --git a/${file} b/${file}\n${body}\n`;
+
+  it('counts only the files the fix changed, not the whole PR', () => {
+    const before = chunk('a.ts', '+1') + chunk('b.ts', '+2') + chunk('c.ts', '+3');
+    const after = chunk('a.ts', '+1') + chunk('b.ts', '+2 fixed') + chunk('c.ts', '+3') + chunk('d.ts', '+4');
+    expect(filesChangedByFix(before, after)).toBe(2);
+  });
+
+  it('refuses to fix a PR whose branch is not the issue branch', async () => {
+    const actions = createChiefEngineerActions({
+      github,
+      notifier,
+      factoryId: 'f',
+      workspace: {} as never,
+      worker: (async () => ({ outcome: 'done' })) as never,
+      provider: new FakeProvider(),
+      role: { model: 'opus' },
+    });
+    const pr = { number: 5, branch: 'other-branch', issue: 9, ci: 'red', qa: undefined } as never;
+    await expect(actions.fix(pr, 'x')).rejects.toThrow(/other-branch/);
+  });
+
+  it('skips a poll while a wake-up is still running', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const release: Array<() => void> = [];
+      const schedule = createChiefEngineerSchedule({
+        engineer: { tick: async () => [] } as never,
+        snapshot: () =>
+          new Promise((resolveSnapshot) => {
+            calls++;
+            release.push(() => resolveSnapshot({} as never));
+          }),
+        pollMs: 10,
+        log: () => undefined,
+      });
+      schedule.start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(calls).toBe(1);
+      release[0]!();
+      const stopped = schedule.stop();
+      await vi.advanceTimersByTimeAsync(0);
+      await stopped;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -225,6 +225,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
         provider,
         role,
         testCommand: 'test',
+        isActive: (issue) => runLoop.inFlight().some((run) => run.issue === issue),
       }),
       provider,
       role,

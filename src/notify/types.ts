@@ -30,7 +30,8 @@ export interface FiveHourPauseNotification {
 export interface NeedsYouNotification {
   type: 'needs_you';
   factory: string;
-  issue: number;
+  /** Absent when the item is not tied to one issue. */
+  issue?: number;
   summary: string;
 }
 

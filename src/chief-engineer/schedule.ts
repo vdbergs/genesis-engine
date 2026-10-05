@@ -31,8 +31,10 @@ export function createChiefEngineerSchedule(options: ChiefEngineerScheduleOption
   const { engineer, snapshot, pollMs = 60_000, log = console.log } = options;
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<DecisionRecord[]> = Promise.resolve([]);
+  let pending = 0;
 
   const wake = (): Promise<DecisionRecord[]> => {
+    pending++;
     running = running.then(async () => {
       try {
         const records = await engineer.tick(await snapshot());
@@ -41,6 +43,8 @@ export function createChiefEngineerSchedule(options: ChiefEngineerScheduleOption
       } catch (error) {
         log(`Chief Engineer: wake-up failed: ${error instanceof Error ? error.message : String(error)}`);
         return [];
+      } finally {
+        pending--;
       }
     });
     return running;
@@ -50,7 +54,10 @@ export function createChiefEngineerSchedule(options: ChiefEngineerScheduleOption
     wake,
     start() {
       if (timer !== null) return;
-      timer = setInterval(() => void wake(), pollMs);
+      // Skip a poll while a wake-up is still running, so slow ticks cannot queue up.
+      timer = setInterval(() => {
+        if (pending === 0) void wake();
+      }, pollMs);
       void wake();
     },
     async stop() {
