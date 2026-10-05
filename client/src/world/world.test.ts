@@ -10,6 +10,7 @@ import { GE } from './palette';
 import { WorldStore } from '../data/store';
 import type { AgentFigure } from './figures';
 import { figureSpot, pressSpot, REVIEW_PRESS_POS } from './visuals';
+import { isVisitor } from './visits';
 
 /** A canvas stand-in for Node: records the text drawn on it. */
 function fakeCanvas(): HTMLCanvasElement {
@@ -193,6 +194,7 @@ describe('FactoryMesh', () => {
     for (const zone of mesh.zoneMeshes.values()) zone.group.traverse((o) => shared.add(o));
     mesh.dockMesh.group.traverse((o) => shared.add(o));
     mesh.reviewPressMesh.group.traverse((o) => shared.add(o));
+    mesh.visitorsMesh.group.traverse((o) => shared.add(o));
     mesh.group.traverse((obj) => {
       const watch = (r: { dispose(): void }) => {
         const spy = vi.fn();
@@ -355,7 +357,8 @@ describe('World with the busy fixture', () => {
   it('shows working figures, reviewing figures, clutter and crates', () => {
     const { zone, press, mesh } = live();
     const agents = busy.zones[0]!.agents;
-    const workers = agents.filter((a) => a.role !== 'reviewer' && a.role !== 'critic');
+    // Rescues arrive from HQ as visitors rather than standing in the zone.
+    const workers = agents.filter((a) => a.role !== 'reviewer' && a.role !== 'critic' && !isVisitor(a));
     const reviewers = agents.filter((a) => a.role === 'reviewer' || a.role === 'critic');
     expect(workers.length).toBeGreaterThan(0);
     expect(reviewers.length).toBeGreaterThan(0);
