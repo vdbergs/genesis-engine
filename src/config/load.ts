@@ -145,6 +145,7 @@ const rolesSchema = z
     critic: roleAssignmentSchema,
     qa_report: roleAssignmentSchema,
     summariser: roleAssignmentSchema,
+    chief_engineer: roleAssignmentSchema,
   })
   .catchall(roleAssignmentSchema);
 
@@ -178,6 +179,16 @@ const approvalRuleSchema = z.object({
   kind: z.string({ error: 'approvals rule kind must be a string' }).min(1, 'approvals rule kind must not be empty'),
   match: z.string({ error: 'approvals rule match must be a string' }).min(1, 'approvals rule match must not be empty'),
 });
+
+const positiveInt = (name: string) =>
+  z.number({ error: `${name} must be a number` }).int(`${name} must be an integer`).positive(`${name} must be > 0`);
+
+const chiefEngineerSchema = z.object({
+  backstop_minutes: positiveInt('chief_engineer.backstop_minutes'),
+  silent_agent_minutes: positiveInt('chief_engineer.silent_agent_minutes'),
+  no_merge_minutes: positiveInt('chief_engineer.no_merge_minutes'),
+  daily_token_cap: positiveInt('chief_engineer.daily_token_cap'),
+}).strict();
 
 const approvalsSchema = z.object({
   allow: z.array(approvalRuleSchema, { error: 'approvals.allow must be an array' }),
@@ -266,6 +277,7 @@ const configSchema = z.object({
     rules: rulesClassifierSchema.optional(),
   }),
   approvals: approvalsSchema.optional(),
+  chief_engineer: chiefEngineerSchema.optional(),
 });
 
 type RawConfig = z.infer<typeof configSchema>;
