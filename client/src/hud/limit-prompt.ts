@@ -1,10 +1,11 @@
 import type { WorldStore } from '../data';
-import { keepClosedCommand, raiseCommand, raiseOptions, type CommandSink } from './controls';
+import { keepClosedCommand, raiseCommand, type CommandSink } from './controls';
 import { el, modalShell } from './dom';
 import { makeModal } from './modal';
 
 export interface LimitPrompt {
   destroy(): void;
+  reopen(): void;
 }
 
 /**
@@ -30,16 +31,48 @@ export function mountLimitPrompt(
   title.id = 'ge-limit-title';
   const message = el('p', { cls: 'ge-limit-message', testid: 'limit-message' });
   const options = el('div', { cls: 'ge-limit-options' });
+  const error = el('p', { cls: 'ge-limit-error', testid: 'limit-error' });
   const body = el('div', { cls: 'ge-modal-content' });
-  body.append(title, message, options);
+  body.append(title, message, options, error);
   dialog.append(body);
 
-  const modal = makeModal(dialog, backdrop);
   let wasAwaiting = false;
+  let sending = false;
 
-  const choose = (command: ReturnType<typeof keepClosedCommand>): void => {
-    void sink.send(command);
-    modal.close();
+  const modal = makeModal(dialog, backdrop, {
+    onEscape: () => {
+      wasAwaiting = false;
+      modal.close();
+    },
+  });
+
+  const clearError = (): void => {
+    error.textContent = '';
+  };
+
+  const showError = (message: string): void => {
+    error.textContent = message;
+  };
+
+  const disableButtons = (disabled: boolean): void => {
+    for (const btn of options.querySelectorAll('button')) {
+      (btn as HTMLButtonElement).disabled = disabled;
+    }
+  };
+
+  const choose = async (command: ReturnType<typeof keepClosedCommand>): Promise<void> => {
+    if (sending) return;
+    sending = true;
+    clearError();
+    disableButtons(true);
+    try {
+      await sink.send(command);
+      modal.close();
+    } catch (err) {
+      sending = false;
+      disableButtons(false);
+      showError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const sync = (): void => {
@@ -52,16 +85,18 @@ export function mountLimitPrompt(
     }
     if (wasAwaiting) return;
     wasAwaiting = true;
+    clearError();
+    sending = false;
     message.textContent = `Claude work stopped at ${Math.round(usage.currentLimit * 100)}% of the week. Raise the limit or keep it closed until reset.`;
     options.replaceChildren();
-    for (const option of raiseOptions(usage)) {
+    for (const option of usage.raiseOptions) {
       const pct = Math.round(option * 100);
       const btn = el('button', {
         cls: 'ge-limit-option',
         testid: `limit-raise-${pct}`,
         text: `Raise to ${pct}%`,
       });
-      btn.addEventListener('click', () => choose(raiseCommand(option)));
+      btn.addEventListener('click', () => void choose(raiseCommand(option)));
       options.append(btn);
     }
     const keep = el('button', {
@@ -69,7 +104,7 @@ export function mountLimitPrompt(
       testid: 'limit-keep-closed',
       text: 'Keep closed until reset',
     });
-    keep.addEventListener('click', () => choose(keepClosedCommand()));
+    keep.addEventListener('click', () => void choose(keepClosedCommand()));
     options.append(keep);
     modal.open();
   };
@@ -78,6 +113,10 @@ export function mountLimitPrompt(
   const unsubscribe = store.subscribe('usage', sync);
 
   return {
+    reopen() {
+      wasAwaiting = false;
+      sync();
+    },
     destroy() {
       unsubscribe();
       modal.close();

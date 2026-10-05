@@ -456,6 +456,7 @@ describe('World snapshot', () => {
             alertLevel: 'green',
             awaitingCEO: false,
             headroomTokensSavedToday: 1000,
+            raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
           },
           proxyHealthy: true,
         },
@@ -497,6 +498,7 @@ describe('World snapshot', () => {
         alertLevel: 'amber',
         awaitingCEO: false,
         headroomTokensSavedToday: 1000,
+        raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
       };
 
       expect(['green', 'amber', 'red']).toContain(usage.alertLevel);

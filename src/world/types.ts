@@ -121,6 +121,8 @@ export interface Usage {
   awaitingCEO: boolean;
   /** Tokens saved today by Headroom compression. */
   headroomTokensSavedToday: number;
+  /** Raise options above the current limit. */
+  raiseOptions: number[];
 }
 
 /** World event: discriminated union of factory and orchestrator lifecycle events. */

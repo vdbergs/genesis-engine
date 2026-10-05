@@ -94,6 +94,8 @@ export interface SnapshotDeps {
   nowMs: number;
 }
 
+const DEFAULT_RAISE_OPTIONS = [0.6, 0.7, 0.8, 0.9, 0.99];
+
 /** Map alert level from usage metrics. */
 function computeAlertLevel(
   weeklyFraction: number,
@@ -110,6 +112,14 @@ function computeAlertLevel(
     return 'amber';
   }
   return 'green';
+}
+
+/** Raise options above the current limit. */
+function computeRaiseOptions(
+  currentLimit: number,
+  options: number[] = DEFAULT_RAISE_OPTIONS,
+): number[] {
+  return options.filter((o) => o > currentLimit);
 }
 
 /** Map a World alert level from usage thresholds. */
@@ -256,6 +266,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
     ),
     awaitingCEO: !deps.usageLimits.factoryOpen && deps.usageLimits.closedReason === 'weekly-limit',
     headroomTokensSavedToday: deps.headroomTokensSavedToday,
+    raiseOptions: computeRaiseOptions(deps.usageLimits.weeklyLimit),
   };
 
   // Build factories.

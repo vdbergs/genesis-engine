@@ -44,19 +44,46 @@ export function mountNeedsYouPrompt(
     testid: 'needsyou-dismiss',
     text: 'Dismiss',
   });
+  const error = el('p', { cls: 'ge-needsyou-error', testid: 'needsyou-error' });
   const body = el('div', { cls: 'ge-modal-content' });
-  body.append(title, summary, retryLabel, rungs, dismiss);
+  body.append(title, summary, retryLabel, rungs, dismiss, error);
   dialog.append(body);
 
   const dismissed = new Set<number>();
   let current: number | null = null;
   let token = 0;
+  let sending = false;
 
-  const finish = (command: ReturnType<typeof dismissCommand>, issue: number): void => {
-    dismissed.add(issue);
-    current = null;
-    void sink.send(command);
-    modal.close();
+  const clearError = (): void => {
+    error.textContent = '';
+  };
+
+  const showError = (message: string): void => {
+    error.textContent = message;
+  };
+
+  const disableButtons = (disabled: boolean): void => {
+    for (const btn of rungs.querySelectorAll('button')) {
+      (btn as HTMLButtonElement).disabled = disabled;
+    }
+    (dismiss as HTMLButtonElement).disabled = disabled;
+  };
+
+  const finish = async (command: ReturnType<typeof dismissCommand>, issue: number): Promise<void> => {
+    if (sending) return;
+    sending = true;
+    clearError();
+    disableButtons(true);
+    try {
+      await sink.send(command);
+      dismissed.add(issue);
+      current = null;
+      modal.close();
+    } catch (err) {
+      sending = false;
+      disableButtons(false);
+      showError(err instanceof Error ? err.message : String(err));
+    }
   };
   const modal = makeModal(dialog, backdrop, {
     onEscape: () => {
@@ -76,31 +103,42 @@ export function mountNeedsYouPrompt(
     const item = pendingNeedsYou(factories, events, dismissed);
     if (!item) return;
     const mine = ++token;
-    const { escalation, tiers } = await ladder();
-    if (mine !== token || modal.isOpen()) return;
-    current = item.issue;
-    title.textContent = `#${item.issue} needs you (${item.factory.name})`;
-    summary.textContent = item.summary;
-    rungs.replaceChildren();
-    for (const rung of retryRungs(item.factory.tier, escalation, tiers)) {
-      const btn = el('button', {
-        cls: 'ge-needsyou-rung',
-        testid: `needsyou-rung-${rung.index}`,
-        text: `${rung.index + 1}: ${rung.model}`,
-        label: `Retry at rung ${rung.index + 1}, ${rung.model}`,
-      });
-      btn.addEventListener('click', () => {
-        dismissed.add(item.issue);
-        current = null;
-        void sink.send(retryCommand(item.issue, rung.index, item.factory.tier));
-        modal.close();
-      });
-      rungs.append(btn);
+    try {
+      const { escalation, tiers } = await ladder();
+      if (mine !== token || modal.isOpen()) return;
+      current = item.issue;
+      clearError();
+      title.textContent = `#${item.issue} needs you (${item.factory.name})`;
+      summary.textContent = item.summary;
+      rungs.replaceChildren();
+      for (const rung of retryRungs(item.factory.tier, escalation, tiers)) {
+        const btn = el('button', {
+          cls: 'ge-needsyou-rung',
+          testid: `needsyou-rung-${rung.index}`,
+          text: `${rung.index + 1}: ${rung.model}`,
+          label: `Retry at rung ${rung.index + 1}, ${rung.model}`,
+        });
+        btn.addEventListener('click', () => {
+          dismissed.add(item.issue);
+          current = null;
+          void sink.send(retryCommand(item.issue, rung.index, item.factory.tier));
+          modal.close();
+        });
+        rungs.append(btn);
+      }
+      modal.open();
+    } catch (err) {
+      if (mine !== token) return;
+      current = item.issue;
+      title.textContent = `#${item.issue} needs you (${item.factory.name})`;
+      summary.textContent = item.summary;
+      showError(err instanceof Error ? err.message : String(err));
+      rungs.replaceChildren();
+      modal.open();
     }
-    modal.open();
   };
 
-  const run = (): void => void sync().catch(() => undefined);
+  const run = (): void => void sync();
   run();
   const offFactories = store.subscribe('factories', run);
   const offEvents = store.subscribe('events', run);
