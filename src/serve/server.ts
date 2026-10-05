@@ -732,6 +732,8 @@ export class GenesisServer {
           contentType = 'text/css; charset=utf-8';
         } else if (ext.endsWith('.js')) {
           contentType = 'application/javascript; charset=utf-8';
+        } else if (ext.endsWith('.webmanifest')) {
+          contentType = 'application/manifest+json; charset=utf-8';
         } else if (ext.endsWith('.json')) {
           contentType = 'application/json; charset=utf-8';
         } else if (ext.endsWith('.svg')) {

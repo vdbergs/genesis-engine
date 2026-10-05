@@ -507,6 +507,18 @@ describe('GenesisServer', () => {
       expect([...new Uint8Array(await png.arrayBuffer())]).toEqual([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
     });
 
+    it('serves the web app manifest and the apple-touch-icon', async () => {
+      writeFileSync(join(staticDir, 'manifest.webmanifest'), '{"name":"Genesis Engine"}');
+      writeFileSync(join(staticDir, 'apple-touch-icon.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      await server.start();
+      const manifest = await fetch(`http://127.0.0.1:${port}/manifest.webmanifest`);
+      expect(manifest.status).toBe(200);
+      expect(manifest.headers.get('content-type')).toContain('application/manifest+json');
+      expect(await manifest.json()).toEqual({ name: 'Genesis Engine' });
+      const icon = await fetch(`http://127.0.0.1:${port}/apple-touch-icon.png`);
+      expect(icon.headers.get('content-type')).toBe('image/png');
+    });
+
     it('falls back to index.html for unknown paths', async () => {
       await server.start();
       const response = await fetch(`http://127.0.0.1:${port}/factories/alpha`);

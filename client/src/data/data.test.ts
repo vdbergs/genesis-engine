@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { busySnapshot, limitReachedSnapshot, quietSnapshot } from '@world/fixtures';
 import type { WorldEvent, WorldSnapshot } from '@world/types';
 import { ServerApi, parseEventMessage, type SocketLike } from './api';
-import { BACKOFF_MAX_MS, Connection, backoffDelay } from './connection';
+import { BACKOFF_MAX_MS, Connection, POLL_MS, backoffDelay } from './connection';
 import { FixturePlayer } from './fixture';
 import { resolveServer, startWorldData } from './index';
 import { WorldStore } from './store';
@@ -217,6 +217,7 @@ describe('Connection', () => {
   let sockets: FakeSocket[];
   let snapshots: WorldSnapshot[];
   let snapshotFails: boolean;
+  let fetches: number;
   let store: WorldStore;
   let conn: Connection;
 
@@ -228,10 +229,12 @@ describe('Connection', () => {
         sockets.push(s);
         return s;
       },
-      fetch: (async () =>
-        snapshotFails
+      fetch: (async () => {
+        fetches++;
+        return snapshotFails
           ? new Response('no', { status: 503 })
-          : new Response(JSON.stringify(snapshots.shift() ?? quietSnapshot))) as typeof fetch,
+          : new Response(JSON.stringify(snapshots.shift() ?? quietSnapshot));
+      }) as typeof fetch,
     });
 
   const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -242,6 +245,7 @@ describe('Connection', () => {
     sockets = [];
     snapshots = [];
     snapshotFails = false;
+    fetches = 0;
     store = new WorldStore();
     conn = new Connection(makeApi(), store);
   });
@@ -339,6 +343,30 @@ describe('Connection', () => {
     expect(last().closed).toBe(true);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(sockets).toHaveLength(1);
+  });
+
+  it('polls the snapshot while the socket is down and stops once it reconnects', async () => {
+    conn.start();
+    last().open();
+    await flush();
+    expect(fetches).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetches).toBe(1);
+
+    last().drop();
+    snapshots.push({ ...busySnapshot, generatedAt: 9000 });
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(fetches).toBeGreaterThan(1);
+    expect(store.getState().factories.length).toBeGreaterThan(0);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sockets.length).toBeGreaterThan(1);
+    last().open();
+    await flush();
+    expect(store.getState().connection).toBe('connected');
+    const settled = fetches;
+    await vi.advanceTimersByTimeAsync(POLL_MS * 3);
+    expect(fetches).toBe(settled);
   });
 
   it('reports an initial failure instead of retrying when asked to', async () => {

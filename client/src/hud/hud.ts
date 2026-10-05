@@ -1,3 +1,4 @@
+import { isPhoneLayout } from './phone';
 import './hud.css';
 import type { WorldSnapshot } from '@world/types';
 import {
@@ -24,6 +25,7 @@ const FEED_CAP = 200;
 const CONNECTION_LABEL: Record<ConnectionState, string> = {
   fixture: 'Demo data',
   connecting: 'Connecting…',
+  reconnecting: 'Reconnecting…',
   live: 'Live',
   offline: 'Offline',
 };
@@ -174,9 +176,10 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
     toast.hidden = false;
   }
 
-  let collapsed = false;
-  feed.dataset.collapsed = 'false';
-  toggle.setAttribute('aria-expanded', 'true');
+  // On a phone the feed starts as a closed tab so the world stays visible.
+  let collapsed = isPhoneLayout();
+  feed.dataset.collapsed = String(collapsed);
+  toggle.setAttribute('aria-expanded', String(!collapsed));
   toggle.addEventListener('click', () => {
     collapsed = !collapsed;
     feed.dataset.collapsed = String(collapsed);
@@ -283,7 +286,19 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
   const unsubscribe = source.subscribe(render);
   const timer = setInterval(tick, 1000);
 
+  // The phone layout stacks the HQ buttons and the toast under the resource bar,
+  // whose height changes as it wraps; publish where it ends.
+  const syncBarBottom = (): void => {
+    root.style.setProperty('--ge-bar-bottom', `${Math.ceil(bar.getBoundingClientRect().bottom)}px`);
+  };
+  const barObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncBarBottom);
+  barObserver?.observe(bar);
+  window.addEventListener('resize', syncBarBottom);
+  syncBarBottom();
+
   return () => {
+    barObserver?.disconnect();
+    window.removeEventListener('resize', syncBarBottom);
     clearInterval(timer);
     unsubscribe();
     document.removeEventListener('keydown', onEscape);

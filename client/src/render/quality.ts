@@ -29,6 +29,34 @@ export function effectsFor(quality: Quality, toggles: FxSettings = FX_ALL_ON): F
   };
 }
 
+/** Highest device pixel ratio the renderer uses; phones report 3. */
+export const MAX_PIXEL_RATIO = 2;
+/** Screens narrower than this (CSS px) count as small. */
+export const SMALL_SCREEN_WIDTH = 820;
+
+export interface DeviceInfo {
+  touch: boolean;
+  /** Viewport width in CSS px. */
+  width: number;
+  pixelRatio: number;
+}
+
+export interface QualityPreset {
+  quality: Quality;
+  pixelRatio: number;
+  shadows: boolean;
+}
+
+/** Light settings for touch or small screens: no shadows, no outlines or grain. */
+export function presetFor(device: DeviceInfo): QualityPreset {
+  const light = device.touch || device.width < SMALL_SCREEN_WIDTH;
+  return {
+    quality: light ? 'low' : 'high',
+    pixelRatio: Math.min(device.pixelRatio, MAX_PIXEL_RATIO),
+    shadows: !light,
+  };
+}
+
 export interface RenderOptions {
   /** `?fx=off` disables every effect. */
   fxEnabled: boolean;

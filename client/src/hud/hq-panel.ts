@@ -2,6 +2,7 @@ import type { WorldStore } from '../data';
 import { bulkCommand, type CommandSink } from './controls';
 import { el, modalShell } from './dom';
 import { makeModal } from './modal';
+import { isPhoneLayout } from './phone';
 
 export interface HqPanel {
   destroy(): void;
@@ -22,7 +23,16 @@ export function mountHqPanel(
   controls.append(openAll, closeAll);
   const list = el('ul', { cls: 'ge-factory-issues-list', testid: 'factory-list' });
   list.setAttribute('aria-label', 'Factories');
-  panel.append(el('h2', { cls: 'ge-hq-title', text: 'HQ' }), controls, list);
+  // Phones only (CSS hides it elsewhere): the title becomes a tab that opens the panel.
+  const toggle = el('button', { cls: 'ge-hq-toggle', testid: 'hq-toggle', text: 'HQ' });
+  toggle.type = 'button';
+  const setCollapsed = (collapsed: boolean): void => {
+    panel.dataset.collapsed = String(collapsed);
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+  };
+  setCollapsed(isPhoneLayout());
+  toggle.addEventListener('click', () => setCollapsed(panel.dataset.collapsed !== 'true'));
+  panel.append(toggle, el('h2', { cls: 'ge-hq-title', text: 'HQ' }), controls, list);
   root.append(panel);
 
   const { backdrop, dialog } = modalShell(root, {
