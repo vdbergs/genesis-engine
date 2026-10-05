@@ -9,6 +9,8 @@ import * as THREE from 'three';
 import type { AlertLevel, Factory, Usage } from '@world/types';
 import { GE, css } from './palette';
 import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nameplate';
+import { DockMesh } from './docks';
+import { ZoneMesh } from './zones';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -229,13 +231,17 @@ export class FactoryMesh {
   private readonly plaqueCanvas: HTMLCanvasElement;
   private readonly plaqueTexture: THREE.CanvasTexture;
   private readonly haloMat: THREE.SpriteMaterial;
+  private readonly zones = new Map<string, ZoneMesh>();
+  private readonly dock: DockMesh;
   private drawnKey = '';
   private pulsing = false;
   private hovered = false;
   private selected = false;
   private open = true;
+  private readonly createCanvas: CanvasFactory;
 
   constructor(factory: Factory, createCanvas: CanvasFactory = defaultCanvas) {
+    this.createCanvas = createCanvas;
     const body = box(6, 5, 6, this.wall);
     body.position.y = 2.5;
 
@@ -306,6 +312,11 @@ export class FactoryMesh {
 
     this.group.add(body, roof, trim, chimney, window, this.shutter, this.selectRing);
     this.group.add(this.halo, this.nameplate);
+
+    this.dock = new DockMesh();
+    this.dock.group.position.set(4, 0, 0);
+    this.group.add(this.dock.group);
+
     this.setFactory(factory);
   }
 
@@ -322,6 +333,44 @@ export class FactoryMesh {
       this.plaqueTexture.needsUpdate = true;
       this.drawnKey = key;
     }
+
+    // Sync zones
+    const zoneIds = new Set(factory.zones.map((z) => z.id));
+    for (const id of [...this.zones.keys()]) {
+      if (!zoneIds.has(id)) {
+        this.zones.get(id)?.dispose();
+        this.group.remove(this.zones.get(id)!.group);
+        this.zones.delete(id);
+      }
+    }
+
+    // Find any active issue
+    let activeIssue: number | null = null;
+    for (const zone of factory.zones) {
+      for (const agent of zone.agents) {
+        if (agent.currentIssue !== null && agent.activity !== 'idle') {
+          activeIssue = agent.currentIssue;
+          break;
+        }
+      }
+    }
+
+    // Add or update zones
+    let zoneIndex = 0;
+    for (const zone of factory.zones) {
+      if (!this.zones.has(zone.id)) {
+        const zoneMesh = new ZoneMesh(this.createCanvas);
+        this.zones.set(zone.id, zoneMesh);
+        this.group.add(zoneMesh.group);
+      }
+      const zoneMesh = this.zones.get(zone.id)!;
+      zoneMesh.update(zone, activeIssue);
+      zoneMesh.group.position.set(-4 - zoneIndex * 2.5, 0, 0);
+      zoneIndex++;
+    }
+
+    // Sync dock
+    this.dock.update(factory.dockQueue);
   }
 
   private setOpen(open: boolean): void {
@@ -362,10 +411,15 @@ export class FactoryMesh {
 
   /** Animate the Needs-you halo: 1 Hz pulse between needs-you red and its glow colour. */
   tick(timeMs: number): void {
-    if (!this.pulsing) return;
-    const p = needsYouPulse(timeMs);
-    this.haloMat.color.setHex(GE.needsYou).lerp(GLOW, p);
-    this.haloMat.opacity = 0.55 + 0.45 * p;
+    if (this.pulsing) {
+      const p = needsYouPulse(timeMs);
+      this.haloMat.color.setHex(GE.needsYou).lerp(GLOW, p);
+      this.haloMat.opacity = 0.55 + 0.45 * p;
+    }
+    // Animate zones
+    for (const zone of this.zones.values()) {
+      zone.tick(timeMs);
+    }
   }
 
   /** Size the nameplate for its distance from the camera. */
@@ -380,6 +434,9 @@ export class FactoryMesh {
   }
 
   dispose(): void {
+    for (const zone of this.zones.values()) zone.dispose();
+    this.zones.clear();
+    this.dock.dispose();
     disposeObject(this.group);
   }
 }
