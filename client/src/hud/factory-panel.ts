@@ -79,6 +79,8 @@ export function mountFactoryPanel(
 
   let factoryId: string | null = null;
   let opener: HTMLElement | null = null;
+  /** The state the user asked for, shown until the server's event confirms it or the command fails. */
+  let pending: boolean | null = null;
 
   function render(): void {
     const state = store.getState();
@@ -90,10 +92,12 @@ export function mountFactoryPanel(
     title.textContent = factory.name;
     repo.textContent = factory.repo;
     tier.textContent = factory.tier;
-    status.textContent = factory.isOpen ? 'Open' : 'Closed';
-    toggle.checked = factory.isOpen;
-    toggle.setAttribute('aria-checked', String(factory.isOpen));
-    toggleText.textContent = factory.isOpen
+    if (pending === factory.isOpen) pending = null;
+    const shownOpen = pending ?? factory.isOpen;
+    status.textContent = shownOpen ? 'Open' : 'Closed';
+    toggle.checked = shownOpen;
+    toggle.setAttribute('aria-checked', String(shownOpen));
+    toggleText.textContent = shownOpen
       ? 'Open (turn off to close)'
       : 'Closed (turn on to open)';
 
@@ -135,17 +139,26 @@ export function mountFactoryPanel(
   toggle.addEventListener('change', () => {
     if (!factoryId) return;
     const id = factoryId;
+    const wanted = toggle.checked;
+    pending = wanted;
+    render();
     toggle.disabled = true;
     error.textContent = '';
+    const fail = (message: string): void => {
+      pending = null;
+      error.textContent = message;
+    };
     sink
-      .send(factorySwitchCommand(id, toggle.checked))
-      .catch((err: unknown) => {
-        error.textContent = err instanceof Error ? err.message : String(err);
+      .send(factorySwitchCommand(id, wanted))
+      .then((result) => {
+        const failure = result as { ok?: boolean; error?: unknown } | null;
+        if (failure && failure.ok === false) fail(String(failure.error ?? 'Command failed'));
       })
+      .catch((err: unknown) => fail(err instanceof Error ? err.message : String(err)))
       .finally(() => {
         toggle.disabled = false;
-        // State changes only when the server's events come back; until then show the real one.
-        if (!panel.hidden && factoryId === id) render();
+        // On success the wanted state stays until the server's event arrives; a failure shows the store's.
+        if (!panel.hidden && factoryId === id && pending === null) render();
       });
   });
   closeBtn.addEventListener('click', () => close());
@@ -162,7 +175,10 @@ export function mountFactoryPanel(
           : (returnFocusTo ?? null);
       document.addEventListener('keydown', onKey);
     }
-    if (factoryId !== id) error.textContent = '';
+    if (factoryId !== id) {
+      error.textContent = '';
+      pending = null;
+    }
     factoryId = id;
     panel.hidden = false;
     render();
@@ -173,6 +189,7 @@ export function mountFactoryPanel(
     if (panel.hidden) return;
     panel.hidden = true;
     factoryId = null;
+    pending = null;
     document.removeEventListener('keydown', onKey);
     if (opener?.isConnected) opener.focus();
     opener = null;

@@ -13,6 +13,8 @@ export default defineConfig({
       '@world': fileURLToPath(new URL('../src/world', import.meta.url)),
       // Config wire types and the pure guardrail checks (no Node imports) are shared the same way.
       '@config': fileURLToPath(new URL('../src/config', import.meta.url)),
+      // The escalation ladder is pure logic with no Node imports, so the browser can use it too.
+      '@escalation': fileURLToPath(new URL('../src/escalation', import.meta.url)),
     },
   },
   server: { host, port, strictPort: true },
