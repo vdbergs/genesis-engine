@@ -282,6 +282,12 @@ const configSchema = z.object({
       .number({ error: 'tools.max_output_bytes must be a number' })
       .int('tools.max_output_bytes must be an integer')
       .positive('tools.max_output_bytes must be > 0'),
+    verify_command: z.string({ error: 'tools.verify_command must be a string' }).min(1).optional(),
+    verify_timeout_ms: z
+      .number({ error: 'tools.verify_timeout_ms must be a number' })
+      .int('tools.verify_timeout_ms must be an integer')
+      .positive('tools.verify_timeout_ms must be > 0')
+      .optional(),
   }),
   dispatcher: z.object({
     classifier: z.literal('rules', { error: 'dispatcher.classifier must be "rules"' }),

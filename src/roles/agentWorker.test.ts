@@ -315,6 +315,8 @@ describe('guardToolUse', () => {
     ['Bash', { command: 'git checkout -- src/a.ts' }],
     ['Bash', { command: 'git status && git log --oneline -3' }],
     ['Bash', { command: 'git branch --show-current' }],
+    ['Bash', { command: 'npx prettier --write src/a.ts client/src/b.ts' }],
+    ['Bash', { command: 'npm run verify' }],
   ])('allows %s %j', (tool, input) => {
     expect(guardToolUse(worktree, tool, input).behavior).toBe('allow');
   });
@@ -338,6 +340,9 @@ describe('guardToolUse', () => {
     ['Bash', { command: 'git worktree add x' }],
     ['Bash', { command: 'git branch -D genesis/issue-1' }],
     ['Bash', { command: 'git clean -fd' }],
+    ['Bash', { command: 'npm run format' }],
+    ['Bash', { command: 'npx prettier --write .' }],
+    ['Bash', { command: 'npm test && prettier -w .' }],
     ['WebFetch', { url: 'https://example.com' }],
     ['Task', {}],
   ])('denies %s %j', (tool, input) => {
