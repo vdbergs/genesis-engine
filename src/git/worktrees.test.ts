@@ -7,7 +7,7 @@
  * paths outside the worktrees folder are never touched.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -162,6 +162,17 @@ describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_T
 
     await manager.create(4);
     await expectWorktreeError(manager.create(4), 'AlreadyExists');
+  });
+
+  it('resumes a worktree an earlier process left, keeping uncommitted work, when asked', async () => {
+    const { manager } = makeFixture();
+    const first = await manager.create(22);
+    writeFileSync(path.join(first.path, 'unfinished.txt'), 'work in progress');
+
+    const resumed = await manager.create(22, { resume: true });
+
+    expect(resumed).toEqual(first);
+    expect(readFileSync(path.join(resumed.path, 'unfinished.txt'), 'utf8')).toBe('work in progress');
   });
 
   it('clears a leftover folder git no longer tracks, then creates the worktree', async () => {
