@@ -226,7 +226,7 @@ export class WorldManager extends EventTarget {
     const build = (slot: 'prop.tree' | 'prop.lamp', items: readonly TownProp[]): void => {
       for (const item of items) {
         const asset = getSlot(slot, this.style)({});
-        asset.object.name = item.name;
+        asset.object.name = `${slot}.${item.name}`;
         asset.object.position.set(item.x, 0, item.z);
         this.scene.add(asset.object);
         this.props.push(asset);

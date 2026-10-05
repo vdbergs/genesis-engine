@@ -30,7 +30,7 @@ describe.each([1, 4, 10])('town with %i factories', (n) => {
     for (const road of plan.roads) {
       const factory = plan.factories.find((f) => f.factoryId === road.factoryId)!;
       expect(distanceToFootprint(road.from, factory.footprint)).toBeLessThan(ROAD_WIDTH * 2);
-      expect(Math.hypot(road.to.x, road.to.z)).toBeLessThanOrEqual(10);
+      expect(distanceToFootprint(road.to, plan.hq)).toBeLessThan(ROAD_WIDTH * 2);
     }
   });
 

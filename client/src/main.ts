@@ -176,7 +176,15 @@ if (renderOptions.testScene) {
   scene.add(testScene);
 }
 
-window.addEventListener('resize', resize);
+// Until the owner moves the camera, a resize or rotation re-frames the town for the new aspect.
+let cameraTouched = false;
+controls.addEventListener('start', () => {
+  cameraTouched = true;
+});
+window.addEventListener('resize', () => {
+  resize();
+  if (framed && !cameraTouched) frameTown();
+});
 
 const frameStats = new FrameStats();
 const worldData = startWorldData(window.location.search);
@@ -191,8 +199,11 @@ function frameTown(): void {
   const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
   const halfFovX = Math.atan(Math.tan(halfFov) * camera.aspect);
   const distance = (worldManager.townRadius * HOME_MARGIN) / Math.sin(Math.min(halfFov, halfFovX));
+  const fitted = Math.max(distance, 60);
+  // A big town must still fit: let the owner zoom out at least as far as the framing.
+  controls.maxDistance = Math.max(controls.maxDistance, fitted * 1.5);
   controls.target.set(0, 0, 0);
-  camera.position.copy(HOME_DIRECTION).multiplyScalar(THREE.MathUtils.clamp(distance, 60, controls.maxDistance));
+  camera.position.copy(HOME_DIRECTION).multiplyScalar(fitted);
   controls.update();
 }
 // Frame once, when the first factories arrive; after that the owner's camera is theirs.
@@ -464,6 +475,7 @@ const onHomeKey = (e: KeyboardEvent): void => {
   const target = e.target;
   if (target instanceof HTMLElement && target.closest('input, textarea, select')) return;
   e.preventDefault();
+  cameraTouched = false;
   frameTown();
 };
 window.addEventListener('keydown', onHomeKey);
