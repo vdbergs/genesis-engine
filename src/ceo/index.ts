@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CeoConfig, GenesisConfig } from '../config/types.js';
 import type { ModelProvider } from '../providers/types.js';
+import type { GitHubClient } from '../github/types.js';
 
 export const DEFAULT_CEO_CONFIG: CeoConfig = { max_proposals: 5 };
 
@@ -32,6 +33,8 @@ export interface PlanContext {
   mergedPrTitles: string[];
   /** Current needs-you summaries. */
   needsYou: string[];
+  /** Titles the owner rejected; the CEO must not propose them again. */
+  rejectedTitles?: string[];
 }
 
 export interface Proposal {
@@ -80,6 +83,9 @@ export function buildPrompt(context: PlanContext, max: number): string {
     '',
     '## Needs you',
     list(context.needsYou),
+    '',
+    '## Rejected by the owner (never propose these again)',
+    list(context.rejectedTitles ?? []),
   ].join('\n');
 }
 
@@ -147,10 +153,15 @@ export interface PlanOptions {
   provider: ModelProvider;
   config: GenesisConfig;
   context: PlanContext;
+  /** When given, its rejected titles are added to the context. */
+  store?: ProposalStore;
 }
 
 /** Ask the CEO for the next issue proposals; returns only the valid ones. */
-export async function planProposals({ provider, config, context }: PlanOptions): Promise<Proposal[]> {
+export async function planProposals({ provider, config, context: base, store }: PlanOptions): Promise<Proposal[]> {
+  const context: PlanContext = store
+    ? { ...base, rejectedTitles: [...(base.rejectedTitles ?? []), ...store.rejectedTitles()] }
+    : base;
   const role = config.roles.ceo_plan;
   const max = ceoConfig(config).max_proposals;
   const response = await provider.complete({
@@ -158,7 +169,7 @@ export async function planProposals({ provider, config, context }: PlanOptions):
     effort: role.effort ?? 'medium',
     prompt: buildPrompt(context, max),
   });
-  return validateProposals(response.text, context.openIssueTitles, max);
+  return validateProposals(response.text, [...context.openIssueTitles, ...(context.rejectedTitles ?? [])], max);
 }
 
 export type ProposalStatus = 'proposed' | 'approved' | 'rejected' | 'filed';
@@ -171,6 +182,12 @@ export interface StoredProposal {
   proposal: Proposal;
   /** The GitHub issue number once filed. */
   issue?: number;
+  /** Proposals added together share a batch; `dependsOn` indexes point into it. */
+  batch?: string;
+  /** Position in the batch. */
+  index?: number;
+  /** Why the owner rejected it. */
+  rejectReason?: string;
 }
 
 export interface ProposalStoreOptions {
@@ -204,19 +221,26 @@ export class ProposalStore {
   }
 
   add(proposals: Proposal[], now: number = Date.now()): StoredProposal[] {
+    const batch = randomUUID();
     const added = proposals.map(
-      (proposal): StoredProposal => ({ id: randomUUID(), createdAt: now, status: 'proposed', proposal }),
+      (proposal, index): StoredProposal => ({ id: randomUUID(), createdAt: now, status: 'proposed', proposal, batch, index }),
     );
     this.save([...this.list(), ...added]);
     return added;
   }
 
-  setStatus(id: string, status: ProposalStatus, issue?: number): StoredProposal | undefined {
+  /** Titles of rejected proposals, for the planner's context. */
+  rejectedTitles(): string[] {
+    return this.list().filter((p) => p.status === 'rejected').map((p) => p.proposal.title);
+  }
+
+  setStatus(id: string, status: ProposalStatus, issue?: number, rejectReason?: string): StoredProposal | undefined {
     const all = this.list();
     const found = all.find((p) => p.id === id);
     if (!found) return undefined;
     found.status = status;
     if (issue !== undefined) found.issue = issue;
+    if (rejectReason) found.rejectReason = rejectReason;
     this.save(all);
     return found;
   }
@@ -227,4 +251,93 @@ export class ProposalStore {
     writeFileSync(tmp, JSON.stringify(all, null, 2));
     renameSync(tmp, this.filePath);
   }
+}
+
+/** The issue body: Why / Build / Acceptance criteria / Owner checks, then any `Depends on` line. */
+export function formatIssueBody(proposal: Proposal, dependsOn: number[] = []): string {
+  const bullets = (items: string[]): string => (items.length ? items.map((i) => `- ${i}`).join('\n') : '- (none)');
+  const lines = [
+    '## Why',
+    proposal.why,
+    '',
+    '## Build',
+    bullets(proposal.build),
+    '',
+    '## Acceptance criteria',
+    bullets(proposal.acceptance),
+    '',
+    '## Owner checks',
+    bullets(proposal.ownerChecks),
+  ];
+  if (dependsOn.length > 0) lines.push('', `Depends on ${dependsOn.map((n) => `#${n}`).join(', ')}`);
+  return lines.join('\n');
+}
+
+/** Thrown when a proposal is not in a state the requested action allows. */
+export class ProposalStateError extends Error {}
+
+/**
+ * File a proposal as a GitHub issue and mark it filed. Idempotent: an already filed
+ * proposal is returned untouched. The proposal is marked `approved` before any await,
+ * so a concurrent approval fails instead of filing a duplicate; a failure puts it back
+ * to `proposed`. A rejected proposal (or a rejected or in-flight dependency) throws a
+ * ProposalStateError. Numeric dependencies are indexes into the same batch, filed first
+ * and resolved to their issue numbers; an index with no sibling is dropped. A `#N`
+ * string is an existing issue number. Returns undefined for an unknown id.
+ */
+export async function approveProposal(
+  store: ProposalStore,
+  github: GitHubClient,
+  id: string,
+  seen: Set<string> = new Set(),
+): Promise<StoredProposal | undefined> {
+  const stored = store.get(id);
+  if (!stored) return undefined;
+  if (stored.status === 'filed') return stored;
+  if (stored.status === 'rejected') throw new ProposalStateError(`proposal ${id} was rejected`);
+  if (seen.has(id)) return stored;
+  if (stored.status === 'approved') throw new ProposalStateError(`proposal ${id} is already being approved`);
+  store.setStatus(id, 'approved');
+  seen.add(id);
+
+  try {
+    const dependsOn: number[] = [];
+    for (const dep of stored.proposal.dependsOn) {
+      if (typeof dep === 'string' && dep.trim().startsWith('#')) {
+        const issue = Number(dep.trim().slice(1));
+        if (Number.isInteger(issue)) dependsOn.push(issue);
+        continue;
+      }
+      const index = Number(dep);
+      if (!Number.isInteger(index)) continue;
+      const sibling =
+        stored.batch !== undefined
+          ? store.list().find((p) => p.batch === stored.batch && p.index === index && p.id !== id)
+          : undefined;
+      if (!sibling) continue;
+      const filed = await approveProposal(store, github, sibling.id, seen);
+      if (filed?.issue !== undefined) dependsOn.push(filed.issue);
+    }
+
+    const issue = await github.createIssue({
+      title: stored.proposal.title,
+      body: formatIssueBody(stored.proposal, dependsOn),
+      labels: [...stored.proposal.labels, 'ceo:proposed'],
+    });
+    return store.setStatus(id, 'filed', issue.number);
+  } catch (error) {
+    store.setStatus(id, 'proposed');
+    throw error;
+  }
+}
+
+/**
+ * Mark a pending proposal rejected; its title is not proposed again. Returns undefined
+ * for an unknown id and throws a ProposalStateError for one that is no longer pending.
+ */
+export function rejectProposal(store: ProposalStore, id: string, reason?: string): StoredProposal | undefined {
+  const stored = store.get(id);
+  if (!stored) return undefined;
+  if (stored.status !== 'proposed') throw new ProposalStateError(`proposal ${id} is ${stored.status}, not pending`);
+  return store.setStatus(id, 'rejected', undefined, reason);
 }

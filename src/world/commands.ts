@@ -14,6 +14,8 @@ import { raiseLimit, setFactoryOpen } from '../usage/limits.js';
 import type { Approvals } from '../approvals/index.js';
 import type { LadderConfig } from '../escalation/ladder.js';
 import { capIndexFor, terminalIndex } from '../escalation/ladder.js';
+import type { GitHubClient } from '../github/types.js';
+import { approveProposal, rejectProposal, ProposalStateError, type ProposalStore } from '../ceo/index.js';
 
 /** Factory.open: open a factory to accept new issues. */
 export interface FactoryOpenCommand {
@@ -75,6 +77,19 @@ export interface ApprovalDenyCommand {
   note?: string;
 }
 
+/** CEO.approve: approve a proposal and file it as a GitHub issue. */
+export interface CeoApproveCommand {
+  type: 'ceo.approve';
+  proposalId: string;
+}
+
+/** CEO.reject: reject a proposal. */
+export interface CeoRejectCommand {
+  type: 'ceo.reject';
+  proposalId: string;
+  reason?: string;
+}
+
 /** Discriminated union of all command types. */
 export type WorldCommand =
   | FactoryOpenCommand
@@ -86,7 +101,9 @@ export type WorldCommand =
   | NeedsYouRetryCommand
   | NeedsYouDismissCommand
   | ApprovalApproveCommand
-  | ApprovalDenyCommand;
+  | ApprovalDenyCommand
+  | CeoApproveCommand
+  | CeoRejectCommand;
 
 /** Typed error results for each command. */
 export type CommandError =
@@ -96,7 +113,8 @@ export type CommandError =
   | {
       command: 'approval.approve' | 'approval.deny';
       reason: 'approvals_unavailable' | 'request_unknown' | 'already_decided';
-    };
+    }
+  | { command: 'ceo.approve' | 'ceo.reject'; reason: 'proposal_not_found' | 'proposal_not_pending' | 'github_unavailable' | 'proposals_unavailable' };
 
 /** Success result with emitted events. */
 export interface CommandSuccess {
@@ -122,6 +140,10 @@ export interface CommandDependencies {
   ladderConfig: LadderConfig;
   /** Approval requests; required for the approval.* commands. */
   approvals?: Approvals;
+  /** GitHub client; required for the ceo.approve command. */
+  github?: GitHubClient;
+  /** Proposal store; required for the ceo.* commands. */
+  proposalStore?: ProposalStore;
 }
 
 /**
@@ -287,6 +309,61 @@ export async function handleCommand(
             command: cmd.type,
             reason: result.reason === 'not_found' ? 'request_unknown' : 'already_decided',
           },
+        };
+      }
+      break;
+    }
+
+    case 'ceo.approve': {
+      if (!deps.proposalStore) {
+        return {
+          ok: false,
+          error: { command: 'ceo.approve', reason: 'proposals_unavailable' },
+        };
+      }
+      if (!deps.github) {
+        return {
+          ok: false,
+          error: { command: 'ceo.approve', reason: 'github_unavailable' },
+        };
+      }
+      if (!deps.proposalStore.get(cmd.proposalId)) {
+        return {
+          ok: false,
+          error: { command: 'ceo.approve', reason: 'proposal_not_found' },
+        };
+      }
+      try {
+        await approveProposal(deps.proposalStore, deps.github, cmd.proposalId);
+      } catch (error) {
+        if (!(error instanceof ProposalStateError)) throw error;
+        return {
+          ok: false,
+          error: { command: 'ceo.approve', reason: 'proposal_not_pending' },
+        };
+      }
+      break;
+    }
+
+    case 'ceo.reject': {
+      if (!deps.proposalStore) {
+        return {
+          ok: false,
+          error: { command: 'ceo.reject', reason: 'proposals_unavailable' },
+        };
+      }
+      try {
+        if (!rejectProposal(deps.proposalStore, cmd.proposalId, cmd.reason)) {
+          return {
+            ok: false,
+            error: { command: 'ceo.reject', reason: 'proposal_not_found' },
+          };
+        }
+      } catch (error) {
+        if (!(error instanceof ProposalStateError)) throw error;
+        return {
+          ok: false,
+          error: { command: 'ceo.reject', reason: 'proposal_not_pending' },
         };
       }
       break;

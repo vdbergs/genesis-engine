@@ -14,6 +14,7 @@ import type { GitHubClient } from '../github/types.js';
 import type { GitRunner } from '../git/worktrees.js';
 import type { UsageReadingsSource } from '../usage/readings.js';
 import type { LiveData } from './live.js';
+import type { ProposalStore } from '../ceo/index.js';
 
 /** Server configuration. */
 export interface ServeConfig {
@@ -40,6 +41,10 @@ export interface ServeDependencies {
   version: string;
   /** Answers approval.approve/deny; without it those commands fail with approvals_unavailable. */
   approvals?: Approvals;
+  /** GitHub client; required for the ceo.approve command. */
+  github?: GitHubClient;
+  /** Proposal store; required for the ceo.* commands. */
+  proposalStore?: ProposalStore;
   /**
    * Reference board: the repo checkout whose docs/visual/references the panel lists. `github`
    * and `gitRunner` let it add references through a PR; without `github`, POST answers 501.

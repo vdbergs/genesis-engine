@@ -24,6 +24,7 @@ import type {
   IssueState,
   FactoryTier,
   AgentSummary,
+  ProposalSummary,
 } from './types.js';
 import type { SummarySource } from '../summariser/index.js';
 
@@ -56,6 +57,8 @@ function firstRungModel(escalation: EscalationConfig): string | undefined {
 
 /** Snapshot builder dependencies: injected for testability. */
 export interface SnapshotDeps {
+  /** Pending CEO proposals (status `proposed`). */
+  proposals?: ProposalSummary[];
   /** Factory open/closed state. */
   factoryStore: FactoryStoreState;
   /** Usage limits state machine. */
@@ -339,6 +342,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
       proxyHealthy: deps.proxyHealthy,
     },
     factories,
+    proposals: deps.proposals ?? [],
     events,
   };
 }

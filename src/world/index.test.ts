@@ -466,6 +466,7 @@ describe('World snapshot', () => {
           },
           proxyHealthy: true,
         },
+        proposals: [],
         factories: [],
         events: [],
       };

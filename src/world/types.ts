@@ -103,6 +103,18 @@ export interface Factory {
   dockQueue: DockQueueItem[];
 }
 
+/** Pending CEO proposal summary for display. */
+export interface ProposalSummary {
+  /** Proposal ID. */
+  id: string;
+  /** Proposal title. */
+  title: string;
+  /** Proposal motivation. */
+  why: string;
+  /** Number of build items. */
+  buildCount: number;
+}
+
 /** Current usage metrics and alerts. */
 export interface Usage {
   /** Weekly usage as fraction 0-1. */
@@ -177,6 +189,8 @@ export interface WorldSnapshot {
   };
   /** All factories and their current state. */
   factories: Factory[];
+  /** Pending proposals waiting for CEO approval. */
+  proposals?: ProposalSummary[];
   /** Recent events (newest first). */
   events: WorldEvent[];
 }

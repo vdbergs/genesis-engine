@@ -25,6 +25,7 @@ export const quietSnapshot: WorldSnapshot = {
     },
     proxyHealthy: true,
   },
+  proposals: [],
   factories: [
     {
       id: 'owner/quiet-repo',
@@ -100,6 +101,7 @@ export const busySnapshot: WorldSnapshot = {
     },
     proxyHealthy: true,
   },
+  proposals: [],
   factories: [
     {
       id: 'owner/busy-repo',
@@ -229,6 +231,7 @@ export const limitReachedSnapshot: WorldSnapshot = {
     },
     proxyHealthy: true,
   },
+  proposals: [],
   factories: [
     {
       id: 'owner/critical-repo',
