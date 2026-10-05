@@ -14,6 +14,9 @@ param(
     [string]$Config
 )
 $ErrorActionPreference = 'Stop'
+# The Claude desktop app sets ANTHROPIC_BASE_URL for what it starts; Genesis points every
+# model call at Headroom itself, and its tests refuse any other base URL.
+Remove-Item Env:ANTHROPIC_BASE_URL -ErrorAction SilentlyContinue
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..')
 Set-Location $repo
 

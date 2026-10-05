@@ -2,12 +2,12 @@
  * Tests for the Agent SDK worker: a fake `query` stands in for Claude Code.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { guardToolUse, runAgentWorker, WORKER_TOOLS } from './agentWorker.js';
+import { guardToolUse, PLANNER_TOOLS, runAgentPlanner, runAgentWorker, WORKER_TOOLS } from './agentWorker.js';
 import type { AgentQuery, ClaudeAgentConfig } from '../providers/claude-agent.js';
 import type { GitHubIssue } from '../github/types.js';
 import type { ToolsConfig } from '../config/types.js';
@@ -82,6 +82,15 @@ function worktreeWithTest(exit: 0 | 1): string {
 const roleConfig = { model: 'haiku' as const, effort: 'medium' as const };
 
 describe('runAgentWorker', () => {
+  // Hermetic: the Claude desktop app sets ANTHROPIC_BASE_URL for what it starts, and the
+  // proxy check rightly refuses it; these tests must not depend on the shell they run in.
+  beforeEach(() => {
+    vi.stubEnv('ANTHROPIC_BASE_URL', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('runs the session in the worktree with Claude Code tools and the proxy', async () => {
     const worktree = worktreeWithTest(0);
     const { query, calls } = scripted(() => [assistant('m1'), success()]);
@@ -357,5 +366,41 @@ describe('guardToolUse', () => {
       return; // symlinks unavailable on this machine
     }
     expect(guardToolUse(worktree, 'Read', { file_path: 'link/file.txt' }).behavior).toBe('deny');
+  });
+});
+
+describe('runAgentPlanner', () => {
+  beforeEach(() => {
+    vi.stubEnv('ANTHROPIC_BASE_URL', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('runs a read-only session in the worktree and returns the plan text', async () => {
+    const worktree = tempDir();
+    const { query, calls } = scripted(() => [
+      assistant('m1'),
+      { ...(success() as object), result: '  1. Files: src/a.ts  ' } as unknown as SDKMessage,
+    ]);
+
+    const plan = await runAgentPlanner({ worktree, config, roleConfig: { model: 'sonnet' }, system: 'SYS', prompt: 'PLAN IT', query });
+
+    expect(plan).toBe('1. Files: src/a.ts');
+    const options = calls[0]!.options;
+    expect(options.tools).toEqual(PLANNER_TOOLS);
+    expect(options.cwd).toBe(worktree);
+    const canUse = options.canUseTool!;
+    const signal = new AbortController().signal;
+    expect((await canUse('Read', { file_path: 'src/a.ts' }, { signal } as never))?.behavior).toBe('allow');
+    expect((await canUse('Write', { file_path: 'src/a.ts' }, { signal } as never))?.behavior).toBe('deny');
+    expect((await canUse('Read', { file_path: '../outside.txt' }, { signal } as never))?.behavior).toBe('deny');
+  });
+
+  it('throws when the session ends without a plan', async () => {
+    const { query } = scripted(() => [assistant('m1')]);
+    await expect(
+      runAgentPlanner({ worktree: tempDir(), config, roleConfig: { model: 'sonnet' }, system: 'S', prompt: 'P', query }),
+    ).rejects.toThrow();
   });
 });

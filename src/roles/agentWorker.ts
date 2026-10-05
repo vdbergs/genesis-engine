@@ -163,7 +163,9 @@ function buildSystemPrompt(rejectionNotes: string[], handoffNote?: string): stri
     'Your working directory is a git worktree of the repository. Stay inside it: use relative paths.',
     'Do not push, open pull requests or call GitHub; the orchestrator publishes your work.',
     'When you are done making changes, stop; the tests will be run to verify your work.',
-    'Before you stop, run `npm run verify` (typecheck, lint, tests and build, the same as CI) and fix what fails.',
+    'Before you stop, run quick, focused checks: `npx tsc --noEmit -p .`, `npx eslint <files you changed>` and the vitest '
+      + 'files for the code you changed (`npx vitest run <paths>`). Do not run the whole suite or `npm run verify` yourself: '
+      + 'it takes minutes, and the orchestrator runs it (and the browser tests for client/ changes) after you stop.',
     'Change only what the issue needs: no reformatting or tidying of files you did not otherwise change.',
   ];
   if (handoffNote) {
@@ -245,6 +247,8 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
       },
       maxTurns: turnLimit - turns,
       settingSources: [],
+      // No auto-memory: a worktree's memory folder is the main project's, shared with the owner's sessions.
+      settings: { autoMemoryEnabled: false },
       systemPrompt: { type: 'preset', preset: 'claude_code', append: systemPrompt },
       env: buildAgentEnv(config.proxyUrl, config.auth, params.env, 'engineer'),
       abortController,
@@ -327,4 +331,58 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Tools the plan writer may use: read the repository, change nothing. */
+export const PLANNER_TOOLS = ['Read', 'Glob', 'Grep'];
+
+export interface RunAgentPlannerParams {
+  worktree: string;
+  config: ClaudeAgentConfig;
+  roleConfig: RoleAssignment;
+  system: string;
+  prompt: string;
+  /** Turns to read files before answering (default 15). */
+  maxTurns?: number;
+  query?: AgentQuery;
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Write a plan in a short read-only Claude Code session in the worktree: it can open,
+ * search and list files (inside the worktree) so the plan names real files and
+ * functions, but cannot change anything. Returns the plan text; throws on failure.
+ */
+export async function runAgentPlanner(params: RunAgentPlannerParams): Promise<string> {
+  const { worktree, config, roleConfig } = params;
+  const runQuery = params.query ?? defaultAgentQuery;
+  const modelId = resolveModelId(config, roleConfig.model);
+  const options: Options = {
+    model: modelId,
+    ...agentEffortOption(modelId, roleConfig.effort),
+    cwd: worktree,
+    tools: PLANNER_TOOLS,
+    permissionMode: 'default',
+    canUseTool: async (toolName, toolInput) => {
+      if (!PLANNER_TOOLS.includes(toolName)) return { behavior: 'deny', message: `${toolName} is not available while planning` };
+      const verdict = guardToolUse(worktree, toolName, toolInput);
+      return verdict.behavior === 'allow' ? { behavior: 'allow', updatedInput: toolInput } : verdict;
+    },
+    maxTurns: params.maxTurns ?? 15,
+    settingSources: [],
+    settings: { autoMemoryEnabled: false },
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: params.system },
+    env: buildAgentEnv(config.proxyUrl, config.auth, params.env, 'planner'),
+  };
+  let finished: Extract<SDKMessage, { type: 'result' }> | undefined;
+  let sessionError: string | undefined;
+  for await (const message of runQuery({ prompt: params.prompt, options })) {
+    sessionError ??= agentMessageError(message);
+    if (message.type === 'result') finished = message;
+  }
+  if (!finished || finished.subtype !== 'success' || finished.is_error) {
+    const detail = finished && finished.subtype === 'success' ? finished.result : sessionError ?? 'no result';
+    throw mapAgentError(sessionError ?? detail);
+  }
+  return finished.result.trim();
 }

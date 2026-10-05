@@ -343,6 +343,18 @@ export function verifyToolsConfig(tools: ToolsConfig, command: string): ToolsCon
   };
 }
 
+/** Script names in a folder's package.json; the four standard ones when it has none. */
+export function packageScripts(dir: string): Set<string> {
+  const scripts = new Set(['test', 'lint', 'typecheck', 'build']);
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')) as { scripts?: Record<string, string> };
+    for (const name of Object.keys(pkg.scripts ?? {})) scripts.add(name);
+  } catch {
+    // No or unreadable package.json: the standard names only.
+  }
+  return scripts;
+}
+
 /**
  * Handler for run_command tool: run allow-listed commands with timeout and output limits.
  * Supports npm script names (test, lint, typecheck, build) by translating them to `npm run`.
@@ -368,8 +380,9 @@ export function handleRunCommand(
 
     // Translate npm script names to npm run commands. `--` keeps worker-supplied
     // arguments away from npm's own options (--prefix, --userconfig, --script-shell).
-    const npmScripts = ['test', 'lint', 'typecheck', 'build'];
-    if (npmScripts.includes(input.command)) {
+    // Any script in the worktree's package.json (verify, test:e2e:verify, ...) runs through
+    // npm; spawning it as a program fails with ENOENT, which every worker round hit after #204.
+    if (packageScripts(worktreeRoot).has(input.command)) {
       const npm = npmInvocation();
       command = npm.command;
       finalArgs = [...npm.prefix, 'run', input.command, ...(args.length ? ['--', ...args] : [])];

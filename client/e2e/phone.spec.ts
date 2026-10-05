@@ -10,7 +10,9 @@ test('the page loads and the HUD shows usage', async ({ page }) => {
   await page.waitForFunction(() => window.__genesis?.factories > 0);
   await expect(page.getByTestId('resource-bar')).toBeVisible();
   await expect(page.getByTestId('meter-weekly-track')).toHaveAttribute('aria-valuenow', '38');
-  await expect(page.getByTestId('tokens-saved-value')).toHaveText('42k');
+  // Savings come from Headroom (#185); in a fixture there is no proxy, so it reads "no data".
+  await expect(page.getByTestId('savings-item')).toBeVisible();
+  await expect(page.getByTestId('savings-value')).not.toBeEmpty();
 });
 
 test('a factory panel opens by tap and closes', async ({ page }) => {

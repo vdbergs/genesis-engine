@@ -91,9 +91,13 @@ test('adding and removing rescues and factories 20 times leaves GPU counts where
       for (let i = 0; i < 5; i++) await frame();
     }, add);
 
-  // One round first, so lazily created shared resources already exist.
-  await cycle(true);
-  await cycle(false);
+  // Warm up first: shared geometry is created the first time each kind of visitor,
+  // pose and level of detail appears, which takes a few rounds (43 -> 52, then flat).
+  // A leak grows with every round; that is what the 20 rounds below check.
+  for (let i = 0; i < 5; i++) {
+    await cycle(true);
+    await cycle(false);
+  }
   const before = await counts();
 
   for (let i = 0; i < 20; i++) {

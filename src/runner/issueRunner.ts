@@ -18,6 +18,9 @@
  * - An empty branch diff is rejected without calling the reviewer.
  */
 
+import type { RoleAssignment } from '../config/types.js';
+import { executeTool, ToolError, verifyToolsConfig } from '../tools/index.js';
+import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
 import { planBrief, planIssue } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
@@ -74,6 +77,8 @@ export interface RunIssueParams {
   notify?: NotifyFunction;
   /** Allow-listed command the worker runs to verify its change. */
   testCommand?: string;
+  /** Writes the plan in a read-only session that can open files; see runAgentPlanner. */
+  planWriter?: (args: { system: string; prompt: string; worktree: string; writer: RoleAssignment }) => Promise<string>;
   /** Write and review a plan before the first worker round (config `plan_review`). */
   planReview?: { maxRounds: number };
   baseBranch?: string;
@@ -99,6 +104,11 @@ export interface IssueRunnerResult {
 }
 
 /** Issue state labels the runner moves through. */
+/** Marks a note carried over from an earlier rejected round. */
+const EARLIER_PREFIX = 'Earlier round: ';
+/** Most notes carried into the next round, newest first. */
+const MAX_CARRIED_NOTES = 25;
+
 /** `genesis:rung-<n>` on an issue: the owner asked to retry it from rung n. */
 export const RETRY_RUNG_LABEL_PREFIX = 'genesis:rung-';
 
@@ -137,6 +147,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     checkPollMs = DEFAULT_CHECK_POLL_MS,
     checkTimeoutMs = DEFAULT_CHECK_TIMEOUT_MS,
     planReview,
+    planWriter,
     worker = runWorker,
     eventLog,
     factory = 'unknown',
@@ -196,7 +207,13 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   const rejectRound = (model: string, reason: string, notes: string[], turns: number): void => {
     ladderState = onRoundResult(ladderState, { rejected: true, turnsWithoutPass: turns }, ladderConfig);
     recordAttempt(escalationHistory, model, reason, notes);
-    rejectionNotes = notes.length > 0 ? notes : [reason];
+    // Keep earlier rounds' notes (marked) after the new ones, so a point raised by the
+    // reviewer is not dropped when the critic rejects the next round for something else.
+    const fresh = notes.length > 0 ? notes : [reason];
+    const earlier = rejectionNotes
+      .map((n) => (n.startsWith(EARLIER_PREFIX) ? n : `${EARLIER_PREFIX}${n}`))
+      .filter((n) => !fresh.includes(n.slice(EARLIER_PREFIX.length)));
+    rejectionNotes = [...fresh, ...earlier].slice(0, MAX_CARRIED_NOTES);
   };
 
   /** Record a verdict event to the event log. */
@@ -263,6 +280,8 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       await setStateLabel(github, issue.number, STATE_LABELS.working);
       if (planReview && planNote === undefined) {
+        // A failed plan step (model error) must not fail the issue: go ahead without a plan.
+        planNote = '';
         const planned = await planIssue({
           issue,
           provider,
@@ -270,10 +289,17 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
           writer: { model: assignment.model, effort: assignment.effort },
           files: listFiles(worktree.path),
           maxRounds: planReview.maxRounds,
+          ...(planWriter && {
+            write: (system: string, prompt: string) =>
+              planWriter({ system, prompt, worktree: worktree.path, writer: { model: assignment.model, effort: assignment.effort } }),
+          }),
           onVerdict: ({ verdict }) =>
             recordVerdict('plan_reviewer', (config.roles.plan_reviewer ?? config.roles.reviewer).model, verdict.verdict, verdict.notes, ladderState.rungIndex),
+        }).catch((error: unknown) => {
+          console.warn(`Issue #${issue.number}: plan step failed, going ahead without a plan: ${errorText(error)}`);
+          return null;
         });
-        planNote = planBrief(planned);
+        if (planned) planNote = planBrief(planned);
       }
       recordProgress('worker_round', { round, model: assignment.model });
 
@@ -283,7 +309,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         provider,
         roleConfig: { model: assignment.model, effort: assignment.effort },
         rejectionNotes,
-        handoffNote: planNote,
+        handoffNote: planNote || undefined,
         stop,
         toolsConfig: config.tools,
         turnLimit: STUCK_TURN_THRESHOLD,
@@ -316,6 +342,17 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (round ${round})`);
       const diff = await worktreeManager.diff(issue.number);
+      const uiCheck = runUiCheck(config.tools, diff, worktree.path);
+      if (uiCheck && !uiCheck.ok) {
+        rejectRound(
+          assignment.model,
+          'browser tests failed',
+          [`The browser tests (npm run ${config.tools.ui_verify_command}) failed. Fix what fails:\n${tail(uiCheck.output)}`],
+          workerResult.turns,
+        );
+        continue;
+      }
+      if (uiCheck) workerResult.testOutput = `${workerResult.testOutput ?? ''}\n\nBrowser tests:\n${tail(uiCheck.output)}`;
       if (diff.trim() === '') {
         rejectRound(
           assignment.model,
@@ -345,7 +382,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       await setStateLabel(github, issue.number, STATE_LABELS.review);
 
-      const reviewVerdict = await reviewDiff(issue, diff, provider, config, tier);
+      const reviewVerdict = await reviewDiff(issue, diff, provider, config, tier, rejectionNotes);
       recordVerdict('reviewer', config.roles.reviewer.model, reviewVerdict.verdict, reviewVerdict.notes, ladderState.rungIndex);
       if (reviewVerdict.verdict === 'reject') {
         const notes = prefixNotes('Reviewer', reviewVerdict.notes);
@@ -354,7 +391,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         continue;
       }
 
-      const criticVerdict = await critique(issue, diff, workerResult.testOutput ?? '', provider, config, tier);
+      const criticVerdict = await critique(issue, diff, workerResult.testOutput ?? '', provider, config, tier, rejectionNotes);
       recordVerdict('critic', config.tiers[tier]?.critic?.model ?? config.roles.critic.model, criticVerdict.verdict, criticVerdict.notes, ladderState.rungIndex);
       if (criticVerdict.verdict === 'reject') {
         const notes = prefixNotes('Critic', criticVerdict.notes);
@@ -495,4 +532,26 @@ function listFiles(cwd: string): string[] {
   } catch {
     return [];
   }
+}
+
+/** Files a unified diff touches (the b/ side of each `diff --git` header). */
+export function changedFiles(diff: string): string[] {
+  return [...diff.matchAll(/^diff --git a\/\S+ b\/(\S+)/gm)].map((m) => m[1]!);
+}
+
+/** Run the browser tests when the change touches a UI path; null when they do not apply. */
+export function runUiCheck(tools: ToolsConfig, diff: string, worktree: string): { ok: boolean; output: string } | null {
+  const command = tools.ui_verify_command;
+  const paths = tools.ui_paths ?? [];
+  if (!command || !changedFiles(diff).some((f) => paths.some((p) => f.startsWith(p)))) return null;
+  try {
+    return { ok: true, output: executeTool({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command)) };
+  } catch (error) {
+    return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
+  }
+}
+
+/** The last part of long command output, where test failures are reported. */
+function tail(text: string, max = 6000): string {
+  return text.length > max ? `...${text.slice(-max)}` : text;
 }

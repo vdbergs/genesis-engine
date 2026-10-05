@@ -18,7 +18,7 @@ import { WorktreeManager } from '../git/worktrees.js';
 import type { SavingsRecorder } from '../savings/index.js';
 import { createClaudeBackends, createProvider, type ProviderBackends } from '../providers/registry.js';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
-import { runAgentWorker } from '../roles/agentWorker.js';
+import { runAgentPlanner, runAgentWorker } from '../roles/agentWorker.js';
 import { runWorker } from '../roles/worker.js';
 import { runIssue, STATE_LABELS, type IssueWorkspace, type RunIssueParams, type WorkerFn } from '../runner/issueRunner.js';
 import type { IssueRunner, Outcome } from './loop.js';
@@ -71,6 +71,27 @@ export function chooseWorker(config: GenesisConfig): WorkerFn {
       });
     }
     return runWorker(params);
+  };
+}
+
+/**
+ * Claude models on the subscription plan in a read-only Agent SDK session that can open
+ * files, so plans name real code; other models plan with a single call (undefined here).
+ */
+export function choosePlanWriter(config: GenesisConfig): RunIssueParams['planWriter'] {
+  if (config.claude_auth === 'api_key') return undefined;
+  const models = claudeModels(config);
+  return async ({ system, prompt, worktree, writer }) => {
+    if (config.models[writer.model]?.provider !== 'claude') {
+      throw new Error(`plan writer ${writer.model} is not a Claude model`);
+    }
+    return runAgentPlanner({
+      worktree,
+      system,
+      prompt,
+      roleConfig: writer,
+      config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
+    });
   };
 }
 
@@ -146,6 +167,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         notify: (message) => notifier.send({ type: 'needs_you', factory: factoryId, issue: issue.number, summary: message }),
         testCommand: config.tools.verify_command ?? 'test',
         planReview: config.plan_review?.enabled ? { maxRounds: config.plan_review.max_rounds } : undefined,
+        planWriter: choosePlanWriter(config),
         worker: activity ? (params) => worker({ ...params, onActivity: touch }) : worker,
         factory: factoryId,
         eventLog: options.eventLog,
