@@ -280,7 +280,9 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       }
 
       await github.mergePullRequest(prNumber, { mergeMethod });
-      await github.closeIssue(issue.number);
+      // The PR says "Fixes #n", so GitHub usually closes the issue on merge;
+      // closing it again can fail (422). The merge is what counts.
+      await github.closeIssue(issue.number).catch(() => undefined);
       await setStateLabel(github, issue.number, STATE_LABELS.merged);
 
       return { outcome: 'merged', prNumber, message: `Issue #${issue.number} merged as PR #${prNumber}` };
