@@ -127,6 +127,23 @@ describe('WorldStore', () => {
     expect(store.getState().proxyHealthy).toBe(false);
   });
 
+  it('tells hq subscribers when the proxy goes down and comes back with a snapshot', () => {
+    const store = busyStore();
+    const seen: boolean[] = [];
+    store.subscribe('hq', (s) => seen.push(s.proxyHealthy));
+    store.applyEvent({ kind: 'proxy_down', message: 'm', timestamp: T });
+    store.applyEvent({
+      kind: 'verdict',
+      factory: BUSY,
+      issue: 1,
+      role: 'reviewer',
+      pass: true,
+      timestamp: T,
+    });
+    store.applySnapshot(busySnapshot);
+    expect(seen).toEqual([false, true]);
+  });
+
   it('escalation and verdict only feed the log', () => {
     const store = busyStore();
     const before = store.getState().factories;
@@ -366,7 +383,9 @@ describe('ServerApi', () => {
 
   it('uses the page origin when served by genesis serve (LAN gateway)', () => {
     expect(resolveServer(null, 'http://192.168.1.102:8791')).toBe('http://192.168.1.102:8791');
-    expect(resolveServer('http://evil.example', 'http://192.168.1.102:8791')).toBe('http://127.0.0.1:8790');
+    expect(resolveServer('http://evil.example', 'http://192.168.1.102:8791')).toBe(
+      'http://127.0.0.1:8790',
+    );
   });
 
   it('uses the routes genesis serve exposes', async () => {
@@ -376,7 +395,13 @@ describe('ServerApi', () => {
       fetch: fetchMock as unknown as typeof fetch,
       socket: (url) => {
         urls.push(url);
-        return { onopen: null, onmessage: null, onclose: null, onerror: null, close: () => undefined };
+        return {
+          onopen: null,
+          onmessage: null,
+          onclose: null,
+          onerror: null,
+          close: () => undefined,
+        };
       },
     });
     await api.getSnapshot();

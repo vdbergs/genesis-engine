@@ -44,6 +44,7 @@ export class WorldManager extends EventTarget {
 
   /** Add, update and remove buildings so they match `factories`. */
   sync(factories: readonly Factory[]): void {
+    this.hq.setFactories(factories);
     const byId = new Map(factories.map((f) => [f.id, f]));
     for (const id of [...this.factories.keys()]) {
       if (!byId.has(id)) this.remove(id);
@@ -71,6 +72,15 @@ export class WorldManager extends EventTarget {
 
   setUsage(usage: Usage | null): void {
     this.hq.setUsage(usage);
+  }
+
+  setProxyHealthy(healthy: boolean): void {
+    this.hq.setProxyHealthy(healthy);
+  }
+
+  /** A `usage_alert` arrived: ring the CEO's phone. */
+  alert(): void {
+    this.hq.ringPhone();
   }
 
   /** Per-frame animation: Needs-you pulse, gauge needle, nameplate size. Call from the render loop. */

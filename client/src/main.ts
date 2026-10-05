@@ -3,6 +3,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { startWorldData } from './data';
 import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
+import { gaugeState } from './world/hq-state';
+import { freshAlert } from './hud/alerts';
 import { mountAgentPanel } from './hud/agent-panel';
 import { mountConsole } from './hud/console';
 import { mountReferencesPanel } from './hud/references-panel';
@@ -38,6 +40,8 @@ export interface GenesisStats {
   factoryScreen(id: string): { x: number; y: number } | null;
   /** Current world store state, for QA. */
   readonly world: WorldState;
+  /** What HQ currently shows, for QA. */
+  readonly hq: { ceo: string; baler: boolean; gauge: string };
 }
 
 declare global {
@@ -154,12 +158,24 @@ const demoCount = demoFactoryCount(window.location.search);
 const syncFactories = (): void =>
   worldManager.sync(withDemoFactories(worldData.store.getState().factories, demoCount));
 const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().usage);
+const syncProxy = (): void => worldManager.setProxyHealthy(worldData.store.getState().proxyHealthy);
+// A usage_alert that arrives live rings the CEO's phone; alerts in a snapshot are history.
+let lastAlertAt = -Infinity;
+const ringOnAlert = (): void => {
+  const alert = freshAlert(worldData.store.getState(), lastAlertAt);
+  if (!alert) return;
+  lastAlertAt = alert.timestamp;
+  worldManager.alert();
+};
 const unsubscribeWorld = [
   worldData.store.subscribe('factories', syncFactories),
   worldData.store.subscribe('usage', syncUsage),
+  worldData.store.subscribe('hq', syncProxy),
+  worldData.store.subscribe('events', ringOnAlert),
 ];
 syncFactories();
 syncUsage();
+syncProxy();
 
 const genesis: GenesisStats = {
   frames: 0,
@@ -177,6 +193,14 @@ const genesis: GenesisStats = {
   factoryScreen: (id) => worldManager.screenPosition(id),
   get world() {
     return worldData.store.getState();
+  },
+  get hq() {
+    const { hq } = worldManager;
+    return {
+      ceo: hq.ceoState,
+      baler: hq.balerRunning,
+      gauge: gaugeState(worldData.store.getState().usage),
+    };
   },
 };
 window.__genesis = genesis;

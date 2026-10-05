@@ -13,6 +13,7 @@ import {
   formatTokens,
   latestEvents,
 } from './format';
+import { AlertTracker, type UsageAlert } from './alerts';
 import type { ConnectionState, HudSource } from './source';
 
 /** The orchestrator pauses new work at this share of the 5-hour window. */
@@ -117,7 +118,61 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
   live.setAttribute('role', 'status');
   live.setAttribute('aria-live', 'polite');
 
-  root.append(bar, feed, live);
+  // Alert toast: appears on a new `usage_alert`; text label, never colour alone.
+  // Never takes focus; reach the Dismiss button by Tab, or press Escape from the page.
+  const toast = el('div', { cls: 'ge-panel ge-toast', testid: 'alert-toast' });
+  toast.setAttribute('role', 'status');
+  toast.hidden = true;
+  const toastIcon = el('span', { cls: 'ge-toast-icon', text: '⚠' });
+  toastIcon.setAttribute('aria-hidden', 'true');
+  const toastLevel = el('strong', { testid: 'alert-toast-level' });
+  const toastText = el('span', { testid: 'alert-toast-text' });
+  const toastClose = el('button', {
+    cls: 'ge-toast-close',
+    testid: 'alert-toast-dismiss',
+    text: 'Dismiss',
+  });
+  toastClose.type = 'button';
+  toast.append(toastIcon, toastLevel, toastText, toastClose);
+
+  root.append(bar, toast, feed, live);
+
+  // Each live alert shows once; a dismissed one stays dismissed when the fixture loop replays it.
+  const alerts = new AlertTracker();
+  let shown: UsageAlert | null = null;
+
+  function dismissToast(): void {
+    if (shown) alerts.dismiss(shown);
+    shown = null;
+    toast.hidden = true;
+  }
+  toastClose.addEventListener('click', dismissToast);
+  const onEscape = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || toast.hidden || e.defaultPrevented) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // Leave Escape to dialogs and panels unless focus is on the page, the canvas or the toast.
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      target !== document.body &&
+      target.tagName !== 'CANVAS' &&
+      !toast.contains(target)
+    ) {
+      return;
+    }
+    dismissToast();
+  };
+  document.addEventListener('keydown', onEscape);
+
+  function showAlert(): void {
+    const alert = alerts.next(snapshot);
+    if (!alert) return;
+    shown = alert;
+    toastLevel.textContent = `${alertLabel(alert.level)}:`;
+    toastText.textContent = alert.message;
+    toast.dataset.level = alert.level;
+    toast.hidden = false;
+  }
 
   let collapsed = false;
   feed.dataset.collapsed = 'false';
@@ -218,6 +273,7 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
 
   function render(): void {
     snapshot = source.snapshot();
+    showAlert();
     renderBar();
     renderFeed();
     tick();
@@ -230,6 +286,8 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
   return () => {
     clearInterval(timer);
     unsubscribe();
+    document.removeEventListener('keydown', onEscape);
+    toast.remove();
     bar.remove();
     feed.remove();
     live.remove();
