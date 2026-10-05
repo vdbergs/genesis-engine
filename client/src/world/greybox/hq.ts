@@ -6,7 +6,9 @@
 import * as THREE from 'three';
 import type { Factory, Usage } from '@world/types';
 import { balerRunning, ceoState, gaugeState, type CeoState } from '../hq-state';
+import { hqSignState, type SignState } from '../sign-state';
 import { greyboxMaterials as M } from './palette';
+import { createSignBoard } from './sign';
 import { geo as shared, piece, type Vec3 } from './shapes';
 
 const STOREY = 3;
@@ -112,6 +114,9 @@ export class GreyboxHq implements HqControl {
   private readonly fill: THREE.Mesh;
   private readonly marker: THREE.Mesh;
   private readonly plate: THREE.Mesh;
+  private readonly signs = createSignBoard('sign.hq', [
+    new THREE.Vector3(3, 1.8, -DEPTH / 2 + WALL / 2 + 0.02),
+  ]);
   private usage: Usage | null = null;
   private factories: readonly Factory[] = [];
   private proxyHealthy = true;
@@ -205,6 +210,9 @@ export class GreyboxHq implements HqControl {
     );
     this.marker = piece('hq.fuel-gauge.limit', geo.ring, M.wallCutTop, [1.5, 0.08, 1.5], [0, 0, 0]);
     this.marker.visible = false;
+    // The status sign, on the far wall beside the board.
+    this.signs.set(0, hqSignState([]));
+    this.group.add(this.signs.object);
     this.group.add(group('hq.fuel-gauge', [hw + 1.2, 0, 0], tank, this.fill, this.marker));
     this.refresh();
   }
@@ -214,8 +222,14 @@ export class GreyboxHq implements HqControl {
     this.refresh();
   }
 
+  /** The HQ status sign's state. */
+  get signState(): SignState | null {
+    return this.signs.state(0);
+  }
+
   setFactories(factories: readonly Factory[]): void {
     this.factories = factories;
+    this.signs.set(0, hqSignState(factories));
   }
 
   setProxyHealthy(healthy: boolean): void {
@@ -256,6 +270,7 @@ export class GreyboxHq implements HqControl {
 
   /** Shared geometry and materials stay; only the scene graph is detached. */
   dispose(): void {
+    this.signs.dispose();
     this.group.removeFromParent();
   }
 

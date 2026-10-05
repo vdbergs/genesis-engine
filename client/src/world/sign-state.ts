@@ -1,0 +1,74 @@
+/**
+ * Status signs: pure mapping from factory state to what a sign says, kept
+ * apart from rendering so it can be unit-tested.
+ */
+
+import type { Agent, Factory } from '@world/types';
+import type { RoomName } from './greybox/factory';
+import { GE } from './palette';
+
+export type SignKind = 'idle' | 'working' | 'needs-you' | 'closed';
+
+export interface SignState {
+  kind: SignKind;
+  text: string;
+  stateColor: number;
+}
+
+const COLOR: Record<SignKind, number> = {
+  idle: GE.dim,
+  working: GE.inkSoft,
+  'needs-you': GE.needsYou,
+  closed: GE.dim,
+};
+
+const TEXT: Record<SignKind, string> = {
+  idle: 'Idle',
+  working: 'Working',
+  'needs-you': 'Needs you',
+  closed: 'Closed',
+};
+
+const sign = (kind: SignKind, text = TEXT[kind]): SignState => ({
+  kind,
+  text,
+  stateColor: COLOR[kind],
+});
+
+const ROOM_ACTIVITY: Partial<Record<RoomName, Agent['activity']>> = {
+  assembly: 'working',
+  print: 'compacting',
+  qa: 'reviewing',
+};
+
+const withIssue = (a: Agent | undefined): string =>
+  a?.currentIssue != null ? `Working on #${a.currentIssue}` : 'Working';
+
+/** What a factory room's sign says: needs-you first, then closed, then what the room is doing. */
+export function roomSignState(
+  factory: Pick<Factory, 'isOpen' | 'zones' | 'dockQueue' | 'needsYou'>,
+  room: RoomName,
+): SignState {
+  if ((factory.needsYou ?? []).length > 0) return sign('needs-you');
+  if (!factory.isOpen) return sign('closed');
+  const agents = factory.zones.flatMap((z) => z.agents);
+  if (room === 'dock') {
+    const n = factory.dockQueue.length;
+    return n > 0 ? sign('working', `${n} PR${n === 1 ? '' : 's'} waiting`) : sign('idle');
+  }
+  if (room === 'office') {
+    const busy = agents.find((a) => a.activity !== 'idle') ?? agents[0];
+    return busy ? sign('working', withIssue(busy)) : sign('idle');
+  }
+  const doing = agents.find((a) => a.activity === ROOM_ACTIVITY[room]);
+  return doing ? sign('working', withIssue(doing)) : sign('idle');
+}
+
+/** What the HQ sign says: needs-you when any item waits on the owner, else working or idle. */
+export function hqSignState(factories: readonly Pick<Factory, 'zones' | 'needsYou'>[]): SignState {
+  if (factories.some((f) => (f.needsYou ?? []).length > 0)) return sign('needs-you');
+  const busy = factories.some((f) =>
+    f.zones.some((z) => z.agents.some((a) => a.activity !== 'idle')),
+  );
+  return busy ? sign('working') : sign('idle');
+}
