@@ -112,8 +112,18 @@ test('the CEO proposals panel opens as a sheet that fits 390 px', async ({ page 
   const box = await panel.boundingBox();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(390);
-  expect(box!.y + box!.height).toBeGreaterThan(800);
+  // A bottom sheet: it ends at the bottom of the viewport (iPhone 14 in Playwright is 390x664).
+  const viewport = page.viewportSize()!;
+  expect(box!.y + box!.height).toBeGreaterThanOrEqual(viewport.height - 1);
   const approve = await page.getByTestId('proposal-approve').first().boundingBox();
   expect(approve!.height).toBeGreaterThanOrEqual(44);
   expect(await noHorizontalOverflow(page)).toBe(true);
+});
+
+test('the needs-you prompt answers to a tap', async ({ page }) => {
+  await page.goto('/?fixture=busy');
+  const prompt = page.getByTestId('needsyou-prompt');
+  await expect(prompt).toBeVisible({ timeout: 30_000 });
+  await prompt.locator('.ge-needsyou-rung').first().tap();
+  await expect(prompt).toBeHidden();
 });

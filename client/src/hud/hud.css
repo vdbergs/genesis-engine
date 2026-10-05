@@ -872,6 +872,8 @@
 .ge-modal {
   position: relative;
   z-index: 1000;
+  /* The HUD overlay lets clicks through to the world; a pop-up must take them. */
+  pointer-events: auto;
   /* Every pop-up is a paper card, so it reads over the 3D scene. */
   background: var(--ge-paper);
   border: 2px solid var(--ge-ink);
@@ -982,6 +984,15 @@
 /* Needs-you prompt */
 .ge-needsyou-dialog {
   max-width: 500px;
+}
+.ge-needsyou-done {
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  border-left: 4px solid var(--ge-gauge-green);
+  font-size: 13px;
+}
+.ge-needsyou-done:empty {
+  display: none;
 }
 .ge-needsyou-title {
   margin: 0 0 4px;

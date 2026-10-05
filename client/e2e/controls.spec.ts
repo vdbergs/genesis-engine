@@ -57,3 +57,20 @@ test('the limit prompt offers raise options and applies one from the keyboard', 
   await page.keyboard.press('Enter');
   await expect(prompt).toBeHidden();
 });
+
+test('the needs-you prompt answers to a real mouse click', async ({ page }) => {
+  await page.goto('/?fixture=busy');
+  const prompt = page.getByTestId('needsyou-prompt');
+  // The busy fixture escalates issue #39 to needs-you after 17 s.
+  await expect(prompt).toBeVisible({ timeout: 30_000 });
+  const rung = prompt.locator('.ge-needsyou-rung').first();
+  const box = await rung.boundingBox();
+  // A real click at the button's centre: it must land on the button, not the world behind it.
+  const hit = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest('.ge-needsyou-rung') !== null,
+    { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 },
+  );
+  expect(hit).toBe(true);
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await expect(prompt).toBeHidden();
+});
