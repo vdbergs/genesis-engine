@@ -2,6 +2,7 @@
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { headroomLaunchArgs } from './providers/headroom.js';
 import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { buildRunLoop } from './run/compose.js';
@@ -51,6 +52,19 @@ async function main(): Promise<void> {
     const report = await runChecks(configPath);
     const exitCode = printChecks(report);
     process.exitCode = exitCode;
+    return;
+  }
+
+  if (args[0] === 'headroom-args') {
+    // One argument per line, for tools/headroom-service.ps1: the port comes from the shared config.
+    const at = args.indexOf('--config');
+    try {
+      const config = loadConfig(at >= 0 ? args[at + 1] : undefined);
+      process.stdout.write(`${headroomLaunchArgs(config.compression).join('\n')}\n`);
+    } catch (error) {
+      process.stderr.write(`${error instanceof ConfigError ? error.message : String((error as Error)?.message || error)}\n`);
+      process.exitCode = 1;
+    }
     return;
   }
 
