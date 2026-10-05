@@ -24,13 +24,18 @@ export function parseManifest(text: string): ParityEntry[] {
   return raw.map((item: Record<string, unknown>, i) => {
     const { duty, replacement, status } = item ?? {};
     const n = i + 1;
-    if (!duty || !String(duty).trim()) throw new Error(`entry ${n} needs a duty`);
-    if (!replacement || !String(replacement).trim()) throw new Error(`entry ${n} (${duty}) needs a replacement`);
-    if (!status) throw new Error(`entry ${n} (${duty}) needs a status`);
-    if (!(STATUSES as readonly unknown[]).includes(status)) {
-      throw new Error(`entry ${n} (${duty}) has unknown status: ${status} (use ${STATUSES.join(', ')})`);
+    const name = duty ? String(duty).trim() : '';
+    if (!name) throw new Error(`entry ${n} needs a duty`);
+    if (!replacement || !String(replacement).trim()) {
+      throw new Error(`entry ${n} (${name}) needs a replacement`);
     }
-    const name = String(duty).trim();
+    if (!status) throw new Error(`entry ${n} (${name}) needs a status`);
+    if (!(STATUSES as readonly unknown[]).includes(status)) {
+      const given = String(status);
+      throw new Error(
+        `entry ${n} (${name}) has unknown status: ${given} (use ${STATUSES.join(', ')})`,
+      );
+    }
     if (seen.has(name)) throw new Error(`duplicate duty: ${name}`);
     seen.add(name);
     return { duty: name, replacement: String(replacement).trim(), status: status as ParityStatus };

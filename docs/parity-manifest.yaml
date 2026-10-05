@@ -1,5 +1,6 @@
 # What cubefarm does today and what replaces it in Genesis Engine.
-# Derived from tools/start-cubefarm.ps1, tools/usage-guard.py and tools/headroom-lan/gateway.py.
+# Derived from tools/start-cubefarm.ps1, tools/usage-guard.py and the cubefarm profile of
+# tools/headroom-lan/gateway.py.
 # replacement: a repo path, or "none". status: covered | partial | gap.
 # Check it with: npm run parity:retire
 - duty: Launch cubefarm and restart it when it exits
@@ -35,6 +36,8 @@
 - duty: Office UI on port 4317
   replacement: src/serve/server.ts
   status: partial
+# The gateway is shared, not cubefarm's own: its genesis profile (port 8791) fronts the
+# Genesis view, so only its cubefarm profile retires.
 - duty: Password-protected LAN gateway for the office UI
   replacement: tools/headroom-lan/gateway.py
   status: covered

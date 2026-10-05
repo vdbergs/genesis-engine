@@ -15,7 +15,9 @@ export function main(argv: string[]): number {
     else throw new Error(`unknown argument: ${arg}`);
   }
   try {
-    const result = checkParity(loadManifest(manifestPath ?? resolve(root, 'docs/parity-manifest.yaml')));
+    const result = checkParity(
+      loadManifest(manifestPath ?? resolve(root, 'docs/parity-manifest.yaml')),
+    );
     process.stdout.write(renderParityReport(result));
     return result.ok ? 0 : 1;
   } catch (err) {

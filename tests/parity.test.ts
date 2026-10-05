@@ -24,19 +24,27 @@ function run(argv: string[]): { code: number; out: string } {
 
 describe('parseManifest', () => {
   it('rejects an entry with no duty', () => {
-    expect(() => parseManifest('- replacement: src/run/loop.ts\n  status: covered\n')).toThrow(/entry 1 needs a duty/);
+    expect(() => parseManifest('- replacement: src/run/loop.ts\n  status: covered\n')).toThrow(
+      /entry 1 needs a duty/,
+    );
   });
 
   it('rejects an entry with no replacement', () => {
-    expect(() => parseManifest('- duty: Lights\n  status: covered\n')).toThrow(/entry 1 \(Lights\) needs a replacement/);
+    expect(() => parseManifest('- duty: Lights\n  status: covered\n')).toThrow(
+      /entry 1 \(Lights\) needs a replacement/,
+    );
   });
 
   it('rejects an entry with no status', () => {
-    expect(() => parseManifest('- duty: Lights\n  replacement: src/run/loop.ts\n')).toThrow(/needs a status/);
+    expect(() => parseManifest('- duty: Lights\n  replacement: src/run/loop.ts\n')).toThrow(
+      /needs a status/,
+    );
   });
 
   it('rejects an unknown status', () => {
-    expect(() => parseManifest('- duty: Lights\n  replacement: none\n  status: done\n')).toThrow(/unknown status/);
+    expect(() => parseManifest('- duty: Lights\n  replacement: none\n  status: done\n')).toThrow(
+      /unknown status/,
+    );
   });
 });
 
@@ -63,13 +71,26 @@ describe('docs/parity-manifest.yaml', () => {
 
   it('names a component that exists for every replacement', () => {
     for (const entry of entries.filter((e) => e.replacement !== 'none')) {
-      expect(existsSync(resolve(root, entry.replacement)), `${entry.duty}: ${entry.replacement}`).toBe(true);
+      expect(
+        existsSync(resolve(root, entry.replacement)),
+        `${entry.duty}: ${entry.replacement}`,
+      ).toBe(true);
     }
   });
 
   it('lists the launcher, usage guard and gateway duties', () => {
     const duties = entries.map((e) => e.duty.toLowerCase()).join('\n');
-    for (const needle of ['restart', 'headroom', 'weekly', '5-hour', 'heartbeat', 'stop busy', 'assign', 'office ui', 'gateway']) {
+    for (const needle of [
+      'restart',
+      'headroom',
+      'weekly',
+      '5-hour',
+      'heartbeat',
+      'stop busy',
+      'assign',
+      'office ui',
+      'gateway',
+    ]) {
       expect(duties).toContain(needle);
     }
   });
