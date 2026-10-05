@@ -49,6 +49,7 @@ describe('ClaudeProvider', () => {
 
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ model: 'claude-sonnet-5-5', max_tokens: 16000, messages: expect.any(Array) }),
+      { headers: { 'x-genesis-caller': 'unknown' } },
     );
   });
 

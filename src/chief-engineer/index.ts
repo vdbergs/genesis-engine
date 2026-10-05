@@ -464,6 +464,7 @@ export class ChiefEngineer {
     if (!provider || !role) return defaults;
     try {
       const response = await provider.complete({
+        caller: 'chief-engineer',
         model: role.model,
         effort: role.effort ?? 'medium',
         prompt: this.prompt(items, defaults),

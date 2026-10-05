@@ -139,6 +139,7 @@ Respond with ONLY: "stuck" or "not stuck" (no explanation).`;
 
   try {
     const response = await provider.complete({
+      caller: 'watchdog',
       model: 'chores',
       prompt,
     });

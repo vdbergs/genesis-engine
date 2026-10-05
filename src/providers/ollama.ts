@@ -9,7 +9,7 @@
  */
 
 import type { CompressionConfig, ModelDefinition } from '../config/types.js';
-import { proxyBaseUrl } from './headroom.js';
+import { assertProxyBaseUrl, createModelClient, DEFAULT_CALLER, type ModelClientSettings } from './client-factory.js';
 import {
   type ModelProvider,
   type ModelRequest,
@@ -50,16 +50,21 @@ interface OllamaChatRequest {
  * token counts from each response so {@link ContextManager} knows when to compact.
  */
 export class OllamaProvider implements ModelProvider {
+  private readonly client: ModelClientSettings;
+  private readonly compression: CompressionConfig;
   private readonly baseUrl: string;
 
   constructor(
     compression: CompressionConfig,
     private readonly modelDef: ModelDefinition,
   ) {
-    this.baseUrl = proxyBaseUrl(compression, 'ollama');
+    this.compression = compression;
+    this.client = createModelClient('ollama', compression);
+    this.baseUrl = this.client.baseUrl;
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
+    assertProxyBaseUrl(request.caller?.trim() || DEFAULT_CALLER, this.baseUrl, this.compression);
     const modelId = this.modelDef.id;
     const messages = request.messages || [];
     if (messages.length === 0 && request.prompt) {
@@ -90,7 +95,7 @@ export class OllamaProvider implements ModelProvider {
     try {
       const raw = await fetch(`${this.baseUrl}/api/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...this.client.headers(request.caller) },
         body: JSON.stringify(ollamaRequest),
         signal: request.signal,
       });

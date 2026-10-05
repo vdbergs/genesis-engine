@@ -56,7 +56,7 @@ describe('OllamaProvider', () => {
       'http://127.0.0.1:8787/api/chat',
       expect.objectContaining({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-genesis-caller': 'unknown' },
       }),
     );
   });

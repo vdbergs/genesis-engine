@@ -161,6 +161,7 @@ Return ONLY the commit message, no other text.`;
 
   try {
     const response = await provider.complete({
+      caller: 'chores',
       model: roleConfig.model,
       messages: [
         {
@@ -257,6 +258,7 @@ Return ONLY the PR description, no other text.`;
 
   try {
     const response = await provider.complete({
+      caller: 'chores',
       model: roleConfig.model,
       messages: [
         {

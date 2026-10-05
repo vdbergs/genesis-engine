@@ -54,6 +54,8 @@ export interface ModelRequest {
   effort?: string;
   tools?: ToolDefinition[];
   signal?: AbortSignal;
+  /** Who is calling (ceo, engineer, reviewer...); sent as x-genesis-caller so the proxy can attribute traffic. */
+  caller?: string;
 }
 
 /** Response returned by a model provider. */

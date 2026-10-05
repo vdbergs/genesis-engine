@@ -211,6 +211,7 @@ export async function planProposals({ provider, config, context: base, store }: 
   const role = config.roles.ceo_plan;
   const max = ceoConfig(config).max_proposals;
   const response = await provider.complete({
+    caller: 'ceo',
     model: role.model,
     effort: role.effort ?? 'medium',
     prompt: buildPrompt(context, max),

@@ -16,7 +16,7 @@
 
 import type { CompressionConfig, ModelDefinition } from '../config/types.js';
 import { clampClaudeEffort } from './types.js';
-import { proxyBaseUrl } from './headroom.js';
+import { assertProxyBaseUrl, createModelClient, DEFAULT_CALLER, type ModelClientSettings } from './client-factory.js';
 import {
   type ModelProvider,
   type ModelRequest,
@@ -81,6 +81,8 @@ interface OpenCodeRequest {
  * Sends every request through the Headroom proxy with the base URL from config.
  */
 export class OpenCodeProvider implements ModelProvider {
+  private readonly client: ModelClientSettings;
+  private readonly compression: CompressionConfig;
   private readonly baseUrl: string;
   private readonly apiKey: string;
 
@@ -89,7 +91,9 @@ export class OpenCodeProvider implements ModelProvider {
     private readonly modelDef: ModelDefinition,
     apiKey?: string,
   ) {
-    this.baseUrl = proxyBaseUrl(compression, 'opencode');
+    this.compression = compression;
+    this.client = createModelClient('opencode', compression);
+    this.baseUrl = this.client.baseUrl;
     // Read from env or passed-in value; never hard-coded
     this.apiKey = apiKey ?? (process.env.OPENCODE_API_KEY || '');
     if (!this.apiKey) {
@@ -101,6 +105,7 @@ export class OpenCodeProvider implements ModelProvider {
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
+    assertProxyBaseUrl(request.caller?.trim() || DEFAULT_CALLER, this.baseUrl, this.compression);
     const modelId = this.modelDef.id;
 
     // Convert provider messages to Responses input parts
@@ -155,6 +160,7 @@ export class OpenCodeProvider implements ModelProvider {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.apiKey}`,
+          ...this.client.headers(request.caller),
         },
         body: JSON.stringify(openCodeRequest),
         signal: request.signal,

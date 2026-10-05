@@ -235,7 +235,7 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
       maxTurns: turnLimit - turns,
       settingSources: [],
       systemPrompt: { type: 'preset', preset: 'claude_code', append: systemPrompt },
-      env: buildAgentEnv(config.proxyUrl, config.auth, params.env),
+      env: buildAgentEnv(config.proxyUrl, config.auth, params.env, 'engineer'),
       abortController,
       ...(sessionId && { resume: sessionId }),
     };
