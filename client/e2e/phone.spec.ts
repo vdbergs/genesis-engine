@@ -16,6 +16,7 @@ test('the page loads and the HUD shows usage', async ({ page }) => {
 test('a factory panel opens by tap and closes', async ({ page }) => {
   await page.goto('/?fixture=busy');
   await page.waitForFunction(() => window.__genesis?.factories > 0);
+  await page.getByTestId('hq-toggle').tap(); // HQ starts as a closed tab on a phone
   const item = page.getByTestId('factory-list-item').first();
   await item.tap();
   const panel = page.getByTestId('factory-panel');
@@ -67,4 +68,36 @@ test('the manifest and apple-touch-icon are linked', async ({ page }) => {
     'href',
     '/apple-touch-icon.png',
   );
+});
+
+const box = async (page: Page, testid: string) => {
+  const b = await page.getByTestId(testid).boundingBox();
+  if (!b) throw new Error(`${testid} has no box`);
+  return b;
+};
+const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+test('the HUD pieces do not cover each other, and HQ and Events start as closed tabs', async ({ page }) => {
+  await page.goto('/?fixture=busy');
+  await page.waitForFunction(() => window.__genesis?.factories > 0);
+  const bar = await box(page, 'resource-bar');
+  for (const id of ['hq-controls', 'references-open', 'hq-panel', 'event-feed']) {
+    expect(overlaps(bar, await box(page, id)), `${id} overlaps the resource bar`).toBe(false);
+  }
+  expect(overlaps(await box(page, 'hq-panel'), await box(page, 'event-feed'))).toBe(false);
+  await expect(page.getByTestId('event-feed-list')).toBeHidden();
+  await expect(page.getByTestId('hq-open-all')).toBeHidden();
+});
+
+test('HQ and Events open one at a time as sheets', async ({ page }) => {
+  await page.goto('/?fixture=busy');
+  await page.waitForFunction(() => window.__genesis?.factories > 0);
+  await page.getByTestId('event-feed-toggle').tap();
+  await expect(page.getByTestId('event-feed-list')).toBeVisible();
+  await expect(page.getByTestId('hq-panel')).toBeHidden();
+  await page.getByTestId('event-feed-toggle').tap();
+  await page.getByTestId('hq-toggle').tap();
+  await expect(page.getByTestId('hq-open-all')).toBeVisible();
+  await expect(page.getByTestId('event-feed')).toBeHidden();
 });

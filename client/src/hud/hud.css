@@ -1137,37 +1137,124 @@
   overflow-y: auto;
 }
 
-@media (max-width: 700px) {
+/* The HQ tab only exists in the phone layout. */
+.ge-hq-toggle {
+  display: none;
+}
+
+/*
+ * Phone layout (portrait phones and short landscape phones; see PHONE_QUERY in
+ * phone.ts). Desktop and laptop windows never match, so their layout is untouched.
+ * Top: the resource bar, then the HQ and reference buttons on their own row.
+ * Bottom: HQ and Events as two tabs side by side; one opens at a time as a sheet.
+ */
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
   .ge-resource-bar {
     left: calc(8px + var(--ge-safe-left));
     right: calc(8px + var(--ge-safe-right));
     transform: none;
     max-width: none;
-    flex-wrap: wrap;
-    gap: 6px 12px;
     padding: 6px 10px;
+    font-size: 13px;
   }
   .ge-meter {
-    grid-template-columns: auto minmax(60px, 1fr) auto;
-    flex: 1 1 100%;
+    grid-template-columns: auto minmax(40px, 1fr) auto;
+    column-gap: 6px;
     min-width: 0;
   }
-  .ge-toast {
-    top: calc(120px + var(--ge-safe-top));
-    max-width: calc(100% - 16px);
+  .ge-num {
+    font-size: 14px;
   }
-  /* HQ list and event feed share the bottom edge. */
-  .ge-hq-panel {
+  /* The launchers sit in one row under the resource bar, never on top of it. */
+  .ge-hq-controls,
+  .ge-ref-controls {
+    top: calc(var(--ge-bar-bottom, 64px) + 6px);
+    padding: 3px;
+  }
+  .ge-hq-controls {
+    left: calc(8px + var(--ge-safe-left));
+  }
+  .ge-ref-controls {
+    left: auto;
     right: calc(8px + var(--ge-safe-right));
-    max-height: 28vh;
-    overflow-y: auto;
+  }
+  .ge-hq-controls .ge-btn,
+  .ge-ref-controls .ge-btn {
+    font-size: 14px;
+    padding: 6px 10px;
+  }
+  .ge-toast {
+    top: calc(var(--ge-bar-bottom, 64px) + 64px);
+    left: calc(8px + var(--ge-safe-left));
+    right: calc(8px + var(--ge-safe-right));
+    transform: none;
+    max-width: none;
+  }
+  .ge-toast-close {
+    flex-shrink: 0;
+    padding: 0 12px;
+  }
+  /* Bottom tabs: HQ on the left half, Events on the right half. */
+  .ge-hq-panel,
+  .ge-feed {
+    bottom: calc(8px + var(--ge-safe-bottom));
+    width: calc(50% - 12px - var(--ge-safe-left));
+    max-height: 55vh;
+    padding: 0;
+    overflow: hidden;
     box-sizing: border-box;
   }
-  .ge-feed {
+  .ge-hq-panel {
     left: calc(8px + var(--ge-safe-left));
+    right: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .ge-feed {
+    left: auto;
+    right: calc(8px + var(--ge-safe-right));
+  }
+  .ge-hq-title {
+    display: none;
+  }
+  .ge-hq-toggle {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 10px;
+    font: inherit;
+    font-weight: 700;
+    color: var(--ge-ink);
+    background: var(--ge-brass);
+    border: 0;
+    cursor: pointer;
+  }
+  .ge-feed-toggle {
+    min-height: 44px;
+  }
+  .ge-hq-panel[data-collapsed='true'] .ge-hqp-controls,
+  .ge-hq-panel[data-collapsed='true'] .ge-factory-issues-list {
+    display: none;
+  }
+  .ge-hq-panel[data-collapsed='false'] .ge-hqp-controls {
+    padding: 8px 10px 0;
+  }
+  .ge-hq-panel[data-collapsed='false'] .ge-factory-issues-list {
+    padding: 8px 10px;
+    overflow-y: auto;
+  }
+  /* An open tab becomes a full-width sheet; the other tab steps aside. */
+  .ge-hq-panel[data-collapsed='false'],
+  .ge-feed[data-collapsed='false'] {
+    left: calc(8px + var(--ge-safe-left));
+    right: calc(8px + var(--ge-safe-right));
     width: auto;
-    bottom: calc(28vh + 16px + var(--ge-safe-bottom));
-    max-height: 26vh;
+    z-index: 4;
+  }
+  .ge-hud:has(.ge-feed[data-collapsed='false']) .ge-hq-panel,
+  .ge-hud:has(.ge-hq-panel[data-collapsed='false']) .ge-feed {
+    display: none;
   }
   /* Factory and agent panels become bottom sheets. */
   .ge-factory-panel,
@@ -1191,7 +1278,19 @@
   }
 }
 
-/* Landscape phones are short: panels sit side by side and sheets go to the right. */
+/* Portrait phones: the two meters share a row, the rest wraps below. */
+@media (max-width: 700px) {
+  .ge-resource-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 12px;
+  }
+  .ge-resource-bar > .ge-badge {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Landscape phones are short: one row on top, sheets cap at most of the height. */
 @media (max-height: 500px) and (orientation: landscape) {
   .ge-resource-bar {
     flex-wrap: nowrap;
@@ -1201,23 +1300,13 @@
   .ge-meter {
     flex: 0 1 auto;
   }
-  .ge-hq-panel {
-    right: auto;
-    width: calc(50% - 16px - var(--ge-safe-left));
-    max-height: 45vh;
-    overflow-y: auto;
-    box-sizing: border-box;
-  }
+  .ge-hq-panel,
   .ge-feed {
-    left: auto;
-    right: calc(8px + var(--ge-safe-right));
-    width: calc(50% - 16px - var(--ge-safe-right));
-    bottom: calc(8px + var(--ge-safe-bottom));
-    max-height: 45vh;
+    max-height: 70vh;
   }
   .ge-factory-panel,
   .ge-agent-panel {
-    top: calc(48px + var(--ge-safe-top)) !important;
+    top: calc(var(--ge-bar-bottom, 48px) + 4px) !important;
     left: auto !important;
     right: 0;
     bottom: 0;
