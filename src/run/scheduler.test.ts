@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunScheduledEvent } from '../events/types.js';
 import { RUN_LOCK_FILE } from './lock.js';
 import { createRunSchedule, type RunSchedulerOptions } from './scheduler.js';
+
+const fakeChild = () => Object.assign(new EventEmitter(), { pid: 1, unref: vi.fn() });
 
 describe('run scheduler', () => {
   let stateDir: string;
@@ -16,7 +19,7 @@ describe('run scheduler', () => {
     vi.setSystemTime(1000);
     stateDir = mkdtempSync(join(tmpdir(), 'genesis-sched-'));
     events = [];
-    spawnFn = vi.fn(() => ({ unref: vi.fn() }));
+    spawnFn = vi.fn(() => fakeChild());
   });
 
   afterEach(() => {
@@ -52,7 +55,10 @@ describe('run scheduler', () => {
     expect(spawnFn).toHaveBeenCalledTimes(1);
     expect(spawnFn).toHaveBeenCalledWith('genesis', ['run', '--once'], expect.any(Object));
 
-    await vi.advanceTimersByTimeAsync(200);
+    for (let i = 0; i < 2; i += 1) {
+      spawnFn.mock.results[i].value.emit('exit', 0);
+      await vi.advanceTimersByTimeAsync(100);
+    }
     expect(spawnFn).toHaveBeenCalledTimes(3);
     expect(events.map((e) => [e.action, e.reason])).toEqual([
       ['start', 'scheduled'],
@@ -99,5 +105,27 @@ describe('run scheduler', () => {
     });
     await make({ log }).tick();
     expect(log).toHaveBeenCalledWith(expect.stringContaining('spawn failed'));
+  });
+
+  it('skips with active-run while its own child has not exited', async () => {
+    const schedule = make();
+    await schedule.tick();
+    await schedule.tick();
+    expect(spawnFn).toHaveBeenCalledTimes(1);
+    expect(events.map((e) => [e.action, e.reason])).toEqual([
+      ['start', 'scheduled'],
+      ['skip', 'active-run'],
+    ]);
+  });
+
+  it('logs an async spawn error and records it as a skip', async () => {
+    const log = vi.fn();
+    const schedule = make({ log });
+    await schedule.tick();
+    spawnFn.mock.results[0].value.emit('error', new Error('spawn genesis ENOENT'));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('ENOENT'));
+    expect(events.at(-1)).toMatchObject({ action: 'skip', reason: 'spawn-failed' });
+    await schedule.tick();
+    expect(spawnFn).toHaveBeenCalledTimes(2);
   });
 });

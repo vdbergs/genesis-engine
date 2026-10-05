@@ -6,7 +6,7 @@
  * trigger is 'internal' (the default 'cubefarm' leaves starting runs to the outside).
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import type { RunScheduledEvent } from '../events/types.js';
 import { findActiveRun } from './lock.js';
 
@@ -56,6 +56,8 @@ export function createRunSchedule(options: RunSchedulerOptions): RunSchedule {
 
   let timer: NodeJS.Timeout | null = null;
   let running = false;
+  /** The child we spawned, until it exits: it may not hold the run lock yet. */
+  let child: ChildProcess | null = null;
 
   const recordEvent = (action: 'start' | 'skip', reason: string): void => {
     eventLog?.record({
@@ -79,15 +81,30 @@ export function createRunSchedule(options: RunSchedulerOptions): RunSchedule {
         return;
       }
 
-      recordEvent('start', 'scheduled');
-      log('Run scheduler: starting a new run');
+      if (child) {
+        recordEvent('skip', 'active-run');
+        log(`Run scheduler: skip, active-run (spawned pid ${child.pid})`);
+        return;
+      }
 
       // The child takes the run lock itself, so two starts can never overlap.
-      const child = spawnImpl('genesis', ['run', '--once'], {
+      const spawned = spawnImpl('genesis', ['run', '--once'], {
         stdio: 'inherit',
         detached: false,
       });
-      child.unref?.();
+      // A missing binary arrives as an async 'error' event, not a throw.
+      spawned.once('error', (error: Error) => {
+        if (child === spawned) child = null;
+        recordEvent('skip', 'spawn-failed');
+        log(`Run scheduler: spawn failed: ${error.message}`);
+      });
+      spawned.once('exit', () => {
+        if (child === spawned) child = null;
+      });
+      child = spawned;
+      spawned.unref?.();
+      recordEvent('start', 'scheduled');
+      log('Run scheduler: started a new run');
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log(`Run scheduler: error: ${message}`);
