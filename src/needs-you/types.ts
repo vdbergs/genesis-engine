@@ -16,7 +16,7 @@ export interface RungAttempt {
   rounds: number;
   /** Reason the issue left this rung, if any. */
   reason?: string;
-  /** Reviewer and critic notes from the final rejection at this rung. */
+  /** Reviewer and critic notes from every rejected round at this rung. */
   notes?: string[];
 }
 

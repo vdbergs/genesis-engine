@@ -34,6 +34,7 @@ import {
 import { runWorker, type RunWorkerParams, type WorkerResult } from '../roles/worker.js';
 import { reviewDiff, critique } from '../roles/review.js';
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
+import { trimNotes } from '../needs-you/trim.js';
 import type { NotifyFunction } from '../needs-you/types.js';
 import type { Event } from '../events/types.js';
 
@@ -178,7 +179,13 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   };
 
   /** Record a verdict event to the event log. */
-  const recordVerdict = (role: 'reviewer' | 'critic', verdict: 'approve' | 'reject', notes: string[], rung: number): void => {
+  const recordVerdict = (
+    role: 'reviewer' | 'critic',
+    model: string,
+    verdict: 'approve' | 'reject',
+    notes: string[],
+    rung: number,
+  ): void => {
     if (!eventLog) return;
     eventLog.record({
       kind: 'review_verdict',
@@ -186,6 +193,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       issue: issue.number,
       role,
       rung,
+      model,
       pass: verdict === 'approve',
       verdict,
       notes: notes.length > 0 ? notes : undefined,
@@ -200,12 +208,13 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     const lines = [`**Round Rejected:** ${reason}`];
     if (notes.length > 0) {
       lines.push('');
-      for (const note of notes) {
+      for (const note of trimNotes(notes)) {
         lines.push(`- ${note}`);
       }
     }
-    await github.comment(prNumber, lines.join('\n')).catch(() => {
-      // Comment posting is best effort; don't fail the run if it fails.
+    await github.comment(prNumber, lines.join('\n')).catch((error: unknown) => {
+      // Best effort: a failed comment must not fail the run, but say so.
+      console.warn(`Issue #${issue.number}: could not comment on PR #${prNumber}: ${errorText(error)}`);
     });
   };
 
@@ -286,7 +295,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       await setStateLabel(github, issue.number, STATE_LABELS.review);
 
       const reviewVerdict = await reviewDiff(issue, diff, provider, config, tier);
-      recordVerdict('reviewer', reviewVerdict.verdict, reviewVerdict.notes, ladderState.rungIndex);
+      recordVerdict('reviewer', config.roles.reviewer.model, reviewVerdict.verdict, reviewVerdict.notes, ladderState.rungIndex);
       if (reviewVerdict.verdict === 'reject') {
         const notes = prefixNotes('Reviewer', reviewVerdict.notes);
         rejectRound(assignment.model, 'reviewer rejected', notes, workerResult.turns);
@@ -295,7 +304,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       }
 
       const criticVerdict = await critique(issue, diff, workerResult.testOutput ?? '', provider, config, tier);
-      recordVerdict('critic', criticVerdict.verdict, criticVerdict.notes, ladderState.rungIndex);
+      recordVerdict('critic', config.tiers[tier]?.critic?.model ?? config.roles.critic.model, criticVerdict.verdict, criticVerdict.notes, ladderState.rungIndex);
       if (criticVerdict.verdict === 'reject') {
         const notes = prefixNotes('Critic', criticVerdict.notes);
         rejectRound(assignment.model, 'critic rejected', notes, workerResult.turns);
