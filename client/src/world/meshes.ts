@@ -11,6 +11,7 @@ import { GE, css } from './palette';
 import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nameplate';
 import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
+import { zoneOffset } from './visuals';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -314,7 +315,7 @@ export class FactoryMesh {
     this.group.add(this.halo, this.nameplate);
 
     this.dock = new DockMesh();
-    this.dock.group.position.set(4, 0, 0);
+    this.dock.group.position.set(5, 0, 0);
     this.group.add(this.dock.group);
 
     this.setFactory(factory);
@@ -334,40 +335,25 @@ export class FactoryMesh {
       this.drawnKey = key;
     }
 
-    // Sync zones
+    // Sync zones: one per factory zone, each showing its own agents' issue.
     const zoneIds = new Set(factory.zones.map((z) => z.id));
-    for (const id of [...this.zones.keys()]) {
-      if (!zoneIds.has(id)) {
-        this.zones.get(id)?.dispose();
-        this.group.remove(this.zones.get(id)!.group);
-        this.zones.delete(id);
-      }
+    for (const [id, zoneMesh] of [...this.zones]) {
+      if (zoneIds.has(id)) continue;
+      this.group.remove(zoneMesh.group);
+      zoneMesh.dispose();
+      this.zones.delete(id);
     }
-
-    // Find any active issue
-    let activeIssue: number | null = null;
-    for (const zone of factory.zones) {
-      for (const agent of zone.agents) {
-        if (agent.currentIssue !== null && agent.activity !== 'idle') {
-          activeIssue = agent.currentIssue;
-          break;
-        }
-      }
-    }
-
-    // Add or update zones
-    let zoneIndex = 0;
-    for (const zone of factory.zones) {
-      if (!this.zones.has(zone.id)) {
-        const zoneMesh = new ZoneMesh(this.createCanvas);
+    factory.zones.forEach((zone, index) => {
+      let zoneMesh = this.zones.get(zone.id);
+      if (!zoneMesh) {
+        zoneMesh = new ZoneMesh(this.createCanvas);
         this.zones.set(zone.id, zoneMesh);
         this.group.add(zoneMesh.group);
       }
-      const zoneMesh = this.zones.get(zone.id)!;
-      zoneMesh.update(zone, activeIssue);
-      zoneMesh.group.position.set(-4 - zoneIndex * 2.5, 0, 0);
-      zoneIndex++;
-    }
+      zoneMesh.update(zone);
+      const at = zoneOffset(index, factory.zones.length);
+      zoneMesh.group.position.set(at.x, 0, at.z);
+    });
 
     // Sync dock
     this.dock.update(factory.dockQueue);
@@ -409,6 +395,15 @@ export class FactoryMesh {
     return { hovered: this.hovered, selected: this.selected, level: this.wall.emissiveIntensity };
   }
 
+  /** Zone meshes by zone id. */
+  get zoneMeshes(): ReadonlyMap<string, ZoneMesh> {
+    return this.zones;
+  }
+
+  get dockMesh(): DockMesh {
+    return this.dock;
+  }
+
   /** Animate the Needs-you halo: 1 Hz pulse between needs-you red and its glow colour. */
   tick(timeMs: number): void {
     if (this.pulsing) {
@@ -434,8 +429,13 @@ export class FactoryMesh {
   }
 
   dispose(): void {
-    for (const zone of this.zones.values()) zone.dispose();
+    // Zones and dock own their buffers and share the rest; keep them out of disposeObject.
+    for (const zone of this.zones.values()) {
+      this.group.remove(zone.group);
+      zone.dispose();
+    }
     this.zones.clear();
+    this.group.remove(this.dock.group);
     this.dock.dispose();
     disposeObject(this.group);
   }

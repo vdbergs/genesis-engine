@@ -1,169 +1,14 @@
 /**
- * Agent figures: low-poly procedural figures for different roles (worker, reviewer,
- * critic, rescue-senior, rescue-chief, cleaning-crew) with simple animations for
- * idle, working, reviewing, walking, and compacting, driven by the activity field.
+ * Agent figures: low-poly procedural people per role, posed from the snapshot's
+ * `activity` field (see `poseFor`). Geometries and materials are shared by every
+ * figure, so they are never disposed per figure.
  */
 
 import * as THREE from 'three';
 import type { AgentActivity, VisibleRole } from '@world/types';
 import { GE } from './palette';
+import { poseFor, type Vec2 } from './visuals';
 
-function lambert(color: number): THREE.MeshLambertMaterial {
-  return new THREE.MeshLambertMaterial({ color });
-}
-
-function box(w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
-/** Procedural arm/leg swinging for walking and working animations. */
-function swingPhase(timeMs: number, frequency: number, phase: number = 0): number {
-  return Math.sin((timeMs / 1000) * frequency * Math.PI * 2 + phase);
-}
-
-/** Idle stance: arms at sides, legs straight. */
-function idleArms(leftArm: THREE.Group, rightArm: THREE.Group): void {
-  leftArm.rotation.z = 0;
-  rightArm.rotation.z = 0;
-}
-
-/** Working stance: arms bent, slight movement. */
-function workingArms(leftArm: THREE.Group, rightArm: THREE.Group, timeMs: number): void {
-  const swing = swingPhase(timeMs, 1) * 0.15;
-  leftArm.rotation.z = -0.3 + swing;
-  rightArm.rotation.z = 0.3 - swing;
-}
-
-/** Reviewing: arms down, head tilted. */
-function reviewingArms(leftArm: THREE.Group, rightArm: THREE.Group): void {
-  leftArm.rotation.z = 0;
-  rightArm.rotation.z = 0;
-}
-
-/** Walking: arms and legs swing naturally. */
-function walkingArms(leftArm: THREE.Group, rightArm: THREE.Group, timeMs: number): void {
-  const swing = swingPhase(timeMs, 1.5);
-  leftArm.rotation.z = swing * 0.4;
-  rightArm.rotation.z = -swing * 0.4;
-}
-
-/** Compacting (cleaning): larger, more frantic movements. */
-function compactingArms(leftArm: THREE.Group, rightArm: THREE.Group, timeMs: number): void {
-  const swing = swingPhase(timeMs, 2.5);
-  leftArm.rotation.z = swing * 0.6 - 0.2;
-  rightArm.rotation.z = -swing * 0.6 + 0.2;
-}
-
-/**
- * A single agent figure: low-poly placeholder with a body, head, arms, and legs.
- * Position and orient it before adding to a zone. The figure updates its pose
- * and animation each frame based on its activity.
- */
-export class AgentFigure {
-  readonly group = new THREE.Group();
-  private readonly head: THREE.Mesh;
-  private readonly body: THREE.Mesh;
-  private readonly leftArm: THREE.Group;
-  private readonly rightArm: THREE.Group;
-  private readonly leftLeg: THREE.Group;
-  private readonly rightLeg: THREE.Group;
-  private lastTimeMs = 0;
-
-  constructor(_role: VisibleRole, roleColor: number) {
-    // Head
-    this.head = new THREE.Mesh(new THREE.SphereGeometry(0.25, 8, 8), lambert(GE.paper));
-    this.head.position.y = 1.2;
-    this.head.castShadow = true;
-
-    // Body
-    this.body = box(0.3, 0.6, 0.2, lambert(roleColor));
-    this.body.position.y = 0.6;
-
-    // Arms
-    this.leftArm = new THREE.Group();
-    const leftArmBone = box(0.1, 0.5, 0.1, lambert(GE.paper));
-    leftArmBone.position.y = -0.25;
-    this.leftArm.add(leftArmBone);
-    this.leftArm.position.set(-0.2, 0.8, 0);
-
-    this.rightArm = new THREE.Group();
-    const rightArmBone = box(0.1, 0.5, 0.1, lambert(GE.paper));
-    rightArmBone.position.y = -0.25;
-    this.rightArm.add(rightArmBone);
-    this.rightArm.position.set(0.2, 0.8, 0);
-
-    // Legs
-    this.leftLeg = new THREE.Group();
-    const leftLegBone = box(0.1, 0.45, 0.1, lambert(GE.slate));
-    leftLegBone.position.y = -0.225;
-    this.leftLeg.add(leftLegBone);
-    this.leftLeg.position.set(-0.1, 0.25, 0);
-
-    this.rightLeg = new THREE.Group();
-    const rightLegBone = box(0.1, 0.45, 0.1, lambert(GE.slate));
-    rightLegBone.position.y = -0.225;
-    this.rightLeg.add(rightLegBone);
-    this.rightLeg.position.set(0.1, 0.25, 0);
-
-    this.group.add(this.head, this.body, this.leftArm, this.rightArm, this.leftLeg, this.rightLeg);
-  }
-
-  /** Update animation frame based on activity. Call from the render loop. */
-  update(timeMs: number, activity: AgentActivity): void {
-    if (this.lastTimeMs === 0) this.lastTimeMs = timeMs;
-
-    const legSwing = (activity: AgentActivity, timeMs: number): number => {
-      if (activity === 'walking') return swingPhase(timeMs, 1.5) * 0.25;
-      if (activity === 'working' || activity === 'compacting') return swingPhase(timeMs, 0.8) * 0.1;
-      return 0;
-    };
-
-    switch (activity) {
-      case 'idle':
-        idleArms(this.leftArm, this.rightArm);
-        this.leftLeg.rotation.z = 0;
-        this.rightLeg.rotation.z = 0;
-        break;
-      case 'working':
-        workingArms(this.leftArm, this.rightArm, timeMs);
-        this.leftLeg.rotation.z = legSwing(activity, timeMs);
-        this.rightLeg.rotation.z = -legSwing(activity, timeMs);
-        break;
-      case 'reviewing':
-        reviewingArms(this.leftArm, this.rightArm);
-        this.leftLeg.rotation.z = 0;
-        this.rightLeg.rotation.z = 0;
-        break;
-      case 'walking':
-        walkingArms(this.leftArm, this.rightArm, timeMs);
-        const walk = swingPhase(timeMs, 1.5) * 0.3;
-        this.leftLeg.rotation.z = walk;
-        this.rightLeg.rotation.z = -walk;
-        break;
-      case 'compacting':
-        compactingArms(this.leftArm, this.rightArm, timeMs);
-        this.leftLeg.rotation.z = legSwing(activity, timeMs);
-        this.rightLeg.rotation.z = -legSwing(activity, timeMs);
-        break;
-    }
-
-    this.lastTimeMs = timeMs;
-  }
-
-  dispose(): void {
-    this.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        (obj.material as THREE.Material).dispose();
-      }
-    });
-  }
-}
-
-/** Role-to-color mapping for figures. */
 export const ROLE_COLORS: Record<VisibleRole, number> = {
   worker: GE.tierBronze,
   reviewer: GE.tierSilver,
@@ -172,3 +17,159 @@ export const ROLE_COLORS: Record<VisibleRole, number> = {
   'rescue-chief': GE.tierGold,
   'cleaning-crew': GE.slate,
 };
+
+/** Walking speed in world units per second. */
+const WALK_SPEED = 1.6;
+
+const geo = {
+  head: new THREE.SphereGeometry(0.17, 8, 6),
+  body: new THREE.BoxGeometry(0.34, 0.56, 0.22),
+  limb: new THREE.BoxGeometry(0.1, 0.44, 0.1),
+  hat: new THREE.BoxGeometry(0.38, 0.1, 0.38),
+  clipboard: new THREE.BoxGeometry(0.22, 0.3, 0.03),
+  visor: new THREE.BoxGeometry(0.4, 0.06, 0.2),
+  sash: new THREE.BoxGeometry(0.38, 0.1, 0.26),
+  bucket: new THREE.BoxGeometry(0.16, 0.16, 0.16),
+};
+
+const skin = new THREE.MeshLambertMaterial({ color: GE.paper });
+const legs = new THREE.MeshLambertMaterial({ color: GE.slate });
+const trim = new THREE.MeshLambertMaterial({ color: GE.ochre });
+const bodyMats = new Map<number, THREE.MeshLambertMaterial>();
+
+function bodyMaterial(color: number): THREE.MeshLambertMaterial {
+  let m = bodyMats.get(color);
+  if (!m) {
+    m = new THREE.MeshLambertMaterial({ color });
+    bodyMats.set(color, m);
+  }
+  return m;
+}
+
+function part(g: THREE.BufferGeometry, m: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(g, m);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+/** A limb hanging from a pivot at its top, so rotation.x swings it forward and back. */
+function limb(m: THREE.Material, x: number, y: number): THREE.Group {
+  const pivot = new THREE.Group();
+  const bone = part(geo.limb, m);
+  bone.position.y = -0.22;
+  pivot.add(bone);
+  pivot.position.set(x, y, 0);
+  return pivot;
+}
+
+/** A low-poly person. The group origin is at foot level, facing +z. */
+export class AgentFigure {
+  readonly group = new THREE.Group();
+  readonly head = new THREE.Group();
+  readonly body: THREE.Mesh;
+  readonly leftArm: THREE.Group;
+  readonly rightArm: THREE.Group;
+  readonly leftLeg: THREE.Group;
+  readonly rightLeg: THREE.Group;
+  /** True while the figure is travelling to its spot. */
+  walking = false;
+  private target: Vec2 | null = null;
+  private lastTimeMs: number | null = null;
+
+  constructor(
+    readonly role: VisibleRole,
+    roleColor: number = ROLE_COLORS[role],
+  ) {
+    const shirt = bodyMaterial(roleColor);
+    this.body = part(geo.body, shirt);
+    this.body.position.y = 0.73;
+
+    this.leftArm = limb(skin, -0.24, 1.0);
+    this.rightArm = limb(skin, 0.24, 1.0);
+    this.leftLeg = limb(legs, -0.09, 0.45);
+    this.rightLeg = limb(legs, 0.09, 0.45);
+
+    const skull = part(geo.head, skin);
+    this.head.add(skull);
+    this.head.position.y = 1.27;
+
+    // Role accessories, so roles read apart beyond shirt colour.
+    switch (this.role) {
+      case 'worker': {
+        const hat = part(geo.hat, trim);
+        hat.position.y = 0.16;
+        this.head.add(hat);
+        break;
+      }
+      case 'reviewer': {
+        const board = part(geo.clipboard, trim);
+        board.position.set(0, -0.28, 0.08);
+        this.rightArm.add(board);
+        break;
+      }
+      case 'critic': {
+        const visor = part(geo.visor, legs);
+        visor.position.set(0, 0.08, 0.14);
+        this.head.add(visor);
+        break;
+      }
+      case 'cleaning-crew': {
+        const bucket = part(geo.bucket, trim);
+        bucket.position.set(0, -0.42, 0.06);
+        this.leftArm.add(bucket);
+        break;
+      }
+      case 'rescue-senior':
+      case 'rescue-chief': {
+        const sash = part(geo.sash, bodyMaterial(GE.needsYou));
+        sash.position.y = 0.88;
+        this.group.add(sash);
+        break;
+      }
+    }
+    if (this.role === 'rescue-chief') this.group.scale.setScalar(1.15);
+
+    this.group.add(this.body, this.head, this.leftArm, this.rightArm, this.leftLeg, this.rightLeg);
+  }
+
+  /** Walk to `spot` (zone-local) on following updates; the first call just places the figure. */
+  setSpot(spot: Vec2): void {
+    if (this.lastTimeMs === null && !this.target) {
+      this.group.position.set(spot.x, 0, spot.z);
+    }
+    this.target = spot;
+  }
+
+  /** Move toward the spot and pose for `activity` at `timeMs`. Call each frame. */
+  update(timeMs: number, activity: AgentActivity): void {
+    const dt = this.lastTimeMs === null ? 0 : Math.min((timeMs - this.lastTimeMs) / 1000, 0.1);
+    this.lastTimeMs = timeMs;
+
+    this.walking = false;
+    if (this.target) {
+      const dx = this.target.x - this.group.position.x;
+      const dz = this.target.z - this.group.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.02) {
+        const step = Math.min(dist, WALK_SPEED * dt);
+        this.group.position.x += (dx / dist) * step;
+        this.group.position.z += (dz / dist) * step;
+        this.group.rotation.y = Math.atan2(dx, dz);
+        this.walking = true;
+      } else if (activity !== 'walking') {
+        // At the bench: face it (-z).
+        this.group.rotation.y = Math.PI;
+      }
+    }
+
+    const pose = poseFor(this.walking ? 'walking' : activity, this.role, timeMs);
+    this.leftArm.rotation.x = pose.leftArm;
+    this.rightArm.rotation.x = pose.rightArm;
+    this.leftLeg.rotation.x = pose.leftLeg;
+    this.rightLeg.rotation.x = pose.rightLeg;
+    this.head.rotation.x = pose.headX;
+    this.head.rotation.z = pose.headZ;
+    this.body.position.y = 0.73 + pose.bob;
+    this.head.position.y = 1.27 + pose.bob;
+  }
+}

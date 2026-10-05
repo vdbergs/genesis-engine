@@ -1,74 +1,50 @@
 /**
- * Dock crates: visual representations of PRs waiting for review.
- * One crate per item in the dock queue, stacked beside the factory.
+ * The dock: one crate per PR waiting for review. All crates are one instanced
+ * mesh over shared geometry; the queue length only changes the instance count.
  */
 
 import * as THREE from 'three';
 import type { DockQueueItem } from '@world/types';
 import { GE } from './palette';
+import { crateSpot, MAX_CRATES } from './visuals';
 
-function box(w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
+const crateGeo = new THREE.BoxGeometry(0.8, 0.8, 0.6);
+const crateMat = new THREE.MeshLambertMaterial({ color: GE.terracotta });
 
-/** A dock crate: represents one PR waiting for review. */
-export class DockCrate {
-  readonly mesh: THREE.Mesh;
-
-  constructor(prNumber: number, material: THREE.Material) {
-    this.mesh = box(0.8, 0.8, 0.6, material);
-    this.mesh.userData.prNumber = prNumber;
-  }
-
-  dispose(): void {
-    this.mesh.geometry.dispose();
-  }
-}
-
-/** A dock: visual area with crates stacked for each PR waiting for review. */
 export class DockMesh {
   readonly group = new THREE.Group();
-  private readonly crates = new Map<number, DockCrate>();
-  private readonly material: THREE.Material;
+  private readonly crates = new THREE.InstancedMesh(crateGeo, crateMat, MAX_CRATES);
+  private prNumbers: number[] = [];
 
   constructor() {
-    this.material = new THREE.MeshLambertMaterial({ color: GE.terracotta });
+    const m = new THREE.Matrix4();
+    for (let i = 0; i < MAX_CRATES; i++) {
+      const s = crateSpot(i);
+      this.crates.setMatrixAt(i, m.makeTranslation(s.x, s.y, s.z));
+    }
+    this.crates.count = 0;
+    this.crates.frustumCulled = false;
+    this.crates.castShadow = true;
+    this.crates.receiveShadow = true;
+    this.group.add(this.crates);
   }
 
-  /** Sync crates with dock queue items. */
+  /** Show one crate per queued PR, oldest first. */
   update(dockQueue: readonly DockQueueItem[]): void {
-    const queueNumbers = new Set(dockQueue.map((item) => item.number));
+    this.prNumbers = dockQueue.slice(0, MAX_CRATES).map((item) => item.number);
+    this.crates.count = this.prNumbers.length;
+  }
 
-    // Remove crates no longer in queue
-    for (const prNumber of [...this.crates.keys()]) {
-      if (!queueNumbers.has(prNumber)) {
-        const crate = this.crates.get(prNumber)!;
-        this.group.remove(crate.mesh);
-        crate.dispose();
-        this.crates.delete(prNumber);
-      }
-    }
+  /** PR numbers of the crates shown, in queue order. */
+  get cratePrs(): readonly number[] {
+    return this.prNumbers;
+  }
 
-    // Add or update crates
-    let index = 0;
-    for (const item of dockQueue) {
-      if (!this.crates.has(item.number)) {
-        const crate = new DockCrate(item.number, this.material);
-        this.crates.set(item.number, crate);
-        this.group.add(crate.mesh);
-      }
-      const crate = this.crates.get(item.number)!;
-      crate.mesh.position.set(0, 0.4 + index * 0.85, -1.5);
-      index++;
-    }
+  get crateCount(): number {
+    return this.crates.count;
   }
 
   dispose(): void {
-    for (const crate of this.crates.values()) crate.dispose();
-    this.crates.clear();
-    this.material.dispose();
+    this.crates.dispose();
   }
 }
