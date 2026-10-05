@@ -265,6 +265,8 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       await setStateLabel(github, issue.number, STATE_LABELS.working);
       if (planReview && planNote === undefined) {
+        // A failed plan step (model error) must not fail the issue: go ahead without a plan.
+        planNote = '';
         const planned = await planIssue({
           issue,
           provider,
@@ -274,8 +276,11 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
           maxRounds: planReview.maxRounds,
           onVerdict: ({ verdict }) =>
             recordVerdict('plan_reviewer', (config.roles.plan_reviewer ?? config.roles.reviewer).model, verdict.verdict, verdict.notes, ladderState.rungIndex),
+        }).catch((error: unknown) => {
+          console.warn(`Issue #${issue.number}: plan step failed, going ahead without a plan: ${errorText(error)}`);
+          return null;
         });
-        planNote = planBrief(planned);
+        if (planned) planNote = planBrief(planned);
       }
       recordProgress('worker_round', { round, model: assignment.model });
 
@@ -285,7 +290,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         provider,
         roleConfig: { model: assignment.model, effort: assignment.effort },
         rejectionNotes,
-        handoffNote: planNote,
+        handoffNote: planNote || undefined,
         stop,
         toolsConfig: config.tools,
         turnLimit: STUCK_TURN_THRESHOLD,

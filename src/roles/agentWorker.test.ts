@@ -2,7 +2,7 @@
  * Tests for the Agent SDK worker: a fake `query` stands in for Claude Code.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -82,6 +82,15 @@ function worktreeWithTest(exit: 0 | 1): string {
 const roleConfig = { model: 'haiku' as const, effort: 'medium' as const };
 
 describe('runAgentWorker', () => {
+  // Hermetic: the Claude desktop app sets ANTHROPIC_BASE_URL for what it starts, and the
+  // proxy check rightly refuses it; these tests must not depend on the shell they run in.
+  beforeEach(() => {
+    vi.stubEnv('ANTHROPIC_BASE_URL', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('runs the session in the worktree with Claude Code tools and the proxy', async () => {
     const worktree = worktreeWithTest(0);
     const { query, calls } = scripted(() => [assistant('m1'), success()]);
