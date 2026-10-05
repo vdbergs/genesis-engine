@@ -40,7 +40,7 @@ interface SavingsTally {
 /** What the snapshot needs from the outside world. */
 export type LiveData = Pick<
   SnapshotDeps,
-  'activeIssues' | 'openPulls' | 'needsYouIssues' | 'headroomTokensSavedToday' | 'proxyHealthy'
+  'activeIssues' | 'openPulls' | 'needsYouIssues' | 'issueTitles' | 'headroomTokensSavedToday' | 'proxyHealthy'
 >;
 
 /** Label on issues waiting for the owner, and the label that parks one (dismissed). */
@@ -57,6 +57,8 @@ export class LiveSources {
   } | null = null;
   private headroom: { at: number; tokens: number; healthy: boolean } | null = null;
   private tally: SavingsTally | null = null;
+  /** Titles of every issue seen open; kept after an issue closes so past events still read well. */
+  private readonly titles: Record<string, string> = {};
 
   constructor(private readonly options: LiveSourcesOptions) {}
 
@@ -66,6 +68,7 @@ export class LiveSources {
       activeIssues: gh.issues,
       openPulls: gh.pulls,
       needsYouIssues: gh.needsYou,
+      issueTitles: { ...this.titles },
       headroomTokensSavedToday: hr.tokens,
       proxyHealthy: hr.healthy,
     };
@@ -87,6 +90,7 @@ export class LiveSources {
         const stage = STAGE_LABELS.find(([, label]) => issue.labels.includes(label))?.[0];
         if (stage) active.push({ factory: factoryId, issue: issue.number, stage });
       }
+      for (const issue of issues) this.titles[String(issue.number)] = issue.title;
       const needsYou = issues
         .filter((issue) => issue.labels.includes(NEEDS_YOU_LABEL) && !issue.labels.includes(PARKED_LABEL))
         .map((issue) => issue.number);
