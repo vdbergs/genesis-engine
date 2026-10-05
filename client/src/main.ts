@@ -10,6 +10,7 @@ import { mountConsole } from './hud/console';
 import { mountReferencesPanel } from './hud/references-panel';
 import { mountFactoryPanel } from './hud/factory-panel';
 import { mountHqPanel } from './hud/hq-panel';
+import { mountProposalsPanel } from './hud/proposals-panel';
 import type { CommandSink } from './hud/controls';
 import { mountLimitPrompt } from './hud/limit-prompt';
 import { mountNeedsYouPrompt } from './hud/needs-you-prompt';
@@ -308,10 +309,17 @@ const sink: CommandSink = {
   },
 };
 const factoryPanel = mountFactoryPanel(hudRoot, worldData.store, sink, canvas);
-const hqPanel = mountHqPanel(hudRoot, worldData.store, sink, (id) => {
-  worldManager.select(id);
-  factoryPanel.open(id);
-});
+const proposalsPanel = mountProposalsPanel(hudRoot, worldData.store, sink);
+const hqPanel = mountHqPanel(
+  hudRoot,
+  worldData.store,
+  sink,
+  (id) => {
+    worldManager.select(id);
+    factoryPanel.open(id);
+  },
+  () => proposalsPanel.open(),
+);
 const limitPrompt = mountLimitPrompt(hudRoot, worldData.store, sink);
 // The paused badge brings the raise options back after Esc.
 reopenLimitPrompt = () => limitPrompt.reopen();
@@ -422,6 +430,7 @@ import.meta.hot?.dispose(() => {
   worldManager.removeEventListener('select', onSelect);
   factoryPanel.destroy();
   hqPanel.destroy();
+  proposalsPanel.destroy();
   limitPrompt.destroy();
   needsYouPrompt.destroy();
 });

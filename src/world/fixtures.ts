@@ -101,7 +101,24 @@ export const busySnapshot: WorldSnapshot = {
     },
     proxyHealthy: true,
   },
-  proposals: [],
+  proposals: [
+    {
+      id: 'prop-1',
+      title: 'Add a retry button to the Needs-you prompt',
+      why: 'Owners ask for a second try without leaving the prompt.',
+      buildCount: 2,
+      build: ['Show a Retry button on the prompt', 'Send needsYou.retry with the chosen rung'],
+      acceptance: ['A unit test covers the retry command', 'Playwright taps Retry on the busy fixture'],
+    },
+    {
+      id: 'prop-2',
+      title: 'Show tokens saved per factory',
+      why: 'The HQ total hides which factory benefits from Headroom.',
+      buildCount: 1,
+      build: ['List tokens saved in the factory panel'],
+      acceptance: ['The factory panel shows the number'],
+    },
+  ],
   factories: [
     {
       id: 'owner/busy-repo',

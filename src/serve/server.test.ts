@@ -269,7 +269,7 @@ describe('GenesisServer', () => {
       server = new GenesisServer(config, { ...deps, github, proposalStore });
       await server.start();
       const snap = await (await fetch(`http://127.0.0.1:${port}/api/snapshot`)).json() as { proposals: unknown[] };
-      expect(snap.proposals).toEqual([{ id: stored.id, title: 'Add status page', why: 'Status', buildCount: 2 }]);
+      expect(snap.proposals).toEqual([{ id: stored.id, title: 'Add status page', why: 'Status', buildCount: 2, build: ['a', 'b'], acceptance: ['t'] }]);
 
       const response = await post({ type: 'ceo.approve', proposalId: stored.id });
       expect(response.status).toBe(200);
