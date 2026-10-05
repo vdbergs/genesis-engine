@@ -10,6 +10,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CompressionConfig, ModelProvider } from '../src/config/types.js';
 import {
   checkHealth,
+  headroomLaunchArgs,
+  proxyPort,
   DEFAULT_PROXY_URL,
   makeStartHeadroomRestart,
   normalizeProxyUrl,
@@ -84,9 +86,10 @@ describe('checkHealth', () => {
     expect(String(fetchFn.mock.calls[0]?.[0]).startsWith(DEFAULT_PROXY_URL)).toBe(true);
   });
 
-  it('treats any HTTP status as up (reachable proxy), errors as down', async () => {
-    const notFound = vi.fn<FetchLike>(async () => ({ ok: false, status: 404 }));
-    await expect(checkHealth(DEFAULT_PROXY_URL, { fetchFn: notFound })).resolves.toBe(true);
+  it('treats non-2xx as down, errors as down', async () => {
+    const notFound = vi.fn<FetchLike>(async () => ({ ok: false, status: 503 }));
+    await expect(checkHealth(DEFAULT_PROXY_URL, { fetchFn: notFound })).resolves.toBe(false);
+    expect(String(notFound.mock.calls[0]?.[0])).toBe(`${DEFAULT_PROXY_URL}/health`);
 
     const failing = vi.fn<FetchLike>(async () => {
       throw new Error('ECONNREFUSED');
@@ -270,5 +273,18 @@ describe('restart wiring', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.command).toContain('powershell');
     expect(calls[0]?.args.join(' ')).toContain('tools/start-headroom.ps1');
+  });
+});
+
+describe('launcher config', () => {
+  it('refuses a proxy URL without an explicit port instead of guessing 80', () => {
+    expect(() => proxyPort({ ...compression, proxy: 'http://127.0.0.1' })).toThrow(/explicit port/);
+  });
+
+  it('reads the port from the shared config, not a literal', () => {
+    const custom = { ...compression, proxy: 'http://127.0.0.1:9911' };
+    expect(proxyPort(custom)).toBe(9911);
+    const args = headroomLaunchArgs(custom);
+    expect(args[args.indexOf('--port') + 1]).toBe('9911');
   });
 });

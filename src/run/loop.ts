@@ -68,7 +68,11 @@ export interface RunLoopOptions {
   eventLog?: { record(event: Event): void };
   /** Clock, for tests. */
   now?: () => number;
+  /** Headroom health probe, run before each tick; the tick is skipped when it fails. */
+  healthCheck?: () => Promise<boolean>;
 }
+
+const HEADROOM_DOWN_TITLE = 'Headroom down';
 
 /** RunLoop state during execution. */
 interface RunState {
@@ -82,6 +86,10 @@ interface RunState {
   coolingDown: Map<number, number>;
   /** Issues this run merged; never picked again (GitHub may lag in closing them). */
   finished: Set<number>;
+  /** Consecutive health check failures. */
+  consecutiveHealthCheckFailures: number;
+  /** GitHub issue number for 'Headroom down' needs-you prompt (if created). */
+  headroomDownIssueNumber?: number;
 }
 
 /**
@@ -107,6 +115,7 @@ export class RunLoop {
       activeStartedAt: new Map(),
       coolingDown: new Map(),
       finished: new Set(),
+      consecutiveHealthCheckFailures: 0,
     };
   }
 
@@ -175,7 +184,9 @@ export class RunLoop {
     }
     this.picking = true;
     try {
-      await this.pickNext();
+      if (await this.proxyHealthy()) {
+        await this.pickNext();
+      }
     } finally {
       this.picking = false;
     }
@@ -276,5 +287,69 @@ export class RunLoop {
       clearInterval(this.pollingInterval);
       this.pollingInterval = null;
     }
+  }
+
+  // Probe Headroom; track consecutive failures and the 'Headroom down' needs-you item.
+  private async proxyHealthy(): Promise<boolean> {
+    if (!this.options.healthCheck) {
+      return true;
+    }
+    let healthy = false;
+    try {
+      healthy = await this.options.healthCheck();
+    } catch {
+      healthy = false;
+    }
+
+    if (healthy) {
+      this.state.consecutiveHealthCheckFailures = 0;
+      try {
+        const issueNumber = this.state.headroomDownIssueNumber ?? (await this.findHeadroomDownIssue());
+        if (issueNumber !== undefined) {
+          this.state.headroomDownIssueNumber = issueNumber;
+          await this.options.github.removeLabel(issueNumber, NEEDS_YOU_LABEL);
+          await this.options.github.closeIssue(issueNumber);
+          // Forget it only once GitHub accepted both calls; otherwise retry next tick.
+          this.state.headroomDownIssueNumber = undefined;
+        }
+      } catch (error) {
+        console.error('Failed to resolve Headroom down item:', error);
+      }
+      return true;
+    }
+
+    this.state.consecutiveHealthCheckFailures += 1;
+    this.options.eventLog?.record({
+      kind: 'headroom_down',
+      factory: this.options.factoryId,
+      consecutiveFailures: this.state.consecutiveHealthCheckFailures,
+      timestamp: (this.options.now ?? Date.now)(),
+    });
+
+    if (this.state.consecutiveHealthCheckFailures >= 3 && this.state.headroomDownIssueNumber === undefined) {
+      try {
+        // A previous run may have left the item open; reuse it rather than duplicate it.
+        const existing = await this.findHeadroomDownIssue();
+        if (existing !== undefined) {
+          this.state.headroomDownIssueNumber = existing;
+          return false;
+        }
+        const created = await this.options.github.createIssue({
+          title: HEADROOM_DOWN_TITLE,
+          body: 'The Headroom proxy failed 3 health checks in a row. Check the Headroom service; the factory resumes when it is healthy.',
+          labels: [NEEDS_YOU_LABEL],
+        });
+        this.state.headroomDownIssueNumber = created.number;
+      } catch (error) {
+        console.error('Failed to create needs-you item for Headroom down:', error);
+      }
+    }
+    return false;
+  }
+
+  // Open 'Headroom down' needs-you item left by this or an earlier run, if any.
+  private async findHeadroomDownIssue(): Promise<number | undefined> {
+    const open = await this.options.github.listOpenIssues([NEEDS_YOU_LABEL]);
+    return open.find((issue) => issue.title === HEADROOM_DOWN_TITLE)?.number;
   }
 }
