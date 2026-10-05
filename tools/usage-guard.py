@@ -22,9 +22,13 @@ import json
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 HEADROOM = "http://127.0.0.1:8787"
+# Genesis's own usage engine reads this file (StatusLineFileSource); keeping it
+# fresh lets Genesis apply its configured weekly limit and 5-hour pause itself.
+GENESIS_USAGE_FILE = Path(__file__).resolve().parent.parent / ".state" / "usage.json"
 OFFICE = "http://127.0.0.1:4317"
 DEFAULT_WEEKLY = 50.0
 FIVE_HOUR_PAUSE = 80.0
@@ -49,6 +53,23 @@ def send(method: str, path: str, body: dict | None = None) -> None:
         headers={"Content-Type": "application/json"},
     )
     urllib.request.urlopen(req, timeout=15).read()
+
+
+def write_genesis_usage(r: dict) -> None:
+    def epoch(value):
+        t = parse_time(value)
+        return int(t.timestamp()) if t else None
+    payload = {
+        "weekly_used_percentage": r["week"],
+        "weekly_resets_at": epoch(r["week_reset"]),
+        "five_hour_used_percentage": r["five"],
+        "five_hour_resets_at": epoch(r["five_reset"]),
+        "written_at": datetime.now(timezone.utc).isoformat(),
+    }
+    GENESIS_USAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = GENESIS_USAGE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload), encoding="utf-8")
+    tmp.replace(GENESIS_USAGE_FILE)
 
 
 def parse_time(value: str | None) -> datetime | None:
@@ -149,6 +170,10 @@ class Guard:
         if r is None:
             log("no usage reading from Headroom yet")
             return
+        try:
+            write_genesis_usage(r)
+        except OSError as e:
+            log(f"could not write {GENESIS_USAGE_FILE}: {e}")
         week_reset = parse_time(r["week_reset"])
         if week_reset is not None and week_reset <= datetime.now(timezone.utc):
             log(f"stale reading (weekly window ended {r['week_reset']}); waiting for Headroom's next poll")
