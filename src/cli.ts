@@ -86,7 +86,7 @@ async function main(): Promise<void> {
       const config = loadConfig(configPath);
       const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
 
-      const { runLoop, poller, chiefEngineer, cleanup } = await buildRunLoop({
+      const { runLoop, poller, chiefEngineer, ceo, cleanup } = await buildRunLoop({
         config,
         factoryId: 'default',
         stateDir,
@@ -121,6 +121,7 @@ async function main(): Promise<void> {
         });
 
         chiefEngineer?.start();
+        ceo?.start();
         // Check for new work every 10 s: issues take minutes, and each check calls GitHub.
         await runLoop.start(10_000);
       }

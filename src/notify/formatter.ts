@@ -4,6 +4,7 @@
 
 import type {
   ApprovalNeededNotification,
+  CeoProposalsNotification,
   FiveHourPauseNotification,
   LimitReachedNotification,
   Notification,
@@ -62,6 +63,12 @@ export function formatProxyDown(msg: ProxyDownNotification): string {
   return `Headroom proxy down: ${msg.detail}`;
 }
 
+/** Format CEO proposals message. */
+export function formatCeoProposals(msg: CeoProposalsNotification): string {
+  const titleList = msg.titles.join(', ');
+  return `CEO proposed ${msg.count} new issue${msg.count !== 1 ? 's' : ''}: ${titleList}`;
+}
+
 /** Format any notification to plain-text. */
 export function formatNotification(msg: Notification): string {
   switch (msg.type) {
@@ -77,5 +84,7 @@ export function formatNotification(msg: Notification): string {
       return formatApprovalNeeded(msg);
     case 'proxy_down':
       return formatProxyDown(msg);
+    case 'ceo_proposals':
+      return formatCeoProposals(msg);
   }
 }

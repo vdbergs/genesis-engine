@@ -14,7 +14,13 @@ import type { CeoConfig, GenesisConfig } from '../config/types.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { GitHubClient } from '../github/types.js';
 
-export const DEFAULT_CEO_CONFIG: CeoConfig = { max_proposals: 5 };
+export const DEFAULT_CEO_CONFIG: CeoConfig = {
+  max_proposals: 5,
+  min_queue: 3,
+  plan_minutes: 60,
+  max_pending: 8,
+  auto_approve: false,
+};
 
 /** The most build bullets a proposal may carry. */
 export const MAX_BUILD_BULLETS = 6;
@@ -340,4 +346,47 @@ export function rejectProposal(store: ProposalStore, id: string, reason?: string
   if (!stored) return undefined;
   if (stored.status !== 'proposed') throw new ProposalStateError(`proposal ${id} is ${stored.status}, not pending`);
   return store.setStatus(id, 'rejected', undefined, reason);
+}
+
+/** Queue info for the CEO scheduler. */
+export interface QueueInfo {
+  /** Open, unblocked, non-needs-you issue count. */
+  availableCount: number;
+  /** Pending proposals count. */
+  pendingProposalCount: number;
+}
+
+/** Auto-planning decision and its reason. */
+export interface PlanDecision {
+  shouldPlan: boolean;
+  reason: string;
+}
+
+/**
+ * Decides whether to plan now based on queue size, pending proposals,
+ * pause state, and timing. Returns a decision and reason.
+ */
+export function shouldPlanNow(
+  queue: QueueInfo,
+  config: CeoConfig,
+  isPaused: boolean,
+  timeSinceLastPlan: number | null,
+): PlanDecision {
+  if (isPaused) return { shouldPlan: false, reason: 'Claude work paused by usage limits' };
+  const maxPending = config.max_pending ?? DEFAULT_CEO_CONFIG.max_pending!;
+  if (queue.pendingProposalCount >= maxPending) {
+    return { shouldPlan: false, reason: `pending proposals at cap (${queue.pendingProposalCount}/${maxPending})` };
+  }
+  if (timeSinceLastPlan !== null && timeSinceLastPlan < (config.plan_minutes ?? DEFAULT_CEO_CONFIG.plan_minutes!) * 60_000) {
+    const minutesRemaining = Math.ceil(
+      ((config.plan_minutes ?? DEFAULT_CEO_CONFIG.plan_minutes!) * 60_000 - timeSinceLastPlan) / 60_000,
+    );
+    return { shouldPlan: false, reason: `planned ${minutesRemaining} minute${minutesRemaining !== 1 ? 's' : ''} ago, waiting` };
+  }
+  const minQueue = config.min_queue ?? DEFAULT_CEO_CONFIG.min_queue!;
+  const totalQueueSize = queue.availableCount + queue.pendingProposalCount;
+  if (totalQueueSize >= minQueue) {
+    return { shouldPlan: false, reason: `queue has ${totalQueueSize} issues (${queue.availableCount} available + ${queue.pendingProposalCount} pending), waiting for fewer than ${minQueue}` };
+  }
+  return { shouldPlan: true, reason: `queue at ${totalQueueSize}, planning` };
 }

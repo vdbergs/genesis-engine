@@ -3,7 +3,11 @@
  * Every dependency is injectable for testing with fakes.
  */
 
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { parseDependencies } from '../dispatcher/queue.js';
 import type { GenesisConfig } from '../config/types.js';
 import { OctokitGitHubClient } from '../github/octokit.js';
 import { FakeGitHub } from '../github/fake.js';
@@ -25,6 +29,21 @@ import { createChiefEngineerSchedule, type ChiefEngineerSchedule } from '../chie
 import { buildSnapshot } from '../chief-engineer/snapshot.js';
 import type { GitHubIssue } from '../github/types.js';
 import type { PollerEvent } from '../usage/poller.js';
+import { ProposalStore } from '../ceo/index.js';
+import { createCeoSchedule, type CeoSchedule } from '../ceo/schedule.js';
+import { NEEDS_YOU_LABEL } from './loop.js';
+
+const execFileAsync = promisify(execFile);
+
+/** Subjects of the last merged commits on the current branch (the PR titles, for squash merges). */
+async function recentMergedTitles(repoRoot: string): Promise<string[]> {
+  try {
+    const { stdout } = await execFileAsync('git', ['log', '-n', '20', '--format=%s'], { cwd: repoRoot });
+    return stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
 
 export interface BuildRunLoopOptions {
   config: GenesisConfig;
@@ -55,6 +74,8 @@ export interface BuildRunLoopResult {
   factoryStore: FactoryStore;
   /** The Chief Engineer's schedule; start it with the loop. Absent on fake GitHub. */
   chiefEngineer?: ChiefEngineerSchedule;
+  /** The CEO's schedule; start it with the loop. Absent on fake GitHub. */
+  ceo?: CeoSchedule;
   cleanup: () => Promise<void>;
 }
 
@@ -211,6 +232,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
 
   // Chief Engineer: unblocks PRs, QA, CI and agents alongside the loop (real runs only)
   let chiefEngineer: ChiefEngineerSchedule | undefined;
+  let ceo: CeoSchedule | undefined;
   if (useRealGitHub) {
     const provider = new RoutingProvider(config, createClaudeBackends(config));
     const role = config.roles.chief_engineer;
@@ -252,12 +274,53 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
       engineer,
       snapshot: () => buildSnapshot({ github, inFlight: () => runLoop.inFlight(), activity }),
     });
+
+    // CEO: plans automatically when the queue runs low (real runs only)
+    const proposalStore = new ProposalStore({ stateDir });
+    // Reuse the provider instance created for the Chief Engineer
+    ceo = createCeoSchedule({
+      getState: async () => {
+        const allIssues = await github.listOpenIssues();
+        const needsYouIssues = allIssues.filter((issue) =>
+          issue.labels.includes(NEEDS_YOU_LABEL),
+        );
+        const openNumbers = new Set(allIssues.map((issue) => issue.number));
+        // Same rule as the dispatcher: an issue waits while a "Depends on #N" issue is open.
+        const availableIssues = allIssues.filter(
+          (issue) =>
+            !issue.labels.includes(NEEDS_YOU_LABEL) &&
+            !parseDependencies(issue.body).some((dep) => openNumbers.has(dep)),
+        );
+        const pendingProposals = proposalStore.list().filter((p) => p.status === 'proposed');
+        return {
+          queue: {
+            availableCount: availableIssues.length,
+            pendingProposalCount: pendingProposals.length,
+          },
+          context: {
+            roadmap: await readFile(join(repoRoot, 'docs', 'roadmap.md'), 'utf8').catch(() => ''),
+            openIssueTitles: allIssues.map((issue) => issue.title),
+            mergedPrTitles: await recentMergedTitles(repoRoot),
+            needsYou: needsYouIssues.map((issue) => `#${issue.number}: ${issue.title}`),
+          },
+        };
+      },
+      provider,
+      config,
+      github,
+      store: proposalStore,
+      notifier,
+      factoryId,
+      isPaused: isClaudePaused,
+      log: console.log,
+    });
   }
 
   // Cleanup: stop poller, flush event log
   const cleanup = async () => {
     poller.stop();
     await chiefEngineer?.stop();
+    await ceo?.stop();
     await runLoop.stop();
     // Event log writes synchronously, so no explicit flush needed
   };
@@ -269,6 +332,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     notifier,
     factoryStore,
     chiefEngineer,
+    ceo,
     cleanup,
   };
 }
