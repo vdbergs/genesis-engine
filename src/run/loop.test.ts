@@ -558,4 +558,38 @@ describe('RunLoop', () => {
       expect(idle).toBe(true);
     });
   });
+  describe('needs-you and failure cooldown (unattended running)', () => {
+    const issue = (number: number, labels: string[] = []): GitHubIssue =>
+      ({ number, title: `Issue ${number}`, body: '', labels, state: 'open' }) as unknown as GitHubIssue;
+
+    it('never picks an issue labelled needs-you', async () => {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(113, ['needs-you'])]);
+      const run = vi.fn(async () => 'success' as const);
+      const loop = new RunLoop({ factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused, maxConcurrent: 1 });
+
+      await loop.tickOnce();
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it('does not re-pick a failed issue until the cooldown passes', async () => {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(5)]);
+      let clock = 1_000_000;
+      const run = vi.fn(async () => 'failure' as const);
+      const loop = new RunLoop({
+        factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused, maxConcurrent: 1,
+        retryAfterFailureMs: 60_000, now: () => clock,
+      });
+
+      await loop.tickOnce();
+      await loop.waitForIdle(5);
+      await loop.tickOnce();
+      await loop.waitForIdle(5);
+      expect(run).toHaveBeenCalledTimes(1);
+
+      clock += 60_001;
+      await loop.tickOnce();
+      await loop.waitForIdle(5);
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+  });
 });
