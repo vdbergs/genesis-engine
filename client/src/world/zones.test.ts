@@ -185,54 +185,111 @@ describe('ZoneMesh figures', () => {
 });
 
 describe('ZoneMesh tidying', () => {
-  it('clears clutter when cleaning crew arrives and shows tidying state', () => {
-    const z = makeZone();
-    z.update({
-      id: 'a',
-      agents: [agent({ id: '1', currentIssue: 5, activity: 'working', contextFill: 0.8 })],
-    });
-    expect(z.clutterShown).toBeGreaterThan(0);
-    expect(z.isTidying).toBe(false);
+  const working = (over: Partial<Agent> = {}): Zone => ({
+    id: 'a',
+    agents: [agent({ id: '1', currentIssue: 5, activity: 'working', contextFill: 0.8, ...over })],
+  });
+  // Run frames until `done`, giving up after 20 simulated seconds; returns the last frame time.
+  function run(z: ZoneMesh, done: () => boolean, from = 0): number {
+    let t = from;
+    for (let i = 0; i < 400 && !done(); i++) z.tick((t += 50));
+    return t;
+  }
 
-    // Cleaning crew arrives
-    z.update({
-      id: 'a',
-      agents: [
-        agent({ id: '1', currentIssue: 5, activity: 'compacting', contextFill: 0.8 }),
-      ],
-    });
-    expect(z.clutterShown).toBe(0);
+  it('compacting activity: crew arrives, clutter clears, crew leaves and clutter stays clear', () => {
+    const z = makeZone();
+    z.update(working());
+    z.tick(0);
+    expect(z.clutterShown).toBeGreaterThan(0);
+
+    z.update(working({ activity: 'compacting' }));
     expect(z.isTidying).toBe(true);
     expect(z.crewCount).toBe(3);
+    expect(z.cartInZone).toBe(true);
+    expect(z.crewArrived).toBe(false);
+    expect(z.clutterShown).toBe(0);
     expect(z.statusPill).toEqual({ label: 'Tidying up', icon: '\u{1F9F9}', color: '--ge-tidy' });
+    const t = run(z, () => z.crewArrived);
+    expect(z.crewArrived).toBe(true);
+    expect(z.clutterShown).toBe(0);
 
-    // Cleaning crew leaves
-    z.update({
-      id: 'a',
-      agents: [agent({ id: '1', currentIssue: 5, activity: 'working', contextFill: 0.8 })],
-    });
+    z.update(working());
     expect(z.isTidying).toBe(false);
-    expect(z.crewCount).toBe(0);
     expect(z.statusPill).toBeNull();
+    expect(z.crewCount).toBe(3); // still walking off
+    run(z, () => z.crewCount === 0 && !z.cartInZone, t);
+    expect(z.crewCount).toBe(0);
+    expect(z.cartInZone).toBe(false);
+    // The sweep lasts: the context is no fuller than when it was swept.
+    expect(z.clutterShown).toBe(0);
+    z.update(working({ contextFill: 1 }));
+    expect(z.clutterShown).toBeGreaterThan(0);
   });
 
-  it('wipes whiteboard and dims zone when issue ends while tidying', () => {
+  it('a compact event sends the crew, sweeps, then they leave', () => {
     const z = makeZone();
-    z.update({
-      id: 'a',
-      agents: [
-        agent({ id: '1', currentIssue: 5, activity: 'compacting', contextFill: 0.8 }),
-      ],
-    });
-    expect(z.isActive).toBe(true);
-    expect(z.issue).toBe(5);
-    const litBoard = z.whiteboardMaterial;
+    z.update(working());
+    z.tick(0);
+    z.compact('context_70_percent');
+    expect(z.isTidying).toBe(true);
+    expect(z.crewCount).toBe(3);
+    expect(z.clutterShown).toBe(0);
+    const t = run(z, () => !z.isTidying);
+    expect(z.isTidying).toBe(false);
+    expect(z.statusPill).toBeNull();
+    run(z, () => z.crewCount === 0, t);
+    expect(z.crewCount).toBe(0);
+    expect(z.clutterShown).toBe(0);
+  });
 
-    // Issue ends
-    z.update({ id: 'a', agents: [agent({})] });
+  it('a forced compact hands the worker a clipboard', () => {
+    const z = makeZone();
+    z.update(working());
+    z.tick(0);
+    z.compact('forced: local model context full');
+    expect(z.figure('1')!.holdingClipboard).toBe(false);
+    expect(z.clipboardHandedOff).toBe(false);
+    const t = run(z, () => z.clipboardHandedOff);
+    expect(z.clipboardHandedOff).toBe(true);
+    z.tick(t + 50);
+    expect(z.figure('1')!.holdingClipboard).toBe(true);
+    const end = run(z, () => !z.isTidying, t + 50);
+    z.tick(end + 50);
+    expect(z.figure('1')!.holdingClipboard).toBe(false);
+  });
+
+  it('a clear event sweeps, wipes the whiteboard and dims the zone', () => {
+    const z = makeZone();
+    z.update(working());
+    z.tick(0);
+    const litBoard = z.whiteboardMaterial;
+    const litPad = z.padMaterial;
+    expect(z.isActive).toBe(true);
+
+    z.clear();
+    expect(z.isTidying).toBe(true);
+    expect(z.crewCount).toBe(3);
+    expect(z.clutterShown).toBe(0);
     expect(z.issue).toBeNull();
     expect(z.isActive).toBe(false);
     expect(z.whiteboardMaterial).not.toBe(litBoard);
+    expect(z.padMaterial).not.toBe(litPad);
+
+    // A snapshot still showing the finished issue does not light the zone again.
+    z.update(working());
+    expect(z.isActive).toBe(false);
+    expect(z.issue).toBeNull();
+    expect(z.clutterShown).toBe(0);
+  });
+
+  it('disposing removes the crew, cart and pill from the group', () => {
+    const z = makeZone();
+    z.update(working({ activity: 'compacting' }));
+    const before = z.group.children.length;
+    z.dispose();
+    expect(z.crewCount).toBe(0);
+    expect(z.cartInZone).toBe(false);
+    expect(z.group.children.length).toBeLessThan(before);
   });
 });
 
