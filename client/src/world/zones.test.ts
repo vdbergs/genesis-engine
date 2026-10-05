@@ -1,7 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import type { Agent, DockQueueItem, Zone } from '@world/types';
-import * as THREE from 'three';
 import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
 import { MAX_CRATES } from './visuals';
@@ -120,8 +119,8 @@ describe('ZoneMesh', () => {
   it('draws clutter as one InstancedMesh sharing geometry and material across zones', () => {
     const clutterOf = (z: ZoneMesh) =>
       z.group.children.find((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh)!;
-    const a = clutterOf(new ZoneMesh(canvas));
-    const b = clutterOf(new ZoneMesh(canvas));
+    const a = clutterOf(makeZone());
+    const b = clutterOf(makeZone());
     expect(a).toBeDefined();
     expect(a.geometry).toBe(b.geometry);
     expect(a.material).toBe(b.material);
