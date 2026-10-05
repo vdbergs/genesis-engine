@@ -11,6 +11,8 @@ import {
   rejectProposal,
   planProposals,
   shouldPlanNow,
+  similarTitles,
+  validateProposals,
   type PlanContext,
   type QueueInfo,
 } from './index.js';
@@ -66,6 +68,43 @@ describe('planProposals', () => {
     const provider = new FakeProvider([createFakeResponse({ text: JSON.stringify(reply) })]);
     const config = testConfig({ ceo: { max_proposals: 2 } });
     expect(await planProposals({ provider, config, context })).toHaveLength(2);
+  });
+});
+
+describe('duplicate proposals', () => {
+  it('treats reworded titles of the same work as duplicates', () => {
+    // The pairs the CEO actually proposed twice on 2026-10-05.
+    expect(similarTitles('Headroom: every model call goes through the proxy', 'Headroom: guarantee every model call goes through the proxy')).toBe(true);
+    expect(similarTitles('Headroom: run it as a persistent service with health checks', 'Headroom: run the proxy as a persistent service with health checks')).toBe(true);
+    expect(similarTitles('Resource bar: show Headroom savings', 'Resource bar: show Headroom savings')).toBe(true);
+    expect(similarTitles('Resource bar: show Headroom savings', 'Headroom: measure real token savings on factory traffic')).toBe(false);
+    expect(similarTitles('Add dark mode', 'Fix the cache')).toBe(false);
+  });
+
+  it('drops proposals matching taken titles and repeats within one reply', () => {
+    const reply = JSON.stringify([
+      { ...good, title: 'Headroom: guarantee every model call goes through the proxy' },
+      { ...good, title: 'Add a status page' },
+      { ...good, title: 'Add the status page' },
+    ]);
+    const kept = validateProposals(reply, ['Headroom: every model call goes through the proxy'], 5);
+    expect(kept.map((p) => p.title)).toEqual(['Add a status page']);
+  });
+
+  it('gives the planner the proposals still waiting for the owner, and skips them', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ceo-'));
+    try {
+      const store = new ProposalStore({ stateDir: dir });
+      store.add([{ ...good, title: 'Resource bar: show Headroom savings' }], 1);
+      const provider = new FakeProvider([
+        createFakeResponse({ text: JSON.stringify([{ ...good, title: 'Resource bar: show the Headroom savings' }]) }),
+      ]);
+      const proposals = await planProposals({ provider, config: testConfig(), context, store });
+      expect(proposals).toEqual([]);
+      expect(JSON.stringify(provider.requests[0])).toContain('Already proposed, waiting for the owner');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
