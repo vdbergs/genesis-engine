@@ -186,8 +186,9 @@ describe('FactoryMesh', () => {
   it('disposes every geometry, material and texture it made', () => {
     const mesh = new FactoryMesh(busy, fakeCanvas);
     const spies: ReturnType<typeof vi.fn>[] = [];
-    // Zone and dock meshes share geometry and materials across factories, so only their
-    // own sprites (whiteboard material and texture) are watched here.
+    // Zone, dock and review press meshes (figures included) share geometry and materials
+    // across factories, so only their own sprites (whiteboard material and texture) are
+    // watched here; the next test checks the shared ones survive.
     const shared = new Set<THREE.Object3D>();
     for (const zone of mesh.zoneMeshes.values()) zone.group.traverse((o) => shared.add(o));
     mesh.dockMesh.group.traverse((o) => shared.add(o));
@@ -210,6 +211,33 @@ describe('FactoryMesh', () => {
     expect(spies.length).toBeGreaterThan(10);
     mesh.dispose();
     for (const spy of spies) expect(spy).toHaveBeenCalled();
+  });
+
+  it('detaches review press figures on dispose and leaves their shared resources alone', () => {
+    const mesh = new FactoryMesh(busy, fakeCanvas);
+    const press = mesh.reviewPressMesh;
+    expect(press.figureCount).toBeGreaterThan(0);
+    const figures = busy.zones
+      .flatMap((z) => z.agents)
+      .map((a) => press.figure(a.id))
+      .filter((f) => f !== undefined);
+    const spies: ReturnType<typeof vi.fn>[] = [];
+    const originals: [{ dispose(): void }, () => void][] = [];
+    press.group.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      for (const r of [obj.geometry, obj.material as THREE.Material]) {
+        const spy = vi.fn();
+        originals.push([r, r.dispose]);
+        r.dispose = spy;
+        spies.push(spy);
+      }
+    });
+    mesh.dispose();
+    for (const [r, dispose] of originals) r.dispose = dispose;
+    expect(press.figureCount).toBe(0);
+    expect(press.group.parent).toBeNull();
+    for (const f of figures) expect(f.group.parent).toBeNull();
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 });
 
@@ -355,6 +383,13 @@ describe('World with the busy fixture', () => {
       expect(press.distanceTo(zone.group.position)).toBeGreaterThan(5);
     }
     expect(press.distanceTo(mesh().dockMesh.group.position)).toBeGreaterThan(5);
+  });
+
+  it('ticks every factory from the world update', () => {
+    const { world, mesh } = live();
+    const tick = vi.spyOn(mesh(), 'tick');
+    world.update(1234);
+    expect(tick).toHaveBeenCalledWith(1234);
   });
 
   it('animates figures when the world updates', () => {

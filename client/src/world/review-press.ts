@@ -1,6 +1,8 @@
 /**
  * A review press: the location where reviewers and critics stand, outside the
  * worker's zone. Shows figures for all reviewing and critic agents.
+ * The platform, like every figure, uses geometry and materials shared module-wide,
+ * so nothing here is disposed per press.
  */
 
 import * as THREE from 'three';
@@ -11,6 +13,11 @@ import { pressSpot } from './visuals';
 
 const pressGeo = new THREE.BoxGeometry(2, 0.04, 1);
 const pressMat = new THREE.MeshLambertMaterial({ color: GE.paper });
+
+/** Reviewers and critics stand at the press rather than in a zone. */
+export function atPress(agent: Agent): boolean {
+  return agent.role === 'reviewer' || agent.role === 'critic';
+}
 
 export class ReviewPressMesh {
   readonly group = new THREE.Group();
@@ -27,25 +34,17 @@ export class ReviewPressMesh {
 
   /** Sync figures with reviewers and critics from all zones. */
   update(factory: Factory): void {
-    const reviewersAndCritics: Agent[] = [];
-    for (const zone of factory.zones) {
-      for (const agent of zone.agents) {
-        if (agent.role === 'reviewer' || agent.role === 'critic') {
-          reviewersAndCritics.push(agent);
-        }
-      }
-    }
-
-    const ids = new Set(reviewersAndCritics.map((a) => a.id));
+    const pressAgents = factory.zones.flatMap((zone) => zone.agents.filter(atPress));
+    const byId = new Map(pressAgents.map((a) => [a.id, a]));
     for (const [id, figure] of [...this.figures]) {
-      if (ids.has(id)) continue;
-      this.group.remove(figure.group);
-      this.figures.delete(id);
-      this.agents.delete(id);
+      // A figure is built for one role; rebuild it if the agent's role changed.
+      if (byId.get(id)?.role === figure.role) continue;
+      this.removeFigure(id);
     }
 
-    let index = 0;
-    for (const agent of reviewersAndCritics) {
+    let resting = 0;
+    let busy = 0;
+    for (const agent of pressAgents) {
       let figure = this.figures.get(agent.id);
       if (!figure) {
         figure = new AgentFigure(agent.role);
@@ -53,8 +52,8 @@ export class ReviewPressMesh {
         this.group.add(figure.group);
       }
       this.agents.set(agent.id, agent);
+      const index = agent.activity === 'idle' ? resting++ : busy++;
       figure.setSpot(pressSpot(index, agent.activity));
-      index++;
     }
   }
 
@@ -75,9 +74,15 @@ export class ReviewPressMesh {
     }
   }
 
-  /** Geometry and material are shared module-wide, so only the maps are cleared. */
+  /** Detach every figure; their geometry and materials are shared, so nothing is disposed. */
   dispose(): void {
-    this.figures.clear();
-    this.agents.clear();
+    for (const id of [...this.figures.keys()]) this.removeFigure(id);
+  }
+
+  private removeFigure(id: string): void {
+    const figure = this.figures.get(id);
+    if (figure) this.group.remove(figure.group);
+    this.figures.delete(id);
+    this.agents.delete(id);
   }
 }

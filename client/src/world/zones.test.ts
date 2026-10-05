@@ -35,10 +35,7 @@ describe('ZoneMesh', () => {
   it('shows clutter by context fill without rearranging pieces', () => {
     const z = new ZoneMesh(canvas);
     const at = (fill: number) =>
-      z.update({
-        id: 'a',
-        agents: [agent({ currentIssue: 1, activity: 'working', contextFill: fill })],
-      });
+      z.update({ id: 'a', agents: [agent({ currentIssue: 1, activity: 'working', contextFill: fill })] });
     at(0.2);
     expect(z.clutterShown).toBe(0);
     at(0.5);
@@ -72,6 +69,18 @@ describe('ZoneMesh', () => {
     expect(z.figure('1')).toBeDefined();
     expect(z.figure('2')).toBeUndefined();
     expect(z.figure('3')).toBeUndefined();
+  });
+
+  it('still lights its whiteboard and clutter from a reviewer working its issue', () => {
+    const z = new ZoneMesh(canvas);
+    z.update({
+      id: 'a',
+      agents: [agent({ role: 'reviewer', activity: 'reviewing', currentIssue: 7, contextFill: 0.9 })],
+    });
+    expect(z.figureCount).toBe(0);
+    expect(z.isActive).toBe(true);
+    expect(z.issue).toBe(7);
+    expect(z.clutterShown).toBeGreaterThan(0);
   });
 });
 
