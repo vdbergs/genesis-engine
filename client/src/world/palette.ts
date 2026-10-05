@@ -23,7 +23,6 @@ export const GE = {
   needsYouGlow: 0xff8a73,
   dim: 0x8c8576,
   paused: 0x6c7fa3,
-  tidy: 0x7fb5a6,
 } as const;
 
 /** `0xrrggbb` as a CSS colour, for canvas-drawn labels. */

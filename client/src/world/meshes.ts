@@ -17,8 +17,6 @@ import { ZoneMesh } from './zones';
 import { ReviewPressMesh } from './review-press';
 import { REVIEW_PRESS_POS, zoneOffset } from './visuals';
 import { RoadMesh, roadLength } from './roads';
-import { VisitorsMesh } from './visitors';
-import { rescueWants, zoneCompacting } from './visits';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -249,47 +247,8 @@ function drawPlaque(canvas: HTMLCanvasElement, look: NameplateLook): void {
   ctx.fillText(look.name, PLAQUE_W / 2, 48);
 
   ctx.font = `700 34px ${STATE_FONT}`;
-  if (look.icon === 'broom') {
-    // A pill with an icon cap and an ink label: the state reads without its colour.
-    const width = ctx.measureText(look.state).width + 96;
-    const left = (PLAQUE_W - width) / 2;
-    roundRect(ctx, left, 70, width, 50, 25);
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = css(look.stateColor);
-    ctx.stroke();
-    drawBroom(ctx, left + 34, 95, look.stateColor);
-    ctx.fillStyle = css(GE.ink);
-    ctx.fillText(look.state, left + 56 + (width - 56) / 2, 95);
-    return;
-  }
   ctx.fillStyle = css(look.stateColor);
   ctx.fillText(look.state, PLAQUE_W / 2, 95);
-}
-
-/** A small broom icon centred on (cx, cy): a slanted handle with a fan of bristles. */
-function drawBroom(ctx: CanvasRenderingContext2D, cx: number, cy: number, color: number): void {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(Math.PI / 5);
-  ctx.strokeStyle = css(GE.ink);
-  ctx.lineWidth = 4;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(0, -18);
-  ctx.lineTo(0, 6);
-  ctx.stroke();
-  ctx.fillStyle = css(color);
-  ctx.strokeStyle = css(GE.ink);
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(-4, 4);
-  ctx.lineTo(4, 4);
-  ctx.lineTo(10, 20);
-  ctx.lineTo(-10, 20);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
 }
 
 function drawHalo(canvas: HTMLCanvasElement): void {
@@ -331,10 +290,7 @@ export class FactoryMesh {
   private readonly zones = new Map<string, ZoneMesh>();
   private readonly dock: DockMesh;
   private readonly reviewPress: ReviewPressMesh;
-  private readonly visitors = new VisitorsMesh();
   private road: RoadMesh | null = null;
-  private factory: Factory;
-  private crewShown = false;
   private drawnKey = '';
   private pulsing = false;
   private hovered = false;
@@ -344,7 +300,6 @@ export class FactoryMesh {
 
   constructor(factory: Factory, createCanvas: CanvasFactory = defaultCanvas) {
     this.createCanvas = createCanvas;
-    this.factory = factory;
     const body = box(6, 5, 6, this.wall);
     body.position.y = 2.5;
 
@@ -424,12 +379,11 @@ export class FactoryMesh {
     this.reviewPress = new ReviewPressMesh();
     this.reviewPress.group.position.set(REVIEW_PRESS_POS.x, 0, REVIEW_PRESS_POS.z);
     this.group.add(this.reviewPress.group);
-    this.group.add(this.visitors.group);
 
     this.setFactory(factory);
   }
 
-  /** Lay the road to HQ for a building `distance` away from it; visitors walk it. */
+  /** Lay the road to HQ for a building `distance` away from it. */
   setHqDistance(distance: number): void {
     const length = roadLength(distance);
     if (this.road) {
@@ -438,13 +392,25 @@ export class FactoryMesh {
       this.road = new RoadMesh(length);
       this.group.add(this.road.group);
     }
-    this.visitors.setDistance(distance);
+  }
+
+  get roadMesh(): RoadMesh | null {
+    return this.road;
   }
 
   /** Follow a factory's state; redraws the plaque only when its text or colours change. */
   setFactory(factory: Factory): void {
-    this.factory = factory;
     this.setOpen(factory.isOpen);
+    const look = nameplateLook(factory);
+    this.trim.color.setHex(look.tierColor);
+    this.pulsing = look.pulse;
+    this.halo.visible = look.pulse;
+    const key = lookKey(look);
+    if (key !== this.drawnKey) {
+      drawPlaque(this.plaqueCanvas, look);
+      this.plaqueTexture.needsUpdate = true;
+      this.drawnKey = key;
+    }
 
     // Sync zones: one per factory zone, each showing its own agents' issue.
     const zoneIds = new Set(factory.zones.map((z) => z.id));
@@ -458,7 +424,6 @@ export class FactoryMesh {
       let zoneMesh = this.zones.get(zone.id);
       if (!zoneMesh) {
         zoneMesh = new ZoneMesh(this.createCanvas);
-        zoneMesh.crewOnCall = true;
         this.zones.set(zone.id, zoneMesh);
         this.group.add(zoneMesh.group);
       }
@@ -467,41 +432,11 @@ export class FactoryMesh {
       zoneMesh.group.position.set(at.x, 0, at.z);
     });
 
-    // Rescues arrive from HQ and the crew is called by a compact or a clear; zones follow the crew's sweep.
-    const zoneXs = new Map<string, number>();
-    const compacting = new Set<string>();
-    factory.zones.forEach((zone, index) => {
-      zoneXs.set(zone.id, zoneOffset(index, factory.zones.length).x);
-      if (zoneCompacting(zone)) compacting.add(zone.id);
-    });
-    this.visitors.sync(rescueWants(factory), zoneXs, compacting);
-    for (const [id, zoneMesh] of this.zones) {
-      const sweep = zoneMesh.takeSweep();
-      if (sweep) this.visitors.callCrew(id, sweep.mode, sweep.handoff);
-      zoneMesh.setSweep(this.visitors.crewProgress(id));
-    }
-    this.refreshPlaque();
-
     // Sync dock
     this.dock.update(factory.dockQueue);
 
     // Sync review press
     this.reviewPress.update(factory);
-  }
-
-  /** Draw the nameplate for the factory and whether a crew is on site; only when it changed. */
-  private refreshPlaque(): void {
-    this.crewShown = this.visitors.crewActive;
-    const look = nameplateLook(this.factory, this.crewShown);
-    this.trim.color.setHex(look.tierColor);
-    this.pulsing = look.pulse;
-    this.halo.visible = look.pulse;
-    const key = lookKey(look);
-    if (key !== this.drawnKey) {
-      drawPlaque(this.plaqueCanvas, look);
-      this.plaqueTexture.needsUpdate = true;
-      this.drawnKey = key;
-    }
   }
 
   private setOpen(open: boolean): void {
@@ -553,14 +488,6 @@ export class FactoryMesh {
     return this.reviewPress;
   }
 
-  get visitorsMesh(): VisitorsMesh {
-    return this.visitors;
-  }
-
-  get roadMesh(): RoadMesh | null {
-    return this.road;
-  }
-
   /** Animate the Needs-you halo: 1 Hz pulse between needs-you red and its glow colour. */
   tick(timeMs: number): void {
     if (this.pulsing) {
@@ -568,13 +495,10 @@ export class FactoryMesh {
       this.haloMat.color.setHex(GE.needsYou).lerp(GLOW, p);
       this.haloMat.opacity = 0.55 + 0.45 * p;
     }
-    // Animate visitors, then let each zone follow its crew's sweep
-    this.visitors.tick(timeMs);
-    for (const [id, zone] of this.zones) {
-      zone.setSweep(this.visitors.crewProgress(id));
+    // Animate zones
+    for (const zone of this.zones.values()) {
       zone.tick(timeMs);
     }
-    if (this.visitors.crewActive !== this.crewShown) this.refreshPlaque();
     // Animate review press
     this.reviewPress.tick(timeMs);
   }
@@ -584,7 +508,6 @@ export class FactoryMesh {
     const k = plateScale(distance);
     this.nameplate.scale.set(PLATE_SCALE.x * k, PLATE_SCALE.y * k, 1);
     this.halo.scale.set((PLATE_SCALE.x + 1.2) * k, (PLATE_SCALE.y + 1) * k, 1);
-    this.visitors.setCameraDistance(distance);
   }
 
   get haloOpacity(): number {
@@ -602,9 +525,7 @@ export class FactoryMesh {
     this.dock.dispose();
     this.group.remove(this.reviewPress.group);
     this.reviewPress.dispose();
-    // Visitors share their geometry and materials; the road owns only its dashes.
-    this.group.remove(this.visitors.group);
-    this.visitors.dispose();
+    // The road shares its strip geometry and material; it owns only its dashes.
     if (this.road) {
       this.group.remove(this.road.group);
       this.road.dispose();

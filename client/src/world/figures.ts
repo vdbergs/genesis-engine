@@ -13,9 +13,9 @@ export const ROLE_COLORS: Record<VisibleRole, number> = {
   worker: GE.tierBronze,
   reviewer: GE.tierSilver,
   critic: GE.brass,
-  'rescue-senior': GE.slate,
+  'rescue-senior': GE.tierGold,
   'rescue-chief': GE.tierGold,
-  'cleaning-crew': GE.tidy,
+  'cleaning-crew': GE.slate,
 };
 
 /** Walking speed in world units per second. */
@@ -29,15 +29,12 @@ const geo = {
   clipboard: new THREE.BoxGeometry(0.22, 0.3, 0.03),
   visor: new THREE.BoxGeometry(0.4, 0.06, 0.2),
   sash: new THREE.BoxGeometry(0.38, 0.1, 0.26),
-  bag: new THREE.BoxGeometry(0.2, 0.18, 0.12),
-  shaft: new THREE.CylinderGeometry(0.02, 0.02, 0.9, 5),
-  bristles: new THREE.ConeGeometry(0.1, 0.18, 6),
+  bucket: new THREE.BoxGeometry(0.16, 0.16, 0.16),
 };
 
 const skin = new THREE.MeshLambertMaterial({ color: GE.paper });
 const legs = new THREE.MeshLambertMaterial({ color: GE.slate });
 const trim = new THREE.MeshLambertMaterial({ color: GE.ochre });
-const woodMat = new THREE.MeshLambertMaterial({ color: GE.brass });
 const bodyMats = new Map<number, THREE.MeshLambertMaterial>();
 
 function bodyMaterial(color: number): THREE.MeshLambertMaterial {
@@ -76,8 +73,6 @@ export class AgentFigure {
   readonly rightLeg: THREE.Group;
   /** True while the figure is travelling to its spot. */
   walking = false;
-  /** Forces the clipboard into hand, for the handoff when a local model is compacted. */
-  carryClipboard = false;
   /** Whether a clipboard is in hand. */
   get holdingClipboard(): boolean {
     return this.clipboard.visible;
@@ -118,26 +113,13 @@ export class AgentFigure {
         break;
       }
       case 'cleaning-crew': {
-        // A broom in the right hand: shaft slanting forward, bristles at the floor end.
-        const broom = new THREE.Group();
-        broom.add(part(geo.shaft, woodMat));
-        const bristles = part(geo.bristles, trim);
-        bristles.position.y = -0.5;
-        bristles.rotation.x = Math.PI;
-        broom.add(bristles);
-        broom.position.set(0, -0.3, 0.12);
-        broom.rotation.x = 0.5;
-        this.rightArm.add(broom);
+        const bucket = part(geo.bucket, trim);
+        bucket.position.set(0, -0.42, 0.06);
+        this.leftArm.add(bucket);
         break;
       }
       case 'rescue-senior':
       case 'rescue-chief': {
-        if (this.role === 'rescue-senior') {
-          // Tool bag on the hip.
-          const bag = part(geo.bag, woodMat);
-          bag.position.set(0.26, 0.5, 0);
-          this.group.add(bag);
-        }
         const sash = part(geo.sash, bodyMaterial(GE.needsYou));
         sash.position.y = 0.88;
         this.group.add(sash);
@@ -183,24 +165,6 @@ export class AgentFigure {
       }
     }
 
-    this.applyPose(timeMs, activity);
-  }
-
-  /** Put the figure at (x, z) facing `heading`, for callers that move it themselves (route followers). */
-  place(x: number, z: number, heading: number): void {
-    this.group.position.set(x, 0, z);
-    this.group.rotation.y = heading;
-    this.target = null;
-  }
-
-  /** Pose for `activity` at `timeMs`; `walking` swings the legs whatever the activity. */
-  animate(timeMs: number, activity: AgentActivity, walking: boolean): void {
-    this.walking = walking;
-    this.lastTimeMs = timeMs;
-    this.applyPose(timeMs, activity);
-  }
-
-  private applyPose(timeMs: number, activity: AgentActivity): void {
     const pose = poseFor(this.walking ? 'walking' : activity, this.role, timeMs);
     this.leftArm.rotation.x = pose.leftArm;
     this.rightArm.rotation.x = pose.rightArm;
@@ -208,8 +172,7 @@ export class AgentFigure {
     this.rightLeg.rotation.x = pose.rightLeg;
     this.head.rotation.x = pose.headX;
     this.head.rotation.z = pose.headZ;
-    this.clipboard.visible =
-      this.role === 'reviewer' || this.carryClipboard || (!this.walking && activity === 'reviewing');
+    this.clipboard.visible = this.role === 'reviewer' || (!this.walking && activity === 'reviewing');
     this.body.position.y = 0.73 + pose.bob;
     this.head.position.y = 1.27 + pose.bob;
   }

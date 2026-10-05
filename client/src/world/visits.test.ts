@@ -17,7 +17,6 @@ import {
   zoneCompacting,
   zoneHandoff,
 } from './visits';
-import { ZoneMesh } from './zones';
 
 function agent(over: Partial<Agent>): Agent {
   return {
@@ -29,10 +28,6 @@ function agent(over: Partial<Agent>): Agent {
     contextFill: 0.2,
     ...over,
   };
-}
-
-function canvas(): HTMLCanvasElement {
-  return { width: 0, height: 0, getContext: () => null } as unknown as HTMLCanvasElement;
 }
 
 describe('which visitor', () => {
@@ -180,26 +175,5 @@ describe('VisitTimeline', () => {
     expect(t.phase).toBe('leaving');
     t.step(16, true);
     expect(t.phase).toBe('arriving');
-  });
-});
-
-describe('ZoneMesh with a crew on call', () => {
-  it('holds a cleared zone until the crew sweeps it clean, then dims', () => {
-    const z = new ZoneMesh(canvas);
-    z.crewOnCall = true;
-    z.update({ id: 'z', agents: [agent({ contextFill: 0.9 })] });
-    const before = z.clutterShown;
-    expect(before).toBeGreaterThan(0);
-    z.update({ id: 'z', agents: [agent({ currentIssue: null, activity: 'idle', contextFill: 0 })] });
-    expect(z.takeSweep()).toEqual({ mode: 'clear', handoff: false });
-    expect(z.takeSweep()).toBeNull();
-    // Still the old issue until the crew finishes.
-    expect(z.clutterShown).toBe(before);
-    expect(z.isActive).toBe(true);
-    z.setSweep({ progress: 0.5, mode: 'clear' });
-    expect(z.clutterShown).toBeLessThan(before);
-    z.setSweep(null);
-    expect(z.clutterShown).toBe(0);
-    expect(z.isActive).toBe(false);
   });
 });

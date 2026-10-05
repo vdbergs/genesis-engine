@@ -56,6 +56,7 @@ export class WorldManager extends EventTarget {
       const existing = this.factories.get(factoryId);
       if (existing) {
         existing.setFactory(factory);
+        existing.setHqDistance(Math.hypot(position.x, position.z));
         continue;
       }
       const mesh = new FactoryMesh(factory, this.createCanvas);

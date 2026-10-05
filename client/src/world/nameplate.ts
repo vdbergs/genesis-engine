@@ -19,15 +19,6 @@ export interface NameplateLook {
   borderColor: number;
   /** True while the Needs-you halo should pulse. */
   pulse: boolean;
-  /** Icon cap for the status pill, so the state never rests on colour alone. */
-  icon?: 'broom';
-}
-
-/** True if any zone is being compacted or has a cleaning crew in it. */
-function zoneTidying(factory: Pick<Factory, 'zones'>): boolean {
-  return factory.zones.some((z) =>
-    z.agents.some((a) => a.activity === 'compacting' || a.role === 'cleaning-crew'),
-  );
 }
 
 const TIER_COLOR: Record<FactoryTier, number> = {
@@ -38,8 +29,6 @@ const TIER_COLOR: Record<FactoryTier, number> = {
 
 export function nameplateLook(
   factory: Pick<Factory, 'name' | 'tier' | 'isOpen' | 'nameplate' | 'zones'>,
-  /** True while a cleaning crew is on site, including the sweep after an issue ends. */
-  crewOnSite = false,
 ): NameplateLook {
   const base = {
     name: factory.name,
@@ -61,9 +50,6 @@ export function nameplateLook(
     return { ...base, state: 'Paused · awaiting CEO', stateColor: GE.paused };
   }
   if (!factory.isOpen) return { ...base, state: 'Closed', stateColor: GE.dim };
-  if (crewOnSite || zoneTidying(factory)) {
-    return { ...base, state: 'Tidying up', stateColor: GE.tidy, icon: 'broom' };
-  }
   const busy = factory.zones.some((z) => z.agents.some((a) => a.activity !== 'idle'));
   return { ...base, state: busy ? 'Working' : 'Idle', stateColor: GE.inkSoft };
 }
@@ -75,5 +61,5 @@ export function needsYouPulse(ms: number): number {
 
 /** Key that changes whenever the plaque needs redrawing. */
 export function lookKey(look: NameplateLook): string {
-  return [look.name, look.state, look.stateColor, look.nameColor, look.borderColor, look.icon ?? ''].join('|');
+  return [look.name, look.state, look.stateColor, look.nameColor, look.borderColor].join('|');
 }

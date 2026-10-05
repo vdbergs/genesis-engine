@@ -9,8 +9,8 @@ import { demoFactoryCount, withDemoFactories } from './demo';
 import { GE } from './palette';
 import { WorldStore } from '../data/store';
 import type { AgentFigure } from './figures';
+import { roadLength } from './roads';
 import { figureSpot, pressSpot, REVIEW_PRESS_POS } from './visuals';
-import { isVisitor } from './visits';
 
 /** A canvas stand-in for Node: records the text drawn on it. */
 function fakeCanvas(): HTMLCanvasElement {
@@ -194,7 +194,6 @@ describe('FactoryMesh', () => {
     for (const zone of mesh.zoneMeshes.values()) zone.group.traverse((o) => shared.add(o));
     mesh.dockMesh.group.traverse((o) => shared.add(o));
     mesh.reviewPressMesh.group.traverse((o) => shared.add(o));
-    mesh.visitorsMesh.group.traverse((o) => shared.add(o));
     mesh.group.traverse((obj) => {
       const watch = (r: { dispose(): void }) => {
         const spy = vi.fn();
@@ -250,6 +249,25 @@ describe('WorldManager', () => {
     expect(world.factoryIds.sort()).toEqual(['a/one', 'a/two', closed.id].sort());
     expect(scene.children).toContain(world.hq.group);
     expect(world.factory(closed.id)!.isOpen).toBe(false);
+  });
+
+  it('lays a road per factory, follows layout changes and drops it with the factory', () => {
+    const { world } = setup();
+    world.sync([factory('a/one'), factory('a/two')]);
+    const one = world.factory('a/one')!;
+    const two = world.factory('a/two')!;
+    expect(one.roadMesh).not.toBeNull();
+    expect(two.roadMesh).not.toBeNull();
+    expect(one.roadMesh!.group.parent).toBe(one.group);
+    const dispose = vi.spyOn(two.roadMesh!, 'dispose');
+
+    world.sync([factory('a/one'), factory('a/three'), factory('a/four'), factory('a/five')]);
+    expect(world.factory('a/one')!.roadMesh).toBe(one.roadMesh);
+    expect(world.factory('a/three')!.roadMesh).not.toBeNull();
+    expect(dispose).toHaveBeenCalled();
+    expect(two.roadMesh!.group.parent).toBeNull();
+    const distance = Math.hypot(one.group.position.x, one.group.position.z);
+    expect(one.roadMesh!.length).toBeCloseTo(roadLength(distance));
   });
 
   it('updates in place and removes and disposes buildings that leave', () => {
@@ -357,8 +375,7 @@ describe('World with the busy fixture', () => {
   it('shows working figures, reviewing figures, clutter and crates', () => {
     const { zone, press, mesh } = live();
     const agents = busy.zones[0]!.agents;
-    // Rescues arrive from HQ as visitors rather than standing in the zone.
-    const workers = agents.filter((a) => a.role !== 'reviewer' && a.role !== 'critic' && !isVisitor(a));
+    const workers = agents.filter((a) => a.role !== 'reviewer' && a.role !== 'critic');
     const reviewers = agents.filter((a) => a.role === 'reviewer' || a.role === 'critic');
     expect(workers.length).toBeGreaterThan(0);
     expect(reviewers.length).toBeGreaterThan(0);
