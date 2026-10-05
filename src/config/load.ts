@@ -296,6 +296,12 @@ const configSchema = z.object({
   approvals: approvalsSchema.optional(),
   chief_engineer: chiefEngineerSchema.optional(),
   ceo: ceoSchema.optional(),
+  plan_review: z
+    .object({
+      enabled: z.boolean({ error: 'plan_review.enabled must be a boolean' }),
+      max_rounds: positiveInt('plan_review.max_rounds'),
+    })
+    .optional(),
 });
 
 type RawConfig = z.infer<typeof configSchema>;

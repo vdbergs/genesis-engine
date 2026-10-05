@@ -27,7 +27,7 @@ export interface Verdict {
 export const MAX_DIFF_LENGTH = 200_000;
 
 /** Maximum issue-body characters sent with a review. */
-const MAX_ISSUE_BODY_LENGTH = 20_000;
+export const MAX_ISSUE_BODY_LENGTH = 20_000;
 
 /** Truncate very large diffs with a clear marker. */
 function truncateDiff(diff: string): string {
@@ -38,7 +38,7 @@ function truncateDiff(diff: string): string {
 }
 
 /** Parse JSON verdict from model output, returning undefined if malformed. */
-function parseVerdict(text: string): Verdict | undefined {
+export function parseVerdict(text: string): Verdict | undefined {
   const jsonMatch = text.match(/\{[\s\S]*\}/);
   if (!jsonMatch) return undefined;
 
