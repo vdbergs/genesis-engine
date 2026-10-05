@@ -116,6 +116,16 @@ describe('ZoneMesh', () => {
     expect(z.clutterShown).toBe(0);
   });
 
+  it('draws clutter as one InstancedMesh sharing geometry and material across zones', () => {
+    const clutterOf = (z: ZoneMesh) =>
+      z.group.children.find((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh)!;
+    const a = clutterOf(makeZone());
+    const b = clutterOf(makeZone());
+    expect(a).toBeDefined();
+    expect(a.geometry).toBe(b.geometry);
+    expect(a.material).toBe(b.material);
+  });
+
   it('adds and removes figures with the zone agents', () => {
     const z = makeZone();
     z.update({ id: 'a', agents: [agent({ id: '1' }), agent({ id: '2' })] });
