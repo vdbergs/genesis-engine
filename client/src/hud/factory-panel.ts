@@ -1,7 +1,8 @@
 import { issueRef } from './format';
 import type { WorldStore } from '../data';
 import { factoryIssues, factorySwitchCommand, type CommandSink } from './controls';
-import { el } from './dom';
+import { el, modalShell } from './dom';
+import { makeModal } from './modal';
 
 export interface FactoryPanel {
   /** `focus: false` shows the panel without taking focus (selection from the scene). */
@@ -20,11 +21,11 @@ export function mountFactoryPanel(
   sink: CommandSink,
   returnFocusTo?: HTMLElement,
 ): FactoryPanel {
-  const panel = el('section', { cls: 'ge-panel ge-factory-panel', testid: 'factory-panel' });
-  panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-labelledby', 'ge-factory-title');
-  panel.tabIndex = -1;
-  panel.hidden = true;
+  const { backdrop, dialog: panel } = modalShell(root, {
+    cls: 'ge-factory-panel',
+    testid: 'factory-panel',
+    titleId: 'ge-factory-title',
+  });
 
   const title = el('h2', { cls: 'ge-factory-title', testid: 'factory-title' });
   title.id = 'ge-factory-title';
@@ -76,10 +77,14 @@ export function mountFactoryPanel(
     section('Dock queue', dock),
   );
   panel.append(head, content);
-  root.append(panel);
+
+  const modal = makeModal(panel, backdrop, {
+    focusDialog: true,
+    fallbackFocus: returnFocusTo,
+    onEscape: () => close(),
+  });
 
   let factoryId: string | null = null;
-  let opener: HTMLElement | null = null;
   /** The state the user asked for, shown until the server's event confirms it or the command fails. */
   let pending: boolean | null = null;
 
@@ -131,12 +136,6 @@ export function mountFactoryPanel(
       dock.append(el('li', { cls: 'ge-factory-empty', text: 'Dock is empty.' }));
   }
 
-  const onKey = (e: KeyboardEvent): void => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
-    e.preventDefault();
-    close();
-  };
-
   toggle.addEventListener('change', () => {
     if (!factoryId) return;
     const id = factoryId;
@@ -159,41 +158,30 @@ export function mountFactoryPanel(
       .finally(() => {
         toggle.disabled = false;
         // On success the wanted state stays until the server's event arrives; a failure shows the store's.
-        if (!panel.hidden && factoryId === id && pending === null) render();
+        if (modal.isOpen() && factoryId === id && pending === null) render();
       });
   });
   closeBtn.addEventListener('click', () => close());
   const unsubscribe = store.subscribe('factories', () => {
-    if (!panel.hidden) render();
+    if (modal.isOpen()) render();
   });
 
   function open(id: string, options: { focus?: boolean } = {}): void {
-    if (panel.hidden) {
-      const active = document.activeElement;
-      opener =
-        active instanceof HTMLElement && active !== document.body
-          ? active
-          : (returnFocusTo ?? null);
-      document.addEventListener('keydown', onKey);
-    }
     if (factoryId !== id) {
       error.textContent = '';
       pending = null;
     }
     factoryId = id;
-    panel.hidden = false;
     render();
-    if (!panel.hidden && options.focus !== false) panel.focus();
+    modal.open({ focus: options.focus !== false });
+    // Picking another factory from the list while the panel is open moves focus back to it.
+    if (options.focus !== false) panel.focus();
   }
 
   function close(): void {
-    if (panel.hidden) return;
-    panel.hidden = true;
     factoryId = null;
     pending = null;
-    document.removeEventListener('keydown', onKey);
-    if (opener?.isConnected) opener.focus();
-    opener = null;
+    modal.close();
   }
 
   return {
@@ -201,8 +189,8 @@ export function mountFactoryPanel(
     close,
     destroy() {
       unsubscribe();
-      document.removeEventListener('keydown', onKey);
-      panel.remove();
+      modal.close({ restoreFocus: false });
+      backdrop.remove();
     },
   };
 }

@@ -1,4 +1,20 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * Press `key` (Tab or Shift+Tab) until the first element with `testid` has focus, the way a
+ * keyboard user gets there.
+ */
+async function tabTo(page: Page, testid: string, key = 'Tab', max = 40): Promise<void> {
+  for (let i = 0; i < max; i++) {
+    const there = await page.evaluate(
+      (id) => document.querySelector(`[data-testid="${id}"]`) === document.activeElement,
+      testid,
+    );
+    if (there) return;
+    await page.keyboard.press(key);
+  }
+  throw new Error(`${key} never reached ${testid}`);
+}
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -11,15 +27,26 @@ test('open a factory panel from the list, toggle Close and confirm Close all, ke
   await page.waitForFunction(() => window.__genesis?.factories > 0);
 
   const item = page.getByTestId('factory-list-item').first();
-  await item.focus();
+  // The factory list is last in the tab order, so Shift+Tab from the page reaches it first.
+  await tabTo(page, 'factory-list-item', 'Shift+Tab');
+  // Label in name: the button's accessible name is its visible text.
+  await expect(item).toHaveAccessibleName((await item.innerText()).trim());
   await page.keyboard.press('Enter');
   const panel = page.getByTestId('factory-panel');
   await expect(panel).toBeFocused();
+  await expect(panel).toHaveAttribute('aria-modal', 'true');
+  await expect(panel).toHaveAccessibleName(/\S/);
   await expect(page.getByTestId('factory-repo')).not.toBeEmpty();
   await expect(page.getByTestId('factory-switch')).toBeChecked();
 
   await page.screenshot({ path: 'test-results/factory-panel.png' });
-  await page.getByTestId('factory-switch').focus();
+  // Tab stays inside the panel: from the switch it wraps round to the close button.
+  const toggle = page.getByTestId('factory-switch');
+  await tabTo(page, 'factory-switch', 'Tab', 5);
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('factory-close-panel')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(toggle).toBeFocused();
   await page.keyboard.press('Space');
   await expect(page.getByTestId('factory-status')).toHaveText('Closed');
 
@@ -28,7 +55,7 @@ test('open a factory panel from the list, toggle Close and confirm Close all, ke
   await expect(item).toBeFocused();
 
   const closeAll = page.getByTestId('hq-close-all');
-  await closeAll.focus();
+  await tabTo(page, 'hq-close-all', 'Shift+Tab', 5);
   await page.keyboard.press('Enter');
   const confirm = page.getByTestId('hq-confirm');
   await expect(confirm).toBeVisible();

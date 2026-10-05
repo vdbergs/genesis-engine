@@ -751,6 +751,15 @@
 .ge-factory-panel[hidden] {
   display: none;
 }
+/* The factory panel is a modal dialog for focus, but it stays docked beside the world:
+   no dimming, and the scene keeps taking clicks so another factory can be picked. */
+.ge-modal-backdrop:has(.ge-factory-panel) {
+  background: transparent;
+  pointer-events: none;
+}
+.ge-factory-panel.ge-modal {
+  position: absolute;
+}
 .ge-factory-head {
   display: flex;
   justify-content: space-between;
