@@ -34,9 +34,13 @@ function browserStorage(): Storage | null {
   }
 }
 
-/** Only loopback servers are allowed, so a crafted link cannot point the client elsewhere. */
-export function resolveServer(param: string | null): string {
-  if (!param) return DEFAULT_SERVER;
+/**
+ * Only loopback servers are allowed, so a crafted link cannot point the client elsewhere.
+ * Without `?server=`, a page served by `genesis serve` talks to its own origin, so it also
+ * works through the LAN gateway (phone, laptop); the Vite dev server uses DEFAULT_SERVER.
+ */
+export function resolveServer(param: string | null, pageOrigin: string | null = null): string {
+  if (!param) return pageOrigin ?? DEFAULT_SERVER;
   try {
     const url = new URL(param);
     if (url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname))
@@ -73,7 +77,11 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
 
   if (isFixtureName(fixtureParam)) return playFixture(fixtureParam);
 
-  const baseUrl = resolveServer(params.get('server'));
+  const pageOrigin =
+    import.meta.env.DEV || typeof location === 'undefined' || !location.origin.startsWith('http')
+      ? null
+      : location.origin;
+  const baseUrl = resolveServer(params.get('server'), pageOrigin);
   const server = api ?? new ServerApi({ baseUrl });
   const serverConfig = new ServerConfigApi({ baseUrl });
   const serverReferences = new ServerReferencesApi({ baseUrl });
