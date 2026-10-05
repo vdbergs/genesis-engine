@@ -1,7 +1,9 @@
 /**
  * Visitor meshes: rescue engineers and crew as they travel between HQ and zones.
  * For each visitor, provides pawn (far zoom) and full figure (near zoom),
- * switches between them based on camera distance, and disposes all resources when done.
+ * switches between them based on camera distance, and disposes what it owns when done.
+ * Figure and go-kart geometry is shared with the figure system (see `figures.ts`), so
+ * only the pawn resources, reference-counted here, are disposed with the visit.
  */
 
 import * as THREE from 'three';
@@ -11,68 +13,31 @@ import type { VisitKind, VisitState } from './visits';
 /** Distance in world units below which to show full detail; above this, show pawn. */
 const DETAIL_THRESHOLD = 60;
 
-/** Shared geometries and materials for all pawns. */
-const pawnGeo = new THREE.CylinderGeometry(0.2, 0.24, 0.6, 8);
+/** Shared pawn geometry and materials, created with the first visitor and disposed with the last. */
+let pawnGeo: THREE.CylinderGeometry | null = null;
 const pawnMats = new Map<number, THREE.MeshLambertMaterial>();
+let pawnUsers = 0;
 
-function pawnMaterial(color: number): THREE.MeshLambertMaterial {
+function acquirePawn(color: number): THREE.Mesh {
+  pawnUsers++;
+  pawnGeo ??= new THREE.CylinderGeometry(0.2, 0.24, 0.6, 8);
   let m = pawnMats.get(color);
   if (!m) {
     m = new THREE.MeshLambertMaterial({ color });
     pawnMats.set(color, m);
   }
-  return m;
-}
-
-function part(g: THREE.BufferGeometry, m: THREE.Material): THREE.Mesh {
-  const mesh = new THREE.Mesh(g, m);
+  const mesh = new THREE.Mesh(pawnGeo, m);
   mesh.castShadow = true;
+  mesh.position.y = 0.3;
   return mesh;
 }
 
-/** Dispose all shared pawn resources. */
-function disposePawnResources(): void {
-  pawnGeo.dispose();
+function releasePawn(): void {
+  if (--pawnUsers > 0) return;
+  pawnGeo?.dispose();
+  pawnGeo = null;
   for (const mat of pawnMats.values()) mat.dispose();
   pawnMats.clear();
-}
-
-/** One visitor: pawn or full figure, positioned and oriented along its route. */
-export class VisitorMesh {
-  readonly group = new THREE.Group();
-  private readonly pawn: THREE.Mesh;
-  private readonly fullGroup: THREE.Group;
-  private showingFull: boolean | undefined = undefined;
-
-  constructor(kind: VisitKind, color: number) {
-    this.pawn = part(pawnGeo, pawnMaterial(color));
-    this.pawn.visible = false;
-    this.group.add(this.pawn);
-
-    this.fullGroup =
-      kind === 'chief'
-        ? new GoKart(color).group
-        : new AgentFigure(kind === 'senior' ? 'rescue-senior' : 'cleaning-crew', color).group;
-    this.fullGroup.visible = false;
-    this.group.add(this.fullGroup);
-  }
-
-  /** Update position, heading and detail level based on visit state and camera distance. */
-  setVisitState(state: VisitState, cameraDistance: number): void {
-    this.group.position.set(state.x, 0, state.z);
-    this.group.rotation.y = state.heading;
-
-    const showFull = cameraDistance < DETAIL_THRESHOLD;
-    if (showFull !== this.showingFull) {
-      this.pawn.visible = !showFull;
-      this.fullGroup.visible = showFull;
-      this.showingFull = showFull;
-    }
-  }
-
-  /** Free resources: shared geometries stay, figures dispose their own. */
-  dispose(): void {
-  }
 }
 
 /** Color for each visitor kind. */
@@ -80,6 +45,57 @@ export function visitKindColor(kind: VisitKind): number {
   if (kind === 'senior') return ROLE_COLORS['rescue-senior'];
   if (kind === 'chief') return ROLE_COLORS['rescue-chief'];
   return ROLE_COLORS['cleaning-crew'];
+}
+
+/** One visitor: pawn or full figure, positioned and oriented along its route. */
+export class VisitorMesh {
+  readonly group = new THREE.Group();
+  /** The walking figure of a senior engineer or crew member; null for the go-kart. */
+  readonly figure: AgentFigure | null;
+  private readonly pawn: THREE.Mesh;
+  private readonly full: THREE.Group;
+  private showingFull: boolean | undefined = undefined;
+  private disposed = false;
+
+  constructor(kind: VisitKind, color: number = visitKindColor(kind)) {
+    this.pawn = acquirePawn(color);
+    this.pawn.visible = false;
+    this.group.add(this.pawn);
+
+    if (kind === 'chief') {
+      this.figure = null;
+      this.full = new GoKart(color).group;
+    } else {
+      this.figure = new AgentFigure(kind === 'senior' ? 'rescue-senior' : 'cleaning-crew', color);
+      this.full = this.figure.group;
+    }
+    this.full.visible = false;
+    this.group.add(this.full);
+  }
+
+  /** Update position, heading, detail level and walking pose from the visit state and camera distance. */
+  setVisitState(state: VisitState, cameraDistance: number, timeMs = 0): void {
+    this.group.position.set(state.x, 0, state.z);
+    this.group.rotation.y = state.heading;
+
+    const showFull = cameraDistance < DETAIL_THRESHOLD;
+    if (showFull !== this.showingFull) {
+      this.pawn.visible = !showFull;
+      this.full.visible = showFull;
+      this.showingFull = showFull;
+    }
+    // Limbs swing and the body bobs while the figure is on show.
+    if (showFull) this.figure?.update(timeMs, state.phase === 'working' ? 'idle' : 'walking');
+  }
+
+  /** Detach every mesh and release the pawn resources; the last release disposes them. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.group.removeFromParent();
+    this.group.clear();
+    releasePawn();
+  }
 }
 
 /**
@@ -91,37 +107,29 @@ export class VisitorsMesh {
   private visitors = new Map<string, VisitorMesh>();
 
   /** Sync visitors: create for new states, update positions, remove gone ones. */
-  update(states: VisitState[], cameraDistance: number): void {
+  update(states: VisitState[], cameraDistance: number, timeMs = 0): void {
     const keys = new Set(states.map((s) => s.key));
 
-    // Remove visitors no longer in the state.
     for (const [key, visitor] of [...this.visitors]) {
       if (keys.has(key)) continue;
-      this.group.remove(visitor.group);
       visitor.dispose();
       this.visitors.delete(key);
     }
 
-    // Update existing or create new visitors.
     for (const state of states) {
-      const color = visitKindColor(state.kind);
       let visitor = this.visitors.get(state.key);
       if (!visitor) {
-        visitor = new VisitorMesh(state.kind, color);
+        visitor = new VisitorMesh(state.kind);
         this.visitors.set(state.key, visitor);
         this.group.add(visitor.group);
       }
-      visitor.setVisitState(state, cameraDistance);
+      visitor.setVisitState(state, cameraDistance, timeMs);
     }
   }
 
   /** Free all resources. */
   dispose(): void {
-    for (const visitor of this.visitors.values()) {
-      this.group.remove(visitor.group);
-      visitor.dispose();
-    }
+    for (const visitor of this.visitors.values()) visitor.dispose();
     this.visitors.clear();
-    disposePawnResources();
   }
 }

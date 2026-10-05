@@ -30,7 +30,7 @@ const geo = {
   visor: new THREE.BoxGeometry(0.4, 0.06, 0.2),
   sash: new THREE.BoxGeometry(0.38, 0.1, 0.26),
   bucket: new THREE.BoxGeometry(0.16, 0.16, 0.16),
-  overalls: new THREE.BoxGeometry(0.36, 0.6, 0.24),
+  overalls: new THREE.BoxGeometry(0.37, 0.3, 0.25),
   toolBag: new THREE.BoxGeometry(0.2, 0.3, 0.12),
   kartBody: new THREE.BoxGeometry(0.6, 0.3, 1),
   kartTrim: new THREE.BoxGeometry(0.66, 0.06, 1.06),
@@ -91,7 +91,8 @@ export class AgentFigure {
     readonly role: VisibleRole,
     roleColor: number = ROLE_COLORS[role],
   ) {
-    const shirt = bodyMaterial(roleColor);
+    // The senior's slate overalls need a lighter shirt to read against.
+    const shirt = bodyMaterial(this.role === 'rescue-senior' ? GE.paperShadow : roleColor);
     this.body = part(geo.body, shirt);
     this.body.position.y = 0.73;
 
@@ -124,22 +125,18 @@ export class AgentFigure {
         this.leftArm.add(bucket);
         break;
       }
-      case 'rescue-senior': {
-        const sash = part(geo.sash, bodyMaterial(GE.needsYou));
-        sash.position.y = 0.88;
-        this.group.add(sash);
-        const overalls = part(geo.overalls, legs);
-        overalls.position.y = 0.71;
-        this.group.add(overalls);
-        const toolBag = part(geo.toolBag, trim);
-        toolBag.position.set(0.2, 0.9, -0.12);
-        this.group.add(toolBag);
-        break;
-      }
+      case 'rescue-senior':
       case 'rescue-chief': {
         const sash = part(geo.sash, bodyMaterial(GE.needsYou));
         sash.position.y = 0.88;
         this.group.add(sash);
+        if (this.role === 'rescue-senior') {
+          const overalls = part(geo.overalls, legs);
+          overalls.position.y = 0.58;
+          const toolBag = part(geo.toolBag, trim);
+          toolBag.position.set(0.2, 0.62, -0.12);
+          this.group.add(overalls, toolBag);
+        }
         break;
       }
     }
