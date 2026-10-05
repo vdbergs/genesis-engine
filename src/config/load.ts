@@ -309,6 +309,14 @@ const configSchema = z.object({
       max_rounds: positiveInt('plan_review.max_rounds'),
     })
     .optional(),
+  scheduler: z
+    .object({
+      trigger: z.enum(['cubefarm', 'internal'], {
+        error: "scheduler.trigger must be 'cubefarm' or 'internal'",
+      }),
+      interval_minutes: positiveInt('scheduler.interval_minutes').optional(),
+    })
+    .optional(),
 });
 
 type RawConfig = z.infer<typeof configSchema>;

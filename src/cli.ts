@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { headroomLaunchArgs, headroomLaunchEnv } from './providers/headroom.js';
 import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
+import { createRunSchedule } from './run/scheduler.js';
 import { buildRunLoop } from './run/compose.js';
 import { acquireRunLockOrReport, installRunLock } from './run/lock.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
@@ -179,6 +180,39 @@ async function main(): Promise<void> {
       process.stderr.write(`config error: ${message}\n`);
       process.exitCode = 1;
       return;
+    }
+    return;
+  }
+
+  if (args[0] === 'schedule') {
+    let configPath: string | undefined;
+    for (let i = 1; i < args.length; i += 1) {
+      if (args[i] === '--config' && i + 1 < args.length) {
+        configPath = args[i + 1];
+        i += 1;
+      }
+    }
+    try {
+      const config = loadConfig(configPath);
+      const trigger = config.scheduler?.trigger ?? 'cubefarm';
+      if (trigger !== 'internal') {
+        process.stdout.write('scheduler.trigger is cubefarm; the internal scheduler stays off.\n');
+        return;
+      }
+      const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+      const schedule = createRunSchedule({
+        factoryId: `${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,
+        trigger,
+        intervalMs: (config.scheduler?.interval_minutes ?? 5) * 60_000,
+        stateDir,
+        eventLog: new EventLog({ stateDir }),
+      });
+      schedule.start();
+      process.once('SIGINT', () => void schedule.stop().then(() => process.exit(130)));
+      process.once('SIGTERM', () => void schedule.stop().then(() => process.exit(143)));
+    } catch (error) {
+      process.stderr.write(`config error: ${(error as Error)?.message || error}\n`);
+      process.exitCode = 1;
     }
     return;
   }
