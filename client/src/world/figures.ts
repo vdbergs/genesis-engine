@@ -13,8 +13,8 @@ export const ROLE_COLORS: Record<VisibleRole, number> = {
   worker: GE.tierBronze,
   reviewer: GE.tierSilver,
   critic: GE.brass,
-  'rescue-senior': GE.tierGold,
-  'rescue-chief': GE.tierGold,
+  'rescue-senior': GE.slate,
+  'rescue-chief': GE.terracotta,
   'cleaning-crew': GE.slate,
 };
 
@@ -32,11 +32,17 @@ const geo = {
   bucket: new THREE.BoxGeometry(0.16, 0.16, 0.16),
   broomHandle: new THREE.BoxGeometry(0.04, 0.8, 0.04),
   broomHead: new THREE.BoxGeometry(0.2, 0.1, 0.1),
+  overalls: new THREE.BoxGeometry(0.37, 0.3, 0.25),
+  toolBag: new THREE.BoxGeometry(0.2, 0.3, 0.12),
+  kartBody: new THREE.BoxGeometry(0.6, 0.3, 1),
+  kartTrim: new THREE.BoxGeometry(0.66, 0.06, 1.06),
+  kartWheel: new THREE.CylinderGeometry(0.15, 0.15, 0.12, 12),
 };
 
 const skin = new THREE.MeshLambertMaterial({ color: GE.paper });
 const legs = new THREE.MeshLambertMaterial({ color: GE.slate });
 const trim = new THREE.MeshLambertMaterial({ color: GE.ochre });
+const rubber = new THREE.MeshLambertMaterial({ color: GE.ink });
 const bodyMats = new Map<number, THREE.MeshLambertMaterial>();
 
 function bodyMaterial(color: number): THREE.MeshLambertMaterial {
@@ -89,7 +95,8 @@ export class AgentFigure {
     readonly role: VisibleRole,
     roleColor: number = ROLE_COLORS[role],
   ) {
-    const shirt = bodyMaterial(roleColor);
+    // The senior's slate overalls need a lighter shirt to read against.
+    const shirt = bodyMaterial(this.role === 'rescue-senior' ? GE.paperShadow : roleColor);
     this.body = part(geo.body, shirt);
     this.body.position.y = 0.73;
 
@@ -134,6 +141,13 @@ export class AgentFigure {
         const sash = part(geo.sash, bodyMaterial(GE.needsYou));
         sash.position.y = 0.88;
         this.group.add(sash);
+        if (this.role === 'rescue-senior') {
+          const overalls = part(geo.overalls, legs);
+          overalls.position.y = 0.58;
+          const toolBag = part(geo.toolBag, trim);
+          toolBag.position.set(0.2, 0.62, -0.12);
+          this.group.add(overalls, toolBag);
+        }
         break;
       }
     }
@@ -196,5 +210,26 @@ export class AgentFigure {
     this.broom.visible = !this.clipboard.visible;
     this.body.position.y = 0.73 + pose.bob;
     this.head.position.y = 1.27 + pose.bob;
+  }
+}
+
+/** The chief engineer's go-kart: terracotta body, brass trim. Origin at ground level, facing +z. */
+export class GoKart {
+  readonly group = new THREE.Group();
+
+  constructor(color: number = ROLE_COLORS['rescue-chief']) {
+    const body = part(geo.kartBody, bodyMaterial(color));
+    body.position.y = 0.3;
+    const trimBar = part(geo.kartTrim, bodyMaterial(GE.brass));
+    trimBar.position.y = 0.48;
+    this.group.add(body, trimBar);
+    for (const x of [-0.33, 0.33]) {
+      for (const z of [-0.3, 0.3]) {
+        const wheel = part(geo.kartWheel, rubber);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(x, 0.15, z);
+        this.group.add(wheel);
+      }
+    }
   }
 }
