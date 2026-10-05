@@ -30,6 +30,9 @@ const geo = {
   visor: new THREE.BoxGeometry(0.4, 0.06, 0.2),
   sash: new THREE.BoxGeometry(0.38, 0.1, 0.26),
   bucket: new THREE.BoxGeometry(0.16, 0.16, 0.16),
+  overalls: new THREE.BoxGeometry(0.36, 0.6, 0.24),
+  toolBag: new THREE.BoxGeometry(0.2, 0.3, 0.12),
+  pawn: new THREE.CylinderGeometry(0.2, 0.24, 0.6, 8),
 };
 
 const skin = new THREE.MeshLambertMaterial({ color: GE.paper });
@@ -118,7 +121,18 @@ export class AgentFigure {
         this.leftArm.add(bucket);
         break;
       }
-      case 'rescue-senior':
+      case 'rescue-senior': {
+        const sash = part(geo.sash, bodyMaterial(GE.needsYou));
+        sash.position.y = 0.88;
+        this.group.add(sash);
+        const overalls = part(geo.overalls, legs);
+        overalls.position.y = 0.71;
+        this.group.add(overalls);
+        const toolBag = part(geo.toolBag, trim);
+        toolBag.position.set(0.2, 0.9, -0.12);
+        this.group.add(toolBag);
+        break;
+      }
       case 'rescue-chief': {
         const sash = part(geo.sash, bodyMaterial(GE.needsYou));
         sash.position.y = 0.88;
