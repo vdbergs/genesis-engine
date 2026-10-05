@@ -27,7 +27,7 @@ models:
   sonnet: { provider: claude, id: claude-sonnet-5-5 }
   haiku: { provider: claude, id: claude-haiku-4-5-20251001 }
   muse: { provider: opencode, id: opencode/muse-spark-1-3-contributor-free }
-  gemma: { provider: ollama, id: gemma4:12b, num_ctx: 65536 }
+  gemma: { provider: ollama, id: gemma4:e4b, num_ctx: 65536 }   # the Gemma 4 build installed in Ollama
   qwen: { provider: ollama, id: qwen3.5:9b, num_ctx: 131072 }
   laya: { provider: local-systemone, id: laya }
 

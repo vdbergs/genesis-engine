@@ -1,0 +1,121 @@
+import { describe, expect, it, vi } from 'vitest';
+import { testConfig } from '../config/test-config.js';
+import type { ModelName } from '../config/types.js';
+import type { GitHubClient, GitHubIssue } from '../github/types.js';
+import type { Notifier } from '../notify/index.js';
+import { FakeProvider } from '../providers/fake.js';
+import type { IssueWorkspace, RunIssueParams } from '../runner/issueRunner.js';
+import { createRealIssueRunner, chooseWorker, RoutingProvider } from './realRunner.js';
+
+vi.mock('../roles/agentWorker.js', () => ({
+  runAgentWorker: vi.fn(async () => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 } })),
+}));
+vi.mock('../roles/worker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../roles/worker.js')>()),
+  runWorker: vi.fn(async () => ({ outcome: 'done', turns: 2, usage: { input: 0, output: 0 } })),
+}));
+
+const { runAgentWorker } = await import('../roles/agentWorker.js');
+const { runWorker } = await import('../roles/worker.js');
+
+const issue = { number: 12, title: 'Tiny change', body: '', labels: [] } as unknown as GitHubIssue;
+const workerParams = (model: ModelName) => ({ issue, worktree: '/wt', provider: new FakeProvider([]), roleConfig: { model } });
+
+describe('chooseWorker', () => {
+  it('runs Claude rounds on the Agent SDK worker when auth is subscription', async () => {
+    const config = testConfig();
+    await chooseWorker(config)(workerParams('haiku'));
+    expect(runAgentWorker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        worktree: '/wt',
+        config: expect.objectContaining({ proxyUrl: config.compression.proxy, auth: 'subscription' }),
+      }),
+    );
+  });
+
+  it('runs non-Claude rounds on the tool-loop worker', async () => {
+    vi.mocked(runAgentWorker).mockClear();
+    await chooseWorker(testConfig())(workerParams('muse'));
+    expect(runWorker).toHaveBeenCalled();
+    expect(runAgentWorker).not.toHaveBeenCalled();
+  });
+
+  it('uses the tool-loop worker for Claude when auth is api_key', async () => {
+    vi.mocked(runAgentWorker).mockClear();
+    vi.mocked(runWorker).mockClear();
+    await chooseWorker(testConfig({ claude_auth: 'api_key' }))(workerParams('sonnet'));
+    expect(runWorker).toHaveBeenCalled();
+    expect(runAgentWorker).not.toHaveBeenCalled();
+  });
+});
+
+describe('RoutingProvider', () => {
+  it('fails clearly for an unknown model key', () => {
+    const provider = new RoutingProvider(testConfig(), {});
+    expect(() => provider.complete({ model: 'nope', prompt: 'x' })).toThrow(/Unknown model "nope"/);
+  });
+
+  it('builds each model key once and routes to its backend', async () => {
+    const fake = new FakeProvider([{ text: 'a' }, { text: 'b' }] as never);
+    const provider = new RoutingProvider(testConfig(), { claude: fake });
+    await provider.complete({ model: 'sonnet', prompt: 'x' });
+    await provider.complete({ model: 'sonnet', prompt: 'y' });
+    expect(fake.requests).toHaveLength(2);
+  });
+});
+
+describe('createRealIssueRunner', () => {
+  const github = {} as GitHubClient;
+  const notifier: Notifier = { send: vi.fn(async () => {}) };
+  const workspace = {} as IssueWorkspace;
+
+  it('passes the worker, test command, stop signal and pause guard to runIssue', async () => {
+    const run = vi.fn<(p: RunIssueParams) => Promise<{ outcome: 'merged'; prNumber: number; message: string }>>(async () => ({ outcome: 'merged', prNumber: 5, message: 'ok' }));
+    const worker = vi.fn();
+    let paused = false;
+    const runner = createRealIssueRunner({
+      config: testConfig(),
+      github,
+      notifier,
+      factoryId: 'default',
+      repoRoot: '.',
+      shouldPause: () => paused,
+      workspace,
+      provider: new FakeProvider([]),
+      worker,
+      run,
+    });
+    const signal = new AbortController().signal;
+
+    expect(await runner.run(issue, signal)).toBe('success');
+    const params = run.mock.calls[0]![0];
+    expect(params).toMatchObject({ issue, testCommand: 'test', stop: signal, worker, worktreeManager: workspace });
+    expect(await params.guard!()).toBe(false);
+    paused = true;
+    expect(await params.guard!()).toBe(true);
+  });
+
+  it('reports anything but a merge as a failure', async () => {
+    for (const outcome of ['needs_you', 'stopped', 'error'] as const) {
+      const run = vi.fn(async () => ({ outcome, message: outcome }));
+      const runner = createRealIssueRunner({
+        config: testConfig(), github, notifier, factoryId: 'default', repoRoot: '.', shouldPause: () => false,
+        workspace, provider: new FakeProvider([]), worker: vi.fn(), run,
+      });
+      expect(await runner.run(issue, new AbortController().signal)).toBe('failure');
+    }
+  });
+
+  it('sends needs-you messages for the issue being run', async () => {
+    const run = vi.fn(async (p: RunIssueParams) => {
+      await p.notify!('stuck after Opus');
+      return { outcome: 'needs_you' as const, message: 'x' };
+    });
+    const runner = createRealIssueRunner({
+      config: testConfig(), github, notifier, factoryId: 'default', repoRoot: '.', shouldPause: () => false,
+      workspace, provider: new FakeProvider([]), worker: vi.fn(), run,
+    });
+    await runner.run(issue, new AbortController().signal);
+    expect(notifier.send).toHaveBeenCalledWith({ type: 'needs_you', factory: 'default', issue: 12, summary: 'stuck after Opus' });
+  });
+});

@@ -31,7 +31,7 @@ import {
   type LadderConfig,
   type LadderState,
 } from '../escalation/ladder.js';
-import { runWorker } from '../roles/worker.js';
+import { runWorker, type RunWorkerParams, type WorkerResult } from '../roles/worker.js';
 import { reviewDiff, critique } from '../roles/review.js';
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
 import type { NotifyFunction } from '../needs-you/types.js';
@@ -47,6 +47,13 @@ export interface IssueWorkspace {
   diff(issueNumber: number): Promise<string>;
   remove(issueNumber: number, options?: { force?: boolean }): Promise<unknown>;
 }
+
+/**
+ * Runs one worker round. Defaults to {@link runWorker} (tool loop through the
+ * provider); `genesis run` swaps in the Agent SDK worker for Claude models on
+ * the subscription, because that provider is single-shot with no tools.
+ */
+export type WorkerFn = (params: RunWorkerParams) => Promise<WorkerResult>;
 
 /** Dependencies for the issue runner. */
 export interface RunIssueParams {
@@ -66,6 +73,8 @@ export interface RunIssueParams {
   mergeMethod?: MergeMethod;
   checkPollMs?: number;
   checkTimeoutMs?: number;
+  /** Worker round implementation; defaults to {@link runWorker}. */
+  worker?: WorkerFn;
 }
 
 /** Outcome of running an issue. */
@@ -113,6 +122,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     mergeMethod = 'squash',
     checkPollMs = DEFAULT_CHECK_POLL_MS,
     checkTimeoutMs = DEFAULT_CHECK_TIMEOUT_MS,
+    worker = runWorker,
   } = params;
 
   const shouldStop = async (): Promise<boolean> => (stop?.aborted ?? false) || ((await guard?.()) ?? false);
@@ -175,7 +185,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       await setStateLabel(github, issue.number, STATE_LABELS.working);
 
-      const workerResult = await runWorker({
+      const workerResult = await worker({
         issue,
         worktree: worktree.path,
         provider,
