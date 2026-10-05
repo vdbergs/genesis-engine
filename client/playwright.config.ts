@@ -1,6 +1,16 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const port = Number(process.env.E2E_PORT) || 5199;
+/**
+ * One port per checkout: Genesis runs several issues at once, each in its own worktree,
+ * and a shared port let one worktree's tests run against another's dev server.
+ */
+function portFor(dir: string): number {
+  let hash = 0;
+  for (const ch of dir.toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return 5300 + (hash % 600);
+}
+
+const port = Number(process.env.E2E_PORT) || portFor(process.cwd());
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({

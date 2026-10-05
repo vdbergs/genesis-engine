@@ -283,6 +283,8 @@ const configSchema = z.object({
       .int('tools.max_output_bytes must be an integer')
       .positive('tools.max_output_bytes must be > 0'),
     verify_command: z.string({ error: 'tools.verify_command must be a string' }).min(1).optional(),
+    ui_verify_command: z.string({ error: 'tools.ui_verify_command must be a string' }).min(1).optional(),
+    ui_paths: z.array(z.string().min(1), { error: 'tools.ui_paths must be an array of strings' }).optional(),
     verify_timeout_ms: z
       .number({ error: 'tools.verify_timeout_ms must be a number' })
       .int('tools.verify_timeout_ms must be an integer')

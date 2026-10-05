@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:verify": "playwright test --workers=1 --grep-invert @perf"
   },
   "dependencies": {
     "three": "^0.186.1"

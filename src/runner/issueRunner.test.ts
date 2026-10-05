@@ -19,7 +19,7 @@ import type { ModelRequest, ModelResponse } from '../providers/types.js';
 import { branchForIssue, type CreatedWorktree } from '../git/worktrees.js';
 import type { Event } from '../events/types.js';
 import type { GenesisConfig } from '../config/types.js';
-import { runIssue, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
+import { changedFiles, runIssue, runUiCheck, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
 
 /** Test config matching the role-assignment defaults. */
 function createTestConfig(): GenesisConfig {
@@ -540,6 +540,38 @@ describe('runIssue', () => {
 
     expect(result.outcome).toBe('needs_you');
     expect(fixture.provider.requests).toHaveLength(0);
+  });
+});
+
+describe('browser tests for UI changes', () => {
+  const diff = (file: string) => `diff --git a/${file} b/${file}
+--- a/${file}
++++ b/${file}
+@@ -1 +1 @@
+-a
++b
+`;
+  const tools = { command_timeout_ms: 1000, allowed_commands: ['test'], max_output_bytes: 1000, ui_verify_command: 'test:e2e:verify', ui_paths: ['client/'] };
+
+  it('lists the files a diff touches', () => {
+    expect(changedFiles(diff('client/src/a.ts') + diff('src/b.ts'))).toEqual(['client/src/a.ts', 'src/b.ts']);
+  });
+
+  it('runs only when the change touches a UI path', () => {
+    expect(runUiCheck(tools, diff('src/runner/x.ts'), '.')).toBeNull();
+    expect(runUiCheck({ ...tools, ui_verify_command: undefined }, diff('client/src/a.ts'), '.')).toBeNull();
+  });
+
+  it('reports a failing browser run as not ok, with its output', () => {
+    // A folder with no package.json: the npm script fails.
+    const empty = mkdtempSync(path.join(tmpdir(), 'ui-check-'));
+    try {
+      const result = runUiCheck(tools, diff('client/src/a.ts'), empty);
+      expect(result?.ok).toBe(false);
+      expect(result?.output.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
   });
 });
 

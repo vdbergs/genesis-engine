@@ -163,6 +163,13 @@ export interface ToolsConfig {
   verify_command?: string;
   /** Timeout for the verify command, which takes minutes, not the 30 s of other commands. */
   verify_timeout_ms?: number;
+  /**
+   * Browser tests run after the worker's verify when its change touches `ui_paths`;
+   * a failure goes back to the worker like any other rejected round.
+   */
+  ui_verify_command?: string;
+  /** Path prefixes that make a change a UI change (e.g. client/). */
+  ui_paths?: string[];
 }
 
 export interface DispatcherConfig {
