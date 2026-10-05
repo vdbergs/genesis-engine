@@ -3,14 +3,7 @@ import type { AgentActivity, VisibleRole } from '@world/types';
 import { AgentFigure } from './figures';
 
 const ACTIVITIES: AgentActivity[] = ['idle', 'working', 'reviewing', 'walking', 'compacting'];
-const ROLES: VisibleRole[] = [
-  'worker',
-  'reviewer',
-  'critic',
-  'rescue-senior',
-  'rescue-chief',
-  'cleaning-crew',
-];
+const ROLES: VisibleRole[] = ['worker', 'reviewer', 'critic', 'rescue-senior', 'rescue-chief', 'cleaning-crew'];
 
 describe('AgentFigure', () => {
   it('stands on the ground and holds still when idle', () => {

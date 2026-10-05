@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  FixtureReferencesApi,
-  ServerReferencesApi,
-  issueUrl,
-  referenceName,
-} from './references-api';
+import { FixtureReferencesApi, ServerReferencesApi, issueUrl, referenceName } from './references-api';
 
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -36,11 +31,7 @@ describe('references api', () => {
     expect(result).toEqual({ ok: false, error: 'Images must be .png or .jpg' });
     expect(calls[0]![0]).toBe('http://127.0.0.1:8790/api/references');
     expect(calls[0]![1]?.method).toBe('POST');
-    expect(JSON.parse(String(calls[0]![1]?.body))).toEqual({
-      filename: 'a.gif',
-      data: 'AA==',
-      note: 'n',
-    });
+    expect(JSON.parse(String(calls[0]![1]?.body))).toEqual({ filename: 'a.gif', data: 'AA==', note: 'n' });
   });
 
   it('serves image urls from the server', () => {
@@ -64,11 +55,7 @@ describe('references api', () => {
     expect(result.ok).toBe(true);
     const refs = (await api.list()).references;
     expect(refs).toHaveLength(before + 1);
-    expect(refs[refs.length - 1]).toMatchObject({
-      name: 'mood-board',
-      status: 'new',
-      imageFile: '02-mood-board.png',
-    });
+    expect(refs[refs.length - 1]).toMatchObject({ name: 'mood-board', status: 'new', imageFile: '02-mood-board.png' });
     expect(api.imageUrl(refs[refs.length - 1]!)).toBe('data:image/png;base64,AA==');
     expect((await api.add({ filename: 'x.gif', data: '' })).ok).toBe(false);
   });

@@ -72,7 +72,7 @@ describe('poseFor', () => {
     const w = at('walking', 150);
     expect(w.leftArm).toBeCloseTo(-w.rightArm);
     expect(w.leftLeg).toBeCloseTo(-w.rightLeg);
-    expect(w.leftArm).toBeCloseTo((-w.leftLeg / 0.6) * 0.7);
+    expect(w.leftArm).toBeCloseTo(-w.leftLeg / 0.6 * 0.7);
   });
 
   it('roles move at their own tempo', () => {

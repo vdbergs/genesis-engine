@@ -864,8 +864,6 @@
   justify-content: center;
   padding: 16px;
   box-sizing: border-box;
-  z-index: 100;
-  pointer-events: auto;
 }
 .ge-modal-backdrop[hidden] {
   display: none;
@@ -1252,5 +1250,10 @@
   .ge-factory-toggle {
     width: 52px;
     height: 32px;
+  }
+  /* The HUD panels fill a phone screen, so a modal has to sit above them. */
+  .ge-modal-backdrop {
+    z-index: 100;
+    pointer-events: auto;
   }
 }

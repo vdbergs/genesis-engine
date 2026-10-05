@@ -74,11 +74,7 @@ export function mountReferencesPanel(root: HTMLElement, api: ReferencesApi): Ref
   const noteInput = el('textarea', { cls: 'ge-con-input', testid: 'references-note' });
   noteInput.rows = 3;
   noteRow.append(el('span', { text: 'Note' }), noteInput);
-  const addBtn = el('button', {
-    cls: 'ge-btn ge-btn-primary',
-    testid: 'references-add',
-    text: 'Add reference',
-  });
+  const addBtn = el('button', { cls: 'ge-btn ge-btn-primary', testid: 'references-add', text: 'Add reference' });
   addBtn.type = 'submit';
   const status = el('p', { cls: 'ge-con-status', testid: 'references-status' });
   status.setAttribute('role', 'status');
@@ -107,10 +103,7 @@ export function mountReferencesPanel(root: HTMLElement, api: ReferencesApi): Ref
       img.alt = `Reference ${ref.number}: ${ref.name}`;
       const info = el('div');
       const nn = String(ref.number).padStart(2, '0');
-      info.append(
-        el('strong', { text: `${nn} ${ref.name}` }),
-        document.createTextNode(` · ${ref.addedAt} `),
-      );
+      info.append(el('strong', { text: `${nn} ${ref.name}` }), document.createTextNode(` · ${ref.addedAt} `));
       const badge = el('span', {
         cls: `ge-ref-status ge-ref-${ref.status}`,
         testid: 'reference-status',

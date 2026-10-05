@@ -172,8 +172,7 @@ export class AgentFigure {
     this.rightLeg.rotation.x = pose.rightLeg;
     this.head.rotation.x = pose.headX;
     this.head.rotation.z = pose.headZ;
-    this.clipboard.visible =
-      this.role === 'reviewer' || (!this.walking && activity === 'reviewing');
+    this.clipboard.visible = this.role === 'reviewer' || (!this.walking && activity === 'reviewing');
     this.body.position.y = 0.73 + pose.bob;
     this.head.position.y = 1.27 + pose.bob;
   }

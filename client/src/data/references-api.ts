@@ -22,14 +22,7 @@ export interface ReferenceList {
 
 /** What the server answers after adding a reference: the PR and the CEO's follow-up issue. */
 export type AddReferenceOutcome =
-  | {
-      ok: true;
-      number: number;
-      name: string;
-      prNumber: number;
-      issueNumber: number;
-      message: string;
-    }
+  | { ok: true; number: number; name: string; prNumber: number; issueNumber: number; message: string }
   | { ok: false; error: string };
 
 export interface AddReferenceRequest {

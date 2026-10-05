@@ -71,15 +71,18 @@ if (!canvas) throw new Error('world canvas missing from index.html');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 // Phones and small screens get the light preset: no shadows, no outlines or grain, DPR capped at 2.
+const renderOptions = parseRenderOptions(window.location.search);
 const devicePreset = presetFor({
-  touch: navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches,
-  width: Math.min(window.innerWidth, window.innerHeight),
+  touch: window.matchMedia('(pointer: coarse)').matches,
+  width: window.innerWidth,
   pixelRatio: window.devicePixelRatio,
 });
+// An explicit `?quality=` pins the quality and keeps the shadows.
+const shadows = renderOptions.autoQuality ? devicePreset.shadows : true;
 renderer.setPixelRatio(devicePreset.pixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.shadowMap.enabled = devicePreset.shadows;
+renderer.shadowMap.enabled = shadows;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
@@ -102,7 +105,7 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.9));
 
 const sun = new THREE.DirectionalLight(SUN, 2.2);
 sun.position.set(60, 90, 30);
-sun.castShadow = devicePreset.shadows;
+sun.castShadow = shadows;
 sun.shadow.mapSize.set(2048, 2048);
 const shadowExtent = 80;
 sun.shadow.camera.left = -shadowExtent;
@@ -141,7 +144,6 @@ function resize(): void {
 
 // Post-processing: outlines, paper grain and colour grade. `?fx=off` disables all of them;
 // quality drops to low by itself when fps stays under 45 for 3 seconds.
-const renderOptions = parseRenderOptions(window.location.search);
 const effects = new Effects(renderer, scene, camera);
 // `?quality=` pins the quality; otherwise the device preset picks the starting point.
 const startQuality = renderOptions.autoQuality ? devicePreset.quality : renderOptions.quality;
