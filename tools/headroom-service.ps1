@@ -1,0 +1,46 @@
+# Persistent Headroom service: starts the proxy and restarts it whenever it exits.
+# The port (and routing) come from `genesis headroom-args`, which reads compression.proxy
+# in genesis.config.yaml through the shared config loader, never a literal.
+#   tools/headroom-service.ps1             # run the supervisor loop in the foreground
+#   tools/headroom-service.ps1 -Install    # register a scheduled task: starts at boot as you, restarts on failure
+# Needs `npm run build` first (uses dist/cli.js).
+param(
+    [switch]$Install,
+    [string]$Config,
+    [string]$Headroom
+)
+$ErrorActionPreference = 'Stop'
+$repo = Resolve-Path (Join-Path $PSScriptRoot '..')
+if (-not $Config) { $Config = Join-Path $repo 'genesis.config.yaml' }
+# Absolute path, so a boot-time task does not depend on the interactive PATH.
+if (-not $Headroom) { $Headroom = (Get-Command headroom -ErrorAction SilentlyContinue).Source }
+if (-not $Headroom) { throw 'headroom not found on PATH; pass -Headroom <path to headroom.exe>' }
+
+if ($Install) {
+    $self = Join-Path $PSScriptRoot 'headroom-service.ps1'
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$self`" -Config `"$Config`" -Headroom `"$Headroom`""
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
+    # Runs as the installing user (not elevated, and without needing them logged in), so it uses their config and tools.
+    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
+    Register-ScheduledTask -TaskName 'GenesisHeadroom' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+    Start-ScheduledTask -TaskName 'GenesisHeadroom'
+    Write-Host 'Registered and started scheduled task GenesisHeadroom (starts at boot, restarts on failure).'
+    return
+}
+
+$env:HEADROOM_BEACON = 'off'
+while ($true) {
+    # Re-read the config each round so a port change applies on the next restart. A bad
+    # config waits and retries instead of exiting, so the task never spins.
+    $launchArgs = @(node (Join-Path $repo 'dist/cli.js') headroom-args --config $Config)
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "could not read launch args from $Config; retrying in 60s"
+        Start-Sleep -Seconds 60
+        continue
+    }
+    $port = [int]$launchArgs[[array]::IndexOf($launchArgs, '--port') + 1]
+    & (Join-Path $PSScriptRoot 'start-headroom.ps1') -Port $port -Headroom $Headroom
+    Write-Host "headroom exited ($LASTEXITCODE); restarting in 3s"
+    Start-Sleep -Seconds 3
+}

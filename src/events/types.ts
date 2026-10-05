@@ -118,6 +118,14 @@ export interface PollerAlertEvent {
   timestamp: number;
 }
 
+/** Headroom proxy down: health check failed; skipping work. */
+export interface HeadroomDownEvent {
+  kind: 'headroom_down';
+  factory: string;
+  consecutiveFailures: number;
+  timestamp: number;
+}
+
 /** A step of `genesis run` on one issue: picked, worker round, PR opened, merged, needs-you. */
 export interface RunProgressEvent {
   kind: 'run_progress';
@@ -144,4 +152,5 @@ export type Event =
   | ApprovalRequestedEvent
   | ApprovalDecisionEvent
   | PollerAlertEvent
+  | HeadroomDownEvent
   | RunProgressEvent;

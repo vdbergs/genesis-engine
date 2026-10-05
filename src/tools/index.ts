@@ -332,6 +332,18 @@ export function npmInvocation(
 }
 
 /**
+ * Tools config for the final verify step: the verify command is always allowed, and it
+ * gets `verify_timeout_ms` (the full suite takes minutes, other commands get 30 s).
+ */
+export function verifyToolsConfig(tools: ToolsConfig, command: string): ToolsConfig {
+  return {
+    ...tools,
+    command_timeout_ms: Math.max(tools.command_timeout_ms, tools.verify_timeout_ms ?? 0),
+    allowed_commands: tools.allowed_commands.includes(command) ? tools.allowed_commands : [...tools.allowed_commands, command],
+  };
+}
+
+/**
  * Handler for run_command tool: run allow-listed commands with timeout and output limits.
  * Supports npm script names (test, lint, typecheck, build) by translating them to `npm run`.
  * Nothing ever runs through a shell, on any platform.

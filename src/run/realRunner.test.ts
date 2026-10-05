@@ -89,7 +89,7 @@ describe('createRealIssueRunner', () => {
 
     expect(await runner.run(issue, signal)).toBe('success');
     const params = run.mock.calls[0]![0];
-    expect(params).toMatchObject({ issue, testCommand: 'test', stop: signal, worker, worktreeManager: workspace });
+    expect(params).toMatchObject({ issue, testCommand: 'verify', stop: signal, worker, worktreeManager: workspace });
     expect(await params.guard!()).toBe(false);
     paused = true;
     expect(await params.guard!()).toBe(true);

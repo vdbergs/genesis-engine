@@ -144,7 +144,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
           return shouldPause();
         },
         notify: (message) => notifier.send({ type: 'needs_you', factory: factoryId, issue: issue.number, summary: message }),
-        testCommand: 'test',
+        testCommand: config.tools.verify_command ?? 'test',
         worker: activity ? (params) => worker({ ...params, onActivity: touch }) : worker,
         factory: factoryId,
         eventLog: options.eventLog,

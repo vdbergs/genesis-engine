@@ -111,6 +111,30 @@ describe('buildRunLoop (compose)', () => {
     await result.cleanup();
   });
 
+  it('wires an injected health check into the run loop; fake runs have none by default', async () => {
+    const healthCheck = async () => true;
+    const wired = await buildRunLoop({
+      config: minimalConfig,
+      factoryId: 'test-factory',
+      stateDir,
+      useRealGitHub: false,
+      notifier: fakeNotifier,
+      healthCheck,
+    });
+    expect(wired.runLoop['options'].healthCheck).toBe(healthCheck);
+    await wired.cleanup();
+
+    const plain = await buildRunLoop({
+      config: minimalConfig,
+      factoryId: 'test-factory',
+      stateDir: `${stateDir}-2`,
+      useRealGitHub: false,
+      notifier: fakeNotifier,
+    });
+    expect(plain.runLoop['options'].healthCheck).toBeUndefined();
+    await plain.cleanup();
+  });
+
   it('closed factory blocks canStartNewIssue', async () => {
     const result = await buildRunLoop({
       config: minimalConfig,

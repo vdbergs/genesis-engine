@@ -20,6 +20,7 @@ import {
   handleWriteFile,
   npmInvocation,
   ToolError,
+  verifyToolsConfig,
 } from './index.js';
 import type { ToolsConfig } from '../config/types.js';
 import type { ToolCall } from '../providers/types.js';
@@ -45,6 +46,21 @@ function makeFixture(): TestFixture {
 
 afterAll(() => {
   fixtures.length = 0;
+});
+
+describe('verifyToolsConfig', () => {
+  const tools: ToolsConfig = { command_timeout_ms: 30_000, allowed_commands: ['test'], max_output_bytes: 1000, verify_timeout_ms: 900_000 };
+
+  it('allows the verify command and gives it the long timeout', () => {
+    const verify = verifyToolsConfig(tools, 'verify');
+    expect(verify.allowed_commands).toEqual(['test', 'verify']);
+    expect(verify.command_timeout_ms).toBe(900_000);
+    expect(tools.allowed_commands).toEqual(['test']); // the original is untouched
+  });
+
+  it('keeps the normal timeout when no verify timeout is set', () => {
+    expect(verifyToolsConfig({ ...tools, verify_timeout_ms: undefined }, 'test').command_timeout_ms).toBe(30_000);
+  });
 });
 
 describe('tool definitions', () => {
