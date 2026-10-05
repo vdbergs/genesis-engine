@@ -6,7 +6,7 @@
  */
 
 import * as THREE from 'three';
-import type { AlertLevel, Factory, Usage } from '@world/types';
+import type { AlertLevel, Factory, Usage, WorldEvent } from '@world/types';
 import { createPainterlyMaterial } from '../render/painterly-material';
 import { GE, css } from './palette';
 import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nameplate';
@@ -473,6 +473,16 @@ export class FactoryMesh {
 
   get highlight(): { hovered: boolean; selected: boolean; level: number } {
     return { hovered: this.hovered, selected: this.selected, level: this.wall.emissiveIntensity };
+  }
+
+  /** A live `compact` or `clear` event goes to the zone working that issue. */
+  handleEvent(event: WorldEvent): void {
+    if (event.kind !== 'compact' && event.kind !== 'clear') return;
+    for (const zone of this.zones.values()) {
+      if (zone.issue !== event.issue) continue;
+      if (event.kind === 'compact') zone.compact(event.reason);
+      else zone.clear();
+    }
   }
 
   /** Zone meshes by zone id. */

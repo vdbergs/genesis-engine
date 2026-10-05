@@ -30,6 +30,8 @@ const geo = {
   visor: new THREE.BoxGeometry(0.4, 0.06, 0.2),
   sash: new THREE.BoxGeometry(0.38, 0.1, 0.26),
   bucket: new THREE.BoxGeometry(0.16, 0.16, 0.16),
+  broomHandle: new THREE.BoxGeometry(0.04, 0.8, 0.04),
+  broomHead: new THREE.BoxGeometry(0.2, 0.1, 0.1),
   overalls: new THREE.BoxGeometry(0.37, 0.3, 0.25),
   toolBag: new THREE.BoxGeometry(0.2, 0.3, 0.12),
   kartBody: new THREE.BoxGeometry(0.6, 0.3, 1),
@@ -84,6 +86,8 @@ export class AgentFigure {
     return this.clipboard.visible;
   }
   private readonly clipboard = part(geo.clipboard, trim);
+  private readonly broom = new THREE.Group();
+  private handedClipboard = false;
   private target: Vec2 | null = null;
   private lastTimeMs: number | null = null;
 
@@ -123,6 +127,13 @@ export class AgentFigure {
         const bucket = part(geo.bucket, trim);
         bucket.position.set(0, -0.42, 0.06);
         this.leftArm.add(bucket);
+        const handle = part(geo.broomHandle, legs);
+        handle.position.y = 0.05;
+        const bristles = part(geo.broomHead, trim);
+        bristles.position.y = -0.38;
+        this.broom.add(handle, bristles);
+        this.broom.position.set(0, -0.4, 0.1);
+        this.rightArm.add(this.broom);
         break;
       }
       case 'rescue-senior':
@@ -147,6 +158,12 @@ export class AgentFigure {
     if (this.role === 'rescue-chief') this.group.scale.setScalar(1.15);
 
     this.group.add(this.body, this.head, this.leftArm, this.rightArm, this.leftLeg, this.rightLeg);
+  }
+
+  /** Hold a clipboard: handed over by the cleaning crew after a forced compact. */
+  setHandedClipboard(handed: boolean): void {
+    this.handedClipboard = handed;
+    this.clipboard.visible = this.role === 'reviewer' || handed;
   }
 
   /** Walk to `spot` (zone-local) on following updates; the first call just places the figure. */
@@ -186,7 +203,11 @@ export class AgentFigure {
     this.rightLeg.rotation.x = pose.rightLeg;
     this.head.rotation.x = pose.headX;
     this.head.rotation.z = pose.headZ;
-    this.clipboard.visible = this.role === 'reviewer' || (!this.walking && activity === 'reviewing');
+    this.clipboard.visible =
+      this.role === 'reviewer' ||
+      this.handedClipboard ||
+      (!this.walking && activity === 'reviewing');
+    this.broom.visible = !this.clipboard.visible;
     this.body.position.y = 0.73 + pose.bob;
     this.head.position.y = 1.27 + pose.bob;
   }

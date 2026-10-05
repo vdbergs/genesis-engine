@@ -7,7 +7,7 @@
  */
 
 import * as THREE from 'three';
-import type { Factory, Usage } from '@world/types';
+import type { Factory, Usage, WorldEvent } from '@world/types';
 import { placeFactories } from './layout';
 import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from './meshes';
 
@@ -79,6 +79,12 @@ export class WorldManager extends EventTarget {
 
   setProxyHealthy(healthy: boolean): void {
     this.hq.setProxyHealthy(healthy);
+  }
+
+  /** A live world event: `compact` and `clear` send the cleaning crew to the zone. */
+  handleEvent(event: WorldEvent): void {
+    if (event.kind !== 'compact' && event.kind !== 'clear') return;
+    this.factories.get(event.factory)?.handleEvent(event);
   }
 
   /** A `usage_alert` arrived: ring the CEO's phone. */
