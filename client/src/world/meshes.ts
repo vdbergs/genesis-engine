@@ -19,6 +19,7 @@ import { REVIEW_PRESS_POS, zoneOffset } from './visuals';
 import { RoadMesh, roadLength, visitRoute } from './roads';
 import { VisitTracker, isVisitor, type Route, type VisitState } from './visits';
 import { VisitorsMesh } from './visitors';
+import type { FigureStyle } from './figures';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -293,7 +294,7 @@ export class FactoryMesh {
   private readonly dock: DockMesh;
   private readonly reviewPress: ReviewPressMesh;
   private road: RoadMesh | null = null;
-  private readonly visitors = new VisitorsMesh();
+  private readonly visitors: VisitorsMesh;
   private readonly visits: VisitTracker;
   private hqDistance = 0;
   private cameraDistance = 100;
@@ -306,8 +307,13 @@ export class FactoryMesh {
   private open = true;
   private readonly createCanvas: CanvasFactory;
 
-  constructor(factory: Factory, createCanvas: CanvasFactory = defaultCanvas) {
+  constructor(
+    factory: Factory,
+    createCanvas: CanvasFactory = defaultCanvas,
+    private readonly style: FigureStyle = 'painterly',
+  ) {
     this.createCanvas = createCanvas;
+    this.visitors = new VisitorsMesh(style);
     this.visits = new VisitTracker((zoneId) => this.routeTo(zoneId));
     this.group.add(this.visitors.group);
     const body = box(6, 5, 6, this.wall);
@@ -386,7 +392,7 @@ export class FactoryMesh {
     this.dock.group.position.set(5, 0, 0);
     this.group.add(this.dock.group);
 
-    this.reviewPress = new ReviewPressMesh();
+    this.reviewPress = new ReviewPressMesh(style);
     this.reviewPress.group.position.set(REVIEW_PRESS_POS.x, 0, REVIEW_PRESS_POS.z);
     this.group.add(this.reviewPress.group);
 
@@ -434,7 +440,7 @@ export class FactoryMesh {
     factory.zones.forEach((zone, index) => {
       let zoneMesh = this.zones.get(zone.id);
       if (!zoneMesh) {
-        zoneMesh = new ZoneMesh(this.createCanvas);
+        zoneMesh = new ZoneMesh(this.createCanvas, this.style);
         this.zones.set(zone.id, zoneMesh);
         this.group.add(zoneMesh.group);
       }
