@@ -447,6 +447,32 @@ describe('runIssue', () => {
     expect(fixture.github.getIssue(1).labels).toContain('needs-you');
   });
 
+  it('carries earlier notes into later rounds and shows reviewers the notes they gave', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([
+      workerDone(),
+      verdict('reject', ['Add a test for empty input']),
+      workerDone(),
+      verdict('approve'),
+      verdict('reject', ['Handle the timeout case']),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+
+    const result = await fixture.run();
+
+    expect(result.outcome).toBe('merged');
+    const third = systemPrompt(workerRequests(fixture.provider)[2]);
+    expect(third).toContain('Critic: Handle the timeout case');
+    expect(third).toContain('Earlier round: Reviewer: Add a test for empty input');
+    // The second review saw the first review's notes, to check them off.
+    const reviews = fixture.provider.requests.filter((r) => r.tools === undefined);
+    const secondReview = reviews[1]?.messages?.find((m) => m.role === 'user')?.content ?? '';
+    expect(secondReview).toContain('Notes from the previous rejected round');
+    expect(secondReview).toContain('Add a test for empty input');
+  });
+
   it('checks failing causes a retry with the failure fed back', async () => {
     const fixture = setupFixture();
     fixture.github.checkStates.push('pending', 'pending', 'failure');
