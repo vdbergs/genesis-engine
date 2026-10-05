@@ -77,7 +77,11 @@ export function mountFactoryPanel(
   );
   panel.append(head, content);
 
-  const modal = makeModal(panel, backdrop, { focusDialog: true });
+  const modal = makeModal(panel, backdrop, {
+    focusDialog: true,
+    fallbackFocus: returnFocusTo,
+    onEscape: () => close(),
+  });
 
   let factoryId: string | null = null;
 
@@ -152,11 +156,7 @@ export function mountFactoryPanel(
     if (factoryId !== id) error.textContent = '';
     factoryId = id;
     render();
-    if (options.focus !== false) {
-      const active = document.activeElement;
-      if (!modal.isOpen() && (!active || active === document.body)) returnFocusTo?.focus();
-      modal.open();
-    }
+    modal.open({ focus: options.focus !== false });
   }
 
   function close(): void {
@@ -169,7 +169,7 @@ export function mountFactoryPanel(
     close,
     destroy() {
       unsubscribe();
-      modal.close();
+      modal.close({ restoreFocus: false });
       backdrop.remove();
     },
   };

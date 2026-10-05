@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, beforeEach } from 'vitest';
-import { makeModal as makeManagedModal } from './modal';
+import { closeAllModals, makeModal as makeManagedModal } from './modal';
 
 const makeModal = (
   d: HTMLElement,
@@ -37,6 +37,7 @@ const createDialog = (id: string): { backdrop: HTMLElement; dialog: HTMLElement 
 
 describe('modal manager', () => {
   beforeEach(() => {
+    closeAllModals();
     document.body.replaceChildren();
   });
 
@@ -57,12 +58,13 @@ describe('modal manager', () => {
     const opener = document.createElement('button');
     opener.textContent = 'Open';
     document.body.prepend(opener);
-    modal.open({ focus: false });
     opener.focus();
+    modal.open();
+    expect(document.activeElement).toBe(dialog);
     modal.close();
+    expect(document.activeElement).toBe(opener);
     expect(dialog.hidden).toBe(true);
     expect(backdrop.hidden).toBe(true);
-    // In jsdom, manually check that opener was stored as the opener
     expect(modal.isOpen()).toBe(false);
   });
 
@@ -127,23 +129,125 @@ describe('modal manager', () => {
     expect(document.activeElement).toBe(d1);
   });
 
-  it('closes all modals when close is called multiple times', () => {
+  it('closeAllModals closes every open modal', () => {
     const { backdrop: b1, dialog: d1 } = createDialog('modal1');
     const { backdrop: b2, dialog: d2 } = createDialog('modal2');
     const modal1 = makeModal(d1, b1);
     const modal2 = makeModal(d2, b2);
-
     modal1.open();
     modal2.open();
-    expect(d1.hidden).toBe(false);
-    expect(d2.hidden).toBe(false);
-
-    modal2.close();
+    closeAllModals();
+    expect(d1.hidden).toBe(true);
     expect(d2.hidden).toBe(true);
-    expect(d1.hidden).toBe(false);
+    expect(modal1.isOpen()).toBe(false);
+    expect(modal2.isOpen()).toBe(false);
+  });
+
+  it('shows only the top modal backdrop and restores the one below on close', () => {
+    const { backdrop: b1, dialog: d1 } = createDialog('modal1');
+    const { backdrop: b2, dialog: d2 } = createDialog('modal2');
+    const modal1 = makeModal(d1, b1);
+    const modal2 = makeModal(d2, b2);
+    modal1.open();
+    modal2.open();
+    expect(b1.hidden).toBe(true);
+    expect(b2.hidden).toBe(false);
+    modal2.close();
+    expect(b1.hidden).toBe(false);
+  });
+
+  it('closing a non-top modal removes it from the stack without disturbing the top', () => {
+    const { backdrop: b1, dialog: d1 } = createDialog('modal1');
+    const { backdrop: b2, dialog: d2 } = createDialog('modal2');
+    const modal1 = makeModal(d1, b1);
+    const modal2 = makeModal(d2, b2);
+    modal1.open();
+    modal2.open();
 
     modal1.close();
     expect(d1.hidden).toBe(true);
+    expect(d2.hidden).toBe(false);
+    expect(document.activeElement).toBe(d2);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(d2.hidden).toBe(true);
+    expect(modal2.isOpen()).toBe(false);
+  });
+
+  it('reopening a modal closed while not on top does not duplicate it', () => {
+    const { backdrop: b1, dialog: d1 } = createDialog('modal1');
+    const { backdrop: b2, dialog: d2 } = createDialog('modal2');
+    const modal1 = makeModal(d1, b1);
+    const modal2 = makeModal(d2, b2);
+    modal1.open();
+    modal2.open();
+    modal1.close();
+    modal1.open();
+    expect(document.activeElement).toBe(d1);
+
+    // Esc closes modal1 (top), then modal2; nothing is left behind.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(d1.hidden).toBe(true);
+    expect(d2.hidden).toBe(false);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(d2.hidden).toBe(true);
+  });
+
+  it('an onEscape handler that closes a lower modal leaves the stack consistent', () => {
+    const { backdrop: b1, dialog: d1 } = createDialog('modal1');
+    const { backdrop: b2, dialog: d2 } = createDialog('modal2');
+    const modal1 = makeModal(d1, b1);
+    const modal2 = makeModal(d2, b2, { onEscape: () => modal1.close() });
+    modal1.open();
+    modal2.open();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(d1.hidden).toBe(true);
+    expect(d2.hidden).toBe(false);
+    expect(modal2.isOpen()).toBe(true);
+  });
+
+  it('focus: false shows the modal without taking focus', () => {
+    const { backdrop, dialog } = createDialog('modal1');
+    const modal = makeModal(dialog, backdrop);
+    const opener = document.createElement('button');
+    document.body.prepend(opener);
+    opener.focus();
+    modal.open({ focus: false });
+    expect(dialog.hidden).toBe(false);
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('falls back to fallbackFocus when nothing had focus', () => {
+    const { backdrop, dialog } = createDialog('modal1');
+    const fallback = document.createElement('button');
+    document.body.prepend(fallback);
+    const modal = makeManagedModal(dialog, backdrop, { fallbackFocus: fallback });
+    modal.open();
+    modal.close();
+    expect(document.activeElement).toBe(fallback);
+  });
+
+  it('close with restoreFocus: false leaves focus alone', () => {
+    const { backdrop, dialog } = createDialog('modal1');
+    const opener = document.createElement('button');
+    document.body.prepend(opener);
+    opener.focus();
+    const modal = makeModal(dialog, backdrop);
+    modal.open();
+    modal.close({ restoreFocus: false });
+    expect(document.activeElement).not.toBe(opener);
+  });
+
+  it('pulls focus back into the top modal when Tab is pressed from outside it', () => {
+    const { backdrop: b1, dialog: d1 } = createDialog('modal1');
+    const { backdrop: b2, dialog: d2 } = createDialog('modal2');
+    const modal1 = makeModal(d1, b1);
+    const modal2 = makeModal(d2, b2);
+    modal1.open();
+    modal2.open();
+    d1.querySelector('button')!.focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(document.activeElement).toBe(d2.querySelector('button'));
   });
 
   it('isOpen returns the correct state', () => {
