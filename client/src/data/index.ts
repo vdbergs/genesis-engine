@@ -22,6 +22,8 @@ export interface WorldData {
   config: ConfigApi;
   /** The reference board the References panel shows (kept in memory in fixture mode). */
   references: ReferencesApi;
+  // GET /api/headroom/savings; rejects on any error (and always in fixture mode: no data).
+  savings(): Promise<unknown>;
   stop(): void;
 }
 
@@ -71,6 +73,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       sendCommand: (c) => player.sendCommand(c),
       config: fixtureConfig,
       references: fixtureReferences,
+      savings: () => Promise.reject(new Error('no savings data in fixture mode')),
       stop: () => player.stop(),
     };
   };
@@ -104,6 +107,11 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       list: () => (fallback ? fixtureReferences : serverReferences).list(),
       add: (r) => (fallback ? fixtureReferences : serverReferences).add(r),
       imageUrl: (ref) => (fallback ? fixtureReferences : serverReferences).imageUrl(ref),
+    },
+    savings: async () => {
+      const res = await fetch(`${baseUrl}/api/headroom/savings`);
+      if (!res.ok) throw new Error(`savings ${res.status}`);
+      return res.json();
     },
     stop: () => {
       connection.stop();
