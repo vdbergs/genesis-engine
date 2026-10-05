@@ -222,3 +222,11 @@ Accessibility is part of the style, not an add-on:
 ## 10. Placeholder art rule
 
 Until final art exists, every asset is a **procedural or low-poly placeholder** built from the palette above (see the placeholder column in the asset list). Placeholders must already follow this guide's colours, outlines and budgets, so replacing them with painted models later changes nothing in the code. No binary client assets are committed with this guide (the owner's reference images in `references/` are direction, not assets).
+
+## Viewing the painterly pipeline
+
+- Test scene: `/?scene=test` (primitive shapes in the palette).
+- `?fx=off` disables every post effect; `?outlines=off`, `?grain=off`, `?grade=off` toggle one.
+- `?quality=high|low` pins the quality. Low drops outlines and grain. Unpinned, quality drops to low once the 500 ms-averaged `window.__genesis.fps` stays under 45 for 3 s, and it does not switch back up on its own. `window.__genesis.setQuality()` changes it by hand.
+- Screenshots: `docs/visual/screenshots/71-painterly-high.png` and `71-painterly-low.png`, produced by `client/e2e/painterly.spec.ts`, which also checks the console for WebGL errors and warnings.
+- The 60 fps at 1080p target is not measured: the capture machine had no GPU (software GL, ~5 fps), so the spec logs fps and does not assert it.
