@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import Anthropic from '@anthropic-ai/sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompressionConfig } from '../src/config/types.js';
+import { buildAgentEnv } from '../src/providers/claude-agent.js';
 import { createClaudeProvider } from '../src/providers/claude.js';
 import { assertProxyBaseUrl, CALLER_HEADER, createModelClient } from '../src/providers/client-factory.js';
 import { OllamaProvider } from '../src/providers/ollama.js';
@@ -110,17 +111,44 @@ describe('x-genesis-caller against a stub proxy', () => {
     const ollama = new OllamaProvider(compression(proxy), { provider: 'ollama', id: 'q', num_ctx: 1024 });
     const opencode = new OpenCodeProvider(compression(proxy), { provider: 'opencode', id: 'm' }, 'key');
 
-    // The stub's reply shape only matters to the adapters; the request is what is under test.
-    await claude.complete({ model: 'sonnet', prompt: 'hi', caller: 'ceo' }).catch(() => undefined);
-    await ollama.complete({ model: 'q', prompt: 'hi', caller: 'engineer' }).catch(() => undefined);
-    await opencode.complete({ model: 'm', prompt: 'hi', caller: 'reviewer' }).catch(() => undefined);
-    await ollama.complete({ model: 'q', prompt: 'hi' }).catch(() => undefined);
+    await claude.complete({ model: 'sonnet', prompt: 'hi', caller: 'ceo' });
+    await ollama.complete({ model: 'q', prompt: 'hi', caller: 'engineer' });
+    await opencode.complete({ model: 'm', prompt: 'hi', caller: 'reviewer' });
+    await ollama.complete({ model: 'q', prompt: 'hi' });
 
-    expect(seen.length).toBeGreaterThanOrEqual(4);
+    expect(seen).toHaveLength(4);
     for (const request of seen) {
       const value = request.headers[CALLER_HEADER];
       expect(typeof value === 'string' && value.length > 0).toBe(true);
     }
     expect(seen.map((r) => r.headers[CALLER_HEADER]).slice(0, 3)).toEqual(['ceo', 'engineer', 'reviewer']);
+    expect(seen[3]?.headers[CALLER_HEADER]).toBe('unknown');
+  });
+});
+
+describe('agent startup enforcement', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('refuses an Agent SDK session whose environment bypasses the proxy, naming the agent', () => {
+    const env = { ANTHROPIC_BASE_URL: 'https://api.example-provider.test' };
+    expect(() => buildAgentEnv(PROXY, 'subscription', env, 'engineer')).toThrow(/Agent "engineer" refused to start/);
+  });
+
+  it('points Agent SDK sessions at the proxy with the caller header, keeping existing headers', () => {
+    const env = buildAgentEnv(PROXY, 'subscription', { ANTHROPIC_CUSTOM_HEADERS: 'x-team: core' }, 'ceo');
+    expect(env.ANTHROPIC_BASE_URL).toBe(PROXY);
+    expect(env.ANTHROPIC_CUSTOM_HEADERS?.split('\n')).toEqual(['x-team: core', `${CALLER_HEADER}: ceo`]);
+  });
+
+  it('refuses a Claude call from a client that bypasses the proxy', async () => {
+    const bypass = new Anthropic({ baseURL: 'https://api.example-provider.test', apiKey: 'k' });
+    const claude = createClaudeProvider({ models: { sonnet: { id: 'm' } } }, PROXY, { client: bypass });
+    await expect(claude.complete({ model: 'sonnet', prompt: 'hi', caller: 'reviewer' })).rejects.toThrow(
+      /Agent "reviewer" refused to start/,
+    );
   });
 });

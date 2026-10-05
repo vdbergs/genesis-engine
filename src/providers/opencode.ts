@@ -16,7 +16,7 @@
 
 import type { CompressionConfig, ModelDefinition } from '../config/types.js';
 import { clampClaudeEffort } from './types.js';
-import { createModelClient, type ModelClientSettings } from './client-factory.js';
+import { assertProxyBaseUrl, createModelClient, DEFAULT_CALLER, type ModelClientSettings } from './client-factory.js';
 import {
   type ModelProvider,
   type ModelRequest,
@@ -82,6 +82,7 @@ interface OpenCodeRequest {
  */
 export class OpenCodeProvider implements ModelProvider {
   private readonly client: ModelClientSettings;
+  private readonly compression: CompressionConfig;
   private readonly baseUrl: string;
   private readonly apiKey: string;
 
@@ -90,6 +91,7 @@ export class OpenCodeProvider implements ModelProvider {
     private readonly modelDef: ModelDefinition,
     apiKey?: string,
   ) {
+    this.compression = compression;
     this.client = createModelClient('opencode', compression);
     this.baseUrl = this.client.baseUrl;
     // Read from env or passed-in value; never hard-coded
@@ -103,6 +105,7 @@ export class OpenCodeProvider implements ModelProvider {
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
+    assertProxyBaseUrl(request.caller?.trim() || DEFAULT_CALLER, this.baseUrl, this.compression);
     const modelId = this.modelDef.id;
 
     // Convert provider messages to Responses input parts

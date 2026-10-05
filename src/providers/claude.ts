@@ -9,13 +9,15 @@
 
 import Anthropic, { APIConnectionError, APIError, RateLimitError } from '@anthropic-ai/sdk';
 import type { Message, Tool } from '@anthropic-ai/sdk/resources/messages.mjs';
-import { callerHeaders } from './client-factory.js';
+import { assertProxyBaseUrl, callerHeaders, DEFAULT_CALLER } from './client-factory.js';
 import type { ModelProvider, ModelRequest, ModelResponse, StopReason, ToolCall } from './types.js';
 import { clampClaudeEffort, ProviderError } from './types.js';
 
 export interface ClaudeProviderOptions {
   /** Anthropic SDK client, injected for testing. */
   client?: Anthropic;
+  /** Headroom proxy URL; when set, each call checks the client's base URL is this proxy. */
+  proxyUrl?: string;
   /** Called when the SDK emits a rate-limit warning. */
   onRateLimitWarning?: (event: ClaudeRateLimitWarning) => void;
 }
@@ -46,16 +48,21 @@ export interface ClaudeProviderConfig {
 export class ClaudeProvider implements ModelProvider {
   private readonly client: Anthropic;
   private readonly config: ClaudeProviderConfig;
+  private readonly proxyUrl?: string;
   private readonly onRateLimitWarning?: (event: ClaudeRateLimitWarning) => void;
 
   constructor(client: Anthropic, config: ClaudeProviderConfig, options: ClaudeProviderOptions = {}) {
     this.client = client;
     this.config = config;
+    this.proxyUrl = options.proxyUrl;
     this.onRateLimitWarning = options.onRateLimitWarning;
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
     request.signal?.throwIfAborted();
+    if (this.proxyUrl) {
+      assertProxyBaseUrl(request.caller?.trim() || DEFAULT_CALLER, this.client.baseURL, { proxy: this.proxyUrl });
+    }
 
     const modelEntry = this.config.models[request.model];
     if (!modelEntry) {
@@ -194,5 +201,5 @@ export function createClaudeProvider(
   options?: ClaudeProviderOptions,
 ): ClaudeProvider {
   const client = options?.client ?? new Anthropic({ baseURL: proxyUrl });
-  return new ClaudeProvider(client, config, options);
+  return new ClaudeProvider(client, config, { ...options, proxyUrl });
 }

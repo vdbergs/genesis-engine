@@ -13,9 +13,8 @@
  */
 
 import { query, type Options, type SDKMessage, type SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { ClaudeAuth } from '../config/types.js';
-import { callerHeaders } from './client-factory.js';
-import { normalizeProxyUrl } from './headroom.js';
+import type { ClaudeAuth, CompressionConfig } from '../config/types.js';
+import { createModelClient, DEFAULT_CALLER, mergeCustomHeaders } from './client-factory.js';
 import type { ModelProvider, ModelRequest, ModelResponse, StopReason } from './types.js';
 import { clampClaudeEffort, ProviderError } from './types.js';
 
@@ -79,11 +78,20 @@ export function buildAgentEnv(
       delete env[name];
     }
   }
-  env.ANTHROPIC_BASE_URL = normalizeProxyUrl(proxyUrl);
+  const compression: CompressionConfig = {
+    proxy: proxyUrl,
+    route: 'all',
+    output_shaper: false,
+    on_proxy_down: 'restart_then_pause',
+  };
+  // Startup check: a base URL the environment already resolved must be the proxy.
+  const client = createModelClient('claude', compression, {
+    agent: caller?.trim() || DEFAULT_CALLER,
+    ...(baseEnv.ANTHROPIC_BASE_URL && { resolvedBaseUrl: baseEnv.ANTHROPIC_BASE_URL }),
+  });
+  env.ANTHROPIC_BASE_URL = client.baseUrl;
   // Claude Code sends these as extra request headers, so the proxy can attribute the session.
-  env.ANTHROPIC_CUSTOM_HEADERS = Object.entries(callerHeaders(caller))
-    .map(([name, value]) => `${name}: ${value}`)
-    .join('\n');
+  env.ANTHROPIC_CUSTOM_HEADERS = mergeCustomHeaders(baseEnv.ANTHROPIC_CUSTOM_HEADERS, client.headers(caller));
   return env;
 }
 

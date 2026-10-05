@@ -9,7 +9,7 @@
  */
 
 import type { CompressionConfig, ModelDefinition } from '../config/types.js';
-import { createModelClient, type ModelClientSettings } from './client-factory.js';
+import { assertProxyBaseUrl, createModelClient, DEFAULT_CALLER, type ModelClientSettings } from './client-factory.js';
 import {
   type ModelProvider,
   type ModelRequest,
@@ -51,17 +51,20 @@ interface OllamaChatRequest {
  */
 export class OllamaProvider implements ModelProvider {
   private readonly client: ModelClientSettings;
+  private readonly compression: CompressionConfig;
   private readonly baseUrl: string;
 
   constructor(
     compression: CompressionConfig,
     private readonly modelDef: ModelDefinition,
   ) {
+    this.compression = compression;
     this.client = createModelClient('ollama', compression);
     this.baseUrl = this.client.baseUrl;
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
+    assertProxyBaseUrl(request.caller?.trim() || DEFAULT_CALLER, this.baseUrl, this.compression);
     const modelId = this.modelDef.id;
     const messages = request.messages || [];
     if (messages.length === 0 && request.prompt) {

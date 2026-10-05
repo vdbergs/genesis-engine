@@ -33,7 +33,25 @@ export interface ModelClientOptions {
 
 /** Headers naming the caller; an empty or missing caller becomes {@link DEFAULT_CALLER}. */
 export function callerHeaders(caller?: string): Record<string, string> {
-  return { [CALLER_HEADER]: caller?.trim() || DEFAULT_CALLER };
+  const name = caller?.trim();
+  if (!name) {
+    console.warn(`Model call without a caller; ${CALLER_HEADER} falls back to "${DEFAULT_CALLER}"`);
+  }
+  return { [CALLER_HEADER]: name || DEFAULT_CALLER };
+}
+
+/**
+ * Merge `headers` into an existing `ANTHROPIC_CUSTOM_HEADERS` value (one
+ * `Name: value` per line), keeping what is already set. A header already
+ * present under the same name is replaced.
+ */
+export function mergeCustomHeaders(existing: string | undefined, headers: Record<string, string>): string {
+  const names = new Set(Object.keys(headers).map((name) => name.toLowerCase()));
+  const kept = (existing ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !names.has(line.split(':')[0]?.trim().toLowerCase() ?? ''));
+  return [...kept, ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`)].join('\n');
 }
 
 /**
@@ -41,7 +59,7 @@ export function callerHeaders(caller?: string): Record<string, string> {
  *
  * @throws Error naming the agent.
  */
-export function assertProxyBaseUrl(agent: string, baseUrl: string, compression: CompressionConfig): void {
+export function assertProxyBaseUrl(agent: string, baseUrl: string, compression: Pick<CompressionConfig, 'proxy'>): void {
   const proxy = normalizeProxyUrl(compression.proxy);
   let actual: string;
   try {
