@@ -450,4 +450,80 @@ describe('CeoSchedule', () => {
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(wakeCount).toBe(wakeCountBefore);
   });
+
+  const lowQueue = { queue: { availableCount: 1, pendingProposalCount: 0 } as QueueInfo, context };
+  const base = () => ({
+    getState: async () => lowQueue,
+    config: testConfig(),
+    github: new FakeGitHub(),
+    store: new ProposalStore({ stateDir: dir }),
+    factoryId: 'test',
+    isPaused: () => false,
+    log: () => {},
+  });
+
+  it('does not retry before plan_minutes when the provider fails', async () => {
+    const provider = new FakeProvider([new Error('provider down'), createFakeResponse({ text: JSON.stringify([good]) })]);
+    const logs: string[] = [];
+    const schedule = createCeoSchedule({
+      ...base(),
+      provider,
+      notifier: { send: vi.fn() },
+      log: (line) => logs.push(line),
+      now: () => 1_000_000,
+    });
+
+    await schedule.wake();
+    await schedule.wake();
+    expect(provider.requests.length).toBe(1);
+    expect(logs).toContainEqual(expect.stringContaining('plan failed: provider down'));
+  });
+
+  it('keeps proposals, auto-approves and does not re-plan when the notifier throws', async () => {
+    const provider = new FakeProvider([
+      createFakeResponse({ text: JSON.stringify([good]) }),
+      createFakeResponse({ text: JSON.stringify([{ ...good, title: 'Second' }]) }),
+    ]);
+    const config = testConfig({ ceo: { ...testConfig().ceo!, auto_approve: true } });
+    const parts = base();
+    const schedule = createCeoSchedule({
+      ...parts,
+      config,
+      provider,
+      notifier: { send: vi.fn().mockRejectedValue(new Error('smtp down')) },
+      now: () => 1_000_000,
+    });
+
+    await schedule.wake();
+    await schedule.wake();
+    expect(provider.requests.length).toBe(1);
+    expect(parts.store.list()).toHaveLength(1);
+    expect(parts.store.list()[0].status).toBe('filed');
+  });
+
+  it('wake after stop is a no-op', async () => {
+    const provider = new FakeProvider([createFakeResponse({ text: JSON.stringify([good]) })]);
+    const getState = vi.fn(async () => lowQueue);
+    const schedule = createCeoSchedule({ ...base(), getState, provider, notifier: { send: vi.fn() } });
+
+    await schedule.stop();
+    await schedule.wake();
+    schedule.start();
+    expect(getState).not.toHaveBeenCalled();
+    expect(provider.requests.length).toBe(0);
+  });
+
+  it('logs an unchanged skip reason only once', async () => {
+    const logs: string[] = [];
+    const schedule = createCeoSchedule({
+      ...base(),
+      getState: async () => ({ queue: { availableCount: 5, pendingProposalCount: 0 }, context }),
+      provider: new FakeProvider([]),
+      notifier: { send: vi.fn() },
+      log: (line) => logs.push(line),
+    });
+    await schedule.wake();
+    await schedule.wake();
+    expect(logs).toHaveLength(1);
+  });
 });

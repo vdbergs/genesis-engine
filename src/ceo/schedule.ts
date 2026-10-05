@@ -3,7 +3,8 @@
  *
  * Every `pollMs` it reads the queue state, decides whether to plan based on
  * queue depth and timing, then plans and optionally auto-approves proposals.
- * Each plan run is logged with its reason. A failed plan is logged and retried next poll.
+ * Each plan run is logged with its reason. The attempt time is recorded before
+ * planning, so a failed plan is logged and not retried until `plan_minutes` pass.
  */
 
 import type { Notifier } from '../notify/index.js';
@@ -46,7 +47,7 @@ export interface CeoScheduleOptions {
 }
 
 export interface CeoSchedule {
-  /** Wake once now; resolves when done. */
+  /** Wake once now; resolves when done. A no-op after stop(). */
   wake(): Promise<void>;
   start(): void;
   stop(): Promise<void>;
@@ -70,80 +71,90 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
   let running: Promise<void> = Promise.resolve();
   let pending = 0;
   let lastPlanAt: number | null = null;
-  const stopping = new AbortController();
+  let stopped = false;
+  let lastSkip: string | null = null;
+
+  const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+  const runOnce = async (): Promise<void> => {
+    if (stopped) return;
+    const { queue, context } = await getState();
+    const config_ceo = ceoConfig(config);
+    const timeSinceLastPlan = lastPlanAt === null ? null : now() - lastPlanAt;
+    const decision = shouldPlanNow(queue, config_ceo, isPaused(), timeSinceLastPlan);
+
+    if (!decision.shouldPlan) {
+      // Log only when the reason changes, so an idle CEO stays quiet at every poll.
+      if (decision.reason !== lastSkip) log(`CEO: ${decision.reason}`);
+      lastSkip = decision.reason;
+      return;
+    }
+    lastSkip = null;
+    if (stopped) return;
+
+    log(`CEO: planning (${decision.reason})`);
+    // Record the attempt now: a failing provider or notifier must not make every poll plan again.
+    lastPlanAt = now();
+
+    const proposals = await planProposals({ provider, config, context, store });
+    if (proposals.length === 0) {
+      log(`CEO: planned, got 0 proposals`);
+      return;
+    }
+
+    const stored = store.add(proposals);
+    log(`CEO: planned, got ${stored.length} proposal${stored.length !== 1 ? 's' : ''}`);
+
+    if (config_ceo.auto_approve) {
+      for (const proposal of stored) {
+        try {
+          const filed = await approveProposal(store, github, proposal.id);
+          log(`CEO: auto-approved #${filed?.issue ?? '?'}`);
+        } catch (error) {
+          log(`CEO: auto-approve failed for "${proposal.proposal.title}": ${message(error)}`);
+        }
+      }
+    }
+
+    try {
+      await notifier.send({
+        type: 'ceo_proposals',
+        count: stored.length,
+        titles: stored.map((p) => p.proposal.title),
+      });
+    } catch (error) {
+      log(`CEO: notify failed: ${message(error)}`);
+    }
+  };
 
   const wake = async (): Promise<void> => {
+    if (stopped) return;
     pending++;
-    running = running
-      .then(async () => {
-        try {
-          const { queue, context } = await getState();
-          const config_ceo = ceoConfig(config);
-          const timeSinceLastPlan = lastPlanAt === null ? null : now() - lastPlanAt;
-          const decision = shouldPlanNow(queue, config_ceo, isPaused(), timeSinceLastPlan);
-
-          if (!decision.shouldPlan) {
-            log(`CEO: ${decision.reason}`);
-            return;
-          }
-
-          log(`CEO: planning (${decision.reason})`);
-
-          const proposals = await planProposals({ provider, config, context, store });
-          if (proposals.length === 0) {
-            log(`CEO: planned, got 0 proposals`);
-            lastPlanAt = now();
-            return;
-          }
-
-          const stored = store.add(proposals);
-          log(`CEO: planned, got ${stored.length} proposal${stored.length !== 1 ? 's' : ''}`);
-
-          const titles = stored.map((p) => p.proposal.title);
-          await notifier.send({
-            type: 'ceo_proposals',
-            count: stored.length,
-            titles,
-          });
-
-          if (config_ceo.auto_approve) {
-            for (const proposal of stored) {
-              try {
-                const filed = await approveProposal(store, github, proposal.id);
-                log(`CEO: auto-approved #${filed?.issue ?? '?'}`);
-              } catch (error) {
-                log(`CEO: auto-approve failed for "${proposal.proposal.title}": ${error instanceof Error ? error.message : String(error)}`);
-              }
-            }
-          }
-
-          lastPlanAt = now();
-        } catch (error) {
-          log(`CEO: plan failed: ${error instanceof Error ? error.message : String(error)}`);
-        } finally {
-          pending--;
-        }
-      })
-      .catch((error) => {
-        log(`CEO: unexpected error in wake: ${error instanceof Error ? error.message : String(error)}`);
-      });
-
+    running = running.then(async () => {
+      try {
+        await runOnce();
+      } catch (error) {
+        log(`CEO: plan failed: ${message(error)}`);
+      } finally {
+        pending--;
+      }
+    });
     return running;
   };
 
   return {
     wake,
     start() {
-      if (timer !== null) return;
+      if (timer !== null || stopped) return;
       timer = setInterval(() => {
         if (pending === 0) void wake();
       }, pollMs);
       void wake();
     },
     async stop() {
+      stopped = true;
       if (timer !== null) clearInterval(timer);
       timer = null;
-      stopping.abort();
       await running;
     },
   };

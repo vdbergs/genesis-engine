@@ -3,7 +3,11 @@
  * Every dependency is injectable for testing with fakes.
  */
 
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { parseDependencies } from '../dispatcher/queue.js';
 import type { GenesisConfig } from '../config/types.js';
 import { OctokitGitHubClient } from '../github/octokit.js';
 import { FakeGitHub } from '../github/fake.js';
@@ -28,6 +32,18 @@ import type { PollerEvent } from '../usage/poller.js';
 import { ProposalStore } from '../ceo/index.js';
 import { createCeoSchedule, type CeoSchedule } from '../ceo/schedule.js';
 import { NEEDS_YOU_LABEL } from './loop.js';
+
+const execFileAsync = promisify(execFile);
+
+/** Subjects of the last merged commits on the current branch (the PR titles, for squash merges). */
+async function recentMergedTitles(repoRoot: string): Promise<string[]> {
+  try {
+    const { stdout } = await execFileAsync('git', ['log', '-n', '20', '--format=%s'], { cwd: repoRoot });
+    return stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
 
 export interface BuildRunLoopOptions {
   config: GenesisConfig;
@@ -268,13 +284,12 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
         const needsYouIssues = allIssues.filter((issue) =>
           issue.labels.includes(NEEDS_YOU_LABEL),
         );
-        const blockedIssues = allIssues.filter((issue) =>
-          issue.labels.some((label) => label.startsWith('blocked:')),
-        );
+        const openNumbers = new Set(allIssues.map((issue) => issue.number));
+        // Same rule as the dispatcher: an issue waits while a "Depends on #N" issue is open.
         const availableIssues = allIssues.filter(
           (issue) =>
-            !needsYouIssues.some((ny) => ny.number === issue.number) &&
-            !blockedIssues.some((blocked) => blocked.number === issue.number),
+            !issue.labels.includes(NEEDS_YOU_LABEL) &&
+            !parseDependencies(issue.body).some((dep) => openNumbers.has(dep)),
         );
         const pendingProposals = proposalStore.list().filter((p) => p.status === 'proposed');
         return {
@@ -283,9 +298,9 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             pendingProposalCount: pendingProposals.length,
           },
           context: {
-            roadmap: '', // TODO: load from docs/roadmap.md when available
-            openIssueTitles: availableIssues.map((issue) => issue.title),
-            mergedPrTitles: [], // TODO: get recent merged PRs when available
+            roadmap: await readFile(join(repoRoot, 'docs', 'roadmap.md'), 'utf8').catch(() => ''),
+            openIssueTitles: allIssues.map((issue) => issue.title),
+            mergedPrTitles: await recentMergedTitles(repoRoot),
             needsYou: needsYouIssues.map((issue) => `#${issue.number}: ${issue.title}`),
           },
         };
