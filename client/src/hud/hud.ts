@@ -13,6 +13,7 @@ import {
   formatTokens,
   latestEvents,
 } from './format';
+import { AlertTracker, type UsageAlert } from './alerts';
 import type { ConnectionState, HudSource } from './source';
 
 /** The orchestrator pauses new work at this share of the 5-hour window. */
@@ -134,12 +135,19 @@ export function mountHud(root: HTMLElement, source: HudSource): () => void {
 
   root.append(bar, toast, feed, live);
 
+  // Each live alert shows once; a dismissed one stays dismissed when the fixture loop replays it.
+  const alerts = new AlertTracker();
+  let shown: UsageAlert | null = null;
+
   function dismissToast(): void {
+    if (shown) alerts.dismiss(shown);
+    shown = null;
     toast.hidden = true;
   }
   toastClose.addEventListener('click', dismissToast);
   const onEscape = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || toast.hidden || e.defaultPrevented) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     // Leave Escape to dialogs and panels unless focus is on the page, the canvas or the toast.
     const target = e.target as HTMLElement | null;
     if (
@@ -153,16 +161,14 @@ export function mountHud(root: HTMLElement, source: HudSource): () => void {
     dismissToast();
   };
   document.addEventListener('keydown', onEscape);
-  let seenHead = source.snapshot().events[0];
 
   function showAlert(): void {
-    const head = snapshot.events[0];
-    const fresh = head !== seenHead;
-    seenHead = head;
-    if (!fresh || head?.kind !== 'usage_alert') return;
-    toastLevel.textContent = `${alertLabel(head.level)}:`;
-    toastText.textContent = head.message;
-    toast.dataset.level = head.level;
+    const alert = alerts.next(snapshot);
+    if (!alert) return;
+    shown = alert;
+    toastLevel.textContent = `${alertLabel(alert.level)}:`;
+    toastText.textContent = alert.message;
+    toast.dataset.level = alert.level;
     toast.hidden = false;
   }
 

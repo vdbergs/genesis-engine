@@ -4,6 +4,7 @@ import { startWorldData } from './data';
 import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
 import { gaugeState } from './world/hq-state';
+import { freshAlert } from './hud/alerts';
 import { mountAgentPanel } from './hud/agent-panel';
 import { mountConsole } from './hud/console';
 import { mountReferencesPanel } from './hud/references-panel';
@@ -153,12 +154,13 @@ const syncFactories = (): void =>
   worldManager.sync(withDemoFactories(worldData.store.getState().factories, demoCount));
 const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().usage);
 const syncProxy = (): void => worldManager.setProxyHealthy(worldData.store.getState().proxyHealthy);
-// A new usage_alert at the head of the feed rings the CEO's phone (not on first load).
-let lastEvent = worldData.store.getState().events[0];
+// A usage_alert that arrives live rings the CEO's phone; alerts in a snapshot are history.
+let lastAlertAt = -Infinity;
 const ringOnAlert = (): void => {
-  const head = worldData.store.getState().events[0];
-  if (head && head !== lastEvent && head.kind === 'usage_alert') worldManager.alert();
-  lastEvent = head;
+  const alert = freshAlert(worldData.store.getState(), lastAlertAt);
+  if (!alert) return;
+  lastAlertAt = alert.timestamp;
+  worldManager.alert();
 };
 const unsubscribeWorld = [
   worldData.store.subscribe('factories', syncFactories),

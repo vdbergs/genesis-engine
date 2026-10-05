@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { busySnapshot, limitReachedSnapshot } from '@world/fixtures';
-import { BALER_CYCLE_S } from './hq-props';
+import { BALER_CYCLE_S, type Baler, type CeoFigure } from './hq-props';
 import { HQMesh } from './meshes';
 
 const HQ_TRIANGLE_BUDGET = 15_000;
@@ -20,6 +20,46 @@ describe('HQ props', () => {
   it('stays within the HQ triangle budget', () => {
     const hq = new HQMesh();
     expect(triangles(hq.group)).toBeLessThan(HQ_TRIANGLE_BUDGET);
+    hq.dispose();
+  });
+
+  it('disposes the CEO and baler geometry and materials with HQ', () => {
+    const hq = new HQMesh();
+    const props = hq as unknown as { ceo: CeoFigure; baler: Baler };
+    const spies: ReturnType<typeof vi.fn>[] = [];
+    for (const prop of [props.ceo, props.baler]) {
+      expect(prop.group.parent).toBe(hq.group);
+      prop.group.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        for (const r of [obj.geometry, obj.material as THREE.Material]) {
+          const spy = vi.fn();
+          r.dispose = spy;
+          spies.push(spy);
+        }
+      });
+    }
+    expect(spies.length).toBeGreaterThan(20);
+    hq.dispose();
+    for (const spy of spies) expect(spy).toHaveBeenCalled();
+  });
+
+  it('changes state without adding or removing meshes', () => {
+    const hq = new HQMesh();
+    const count = (): number => {
+      let n = 0;
+      hq.group.traverse(() => n++);
+      return n;
+    };
+    const before = count();
+    for (const snapshot of [busySnapshot, limitReachedSnapshot, busySnapshot]) {
+      hq.setUsage(snapshot.hq.usage);
+      hq.setFactories(snapshot.factories);
+      hq.setProxyHealthy(snapshot.hq.proxyHealthy);
+      hq.ringPhone();
+      for (let t = 0; t < BALER_CYCLE_S * 6; t += 0.1) hq.tick(0.1);
+      hq.setProxyHealthy(false);
+    }
+    expect(count()).toBe(before);
     hq.dispose();
   });
 
