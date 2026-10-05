@@ -18,8 +18,11 @@ import { createClaudeBackends, createProvider, type ProviderBackends } from '../
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
 import { runAgentWorker } from '../roles/agentWorker.js';
 import { runWorker } from '../roles/worker.js';
-import { runIssue, type IssueWorkspace, type RunIssueParams, type WorkerFn } from '../runner/issueRunner.js';
+import { runIssue, STATE_LABELS, type IssueWorkspace, type RunIssueParams, type WorkerFn } from '../runner/issueRunner.js';
 import type { IssueRunner, Outcome } from './loop.js';
+
+/** Labels that mean Genesis is working an issue; cleared when a run ends without a result. */
+const IN_PROGRESS_LABELS = [STATE_LABELS.working, STATE_LABELS.review, STATE_LABELS.approved];
 
 /** Routes each request to the provider for its model key, built once per key. */
 export class RoutingProvider implements ModelProvider {
@@ -107,6 +110,11 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         worker,
       });
       console.log(`Issue #${issue.number}: ${result.outcome} (${result.message})`);
+      if (result.outcome === 'error' || result.outcome === 'stopped') {
+        for (const label of IN_PROGRESS_LABELS) {
+          await github.removeLabel(issue.number, label).catch(() => undefined);
+        }
+      }
       return result.outcome === 'merged' ? 'success' : 'failure';
     },
   };

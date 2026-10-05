@@ -163,6 +163,17 @@ describe('worktree lifecycle (integration, local bare remote)', GIT_TIMEOUT, () 
     await expectWorktreeError(manager.create(4), 'AlreadyExists');
   });
 
+  it('clears a leftover folder git no longer tracks, then creates the worktree', async () => {
+    const { manager } = makeFixture();
+    const leftover = manager.worktreePath(21);
+    mkdirSync(path.join(leftover, 'node_modules', 'leftover'), { recursive: true });
+
+    const created = await manager.create(21);
+
+    expect(created.path).toBe(leftover);
+    expect((await manager.list()).some((w) => path.resolve(w.path) === path.resolve(leftover))).toBe(true);
+  });
+
   it('refuses empty commit messages and unknown worktrees', async () => {
     const { manager } = makeFixture();
     await manager.create(12);

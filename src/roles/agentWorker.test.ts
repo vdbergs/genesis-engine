@@ -231,6 +231,35 @@ describe('runAgentWorker', () => {
     expect(result).toMatchObject({ outcome: 'stopped', turns: 1 });
   });
 
+  it('treats a resumed session running out of turns as turn_limit (first Genesis run, #106)', async () => {
+    let call = 0;
+    const query: AgentQuery = () =>
+      (async function* () {
+        call += 1;
+        if (call === 1) {
+          // First session: 38 turns of work, then the tests fail.
+          for (let i = 0; i < 38; i++) yield assistant(`m${i}`);
+          yield success();
+          return;
+        }
+        // Resumed with 2 turns left: Claude Code throws instead of returning error_max_turns.
+        yield assistant('r1');
+        throw new Error('Claude Code returned an error result: Reached maximum number of turns (2)');
+      })();
+    const result = await runAgentWorker({ issue, worktree: worktreeWithTest(1), config, roleConfig, toolsConfig, query });
+    expect(result.outcome).toBe('turn_limit');
+  });
+
+  it('keeps the error text for other failures', async () => {
+    const query: AgentQuery = () =>
+      (async function* () {
+        yield assistant('m1');
+        throw new Error('Claude Code process exited with code 1');
+      })();
+    const result = await runAgentWorker({ issue, worktree: worktreeWithTest(0), config, roleConfig, toolsConfig, query });
+    expect(result).toMatchObject({ outcome: 'error', errorCode: 'ProviderError', errorDetail: 'Claude Code process exited with code 1' });
+  });
+
   it('reports a provider error with its code', async () => {
     const { query } = scripted(() => [
       { type: 'assistant', error: 'rate_limit', session_id: 's1', message: { id: 'm1' } } as unknown as SDKMessage,

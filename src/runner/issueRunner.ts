@@ -204,7 +204,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         return {
           outcome: 'error',
           prNumber,
-          message: `Issue #${issue.number} worker error: ${workerResult.errorCode ?? 'unknown'}`,
+          message: `Issue #${issue.number} worker error: ${workerResult.errorCode ?? 'unknown'}${workerResult.errorDetail ? ` (${workerResult.errorDetail})` : ''}`,
         };
       }
       if (workerResult.outcome === 'turn_limit') {

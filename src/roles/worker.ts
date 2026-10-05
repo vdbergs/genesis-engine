@@ -40,6 +40,8 @@ export interface WorkerResult {
   commitSha?: string;
   testOutput?: string;
   errorCode?: string;
+  /** Human-readable error text, when there is one. */
+  errorDetail?: string;
 }
 
 interface ProviderMessage {

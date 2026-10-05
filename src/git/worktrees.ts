@@ -14,7 +14,7 @@
  * a temporary local bare repo.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 /** Result of one git invocation. */
@@ -279,17 +279,23 @@ export class WorktreeManager {
     const branch = branchForIssue(issueNumber);
     const target = this.worktreePath(issueNumber);
 
+    let exists = true;
     try {
       statSync(target);
-      throw new WorktreeError(
-        'AlreadyExists',
-        `Worktree for issue ${issueNumber} already exists at "${target}".`,
-      );
-    } catch (error) {
-      if (error instanceof WorktreeError) {
-        throw error;
+    } catch {
+      exists = false;
+    }
+    if (exists) {
+      const registered = (await this.list()).some((w) => path.resolve(w.path) === path.resolve(target));
+      if (registered) {
+        throw new WorktreeError(
+          'AlreadyExists',
+          `Worktree for issue ${issueNumber} already exists at "${target}".`,
+        );
       }
-      // Path does not exist: proceed.
+      // A leftover folder git no longer tracks (on Windows, cleanup can leave a
+      // node_modules workspace link behind). The branch keeps the work; clear it.
+      rmSync(target, { recursive: true, force: true });
     }
 
     mkdirSync(this.worktreesDir, { recursive: true });
