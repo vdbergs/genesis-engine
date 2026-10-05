@@ -465,6 +465,9 @@ describe('FixturePlayer', () => {
     await expect(
       player.sendCommand({ type: 'factory.close', factoryId: BUSY }),
     ).resolves.toMatchObject({ ok: true });
+    // The events follow the answer, as they do from the server.
+    expect(store.getState().events.length).toBe(before);
+    await vi.advanceTimersByTimeAsync(0);
     expect(store.getState().events.length).toBe(before + 1);
     expect(store.getState().factories.find((f) => f.id === BUSY)?.isOpen).toBe(false);
     player.stop();
