@@ -39,7 +39,8 @@ async function sampleFps(page: Page, ms: number): Promise<number[]> {
 }
 
 for (const quality of ['high', 'low'] as const) {
-  test(`test scene at ${quality} quality: clean console and 60 fps at 1080p`, async ({ page }) => {
+  // @perf: needs an idle GPU; left out of the worker's automatic check (test:e2e:verify).
+  test(`test scene at ${quality} quality: clean console and 60 fps at 1080p @perf`, async ({ page }) => {
     const problems = watchConsole(page);
     await page.goto(`/?style=painterly&scene=test&fixture=quiet&quality=${quality}`);
     await page.waitForFunction(() => window.__genesis?.fps > 0);

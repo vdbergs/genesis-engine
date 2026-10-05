@@ -123,6 +123,9 @@ test('Bronze never offers Opus, and the ladder view follows the tier settings', 
 test('works by keyboard: Tab stays inside, focus is visible, Enter-free radio change', async ({
   page,
 }) => {
+  // The quiet fixture: busy escalates an issue after 17 s, and the needs-you prompt
+  // then rightly opens on top of the console and takes focus.
+  await page.goto('/?style=painterly&fixture=quiet');
   await page.getByTestId('console-open').focus();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('manager-console')).toBeFocused();

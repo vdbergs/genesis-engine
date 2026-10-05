@@ -18,6 +18,8 @@
  * - An empty branch diff is rejected without calling the reviewer.
  */
 
+import { executeTool, ToolError, verifyToolsConfig } from '../tools/index.js';
+import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
 import { planBrief, planIssue } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
@@ -316,6 +318,17 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (round ${round})`);
       const diff = await worktreeManager.diff(issue.number);
+      const uiCheck = runUiCheck(config.tools, diff, worktree.path);
+      if (uiCheck && !uiCheck.ok) {
+        rejectRound(
+          assignment.model,
+          'browser tests failed',
+          [`The browser tests (npm run ${config.tools.ui_verify_command}) failed. Fix what fails:\n${tail(uiCheck.output)}`],
+          workerResult.turns,
+        );
+        continue;
+      }
+      if (uiCheck) workerResult.testOutput = `${workerResult.testOutput ?? ''}\n\nBrowser tests:\n${tail(uiCheck.output)}`;
       if (diff.trim() === '') {
         rejectRound(
           assignment.model,
@@ -495,4 +508,26 @@ function listFiles(cwd: string): string[] {
   } catch {
     return [];
   }
+}
+
+/** Files a unified diff touches (the b/ side of each `diff --git` header). */
+export function changedFiles(diff: string): string[] {
+  return [...diff.matchAll(/^diff --git a\/\S+ b\/(\S+)/gm)].map((m) => m[1]!);
+}
+
+/** Run the browser tests when the change touches a UI path; null when they do not apply. */
+export function runUiCheck(tools: ToolsConfig, diff: string, worktree: string): { ok: boolean; output: string } | null {
+  const command = tools.ui_verify_command;
+  const paths = tools.ui_paths ?? [];
+  if (!command || !changedFiles(diff).some((f) => paths.some((p) => f.startsWith(p)))) return null;
+  try {
+    return { ok: true, output: executeTool({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command)) };
+  } catch (error) {
+    return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
+  }
+}
+
+/** The last part of long command output, where test failures are reported. */
+function tail(text: string, max = 6000): string {
+  return text.length > max ? `...${text.slice(-max)}` : text;
 }
