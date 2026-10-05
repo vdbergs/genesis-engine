@@ -19,7 +19,8 @@ caps:
 compression:
   proxy: http://127.0.0.1:8787 # Headroom, started with the factory
   route: all # every provider in models:, cloud and local; no direct calls
-  output_shaper: false # turn on after the Phase 0 trial if it passes
+  outputShaper:
+    enabled: true # Headroom's output shaper (HEADROOM_OUTPUT_SHAPER=1); set false to turn it off
   on_proxy_down: restart_then_pause # restart once; if still down, pause and alert you
 
 models:

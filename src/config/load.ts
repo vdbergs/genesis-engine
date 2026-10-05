@@ -236,7 +236,12 @@ const configSchema = z.object({
       .string({ error: 'compression.proxy must be a string' })
       .min(1, 'compression.proxy must not be empty'),
     route: z.literal('all', { error: 'compression.route must be "all"' }),
-    output_shaper: z.boolean({ error: 'compression.output_shaper must be a boolean' }),
+    output_shaper: z.boolean({ error: 'compression.output_shaper must be a boolean' }).optional(),
+    outputShaper: z
+      .object({
+        enabled: z.boolean({ error: 'compression.outputShaper.enabled must be a boolean' }),
+      })
+      .optional(),
     on_proxy_down: z.literal('restart_then_pause', {
       error: 'compression.on_proxy_down must be "restart_then_pause"',
     }),
@@ -397,6 +402,12 @@ export function validateConfig(parsed: unknown, label: string): GenesisConfig {
     );
   }
   const config: RawConfig = result.data;
+
+  // `compression.outputShaper.enabled` is the setting; `output_shaper` is the older spelling and
+  // `outputShaper` wins when both are given. Both end up set, and the shaper is off by default.
+  const shaperEnabled = config.compression.outputShaper?.enabled ?? config.compression.output_shaper ?? false;
+  config.compression.output_shaper = shaperEnabled;
+  config.compression.outputShaper = { enabled: shaperEnabled };
 
   // compression.proxy must be a loopback URL (the local Headroom proxy).
   let proxyUrl: URL;
