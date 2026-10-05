@@ -12,6 +12,7 @@ import { mountReferencesPanel } from './hud/references-panel';
 import { mountFactoryPanel } from './hud/factory-panel';
 import { mountHqPanel } from './hud/hq-panel';
 import { mountProposalsPanel } from './hud/proposals-panel';
+import { mountCeoChatPanel } from './hud/ceo-chat-panel';
 import type { CommandSink } from './hud/controls';
 import { mountLimitPrompt } from './hud/limit-prompt';
 import { mountNeedsYouPrompt } from './hud/needs-you-prompt';
@@ -371,6 +372,7 @@ const sink: CommandSink = {
 };
 const factoryPanel = mountFactoryPanel(hudRoot, worldData.store, sink, canvas);
 const proposalsPanel = mountProposalsPanel(hudRoot, worldData.store, sink);
+const ceoChatPanel = mountCeoChatPanel(hudRoot, worldData.ceoChat);
 const hqPanel = mountHqPanel(
   hudRoot,
   worldData.store,
@@ -380,6 +382,7 @@ const hqPanel = mountHqPanel(
     factoryPanel.open(id);
   },
   () => proposalsPanel.open(),
+  () => ceoChatPanel.open(),
 );
 const limitPrompt = mountLimitPrompt(hudRoot, worldData.store, sink);
 // The paused badge brings the raise options back after Esc.
@@ -503,6 +506,7 @@ import.meta.hot?.dispose(() => {
   factoryPanel.destroy();
   hqPanel.destroy();
   proposalsPanel.destroy();
+  ceoChatPanel.destroy();
   limitPrompt.destroy();
   needsYouPrompt.destroy();
 });

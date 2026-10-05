@@ -136,3 +136,48 @@ test('the needs-you prompt answers to a tap', async ({ page }) => {
   await prompt.locator('.ge-needsyou-rung').first().tap();
   await expect(prompt).toBeHidden();
 });
+
+test('the CEO chat opens as a sheet and its input stays above the keyboard', async ({ page }) => {
+  await page.goto('/?style=painterly&fixture=busy');
+  await page.waitForFunction(() => window.__genesis?.factories > 0);
+  await page.getByTestId('hq-toggle').tap();
+  await page.getByTestId('hq-ceo-chat').tap();
+  const panel = page.getByTestId('ceo-chat-panel');
+  await expect(panel).toBeVisible();
+  const viewport = page.viewportSize()!;
+  const box = await panel.boundingBox();
+  // A bottom sheet: full width, ending at the bottom of the screen.
+  expect(box!.x).toBeLessThanOrEqual(1);
+  expect(box!.width).toBeGreaterThanOrEqual(viewport.width - 1);
+  expect(box!.y + box!.height).toBeGreaterThanOrEqual(viewport.height - 1);
+  const input = page.getByTestId('ceo-chat-input');
+  expect((await input.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect((await page.getByTestId('ceo-chat-send').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await noHorizontalOverflow(page)).toBe(true);
+
+  // The on-screen keyboard covers the bottom 300 px: the visual viewport shrinks.
+  const visibleBottom = viewport.height - 300;
+  await page.evaluate((height) => {
+    const vv = window.visualViewport!;
+    Object.defineProperty(vv, 'height', { configurable: true, get: () => height });
+    Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => 0 });
+    vv.dispatchEvent(new Event('resize'));
+  }, visibleBottom);
+  await expect
+    .poll(async () => {
+      const b = (await input.boundingBox())!;
+      return b.y + b.height;
+    })
+    .toBeLessThanOrEqual(visibleBottom);
+  const lifted = (await panel.boundingBox())!;
+  expect(lifted.y).toBeGreaterThanOrEqual(0);
+  expect(await noHorizontalOverflow(page)).toBe(true);
+
+  await input.fill('Plan the Ollama routing work');
+  await page.getByTestId('ceo-chat-send').tap();
+  await expect(page.getByTestId('ceo-chat-user')).toHaveText('Plan the Ollama routing work');
+  await expect(page.getByTestId('ceo-chat-assistant')).toBeVisible();
+  expect(await noHorizontalOverflow(page)).toBe(true);
+  await page.getByTestId('ceo-chat-close').tap();
+  await expect(panel).toBeHidden();
+});

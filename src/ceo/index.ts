@@ -43,6 +43,8 @@ export interface PlanContext {
   rejectedTitles?: string[];
   /** Titles already proposed and waiting for the owner (or being filed); not proposed again. */
   pendingTitles?: string[];
+  /** What the owner asked the CEO to plan (from the chat); the proposals focus on it. */
+  request?: string;
 }
 
 export interface Proposal {
@@ -70,9 +72,13 @@ function list(items: string[]): string {
 }
 
 export function buildPrompt(context: PlanContext, max: number): string {
+  const request = context.request?.trim();
   return [
     `You are the CEO of a software factory. Propose up to ${max} next issues.`,
     '',
+    ...(request
+      ? ['## The owner asked you to plan this (focus the proposals on it)', request, '']
+      : []),
     'House rules:',
     list(HOUSE_RULES),
     '',

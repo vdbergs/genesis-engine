@@ -1520,3 +1520,124 @@
     flex: 1;
   }
 }
+
+/* CEO chat: a card on desktop, a bottom sheet on the phone. */
+.ge-ceo-chat-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  height: min(600px, 100%);
+  padding: 12px 16px;
+  gap: 8px;
+}
+.ge-ceo-chat-dialog[hidden] {
+  display: none;
+}
+.ge-ceo-chat-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.ge-ceo-chat-head .ge-confirm-title {
+  margin: 0;
+}
+.ge-ceo-chat-messages {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.ge-ceo-chat-empty[hidden] {
+  display: none;
+}
+.ge-ceo-chat-message {
+  max-width: 85%;
+  padding: 6px 10px;
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.ge-ceo-chat-user {
+  align-self: flex-end;
+  background: var(--ge-brass);
+}
+.ge-ceo-chat-assistant {
+  align-self: flex-start;
+  background: var(--ge-paper-shadow);
+}
+.ge-ceo-chat-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+.ge-ceo-chat-messages .ge-ceo-chat-error {
+  align-self: flex-start;
+  margin: 0;
+  color: var(--ge-gauge-red);
+  font-weight: 700;
+}
+.ge-ceo-chat-form {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+}
+.ge-ceo-chat-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  color: var(--ge-ink);
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.ge-ceo-chat-send {
+  flex: 0 0 auto;
+  font: inherit;
+  font-weight: 700;
+  color: var(--ge-paper);
+  background: var(--ge-slate);
+  border: 2px solid var(--ge-ink);
+  border-radius: 4px;
+  padding: 4px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ge-ceo-chat-send:disabled {
+  color: var(--ge-ink-soft);
+  background: var(--ge-paper-shadow);
+  cursor: progress;
+}
+
+/* Phones: a bottom sheet, lifted above the on-screen keyboard (--ge-keyboard-inset, set by the panel). */
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
+  .ge-modal-backdrop:has(.ge-ceo-chat-dialog) {
+    align-items: flex-end;
+    padding: 0 0 var(--ge-keyboard-inset, 0px);
+    overflow: hidden;
+  }
+  .ge-ceo-chat-dialog {
+    width: 100%;
+    height: auto;
+    min-height: min(50vh, 100%);
+    max-height: min(75vh, 100%);
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(12px + var(--ge-safe-bottom));
+  }
+  .ge-ceo-chat-dialog .ge-hq-btn,
+  .ge-ceo-chat-input,
+  .ge-ceo-chat-send {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  /* 16px stops iOS zooming the page when the input takes focus. */
+  .ge-ceo-chat-input {
+    font-size: 16px;
+  }
+}
