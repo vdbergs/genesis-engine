@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { critique, reviewDiff } from './review.js';
+import { critique, MAX_DIFF_LENGTH, reviewDiff } from './review.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import type { GenesisConfig } from '../config/types.js';
 import { testConfig } from '../config/test-config.js';
@@ -118,6 +118,21 @@ describe('reviewDiff', () => {
     });
   });
 
+  it('sends a typical 1,000-line diff whole, with the issue body (#95, #113)', async () => {
+    const provider = new FakeProvider([createFakeResponse({ text: '{"verdict": "approve", "notes": ["OK"]}' })]);
+    const diff = Array.from({ length: 1000 }, (_, i) => `+ line ${i} of a realistic change with some code in it`).join('\n');
+    await reviewDiff(
+      { number: 1, title: 'Wire it', body: 'Acceptance: the scheduler runs', labels: [], state: 'open' },
+      diff,
+      provider,
+      createTestConfig(),
+    );
+    const content = provider.requests[0].messages![1].content;
+    expect(content).toContain('+ line 999 of a realistic change');
+    expect(content).not.toContain('[... diff truncated ...]');
+    expect(content).toContain('Acceptance: the scheduler runs');
+  });
+
   it('truncates very large diffs', async () => {
     const provider = new FakeProvider([
       createFakeResponse({
@@ -125,7 +140,7 @@ describe('reviewDiff', () => {
       }),
     ]);
 
-    const largeDiff = 'x'.repeat(10000);
+    const largeDiff = 'x'.repeat(MAX_DIFF_LENGTH + 1000);
     await reviewDiff(
       { number: 1, title: 'Fix bug', body: 'Details', labels: [], state: 'open' },
       largeDiff,
