@@ -211,7 +211,7 @@ export class GreyboxHq implements HqControl {
     this.marker = piece('hq.fuel-gauge.limit', geo.ring, M.wallCutTop, [1.5, 0.08, 1.5], [0, 0, 0]);
     this.marker.visible = false;
     // The status sign, on the far wall beside the board.
-    this.signs.set(0, hqSignState([]));
+    this.setSign(hqSignState([]));
     this.group.add(this.signs.object);
     this.group.add(group('hq.fuel-gauge', [hw + 1.2, 0, 0], tank, this.fill, this.marker));
     this.refresh();
@@ -229,7 +229,13 @@ export class GreyboxHq implements HqControl {
 
   setFactories(factories: readonly Factory[]): void {
     this.factories = factories;
-    this.signs.set(0, hqSignState(factories));
+    this.setSign(hqSignState(factories));
+  }
+
+  /** Draw the sign and keep its state on the slot, as `userData.sign`. */
+  private setSign(state: SignState): void {
+    this.signs.set(0, state);
+    this.signs.object.userData.sign = state;
   }
 
   setProxyHealthy(healthy: boolean): void {

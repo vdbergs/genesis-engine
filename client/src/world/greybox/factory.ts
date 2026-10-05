@@ -311,15 +311,19 @@ export function createFactoryShell(factory: Factory): FactoryShell {
 
   // One status sign per room, at the room's back edge where the default camera reads it. The room
   // holds an empty slot (`sign.<name>`); all five plates are drawn as one mesh, in factory-local space.
-  const spots = ROOM_NAMES.map((name) => {
+  // Each slot also carries its sign's state in `userData.sign`.
+  const slots = ROOM_NAMES.map((name) => {
     const r = ROOMS[name];
     const slot = new THREE.Group();
     slot.name = `sign.${name}`;
     slot.position.set(0, 1.8, (r.z0 - r.z1) / 2 + 0.3);
     rooms[name].add(slot);
-    return rooms[name].position.clone().add(slot.position);
+    return slot;
   });
-  const signs = createSignBoard('factory.signs', spots);
+  const signs = createSignBoard(
+    'factory.signs',
+    slots.map((slot, i) => rooms[ROOM_NAMES[i]!].position.clone().add(slot.position)),
+  );
 
   const chimney = part('factory.chimney', chimneyGeo, M.furniture);
   chimney.position.set(7, 0, -3.2);
@@ -346,7 +350,11 @@ export function createFactoryShell(factory: Factory): FactoryShell {
         floorColors.setXYZ(v, color.r, color.g, color.b);
     });
     floorColors.needsUpdate = true;
-    ROOM_NAMES.forEach((name, i) => signs.set(i, roomSignState(f, name)));
+    ROOM_NAMES.forEach((name, i) => {
+      const state = roomSignState(f, name);
+      signs.set(i, state);
+      slots[i]!.userData.sign = state;
+    });
     door.scale.y = f.isOpen ? 0.2 : DOOR_HEIGHT;
     door.position.y = f.isOpen ? DOOR_HEIGHT - 0.2 : 0;
   };

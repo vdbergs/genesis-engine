@@ -57,7 +57,7 @@ export function roomSignState(
     return n > 0 ? sign('working', `${n} PR${n === 1 ? '' : 's'} waiting`) : sign('idle');
   }
   if (room === 'office') {
-    const busy = agents.find((a) => a.activity !== 'idle') ?? agents[0];
+    const busy = agents.find((a) => a.activity !== 'idle');
     return busy ? sign('working', withIssue(busy)) : sign('idle');
   }
   const doing = agents.find((a) => a.activity === ROOM_ACTIVITY[room]);

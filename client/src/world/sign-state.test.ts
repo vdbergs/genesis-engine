@@ -1,14 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { busySnapshot, quietSnapshot } from '@world/fixtures';
+import { quietSnapshot } from '@world/fixtures';
 import type { Factory } from '@world/types';
 import { GE } from './palette';
-import { roomSignState, hqSignState } from './sign-state';
+import { WorldManager } from './manager';
+import { roomSignState, hqSignState, type SignState } from './sign-state';
 import { ROOM_NAMES, createFactoryShell } from './greybox/factory';
 import { GreyboxHq } from './greybox/hq';
 
 const quiet = quietSnapshot.factories[0];
-const agent = (activity: 'working' | 'compacting' | 'reviewing', issue: number) => ({
+const agent = (activity: 'working' | 'compacting' | 'reviewing' | 'idle', issue: number) => ({
   id: 'a',
   role: 'worker' as const,
   model: 'sonnet',
@@ -44,8 +45,29 @@ describe('sign state', () => {
     }
     expect(roomSignState(withAgent(agent('working', 7)), 'office').text).toBe('Working on #7');
     expect(roomSignState(withAgent(agent('working', 7)), 'print').kind).toBe('idle');
-    const docked = { ...quiet, isOpen: true, needsYou: [], dockQueue: busySnapshot.factories[0].dockQueue };
-    if (docked.dockQueue.length > 0) expect(roomSignState(docked, 'dock').kind).toBe('working');
+  });
+
+  it('shows the office idle when every agent is idle', () => {
+    expect(roomSignState(withAgent(agent('idle', 3)), 'office')).toEqual({
+      kind: 'idle',
+      text: 'Idle',
+      stateColor: GE.dim,
+    });
+  });
+
+  it('counts the PRs waiting at the dock', () => {
+    const pr = (number: number) => ({ number, title: `PR ${number}`, waitingMs: 0 });
+    const docked = (n: number): Factory => ({
+      ...withAgent(agent('working', 1)),
+      dockQueue: Array.from({ length: n }, (_, i) => pr(i + 1)),
+    });
+    expect(roomSignState(docked(1), 'dock')).toEqual({
+      kind: 'working',
+      text: '1 PR waiting',
+      stateColor: GE.inkSoft,
+    });
+    expect(roomSignState(docked(3), 'dock').text).toBe('3 PRs waiting');
+    expect(roomSignState(docked(0), 'dock').kind).toBe('idle');
   });
 
   it('maps needs-you to every room', () => {
@@ -109,7 +131,7 @@ describe('status sign slots', () => {
     shell.dispose();
   });
 
-  it('puts the HQ sign in needs-you through the feed', () => {
+  it('puts the HQ sign in needs-you whenever the list is not empty', () => {
     const hq = new GreyboxHq();
     hq.setFactories([quiet]);
     hq.setFactories([{ ...quiet, needsYou: [3] }]);
@@ -117,5 +139,38 @@ describe('status sign slots', () => {
     hq.setFactories([{ ...quiet, needsYou: [] }]);
     expect(hq.signState?.kind).not.toBe('needs-you');
     hq.dispose();
+  });
+
+  it('follows a mocked state feed update in one sync', () => {
+    // The store feeds the manager through `sync`; one call is one update cycle.
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.5, 1000);
+    const dom = Object.assign(new EventTarget(), {
+      style: {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    }) as unknown as HTMLElement;
+    const ctx = new Proxy({ measureText: () => ({ width: 0 }) } as Record<string, unknown>, {
+      get: (target, key) => target[key as string] ?? (() => {}),
+      set: () => true,
+    });
+    const canvas = () => ({ width: 0, height: 0, getContext: () => ctx }) as never;
+    const world = new WorldManager(scene, camera, dom, canvas, 'greybox');
+    const signOf = (name: string) =>
+      (scene.getObjectByName(name)?.userData.sign as SignState | undefined) ?? null;
+
+    const idle: Factory = { ...quiet, isOpen: true, needsYou: [], zones: [], dockQueue: [] };
+    world.sync([idle]);
+    expect(signOf('sign.assembly')?.kind).toBe('idle');
+    expect(signOf('sign.hq')?.kind).toBe('idle');
+
+    world.sync([{ ...withAgent(agent('working', 12)), id: idle.id }]);
+    expect(signOf('sign.assembly')).toMatchObject({ kind: 'working', text: 'Working on #12' });
+    expect(signOf('sign.office')).toMatchObject({ kind: 'working', text: 'Working on #12' });
+    expect(signOf('sign.hq')?.kind).toBe('working');
+
+    world.sync([{ ...idle, needsYou: [4] }]);
+    expect(signOf('sign.qa')?.kind).toBe('needs-you');
+    expect(signOf('sign.hq')?.kind).toBe('needs-you');
+    world.dispose();
   });
 });
