@@ -6,7 +6,7 @@ const noHorizontalOverflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
 test('the page loads and the HUD shows usage', async ({ page }) => {
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.factories > 0);
   await expect(page.getByTestId('resource-bar')).toBeVisible();
   await expect(page.getByTestId('meter-weekly-track')).toHaveAttribute('aria-valuenow', '38');
@@ -14,7 +14,7 @@ test('the page loads and the HUD shows usage', async ({ page }) => {
 });
 
 test('a factory panel opens by tap and closes', async ({ page }) => {
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.factories > 0);
   await page.getByTestId('hq-toggle').tap(); // HQ starts as a closed tab on a phone
   const item = page.getByTestId('factory-list-item').first();
@@ -30,7 +30,7 @@ test('a factory panel opens by tap and closes', async ({ page }) => {
 });
 
 test('the limit prompt can be answered by tap', async ({ page }) => {
-  await page.goto('/?fixture=limit');
+  await page.goto('/?style=painterly&fixture=limit');
   const prompt = page.getByTestId('limit-prompt');
   await expect(prompt).toBeVisible();
   const option = page.getByTestId('limit-raise-60');
@@ -41,25 +41,25 @@ test('the limit prompt can be answered by tap', async ({ page }) => {
 });
 
 test('no horizontal overflow at 390 px, portrait and landscape', async ({ page }) => {
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.factories > 0);
   expect(await noHorizontalOverflow(page)).toBe(true);
   await page.setViewportSize({ width: 844, height: 390 });
   expect(await noHorizontalOverflow(page)).toBe(true);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/?fixture=limit');
+  await page.goto('/?style=painterly&fixture=limit');
   await expect(page.getByTestId('limit-prompt')).toBeVisible();
   expect(await noHorizontalOverflow(page)).toBe(true);
 });
 
 test('the phone uses the light render preset', async ({ page }) => {
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.frames > 0);
   expect(await page.evaluate(() => window.__genesis.quality)).toBe('low');
 });
 
 test('the manifest and apple-touch-icon are linked', async ({ page }) => {
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
     'href',
     '/manifest.webmanifest',
@@ -79,7 +79,7 @@ const overlaps = (a: { x: number; y: number; width: number; height: number }, b:
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 test('the HUD pieces do not cover each other, and HQ and Events start as closed tabs', async ({ page }) => {
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.factories > 0);
   const bar = await box(page, 'resource-bar');
   for (const id of ['hq-controls', 'references-open', 'hq-panel', 'event-feed']) {
@@ -91,7 +91,7 @@ test('the HUD pieces do not cover each other, and HQ and Events start as closed 
 });
 
 test('HQ and Events open one at a time as sheets', async ({ page }) => {
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.factories > 0);
   await page.getByTestId('event-feed-toggle').tap();
   await expect(page.getByTestId('event-feed-list')).toBeVisible();
