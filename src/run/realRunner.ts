@@ -145,6 +145,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         },
         notify: (message) => notifier.send({ type: 'needs_you', factory: factoryId, issue: issue.number, summary: message }),
         testCommand: config.tools.verify_command ?? 'test',
+        planReview: config.plan_review?.enabled ? { maxRounds: config.plan_review.max_rounds } : undefined,
         worker: activity ? (params) => worker({ ...params, onActivity: touch }) : worker,
         factory: factoryId,
         eventLog: options.eventLog,

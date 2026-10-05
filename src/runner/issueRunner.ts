@@ -18,6 +18,8 @@
  * - An empty branch diff is rejected without calling the reviewer.
  */
 
+import { execFileSync } from 'node:child_process';
+import { planBrief, planIssue } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
 import type { ModelProvider } from '../providers/types.js';
@@ -72,6 +74,8 @@ export interface RunIssueParams {
   notify?: NotifyFunction;
   /** Allow-listed command the worker runs to verify its change. */
   testCommand?: string;
+  /** Write and review a plan before the first worker round (config `plan_review`). */
+  planReview?: { maxRounds: number };
   baseBranch?: string;
   mergeMethod?: MergeMethod;
   checkPollMs?: number;
@@ -132,6 +136,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     mergeMethod = 'squash',
     checkPollMs = DEFAULT_CHECK_POLL_MS,
     checkTimeoutMs = DEFAULT_CHECK_TIMEOUT_MS,
+    planReview,
     worker = runWorker,
     eventLog,
     factory = 'unknown',
@@ -184,6 +189,8 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
   let prNumber: number | undefined;
   let rejectionNotes: string[] = [];
+  // The approved plan (or the draft and the reviewer's notes) goes to every worker round.
+  let planNote: string | undefined;
 
   /** Count a failed round on the ladder and carry its notes to the next worker round. */
   const rejectRound = (model: string, reason: string, notes: string[], turns: number): void => {
@@ -194,7 +201,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
   /** Record a verdict event to the event log. */
   const recordVerdict = (
-    role: 'reviewer' | 'critic',
+    role: 'reviewer' | 'critic' | 'plan_reviewer',
     model: string,
     verdict: 'approve' | 'reject',
     notes: string[],
@@ -255,6 +262,19 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       }
 
       await setStateLabel(github, issue.number, STATE_LABELS.working);
+      if (planReview && planNote === undefined) {
+        const planned = await planIssue({
+          issue,
+          provider,
+          config,
+          writer: { model: assignment.model, effort: assignment.effort },
+          files: listFiles(worktree.path),
+          maxRounds: planReview.maxRounds,
+          onVerdict: ({ verdict }) =>
+            recordVerdict('plan_reviewer', (config.roles.plan_reviewer ?? config.roles.reviewer).model, verdict.verdict, verdict.notes, ladderState.rungIndex),
+        });
+        planNote = planBrief(planned);
+      }
       recordProgress('worker_round', { round, model: assignment.model });
 
       const workerResult = await worker({
@@ -263,6 +283,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         provider,
         roleConfig: { model: assignment.model, effort: assignment.effort },
         rejectionNotes,
+        handoffNote: planNote,
         stop,
         toolsConfig: config.tools,
         turnLimit: STUCK_TURN_THRESHOLD,
@@ -462,5 +483,16 @@ function recordAttempt(history: EscalationHistory, model: string, reason: string
     }
   } else {
     history.attempts.push({ model, rounds: 1, reason, ...(notes ? { notes } : {}) });
+  }
+}
+
+/** Tracked files in the worktree, for the planner; empty when git is unavailable (tests). */
+function listFiles(cwd: string): string[] {
+  try {
+    return execFileSync('git', ['ls-files'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      .split(/\r?\n/)
+      .filter((f) => f !== '');
+  } catch {
+    return [];
   }
 }

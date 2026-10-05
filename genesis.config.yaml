@@ -45,6 +45,7 @@ roles:
   qa_report: { model: haiku }
   summariser: { model: qwen } # terminal summaries for the right-click panel and event feed
   chief_engineer: { model: opus, effort: medium } # unblocks PRs, QA, CI and agents within the approval policy
+  plan_reviewer: { model: sonnet, effort: medium } # approves the worker's plan before any code is written
 
 escalation:
   - { model: haiku, max_rounds: 3 }
@@ -118,6 +119,13 @@ chief_engineer:
   silent_agent_minutes: 15    # N: an agent silent this long is stalled
   no_merge_minutes: 120       # M: nothing merged for this long is a stall
   daily_token_cap: 400000     # the Chief Engineer's own Claude tokens per day
+
+# Before coding, the worker's model writes a plan (files, approach, a test per
+# acceptance criterion, what is out of scope) and the plan reviewer approves it.
+# A plan still rejected after max_rounds goes ahead with the reviewer's notes.
+plan_review:
+  enabled: true
+  max_rounds: 2
 
 ceo:
   max_proposals: 5            # the most issue proposals one planning pass keeps
