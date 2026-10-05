@@ -240,7 +240,7 @@ export class GenesisServer {
     return buildSnapshot({
       proposals: (this.deps.proposalStore?.list() ?? [])
         .filter((p) => p.status === 'proposed')
-        .map((p) => ({ id: p.id, title: p.proposal.title, why: p.proposal.why, buildCount: p.proposal.build.length })),
+        .map((p) => ({ id: p.id, title: p.proposal.title, why: p.proposal.why, buildCount: p.proposal.build.length, build: p.proposal.build, acceptance: p.proposal.acceptance })),
       factoryStore: this.deps.factoryStore.getState(),
       usageLimits: this.deps.usageState,
       raiseOptions: this.deps.config.usage.raise_options,

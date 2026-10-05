@@ -113,6 +113,10 @@ export interface ProposalSummary {
   why: string;
   /** Number of build items. */
   buildCount: number;
+  /** Build bullets. */
+  build: string[];
+  /** Acceptance bullets. */
+  acceptance: string[];
 }
 
 /** Current usage metrics and alerts. */

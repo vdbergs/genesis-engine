@@ -25,6 +25,17 @@ export const bulkCommand = (open: boolean): WorldCommand => ({
   type: open ? 'factory.openAll' : 'factory.closeAll',
 });
 
+export const approveProposalCommand = (proposalId: string): WorldCommand => ({
+  type: 'ceo.approve',
+  proposalId,
+});
+
+export const rejectProposalCommand = (proposalId: string, reason?: string): WorldCommand => ({
+  type: 'ceo.reject',
+  proposalId,
+  ...(reason ? { reason } : {}),
+});
+
 export const keepClosedCommand = (): WorldCommand => ({ type: 'usage.keepClosed' });
 
 export const raiseCommand = (newLimit: number): WorldCommand => ({

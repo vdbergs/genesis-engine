@@ -1347,3 +1347,104 @@
     pointer-events: auto;
   }
 }
+
+/* CEO proposals panel */
+.ge-modal-backdrop:has(.ge-proposals-dialog) {
+  pointer-events: auto;
+}
+.ge-proposals-dialog {
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  box-shadow:
+    0 3px 0 var(--ge-paper-shadow),
+    0 6px 14px rgb(59 42 32 / 25%);
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.ge-proposals-dialog[hidden] {
+  display: none;
+}
+.ge-prop-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.ge-prop-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ge-prop-item {
+  padding: 8px 0 10px;
+  border-bottom: 1px solid var(--ge-paper-shadow);
+}
+.ge-prop-title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.ge-prop-why {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+.ge-prop-details {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.ge-prop-details summary {
+  cursor: pointer;
+  min-height: 24px;
+}
+.ge-prop-h4 {
+  margin: 6px 0 2px;
+}
+.ge-prop-bullets {
+  margin: 0;
+  padding-left: 20px;
+}
+.ge-prop-item .ge-con-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+}
+.ge-prop-buttons {
+  display: flex;
+  gap: 8px;
+}
+.ge-prop-item .ge-confirm-error:empty {
+  display: none;
+}
+
+/* Phones: the panel is a bottom sheet, like HQ and Events. */
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
+  .ge-modal-backdrop:has(.ge-proposals-dialog) {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .ge-proposals-dialog {
+    width: 100%;
+    max-height: 70vh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: var(--ge-safe-bottom);
+  }
+  .ge-proposals-dialog .ge-hq-btn,
+  .ge-proposals-dialog .ge-confirm-yes,
+  .ge-proposals-dialog .ge-confirm-no,
+  .ge-proposals-dialog .ge-con-input,
+  .ge-prop-details summary {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  .ge-prop-details summary {
+    display: flex;
+    align-items: center;
+  }
+  .ge-prop-buttons .ge-confirm-yes,
+  .ge-prop-buttons .ge-confirm-no {
+    flex: 1;
+  }
+}
