@@ -193,7 +193,10 @@ export class FixturePlayer implements WorldApi {
   sendCommand(command: WorldCommand): Promise<CommandResult> {
     const now = Date.now();
     const state = this.store.getState();
-    const emit = (events: WorldEvent[]) => events.forEach((e) => this.store.applyEvent(e));
+    const emit = (events: WorldEvent[]) => {
+      // Like the server, the events arrive after the command has been answered.
+      setTimeout(() => events.forEach((e) => this.store.applyEvent(e)), 0);
+    };
     switch (command.type) {
       case 'factory.open':
         emit([{ kind: 'factory_opened', factory: command.factoryId, timestamp: now }]);

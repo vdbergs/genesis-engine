@@ -1,7 +1,7 @@
 import type { WorldCommand } from '@world/commands';
 import type { Factory, FactoryTier, WorldEvent } from '@world/types';
 import type { EscalationConfig, TiersConfig } from '@config/types';
-import { capIndexFor, terminalIndex } from '../../../src/escalation/ladder';
+import { capIndexFor, terminalIndex } from '@escalation/ladder';
 
 /** What the panels need from the data layer; the real `sendCommand` plugs in here. */
 export interface CommandSink {

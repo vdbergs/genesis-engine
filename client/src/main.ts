@@ -183,11 +183,25 @@ const ringOnAlert = (): void => {
   lastAlertAt = alert.timestamp;
   worldManager.alert();
 };
+// Live compact and clear events send the cleaning crew; events in a snapshot are history.
+let lastCrewEventAt = -Infinity;
+const sendCrew = (): void => {
+  const { generatedAt, events } = worldData.store.getState();
+  const after = Math.max(lastCrewEventAt, generatedAt);
+  const fresh = events.filter(
+    (e) => (e.kind === 'compact' || e.kind === 'clear') && e.timestamp > after,
+  );
+  for (const e of fresh.reverse()) {
+    lastCrewEventAt = Math.max(lastCrewEventAt, e.timestamp);
+    worldManager.handleEvent(e);
+  }
+};
 const unsubscribeWorld = [
   worldData.store.subscribe('factories', syncFactories),
   worldData.store.subscribe('usage', syncUsage),
   worldData.store.subscribe('hq', syncProxy),
   worldData.store.subscribe('events', ringOnAlert),
+  worldData.store.subscribe('events', sendCrew),
 ];
 syncFactories();
 syncUsage();

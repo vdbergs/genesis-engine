@@ -7,7 +7,7 @@
  */
 
 import * as THREE from 'three';
-import type { Factory, Usage } from '@world/types';
+import type { Factory, Usage, WorldEvent } from '@world/types';
 import { placeFactories } from './layout';
 import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from './meshes';
 
@@ -56,10 +56,13 @@ export class WorldManager extends EventTarget {
       const existing = this.factories.get(factoryId);
       if (existing) {
         existing.setFactory(factory);
+        existing.setHqDistance(Math.hypot(position.x, position.z));
         continue;
       }
       const mesh = new FactoryMesh(factory, this.createCanvas);
       mesh.group.position.set(position.x, position.y, position.z);
+      // The road to HQ is as long as the slot is far from it.
+      mesh.setHqDistance(Math.hypot(position.x, position.z));
       // Face the front (door, window) towards HQ.
       mesh.group.lookAt(0, 0, 0);
       // So it can be picked before the next render updates matrices.
@@ -76,6 +79,12 @@ export class WorldManager extends EventTarget {
 
   setProxyHealthy(healthy: boolean): void {
     this.hq.setProxyHealthy(healthy);
+  }
+
+  /** A live world event: `compact` and `clear` send the cleaning crew to the zone. */
+  handleEvent(event: WorldEvent): void {
+    if (event.kind !== 'compact' && event.kind !== 'clear') return;
+    this.factories.get(event.factory)?.handleEvent(event);
   }
 
   /** A `usage_alert` arrived: ring the CEO's phone. */

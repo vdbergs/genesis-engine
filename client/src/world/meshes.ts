@@ -6,7 +6,7 @@
  */
 
 import * as THREE from 'three';
-import type { AlertLevel, Factory, Usage } from '@world/types';
+import type { AlertLevel, Factory, Usage, WorldEvent } from '@world/types';
 import { createPainterlyMaterial } from '../render/painterly-material';
 import { GE, css } from './palette';
 import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nameplate';
@@ -16,6 +16,7 @@ import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
 import { ReviewPressMesh } from './review-press';
 import { REVIEW_PRESS_POS, zoneOffset } from './visuals';
+import { RoadMesh, roadLength } from './roads';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -289,6 +290,7 @@ export class FactoryMesh {
   private readonly zones = new Map<string, ZoneMesh>();
   private readonly dock: DockMesh;
   private readonly reviewPress: ReviewPressMesh;
+  private road: RoadMesh | null = null;
   private drawnKey = '';
   private pulsing = false;
   private hovered = false;
@@ -381,6 +383,21 @@ export class FactoryMesh {
     this.setFactory(factory);
   }
 
+  /** Lay the road to HQ for a building `distance` away from it. */
+  setHqDistance(distance: number): void {
+    const length = roadLength(distance);
+    if (this.road) {
+      this.road.setLength(length);
+    } else {
+      this.road = new RoadMesh(length);
+      this.group.add(this.road.group);
+    }
+  }
+
+  get roadMesh(): RoadMesh | null {
+    return this.road;
+  }
+
   /** Follow a factory's state; redraws the plaque only when its text or colours change. */
   setFactory(factory: Factory): void {
     this.setOpen(factory.isOpen);
@@ -458,6 +475,16 @@ export class FactoryMesh {
     return { hovered: this.hovered, selected: this.selected, level: this.wall.emissiveIntensity };
   }
 
+  /** A live `compact` or `clear` event goes to the zone working that issue. */
+  handleEvent(event: WorldEvent): void {
+    if (event.kind !== 'compact' && event.kind !== 'clear') return;
+    for (const zone of this.zones.values()) {
+      if (zone.issue !== event.issue) continue;
+      if (event.kind === 'compact') zone.compact(event.reason);
+      else zone.clear();
+    }
+  }
+
   /** Zone meshes by zone id. */
   get zoneMeshes(): ReadonlyMap<string, ZoneMesh> {
     return this.zones;
@@ -508,6 +535,11 @@ export class FactoryMesh {
     this.dock.dispose();
     this.group.remove(this.reviewPress.group);
     this.reviewPress.dispose();
+    // The road shares its strip geometry and material; it owns only its dashes.
+    if (this.road) {
+      this.group.remove(this.road.group);
+      this.road.dispose();
+    }
     disposeObject(this.group);
   }
 }
