@@ -17,6 +17,7 @@ import type { CheckState, GitHubIssue, PullRequestChecksStatus } from '../github
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import type { ModelRequest, ModelResponse } from '../providers/types.js';
 import { branchForIssue, type CreatedWorktree } from '../git/worktrees.js';
+import type { Event } from '../events/types.js';
 import type { GenesisConfig } from '../config/types.js';
 import { runIssue, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
 
@@ -331,6 +332,52 @@ describe('runIssue', () => {
     expect(notify).toHaveBeenCalledOnce();
     expect(fixture.github.getPullRequest(2).merged).toBe(false);
     expect(fixture.workspace.removed).toBe(true);
+  });
+
+  it('full climb: summary has every round\'s notes, verdicts hit the event log, rejections comment on the PR', async () => {
+    const fixture = setupFixture();
+    for (let i = 1; i <= 7; i++) {
+      fixture.provider.enqueueMany([workerDone(), verdict('reject', [`reason for round ${i}`])]);
+    }
+    const events: Event[] = [];
+    const eventLog = { record: (event: Event) => void events.push(event) };
+
+    const result = await fixture.run({ notify: vi.fn(async () => {}), eventLog, factory: 'f1' });
+
+    expect(result.outcome).toBe('needs_you');
+    const summary = fixture.github.getComments(1).join('\n');
+    for (let i = 1; i <= 7; i++) {
+      expect(summary).toContain(`Reviewer: reason for round ${i}`);
+    }
+
+    const verdicts = events.filter((event) => event.kind === 'review_verdict');
+    expect(verdicts).toHaveLength(7);
+    expect(verdicts[0]).toMatchObject({
+      factory: 'f1',
+      issue: 1,
+      role: 'reviewer',
+      model: 'sonnet',
+      verdict: 'reject',
+      notes: ['reason for round 1'],
+    });
+
+    const prComments = fixture.github.getComments(2);
+    expect(prComments).toHaveLength(7);
+    expect(prComments[2]).toContain('reason for round 3');
+  });
+
+  it('records approvals from reviewer and critic without commenting on the PR', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const events: Event[] = [];
+
+    await fixture.run({ eventLog: { record: (event) => void events.push(event) } });
+
+    expect(events.map((event) => event.kind === 'review_verdict' && [event.role, event.verdict])).toEqual([
+      ['reviewer', 'approve'],
+      ['critic', 'approve'],
+    ]);
+    expect(fixture.github.getComments(2)).toEqual([]);
   });
 
   it('risk-flagged issue starts at rung 3 (Sonnet)', async () => {

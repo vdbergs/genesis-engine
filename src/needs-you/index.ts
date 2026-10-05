@@ -10,6 +10,7 @@
 
 import type { GitHubIssue } from '../github/types.js';
 import type { EscalationHistory, NotifyFunction } from './types.js';
+import { trimNotes } from './trim.js';
 
 const NEEDS_YOU_LABEL = 'needs-you';
 
@@ -28,6 +29,11 @@ function formatSummary(issue: GitHubIssue, history: EscalationHistory): string {
     for (const attempt of history.attempts) {
       const reason = attempt.reason ? ` — ${attempt.reason}` : '';
       lines.push(`- **${attempt.model}**: ${attempt.rounds} round${attempt.rounds !== 1 ? 's' : ''}${reason}`);
+      if (attempt.notes && attempt.notes.length > 0) {
+        for (const note of trimNotes(attempt.notes)) {
+          lines.push(`  - ${note}`);
+        }
+      }
     }
   }
 
