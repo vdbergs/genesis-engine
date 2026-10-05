@@ -402,6 +402,17 @@ describe('runIssue', () => {
     expect(workerRequests(fixture.provider)[0]?.model).toBe('sonnet');
   });
 
+  it('starts at the rung the owner chose for a retry, and clears that label', async () => {
+    const fixture = setupFixture({ title: 'Fix issue', body: 'Please fix this bug', labels: ['genesis:rung-2'] });
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+
+    const result = await fixture.run();
+
+    expect(result.outcome).toBe('merged');
+    expect(workerRequests(fixture.provider)[0]?.model).toBe('opus'); // rung 2 in genesis.config.yaml
+    expect(fixture.github.getIssue(1).labels).not.toContain('genesis:rung-2');
+  });
+
   it('Bronze tier never reaches Opus', async () => {
     const fixture = setupFixture();
     enqueueReviewerRejections(fixture.provider, 5, 'reviewer failed');

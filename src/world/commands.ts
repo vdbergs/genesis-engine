@@ -5,6 +5,7 @@
  * updates state, and appends events to the log. Invalid input returns a typed error.
  */
 
+import { RETRY_RUNG_LABEL_PREFIX } from '../runner/issueRunner.js';
 import type { GenesisConfig } from '../config/types.js';
 import type { FactoryStore } from '../factory/store.js';
 import type { EventLog } from '../events/index.js';
@@ -109,7 +110,8 @@ export type WorldCommand =
 export type CommandError =
   | { command: 'factory.open' | 'factory.close'; reason: 'factory_id_unknown' }
   | { command: 'usage.raiseLimit'; reason: 'invalid_raise_value' | 'factory_not_closed' }
-  | { command: 'needsYou.retry'; reason: 'tier_cannot_reach_rung' | 'rung_index_invalid' }
+  | { command: 'needsYou.retry'; reason: 'tier_cannot_reach_rung' | 'rung_index_invalid' | 'github_unavailable' }
+  | { command: 'needsYou.dismiss'; reason: 'github_unavailable' }
   | {
       command: 'approval.approve' | 'approval.deny';
       reason: 'approvals_unavailable' | 'request_unknown' | 'already_decided';
@@ -140,7 +142,7 @@ export interface CommandDependencies {
   ladderConfig: LadderConfig;
   /** Approval requests; required for the approval.* commands. */
   approvals?: Approvals;
-  /** GitHub client; required for the ceo.approve command. */
+  /** GitHub client; ceo.approve needs it, needsYou.retry/dismiss update the issue through it. */
   github?: GitHubClient;
   /** Proposal store; required for the ceo.* commands. */
   proposalStore?: ProposalStore;
@@ -280,10 +282,35 @@ export async function handleCommand(
           },
         };
       }
+      // Hand the issue back to the run loop, starting at the chosen rung.
+      if (deps.github) {
+        const step = deps.ladderConfig.escalation[cmd.rungIndex];
+        const model = typeof step === 'string' ? step : step.model;
+        try {
+          for (let i = 0; i < terminal; i++) {
+            await deps.github.removeLabel(cmd.issueNumber, `${RETRY_RUNG_LABEL_PREFIX}${i}`);
+          }
+          await deps.github.addLabels(cmd.issueNumber, [`${RETRY_RUNG_LABEL_PREFIX}${cmd.rungIndex}`]);
+          await deps.github.removeLabel(cmd.issueNumber, 'needs-you');
+          await deps.github.removeLabel(cmd.issueNumber, 'genesis:parked');
+          await deps.github.comment(cmd.issueNumber, `**Owner:** retry from rung ${cmd.rungIndex} (${model}).`);
+        } catch {
+          return { ok: false, error: { command: 'needsYou.retry', reason: 'github_unavailable' } };
+        }
+      }
       break;
     }
 
     case 'needsYou.dismiss': {
+      // Parked: it keeps needs-you (so the run loop leaves it) but stops asking.
+      if (deps.github) {
+        try {
+          await deps.github.addLabels(cmd.issueNumber, ['genesis:parked']);
+          await deps.github.comment(cmd.issueNumber, '**Owner:** parked; not retrying for now.');
+        } catch {
+          return { ok: false, error: { command: 'needsYou.dismiss', reason: 'github_unavailable' } };
+        }
+      }
       break;
     }
 
