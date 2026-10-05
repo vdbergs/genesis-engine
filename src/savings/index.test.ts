@@ -1,8 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import { mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createProvider } from '../providers/registry.js';
+import { createProvider, headerShaperStep, type OutputShaperStep } from '../providers/registry.js';
 import type { ModelProvider } from '../providers/types.js';
 import {
   aggregateSavings,
@@ -29,6 +31,13 @@ describe('SavingsRecorder', () => {
     new SavingsRecorder(store).record({ caller: 'engineer', model: 'sonnet', location: 'cloud', stats, timestamp: 42 });
     expect(store.records).toEqual([
       { timestamp: 42, caller: 'engineer', model: 'sonnet', tokensBefore: 1000, tokensAfter: 600, tokensSaved: 400, tokensOut: 50, location: 'cloud' },
+    ]);
+  });
+
+  it('reads the list of transforms Headroom applied', () => {
+    expect(parseHeadroomHeaders({ 'x-headroom-transforms': ' a:1, output_shaper:verbosity:L2 ,' }).transforms).toEqual([
+      'a:1',
+      'output_shaper:verbosity:L2',
     ]);
   });
 
@@ -132,57 +141,90 @@ describe('recording on the model-call path', () => {
 });
 
 describe('output shaper on the model-call path', () => {
-  const config = { models: { sonnet: { provider: 'claude', id: 'x' } } };
-  const compression = { proxy: 'http://127.0.0.1:8787', route: 'all' as const, on_proxy_down: 'restart_then_pause' as const };
-  const upstream = (headroom?: object): ModelProvider => ({
-    complete: async () => ({ text: '  raw é text\n', toolCalls: [], usage: { input: 1, output: 1 }, stopReason: 'stop', headroom }),
+  // A stub in place of the Headroom proxy, sending the headers headroom-ai 0.39 sets on a
+  // response (x-headroom-tokens-before/after/saved, x-headroom-transforms) and an upstream body.
+  const TEXT = '  raw é text, nothing cut off\n\n```ts\nconst x = 1;\n```\n';
+  let server: Server;
+  let proxy: string;
+  let headers: Record<string, string>;
+
+  beforeEach(async () => {
+    headers = {};
+    server = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(200, { 'content-type': 'application/json', ...headers });
+        res.end(JSON.stringify({ message: { role: 'assistant', content: TEXT }, done: true, prompt_eval_count: 3, eval_count: 9 }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    proxy = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
+
+  afterEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const config = { models: { qwen: { provider: 'ollama', id: 'q' } } };
   const logger = () => {
     const warnings: string[] = [];
     return { warnings, warn: (m: string) => void warnings.push(m) };
   };
-
-  it('flag off: the response is the upstream one and the record has no shaped flag', async () => {
+  const call = async (shaper: boolean, options: { shaperStep?: OutputShaperStep } = {}) => {
     const store = memoryStore();
-    const provider = createProvider('sonnet', config, { claude: upstream({ tokensOutBefore: 9, tokensOutAfter: 5 }) }, {
-      savings: new SavingsRecorder(store),
-      compression: { ...compression, output_shaper: false },
-    });
-    const response = await provider.complete({ model: 'sonnet', prompt: 'hi' });
-    expect(response.text).toBe('  raw é text\n');
-    expect(store.records[0]?.shaped).toBeUndefined();
-    expect(store.records[0]?.tokensOutBefore).toBeUndefined();
+    const compression = { proxy, route: 'all' as const, on_proxy_down: 'restart_then_pause' as const, output_shaper: shaper };
+    const provider = createProvider('qwen', config, {}, { savings: new SavingsRecorder(store), compression, ...options });
+    const response = await provider.complete({ model: 'qwen', prompt: 'hi', caller: 'worker' });
+    return { response, record: store.records[0] };
+  };
+
+  it('flag off: the response text is byte for byte the upstream one and the record has no shaped flag', async () => {
+    headers = { 'x-headroom-tokens-before': '120', 'x-headroom-tokens-after': '120', 'x-headroom-transforms': 'output_shaper:verbosity:L2' };
+    const { response, record } = await call(false);
+    expect(Buffer.from(response.text, 'utf8').equals(Buffer.from(TEXT, 'utf8'))).toBe(true);
+    expect(record).not.toHaveProperty('shaped');
+    expect(record).toMatchObject({ tokensBefore: 120, tokensAfter: 120 });
   });
 
-  it('flag on: a recorded-headers fixture gives shaped=true with token counts before and after', async () => {
-    const store = memoryStore();
-    const headroom = parseHeadroomHeaders({
-      'x-headroom-tokens-before': '100',
-      'x-headroom-tokens-after': '80',
-      'x-headroom-output-tokens-before': '40',
-      'x-headroom-output-tokens-after': '25',
-    });
-    const provider = createProvider('sonnet', config, { claude: upstream(headroom) }, {
-      savings: new SavingsRecorder(store),
-      compression: { ...compression, output_shaper: true },
-    });
-    const response = await provider.complete({ model: 'sonnet', prompt: 'hi' });
-    expect(response.text).toBe('  raw é text\n');
-    expect(store.records[0]).toMatchObject({ shaped: true, tokensOutBefore: 40, tokensOutAfter: 25 });
+  it('flag on: a shaped fixture response gives shaped=true with token counts before and after', async () => {
+    headers = {
+      'x-headroom-tokens-before': '1200',
+      'x-headroom-tokens-after': '900',
+      'x-headroom-tokens-saved': '300',
+      'x-headroom-transforms': 'router:tool_search_repair,output_shaper:conv:abc123,output_shaper:verbosity:L2',
+    };
+    const { response, record } = await call(true);
+    expect(response.text).toBe(TEXT);
+    expect(record).toMatchObject({ caller: 'worker', shaped: true, tokensBefore: 1200, tokensAfter: 900, tokensSaved: 300 });
+  });
+
+  it('flag on: a call Headroom did not shape (its shaper failed, so it forwarded the request as is) records shaped=false', async () => {
+    headers = { 'x-headroom-tokens-before': '50', 'x-headroom-tokens-after': '50', 'x-headroom-transforms': 'output_shaper:conv:abc123' };
+    const { response, record } = await call(true);
+    expect(response.text).toBe(TEXT);
+    expect(record).toMatchObject({ shaped: false, tokensBefore: 50, tokensAfter: 50 });
+  });
+
+  it('flag on: with no transforms header the record leaves shaped unset rather than guessing', async () => {
+    const log = logger();
+    const { record } = await call(true, { shaperStep: headerShaperStep(log) });
+    expect(record).not.toHaveProperty('shaped');
+    expect(log.warnings).toEqual([]);
   });
 
   it('flag on: when the shaper step throws, the raw response comes back and a warning is logged', async () => {
-    const store = memoryStore();
+    headers = { 'x-headroom-transforms': 'output_shaper:verbosity:L2' };
     const log = logger();
-    const provider = createProvider('sonnet', config, { claude: upstream() }, {
-      savings: new SavingsRecorder(store),
-      compression: { ...compression, output_shaper: true },
-      shaperStep: { read: () => { throw new Error('shaper boom'); }, logger: log },
-    });
-    const response = await provider.complete({ model: 'sonnet', prompt: 'hi' });
-    expect(response.text).toBe('  raw é text\n');
+    const step: OutputShaperStep = {
+      shaped: () => {
+        throw new Error('shaper boom');
+      },
+      logger: log,
+    };
+    const { response, record } = await call(true, { shaperStep: step });
+    expect(response.text).toBe(TEXT);
     expect(log.warnings).toHaveLength(1);
     expect(log.warnings[0]).toContain('shaper boom');
-    expect(store.records[0]?.shaped).toBe(false);
+    expect(record?.shaped).toBe(false);
   });
 });

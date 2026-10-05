@@ -293,6 +293,6 @@ describe('launcher config', () => {
 describe('headroomLaunchEnv', () => {
   it('sets HEADROOM_OUTPUT_SHAPER only when the output shaper is on', () => {
     expect(headroomLaunchEnv({ ...compression, output_shaper: true })).toEqual({ HEADROOM_OUTPUT_SHAPER: '1' });
-    expect(headroomLaunchEnv(compression)).toEqual({});
+    expect(headroomLaunchEnv({ ...compression, output_shaper: false })).toEqual({ HEADROOM_OUTPUT_SHAPER: '0' });
   });
 });

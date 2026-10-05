@@ -23,11 +23,12 @@ export interface SavingsRecord {
   tokensSaved: number;
   /** Output tokens, when the response reported them. */
   tokensOut?: number;
-  /** True when the output shaper ran on this call's response; absent when it was off. */
+  /**
+   * Set only when `compression.outputShaper.enabled` is on and Headroom reported its transforms:
+   * true when its output shaper shaped this call, false when it did not. `tokensBefore` and
+   * `tokensAfter` are Headroom's counts for the same call.
+   */
   shaped?: boolean;
-  /** Output tokens before and after shaping, when the shaper reported them. */
-  tokensOutBefore?: number;
-  tokensOutAfter?: number;
   location: SavingsLocation;
 }
 
@@ -36,8 +37,8 @@ export interface HeadroomStats {
   tokensBefore?: number;
   tokensAfter?: number;
   tokensOut?: number;
-  tokensOutBefore?: number;
-  tokensOutAfter?: number;
+  /** Labels from `x-headroom-transforms`: what Headroom did to the request. */
+  transforms?: string[];
 }
 
 /** What the recorder is told about one call. */
@@ -46,7 +47,7 @@ export interface SavingsCall {
   model: string;
   location: SavingsLocation;
   stats?: HeadroomStats;
-  /** Set when the output shaper is on: true if it reported before/after counts for this response, false if it failed or reported none. */
+  /** Whether Headroom's output shaper shaped this call; undefined when the shaper is off or Headroom did not say. */
   shaped?: boolean;
   /** Epoch ms; defaults to now. */
   timestamp?: number;
@@ -77,9 +78,22 @@ export const UNKNOWN_CALLER = 'unknown';
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-/** Output-side stats the shaper reports (names unverified against the installed binary; see the PR notes). */
-export const HEADER_OUTPUT_TOKENS_BEFORE = 'x-headroom-output-tokens-before';
-export const HEADER_OUTPUT_TOKENS_AFTER = 'x-headroom-output-tokens-after';
+/** Headroom's comma-separated list of the transforms it applied to a request. */
+export const HEADER_TRANSFORMS = 'x-headroom-transforms';
+
+/**
+ * Label Headroom adds to the transforms when its output shaper changed a request
+ * (`output_shaper:verbosity:L<level>`, headroom-ai 0.39 `proxy/output_shaper.py`). The shaper
+ * steers the request (a system-prompt tail and effort routing); it never rewrites a response, and
+ * when it fails Headroom logs a warning and forwards the request unshaped.
+ */
+export const SHAPED_LABEL_PREFIX = 'output_shaper:verbosity:';
+
+/** Whether the transforms show a shaped call; undefined when Headroom reported no transforms. */
+export function shapedFromTransforms(transforms: readonly string[] | undefined): boolean | undefined {
+  if (transforms === undefined) return undefined;
+  return transforms.some((label) => label.startsWith(SHAPED_LABEL_PREFIX));
+}
 
 /** A non-negative finite number from a header value, or undefined. */
 function headerNumber(value: string | null | undefined): number | undefined {
@@ -108,14 +122,14 @@ export function parseHeadroomHeaders(
     if (saved !== undefined) after = Math.max(0, before - saved);
   }
   const out = headerNumber(get('x-headroom-tokens-output'));
-  const outBefore = headerNumber(get(HEADER_OUTPUT_TOKENS_BEFORE));
-  const outAfter = headerNumber(get(HEADER_OUTPUT_TOKENS_AFTER));
+  const transforms = get(HEADER_TRANSFORMS);
   const stats: HeadroomStats = {};
-  if (outBefore !== undefined) stats.tokensOutBefore = outBefore;
-  if (outAfter !== undefined) stats.tokensOutAfter = outAfter;
   if (before !== undefined) stats.tokensBefore = before;
   if (after !== undefined) stats.tokensAfter = after;
   if (out !== undefined) stats.tokensOut = out;
+  if (typeof transforms === 'string') {
+    stats.transforms = transforms.split(',').map((label) => label.trim()).filter((label) => label !== '');
+  }
   return stats;
 }
 
@@ -135,8 +149,6 @@ export function buildSavingsRecord(call: SavingsCall): SavingsRecord {
   };
   if (call.stats?.tokensOut !== undefined) record.tokensOut = call.stats.tokensOut;
   if (call.shaped !== undefined) record.shaped = call.shaped;
-  if (call.shaped && call.stats?.tokensOutBefore !== undefined) record.tokensOutBefore = call.stats.tokensOutBefore;
-  if (call.shaped && call.stats?.tokensOutAfter !== undefined) record.tokensOutAfter = call.stats.tokensOutAfter;
   return record;
 }
 

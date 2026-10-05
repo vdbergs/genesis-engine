@@ -16,7 +16,7 @@ import { createModelClient } from './client-factory.js';
 import type { ClaudeAuth, CompressionConfig } from '../config/types.js';
 import { OllamaProvider } from './ollama.js';
 import { OpenCodeProvider } from './opencode.js';
-import type { HeadroomStats, SavingsLocation, SavingsRecorder } from '../savings/index.js';
+import { shapedFromTransforms, type SavingsLocation, type SavingsRecorder } from '../savings/index.js';
 import {
   clampClaudeEffort,
   type ModelProvider,
@@ -75,15 +75,18 @@ export class ClaudeEffortProvider implements ModelProvider {
   }
 }
 
-/** The output shaper's repo-side step: reads its stats from a response; may throw. */
+/**
+ * The output shaper's repo-side step. The shaper itself runs in the Headroom proxy (switched on by
+ * `HEADROOM_OUTPUT_SHAPER`); this step reads whether it shaped a call, and may throw.
+ */
 export interface OutputShaperStep {
-  read(response: ModelResponse): HeadroomStats | undefined;
+  shaped(response: ModelResponse): boolean | undefined;
   logger: { warn: (message: string) => void };
 }
 
-/** Default step: the stats the adapter parsed from the response headers. */
+/** Default step: the shaper label in the transforms the adapter read from the response headers. */
 export function headerShaperStep(logger: { warn: (message: string) => void } = console): OutputShaperStep {
-  return { read: (response) => response.headroom, logger };
+  return { shaped: (response) => shapedFromTransforms(response.headroom?.transforms), logger };
 }
 
 /**
@@ -100,17 +103,13 @@ export class SavingsRecordingProvider implements ModelProvider {
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
     const response = await this.inner.complete(request);
-    let stats = response.headroom;
     let shaped: boolean | undefined;
     if (this.shaper) {
-      // The shaper runs in the Headroom proxy; this reads what it reported. A failure here must
-      // never touch the response: it comes back as the upstream sent it.
+      // A failure here must never touch the response: it comes back as the upstream sent it.
       try {
-        stats = this.shaper.read(response);
-        shaped = stats?.tokensOutBefore !== undefined && stats.tokensOutAfter !== undefined;
+        shaped = this.shaper.shaped(response);
       } catch (error) {
         shaped = false;
-        stats = response.headroom;
         this.shaper.logger.warn(
           `Output shaper failed for model "${request.model}"; returning the raw response: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -120,7 +119,7 @@ export class SavingsRecordingProvider implements ModelProvider {
       caller: request.caller,
       model: request.model,
       location: this.location,
-      stats,
+      stats: response.headroom,
       shaped,
     });
     return response;

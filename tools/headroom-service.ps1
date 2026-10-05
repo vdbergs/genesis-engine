@@ -39,17 +39,20 @@ while ($true) {
         Start-Sleep -Seconds 60
         continue
     }
-    # The output shaper is switched on by environment variable; set or clear it from the config each round.
-    # A failure here leaves the shaper off rather than stopping the proxy from starting.
-    $env:HEADROOM_OUTPUT_SHAPER = $null
+    # The output shaper is switched on by environment variable, set from the config each round.
+    # If it cannot be read (a build older than `headroom-env`, say) the proxy still starts, with
+    # the shaper off (Headroom's own default), and the warning says so.
+    $env:HEADROOM_OUTPUT_SHAPER = '0'
     $launchEnv = @(node (Join-Path $repo 'dist/cli.js') headroom-env --config $Config)
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "could not read launch env from $Config; starting with the output shaper off"
-        $launchEnv = @()
-    }
+    if ($LASTEXITCODE -ne 0) { $launchEnv = @() }
+    $shaperSet = $false
     foreach ($line in $launchEnv) {
         if ($line -notmatch '^(HEADROOM_[A-Z_]+)=(.*)$') { continue }
         Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
+        if ($Matches[1] -eq 'HEADROOM_OUTPUT_SHAPER') { $shaperSet = $true }
+    }
+    if (-not $shaperSet) {
+        Write-Warning "could not read compression.outputShaper from $Config (rebuild with npm run build?); the output shaper is OFF"
     }
     $port = [int]$launchArgs[[array]::IndexOf($launchArgs, '--port') + 1]
     & (Join-Path $PSScriptRoot 'start-headroom.ps1') -Port $port -Headroom $Headroom

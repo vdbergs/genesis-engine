@@ -85,7 +85,7 @@ async function main(): Promise<void> {
   }
 
   if (args[0] === 'headroom-env') {
-    // KEY=VALUE lines for tools/headroom-service.ps1; empty when the output shaper is off.
+    // KEY=VALUE lines for tools/headroom-service.ps1 (HEADROOM_OUTPUT_SHAPER=0 or 1).
     const at = args.indexOf('--config');
     try {
       const config = loadConfig(at >= 0 ? args[at + 1] : undefined);
