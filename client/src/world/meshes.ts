@@ -26,6 +26,7 @@ import {
 import { RoadMesh, roadLength, visitRoute } from './roads';
 import { VisitTracker, isVisitor, makeRoute, type Route, type VisitState } from './visits';
 import { VisitorsMesh } from './visitors';
+import type { FigureStyle } from './figures';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -343,7 +344,7 @@ export class FactoryMesh {
   private readonly dock: DockMesh;
   private readonly reviewPress: ReviewPressMesh;
   private road: RoadMesh | null = null;
-  private readonly visitors = new VisitorsMesh();
+  private readonly visitors: VisitorsMesh;
   private readonly visits: VisitTracker;
   private hqDistance = 0;
   private cameraDistance = 100;
@@ -359,10 +360,12 @@ export class FactoryMesh {
   constructor(
     factory: Factory,
     createCanvas: CanvasFactory = defaultCanvas,
+    private readonly style: FigureStyle = 'painterly',
     shell: FactoryShell | null = null,
   ) {
     this.createCanvas = createCanvas;
     this.shell = shell;
+    this.visitors = new VisitorsMesh(style);
     this.visits = new VisitTracker((zoneId) => this.routeTo(zoneId));
     this.group.add(this.visitors.group);
     if (shell) this.group.add(shell.group);
@@ -421,7 +424,7 @@ export class FactoryMesh {
 
     // In greybox each prop attaches to its room by name; painterly lays them round the building.
     this.dock = new DockMesh();
-    this.reviewPress = new ReviewPressMesh();
+    this.reviewPress = new ReviewPressMesh(style);
     if (shell) {
       this.halo.position.y = ANCHORS.nameplateY;
       this.nameplate.position.y = ANCHORS.nameplateY;
@@ -482,7 +485,7 @@ export class FactoryMesh {
     factory.zones.forEach((zone, index) => {
       let zoneMesh = this.zones.get(zone.id);
       if (!zoneMesh) {
-        zoneMesh = new ZoneMesh(this.createCanvas);
+        zoneMesh = new ZoneMesh(this.createCanvas, this.style);
         this.zones.set(zone.id, zoneMesh);
         (this.shell?.room('assembly') ?? this.group).add(zoneMesh.group);
       }

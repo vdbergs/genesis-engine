@@ -7,7 +7,8 @@
  */
 
 import * as THREE from 'three';
-import { AgentFigure, GoKart, ROLE_COLORS } from './figures';
+import { AgentFigure, GoKart, ROLE_COLORS, type FigureStyle } from './figures';
+import { buildGreyboxFigure, buildGreyboxGoKart, spinWheels } from './greybox/figures';
 import type { VisitKind, VisitState } from './visits';
 
 /** Distance in world units below which to show full detail; above this, show pawn. */
@@ -52,21 +53,40 @@ export class VisitorMesh {
   readonly group = new THREE.Group();
   /** The walking figure of a senior engineer or crew member; null for the go-kart. */
   readonly figure: AgentFigure | null;
+  /** The greybox go-kart's wheels; empty for everything else. */
+  private wheels: THREE.Mesh[] = [];
   private readonly pawn: THREE.Mesh;
   private readonly full: THREE.Group;
   private showingFull: boolean | undefined = undefined;
   private disposed = false;
 
-  constructor(kind: VisitKind, color: number = visitKindColor(kind)) {
+  constructor(
+    kind: VisitKind,
+    color: number = visitKindColor(kind),
+    style: FigureStyle = 'painterly',
+  ) {
     this.pawn = acquirePawn(color);
     this.pawn.visible = false;
     this.group.add(this.pawn);
 
-    if (kind === 'chief') {
+    if (kind === 'chief' && style === 'greybox') {
+      // The chief engineer rides the go-kart: a seated figure on the kart's seat.
+      const kart = buildGreyboxGoKart();
+      const rider = buildGreyboxFigure('rescue-chief').object;
+      rider.position.set(0, 0.2, -0.3);
+      kart.object.add(rider);
+      this.wheels = kart.wheels;
+      this.figure = null;
+      this.full = kart.object;
+    } else if (kind === 'chief') {
       this.figure = null;
       this.full = new GoKart(color).group;
     } else {
-      this.figure = new AgentFigure(kind === 'senior' ? 'rescue-senior' : 'cleaning-crew', color);
+      this.figure = new AgentFigure(
+        kind === 'senior' ? 'rescue-senior' : 'cleaning-crew',
+        color,
+        style,
+      );
       this.full = this.figure.group;
     }
     this.full.visible = false;
@@ -85,6 +105,7 @@ export class VisitorMesh {
       this.showingFull = showFull;
     }
     // Limbs swing and the body bobs while the figure is on show.
+    if (showFull) spinWheels(this.wheels, state.phase !== 'working', timeMs);
     if (showFull) this.figure?.update(timeMs, state.phase === 'working' ? 'idle' : 'walking');
   }
 
@@ -106,6 +127,8 @@ export class VisitorsMesh {
   readonly group = new THREE.Group();
   private visitors = new Map<string, VisitorMesh>();
 
+  constructor(private readonly style: FigureStyle = 'painterly') {}
+
   /** Sync visitors: create for new states, update positions, remove gone ones. */
   update(states: VisitState[], cameraDistance: number, timeMs = 0): void {
     const keys = new Set(states.map((s) => s.key));
@@ -119,7 +142,7 @@ export class VisitorsMesh {
     for (const state of states) {
       let visitor = this.visitors.get(state.key);
       if (!visitor) {
-        visitor = new VisitorMesh(state.kind);
+        visitor = new VisitorMesh(state.kind, undefined, this.style);
         this.visitors.set(state.key, visitor);
         this.group.add(visitor.group);
       }

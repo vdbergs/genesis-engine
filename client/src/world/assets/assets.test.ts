@@ -92,7 +92,10 @@ describe('asset slots', () => {
         if (o instanceof THREE.Mesh) meshes.push(o);
       });
       expect(meshes.length).toBeGreaterThan(0);
-      for (const m of meshes) expect(m.name.startsWith(`${name}.`)).toBe(true);
+      // Wheels are shared by every vehicle: `vehicle.wheel-*`.
+      for (const m of meshes) {
+        expect(m.name.startsWith(`${name}.`) || m.name.startsWith('vehicle.wheel-')).toBe(true);
+      }
       asset.dispose();
     }
   });

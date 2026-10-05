@@ -7,7 +7,16 @@ import type { Factory } from '@world/types';
 import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from '../meshes';
 import { createFactoryShell } from '../greybox/factory';
 import { greyboxMaterials as M } from '../greybox/palette';
-import { geo, piece, type Vec3 } from '../greybox/shapes';
+import { geo, piece } from '../greybox/shapes';
+import {
+  buildGreyboxFigure,
+  buildGreyboxGoKart,
+  buildGreyboxTruck,
+  spinWheels,
+  swingLegs,
+  type FigureRole,
+  type GreyboxVehicleParts,
+} from '../greybox/figures';
 import { GreyboxHq, type HqControl } from '../greybox/hq';
 import { DEFAULT_STYLE, parseStyle, type AssetStyle } from './style';
 
@@ -31,6 +40,10 @@ export interface BuiltAsset {
 }
 
 export interface SlotOptions {
+  /** The figure slot's role; a worker when absent. */
+  role?: FigureRole;
+  /** The style the factory builds its people and vehicles in. */
+  style?: AssetStyle;
   factory?: Factory;
   createCanvas?: CanvasFactory;
 }
@@ -79,9 +92,9 @@ const greyboxHq: SlotBuilder<HqAsset> = () => {
   };
 };
 
-const painterlyFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas }) => {
+const painterlyFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas, style }) => {
   if (!factory) throw new Error('the factory slot needs a factory');
-  const mesh = new FactoryMesh(factory, createCanvas ?? defaultCanvas);
+  const mesh = new FactoryMesh(factory, createCanvas ?? defaultCanvas, style);
   return {
     object: mesh.group,
     mesh,
@@ -90,9 +103,14 @@ const painterlyFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas }) 
   };
 };
 
-const greyboxFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas }) => {
+const greyboxFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas, style }) => {
   if (!factory) throw new Error('the factory slot needs a factory');
-  const mesh = new FactoryMesh(factory, createCanvas ?? defaultCanvas, createFactoryShell(factory));
+  const mesh = new FactoryMesh(
+    factory,
+    createCanvas ?? defaultCanvas,
+    style,
+    createFactoryShell(factory),
+  );
   return {
     object: mesh.group,
     mesh,
@@ -108,42 +126,35 @@ function shapes(name: string, parts: THREE.Mesh[]): BuiltAsset {
   return { object, dispose: () => object.removeFromParent() };
 }
 
-/** Four wheels (cylinders turned onto their side) at the corners. */
-function wheels(prefix: string, x: number, z: number, size: Vec3, y: number): THREE.Mesh[] {
-  return [-x, x].flatMap((wx) =>
-    [-z, z].map((wz) => {
-      const wheel = piece(
-        `${prefix}.wheel-${wx < 0 ? 'l' : 'r'}${wz < 0 ? 'b' : 'f'}`,
-        geo.cylinder,
-        M.wall,
-        size,
-        [wx, y, wz],
-      );
-      wheel.rotation.z = Math.PI / 2;
-      return wheel;
-    }),
-  );
+// `state` for the figure and vehicle slots: whether the person walks or the vehicle drives.
+export interface MotionState {
+  moving?: boolean;
 }
 
-// A person is 1.8 m: body 1.4 m plus a 0.4 m head.
-const greyboxFigure: SlotBuilder = () =>
-  shapes('figure', [
-    piece('figure.body', geo.cylinder, M.figure, [0.5, 1.4, 0.5], [0, 0.7, 0]),
-    piece('figure.head', geo.sphere, M.figure, [0.4, 0.4, 0.4], [0, 1.6, 0]),
-  ]);
+const isMoving = (state: unknown): boolean => (state as MotionState | undefined)?.moving ?? false;
 
-const greyboxGoKart: SlotBuilder = () =>
-  shapes('vehicle.go-kart', [
-    piece('vehicle.go-kart.body', geo.box, M.furniture, [1.2, 0.3, 2], [0, 0.35, 0]),
-    ...wheels('vehicle.go-kart', 0.6, 0.7, [0.4, 0.2, 0.4], 0.2),
-  ]);
+const greyboxFigure: SlotBuilder = ({ role }) => {
+  const parts = buildGreyboxFigure(role);
+  return {
+    object: parts.object,
+    update: (state, timeMs) => swingLegs(parts.leftLeg, parts.rightLeg, isMoving(state), timeMs),
+    dispose: () => parts.object.removeFromParent(),
+  };
+};
 
-const greyboxTruck: SlotBuilder = () =>
-  shapes('vehicle.truck', [
-    piece('vehicle.truck.cab', geo.box, M.furniture, [2, 1.8, 1.6], [0, 1.2, 1.8]),
-    piece('vehicle.truck.bed', geo.box, M.wall, [2.2, 1.6, 3.6], [0, 1.1, -1]),
-    ...wheels('vehicle.truck', 1, 1.8, [0.7, 0.4, 0.7], 0.35),
-  ]);
+const vehicleSlot =
+  (build: () => GreyboxVehicleParts): SlotBuilder =>
+  () => {
+    const parts = build();
+    return {
+      object: parts.object,
+      update: (state, timeMs) => spinWheels(parts.wheels, isMoving(state), timeMs),
+      dispose: () => parts.object.removeFromParent(),
+    };
+  };
+
+const greyboxGoKart = vehicleSlot(buildGreyboxGoKart);
+const greyboxTruck = vehicleSlot(buildGreyboxTruck);
 
 const greyboxTree: SlotBuilder = () =>
   shapes('prop.tree', [
@@ -187,4 +198,4 @@ export const buildFactory = (
   style: AssetStyle,
   factory: Factory,
   createCanvas?: CanvasFactory,
-): FactoryAsset => getSlot('factory', style)({ factory, createCanvas }) as FactoryAsset;
+): FactoryAsset => getSlot('factory', style)({ factory, createCanvas, style }) as FactoryAsset;

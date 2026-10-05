@@ -36,33 +36,54 @@ function group(name: string, position: Vec3, ...children: THREE.Object3D[]): THR
   return g;
 }
 
-/** The four walls of one storey: far walls (north, west) full height, near walls (south, east) cut to 1 m. */
-function walls(storey: number): THREE.Mesh[] {
-  const hw = WIDTH / 2;
-  const hd = DEPTH / 2;
+interface Region {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
+
+const GROUND: Region = { x0: -WIDTH / 2, x1: WIDTH / 2, z0: -DEPTH / 2, z1: DEPTH / 2 };
+/** The upper floor is a mezzanine over the north-east corner, so the ground floor stays visible from above. */
+const MEZZANINE: Region = { x0: 2.5, x1: WIDTH / 2, z0: -DEPTH / 2, z1: -0.5 };
+const GROUND_TOP = SLAB / 2;
+const SLAB_TOP = STOREY + SLAB / 2;
+
+/**
+ * The walls of one storey over a region: far walls (north, west) full height, near walls
+ * (south, east) cut to 1 m. They stand on a slab top and end level with the next slab's top.
+ */
+function walls(storey: number, region: Region, omit: readonly string[] = []): THREE.Mesh[] {
+  const { x0, x1, z0, z1 } = region;
+  const w = x1 - x0;
+  const d = z1 - z0;
+  const cx = (x0 + x1) / 2;
+  const cz = (z0 + z1) / 2;
   const sides: { side: string; height: number; size: [number, number]; at: [number, number] }[] = [
-    { side: 'north', height: STOREY, size: [WIDTH, WALL], at: [0, -hd] },
-    { side: 'west', height: STOREY, size: [WALL, DEPTH], at: [-hw, 0] },
-    { side: 'south', height: CUT, size: [WIDTH, WALL], at: [0, hd] },
-    { side: 'east', height: CUT, size: [WALL, DEPTH], at: [hw, 0] },
+    { side: 'north', height: STOREY, size: [w, WALL], at: [cx, z0] },
+    { side: 'west', height: STOREY, size: [WALL, d], at: [x0, cz] },
+    { side: 'south', height: CUT, size: [w, WALL], at: [cx, z1] },
+    { side: 'east', height: CUT, size: [WALL, d], at: [x1, cz] },
   ];
   const base = storey * STOREY + SLAB / 2;
-  return sides.flatMap(({ side, height, size: [w, d], at: [x, z] }) => [
-    piece(
-      `hq.wall-${storey}.${side}`,
-      geo.box,
-      M.wall,
-      [w, height - 0.05, d],
-      [x, base + (height - 0.05) / 2, z],
-    ),
-    piece(
-      `hq.wall-${storey}.${side}.top`,
-      geo.box,
-      M.wallCutTop,
-      [w, 0.05, d],
-      [x, base + height - 0.025, z],
-    ),
-  ]);
+  return sides
+    .filter(({ side }) => !omit.includes(side))
+    .flatMap(({ side, height, size: [sw, sd], at: [x, z] }) => [
+      piece(
+        `hq.wall-${storey}.${side}`,
+        geo.box,
+        M.wall,
+        [sw, height - 0.05, sd],
+        [x, base + (height - 0.05) / 2, z],
+      ),
+      piece(
+        `hq.wall-${storey}.${side}.top`,
+        geo.box,
+        M.wallCutTop,
+        [sw, 0.05, sd],
+        [x, base + height - 0.025, z],
+      ),
+    ]);
 }
 
 /** What the world needs from an HQ mesh, whichever style built it. */
@@ -81,7 +102,13 @@ export interface HqControl {
 export class GreyboxHq implements HqControl {
   readonly group = new THREE.Group();
   readonly floor0 = piece('hq.floor-0', geo.box, M.floor, [WIDTH, SLAB, DEPTH], [0, 0, 0]);
-  readonly floor1 = piece('hq.floor-1', geo.box, M.floor, [WIDTH, SLAB, DEPTH], [0, STOREY, 0]);
+  readonly floor1 = piece(
+    'hq.floor-1',
+    geo.box,
+    M.floor,
+    [MEZZANINE.x1 - MEZZANINE.x0, SLAB, MEZZANINE.z1 - MEZZANINE.z0],
+    [(MEZZANINE.x0 + MEZZANINE.x1) / 2, STOREY, (MEZZANINE.z0 + MEZZANINE.z1) / 2],
+  );
   private readonly fill: THREE.Mesh;
   private readonly marker: THREE.Mesh;
   private readonly plate: THREE.Mesh;
@@ -96,7 +123,7 @@ export class GreyboxHq implements HqControl {
     const hw = WIDTH / 2;
     const hd = DEPTH / 2;
 
-    // Ground floor: the board on the far wall, the garage bay in the west, the baler in the east.
+    // Ground floor: the board on the far wall, the garage bay in the west, the baler south of the mezzanine.
     const board = piece(
       'hq.board',
       geo.plane,
@@ -114,49 +141,52 @@ export class GreyboxHq implements HqControl {
     this.plate = piece('hq.baler.plate', geo.box, M.wall, [1.6, 0.2, 1.6], [0, PLATE_TOP, 0]);
     const baler = group(
       'hq.baler',
-      [hw - 2.5, 0, 0],
+      [3, 0, 2.5],
       piece('hq.baler.body', geo.box, M.furniture, [2, 0.8, 2], [0, 0.5, 0]),
       this.plate,
     );
-    this.group.add(this.floor0, board, garage, baler, ...walls(0));
+    this.group.add(this.floor0, board, garage, baler, ...walls(0, GROUND));
 
-    // Upper floor: a slab on box pillars, stacked-box stairs up to it, and the CEO's office.
+    // Upper floor: a mezzanine slab on box pillars, stacked-box stairs up to its open west edge, and the CEO's office.
+    const { x0, x1, z0, z1 } = MEZZANINE;
     const pillars = group(
       'hq.pillars',
       [0, 0, 0],
-      ...[-1, 1].flatMap((sx) =>
-        [-1, 1].map((sz) =>
+      ...[x0 + 0.2, x1 - 0.5].flatMap((x, i) =>
+        [z0 + 0.5, z1 - 0.3].map((z, j) =>
           piece(
-            `hq.pillar-${sx < 0 ? 'w' : 'e'}${sz < 0 ? 'n' : 's'}`,
+            `hq.pillar-${i}${j}`,
             geo.box,
             M.wall,
             [0.4, STOREY - SLAB, 0.4],
-            [sx * (hw - 0.6), STOREY / 2, sz * (hd - 0.6)],
+            [x, GROUND_TOP + (STOREY - SLAB) / 2, z],
           ),
         ),
       ),
     );
-    const rise = STOREY / STEPS;
+    // Six steps climb east from the ground floor; the top step is level with the slab top, not inside it.
+    const run = 0.7;
+    const rise = (SLAB_TOP - GROUND_TOP) / STEPS;
     const stairs = group(
       'hq.stairs',
-      [-1, 0, 0],
+      [x0 - STEPS * run, 0, (z0 + z1) / 2],
       ...Array.from({ length: STEPS }, (_, i) =>
         piece(
           `hq.stairs.step-${i}`,
           geo.box,
           M.furniture,
-          [1.4, rise * (i + 1), 0.7],
-          [0, (rise * (i + 1)) / 2, -1.5 + i * 0.7],
+          [run, rise * (i + 1), 1.4],
+          [run * (i + 0.5), GROUND_TOP + (rise * (i + 1)) / 2, 0],
         ),
       ),
     );
     const office = group(
       'hq.ceo-office',
-      [hw - 3.5, STOREY, -1],
-      piece('hq.ceo-office.desk', geo.box, M.furniture, [2.4, 0.8, 1.1], [0, 0.5, 0]),
-      piece('hq.ceo-office.ceo-spot', geo.box, M.wallCutTop, [0.8, 0.04, 0.8], [0, 0.12, 1.4]),
+      [(x0 + x1) / 2, SLAB_TOP, z0 + 1.2],
+      piece('hq.ceo-office.desk', geo.box, M.furniture, [2.4, 0.8, 1.1], [0, 0.4, 0]),
+      piece('hq.ceo-office.ceo-spot', geo.box, M.wallCutTop, [0.8, 0.04, 0.8], [0, 0.02, 1.4]),
     );
-    this.group.add(this.floor1, pillars, stairs, office, ...walls(1));
+    this.group.add(this.floor1, pillars, stairs, office, ...walls(1, MEZZANINE, ['west']));
 
     // Fuel gauge: a tank on the outside of the east wall; the fill and the limit ring follow usage.
     const tank = piece(

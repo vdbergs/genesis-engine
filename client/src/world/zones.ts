@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import type { Agent, Zone } from '@world/types';
-import { AgentFigure } from './figures';
+import { AgentFigure, type FigureStyle } from './figures';
 import { GE, css } from './palette';
 import { atPress } from './review-press';
 import {
@@ -176,7 +176,10 @@ export class ZoneMesh {
     CART_OFFSTAGE.z,
   ]);
 
-  constructor(createCanvas: () => HTMLCanvasElement = () => document.createElement('canvas')) {
+  constructor(
+    createCanvas: () => HTMLCanvasElement = () => document.createElement('canvas'),
+    private readonly style: FigureStyle = 'painterly',
+  ) {
     this.pad = scaledBox(padDimMat, [3, 0.04, 3], [0, 0.02, 0]);
     this.pad.castShadow = false;
     const table = scaledBox(tableMat, [1.4, 0.5, 0.7], [0, 0.29, -0.45]);
@@ -208,7 +211,7 @@ export class ZoneMesh {
     for (const agent of workingAgents) {
       let figure = this.figures.get(agent.id);
       if (!figure) {
-        figure = new AgentFigure(agent.role);
+        figure = new AgentFigure(agent.role, undefined, this.style);
         this.figures.set(agent.id, figure);
         this.group.add(figure.group);
       }
@@ -318,7 +321,7 @@ export class ZoneMesh {
   private callCrew(): void {
     this.dropCrew();
     this.crew = CREW_SPOTS.map((spot) => {
-      const figure = new AgentFigure('cleaning-crew');
+      const figure = new AgentFigure('cleaning-crew', undefined, this.style);
       // The first call places the figure; the second sends it walking in.
       figure.setSpot(CREW_OFFSTAGE);
       figure.setSpot(spot);
