@@ -44,6 +44,7 @@ function makeLadder(): LadderConfig {
     critic: { model: 'sonnet', effort: 'medium' },
     qa_report: { model: 'haiku' },
     summariser: { model: 'qwen' },
+    chief_engineer: { model: 'opus', effort: 'medium' },
   };
   return { escalation, tiers, roles, limits: { claude_max_effort: 'medium' } };
 }

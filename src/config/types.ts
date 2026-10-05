@@ -29,7 +29,8 @@ export type RoleName =
   | 'reviewer'
   | 'critic'
   | 'qa_report'
-  | 'summariser';
+  | 'summariser'
+  | 'chief_engineer';
 
 /** Factory tiers from the plan. */
 export type TierName = 'bronze' | 'silver' | 'gold';
@@ -188,6 +189,18 @@ export interface ApprovalsConfig {
   deny: ApprovalRuleConfig[];
 }
 
+/** When the Chief Engineer wakes and how much Claude usage it may spend per day. */
+export interface ChiefEngineerConfig {
+  /** Wake at least this often even when no event fired. */
+  backstop_minutes: number;
+  /** An agent silent this long counts as stalled (N). */
+  silent_agent_minutes: number;
+  /** Nothing merged for this long counts as a stall (M). */
+  no_merge_minutes: number;
+  /** Daily token budget for the Chief Engineer's own Claude calls. */
+  daily_token_cap: number;
+}
+
 /**
  * How Claude models authenticate: the owner's Claude Code login on the Max
  * subscription (Agent SDK, no API key) or a pay-per-token ANTHROPIC_API_KEY.
@@ -219,4 +232,6 @@ export interface GenesisConfig {
   watchdog?: WatchdogConfig;
   /** Approval rules; the built-in defaults apply when absent. */
   approvals?: ApprovalsConfig;
+  /** Chief Engineer wake-up and usage settings; built-in defaults apply when absent. */
+  chief_engineer?: ChiefEngineerConfig;
 }

@@ -1,0 +1,289 @@
+/**
+ * Scenario tests: each situation from the 2026-10-04 list, with the expected
+ * action, run against the real approvals policy and a recording fake world.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { ApprovalPolicy } from '../approvals/policy.js';
+import { DEFAULT_APPROVALS } from '../approvals/defaults.js';
+import { Approvals } from '../approvals/service.js';
+import { ApprovalStore } from '../approvals/store.js';
+import type { ApprovalsConfig } from '../approvals/types.js';
+import { TokenLedger } from '../caps/token-ledger.js';
+import { FakeEventLog } from '../events/fake.js';
+import { FakeProvider, createFakeResponse } from '../providers/fake.js';
+import {
+  ChiefEngineer,
+  CHIEF_ENGINEER_USAGE_CLASS,
+  DEFAULT_CHIEF_ENGINEER_CONFIG,
+  type ChiefEngineerActions,
+  type Snapshot,
+} from './index.js';
+
+const NOW = Date.UTC(2026, 9, 5, 12, 0, 0);
+const MIN = 60_000;
+const root = resolve('/work/factory');
+
+let dir: string;
+let calls: string[];
+let approvals: Approvals;
+let clock: number;
+
+const actions: ChiefEngineerActions = {
+  requeueQa: async (pr) => void calls.push(`requeueQa:${pr}`),
+  updateBranch: async (pr, branch) => void calls.push(`updateBranch:${pr}:${branch}`),
+  fix: async (pr) => void calls.push(`fix:${pr.number}`),
+  sendBack: async (pr, text) => void calls.push(`sendBack:${pr}:${text}`),
+  resetAgent: async (id) => void calls.push(`reset:${id}`),
+  reassign: async (id, issue) => void calls.push(`reassign:${id}:${issue}`),
+  prioritise: async (issues) => void calls.push(`prioritise:${issues.join(',')}`),
+  needsYou: async (message) => void calls.push(`needsYou:${message}`),
+};
+
+function build(opts: { approvals?: ApprovalsConfig; provider?: FakeProvider; cap?: number } = {}) {
+  approvals = new Approvals({
+    policy: new ApprovalPolicy(opts.approvals ?? DEFAULT_APPROVALS, ['test', 'lint', 'typecheck', 'build']),
+    store: new ApprovalStore({ stateDir: dir }),
+    events: new FakeEventLog(),
+    pollMs: 5,
+  });
+  return new ChiefEngineer({
+    factory: 'o/r',
+    repoRoot: root,
+    gate: approvals,
+    actions,
+    provider: opts.provider,
+    role: { model: 'opus', effort: 'medium' },
+    ledger: new TokenLedger({
+      dailyBudgets: { [CHIEF_ENGINEER_USAGE_CLASS]: opts.cap ?? 1000 },
+      clock: () => clock,
+    }),
+    now: () => clock,
+  });
+}
+
+const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
+  prs: [],
+  agents: [],
+  lastMergeAt: NOW,
+  criticalPath: [],
+  ...over,
+});
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'chief-'));
+  calls = [];
+  clock = NOW;
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe('scenarios', () => {
+  it('re-queues QA for a PR parked after an interrupted run', async () => {
+    const ce = build();
+    const [record] = await ce.tick(snap({ prs: [{ number: 5, branch: 'swarm/issue-5-a', qa: 'needs_human' }] }));
+    expect(calls).toEqual(['requeueQa:5']);
+    expect(record).toMatchObject({ action: 'requeue_qa', outcome: 'done' });
+    expect(record.reason).toBeTruthy();
+  });
+
+  it('updates the branch when CI broke from drift', async () => {
+    const ce = build();
+    await ce.tick(snap({ prs: [{ number: 6, branch: 'swarm/issue-6-a', ci: 'failure', ciCause: 'drift' }] }));
+    expect(calls).toEqual(['updateBranch:6:swarm/issue-6-a']);
+  });
+
+  it('asks before touching a stale lockfile, and fixes it once approved', async () => {
+    const ce = build();
+    const pending = ce.tick(
+      snap({ prs: [{ number: 7, branch: 'swarm/issue-7-a', ci: 'failure', ciCause: 'stale_lockfile' }] }),
+    );
+    await waitFor(() => approvals.list({ status: 'pending' }).length === 1);
+    expect(calls).toEqual([]);
+    const [ask] = approvals.list({ status: 'pending' });
+    expect(ask.requestedBy).toBe('chief-engineer');
+    approvals.decide(ask.id, 'approve', 'cli');
+    const [record] = await pending;
+    expect(record).toMatchObject({ action: 'fix', outcome: 'done' });
+    expect(calls).toEqual(['fix:7']);
+  });
+
+  it('resets and reassigns an agent whose branch is checked out elsewhere', async () => {
+    const ce = build();
+    await ce.tick(
+      snap({ agents: [{ id: 'worker-2', issue: 9, state: 'error', cause: 'branch_checked_out', lastActivityAt: NOW }] }),
+    );
+    expect(calls).toEqual(['reset:worker-2', 'reassign:worker-2:9']);
+  });
+
+  it('reassigns an agent that went silent on a rate limit', async () => {
+    const ce = build();
+    await ce.tick(
+      snap({
+        agents: [
+          { id: 'worker-3', issue: 10, state: 'working', cause: 'rate_limited', lastActivityAt: NOW - 20 * MIN },
+        ],
+      }),
+    );
+    expect(calls).toEqual(['reassign:worker-3:10']);
+  });
+
+  it('leaves an agent alone before it has been silent for N minutes', async () => {
+    const ce = build();
+    const out = await ce.tick(
+      snap({ agents: [{ id: 'worker-3', issue: 10, state: 'working', lastActivityAt: NOW - 5 * MIN }] }),
+    );
+    expect(out).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('sends real QA findings back to the author with instructions', async () => {
+    const ce = build();
+    await ce.tick(
+      snap({
+        prs: [
+          { number: 11, branch: 'swarm/issue-11-a', qa: 'failed', findings: ['shell injection in run()', 'symlink escape'] },
+        ],
+      }),
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^sendBack:11:.*shell injection in run\(\).*symlink escape/s);
+  });
+
+  it('fixes small QA findings itself on a swarm branch', async () => {
+    const ce = build();
+    await ce.tick(
+      snap({
+        prs: [
+          { number: 12, branch: 'swarm/issue-12-a', qa: 'failed', small: true, fixFiles: ['src/a.ts'], findings: ['missing effort'] },
+        ],
+      }),
+    );
+    expect(calls).toEqual(['fix:12']);
+  });
+
+  it('puts the critical path first when nothing has merged for M minutes', async () => {
+    const ce = build();
+    const [record] = await ce.tick(
+      snap({
+        prs: [{ number: 1, branch: 'swarm/x' }],
+        lastMergeAt: NOW - DEFAULT_CHIEF_ENGINEER_CONFIG.no_merge_minutes * MIN,
+        criticalPath: [20, 21],
+      }),
+    );
+    expect(calls).toEqual(['prioritise:20,21']);
+    expect(record.reason).toBeTruthy();
+  });
+
+  it('escalates an unknown agent error to the owner', async () => {
+    const ce = build();
+    await ce.tick(snap({ agents: [{ id: 'worker-4', state: 'error', lastActivityAt: NOW }] }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^needsYou:/);
+  });
+});
+
+describe('approval policy', () => {
+  const askForAll: ApprovalsConfig = { allow: [], ask: [{ kind: 'pr', match: '*' }], deny: [] };
+  const denyAll: ApprovalsConfig = { allow: [], ask: [], deny: [{ kind: 'pr', match: '*' }] };
+  const qa = snap({ prs: [{ number: 5, branch: 'swarm/a', qa: 'interrupted' }] });
+
+  it('never takes an ask-level action without an approval, and never retries a refused one', async () => {
+    const ce = build({ approvals: askForAll });
+    const first = ce.tick(qa);
+    await waitFor(() => approvals.list({ status: 'pending' }).length === 1);
+    expect(calls).toEqual([]);
+    approvals.decide(approvals.list({ status: 'pending' })[0].id, 'deny', 'cli', 'not now');
+    const [record] = await first;
+    expect(record.outcome).toBe('denied');
+    expect(calls).toEqual([]);
+
+    // The item clears and returns: the refused action is skipped, nobody is asked again.
+    await ce.tick(snap());
+    const [again] = await ce.tick(qa);
+    expect(again.outcome).toBe('skipped');
+    expect(approvals.list()).toHaveLength(1);
+    expect(calls).toEqual([]);
+  });
+
+  it('never attempts a denied action and never asks about it', async () => {
+    const ce = build({ approvals: denyAll });
+    const [record] = await ce.tick(qa);
+    expect(record.outcome).toBe('denied');
+    expect(calls).toEqual([]);
+    expect(approvals.list()).toEqual([]);
+    await ce.tick(snap());
+    const [again] = await ce.tick(qa);
+    expect(again.outcome).toBe('skipped');
+  });
+
+  it('does not repeat an action on an item that is still blocked', async () => {
+    const ce = build();
+    await ce.tick(qa);
+    clock += MIN;
+    expect(await ce.tick(qa)).toEqual([]);
+    expect(calls).toEqual(['requeueQa:5']);
+  });
+});
+
+describe('model judgement and usage cap', () => {
+  const qa = snap({ prs: [{ number: 5, branch: 'swarm/a', qa: 'interrupted' }] });
+
+  it('lets the model pick another valid action, and records tokens against the cap', async () => {
+    const provider = new FakeProvider([
+      createFakeResponse({
+        text: '[{"index":0,"action":"send_back","reason":"QA keeps dying here","instructions":"Split the test"}]',
+        usage: { input: 300, output: 100 },
+      }),
+    ]);
+    const ce = build({ provider });
+    await ce.tick(qa);
+    expect(provider.requests[0]).toMatchObject({ model: 'opus', effort: 'medium' });
+    expect(calls).toEqual(['sendBack:5:Split the test']);
+  });
+
+  it('ignores an action that is not valid for the item and falls back to the rule', async () => {
+    const provider = new FakeProvider([createFakeResponse({ text: '[{"index":0,"action":"prioritise"}]' })]);
+    const ce = build({ provider });
+    await ce.tick(qa);
+    expect(calls).toEqual(['requeueQa:5']);
+  });
+
+  it('does not wake the model once the daily cap is spent, and tells the owner once', async () => {
+    const provider = new FakeProvider([
+      createFakeResponse({ text: '[]', usage: { input: 900, output: 200 } }),
+    ]);
+    const ce = build({ provider, cap: 1000 });
+    await ce.tick(qa);
+    expect(provider.requests).toHaveLength(1);
+
+    clock += 31 * MIN;
+    const other = snap({ prs: [{ number: 8, branch: 'swarm/b', qa: 'interrupted' }] });
+    expect(await ce.tick(other)).toEqual([]);
+    clock += 31 * MIN;
+    expect(await ce.tick(other)).toEqual([]);
+    expect(provider.requests).toHaveLength(1);
+    expect(calls.filter((c) => c.startsWith('needsYou:'))).toHaveLength(1);
+  });
+});
+
+describe('reporting', () => {
+  it('summarises merged, blocked and decisions', async () => {
+    const ce = build();
+    ce.recordMerged(4);
+    await ce.tick(snap({ prs: [{ number: 5, branch: 'swarm/a', qa: 'interrupted' }] }));
+    const summary = ce.dailySummary();
+    expect(summary).toContain('Merged: #4');
+    expect(summary).toContain('requeue_qa [done]');
+  });
+});
+
+async function waitFor(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('condition not met');
+}
