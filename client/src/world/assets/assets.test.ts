@@ -79,7 +79,7 @@ describe('asset slots', () => {
     }
   });
 
-  it('falls back to the painterly builder when a slot has no greybox one', () => {
+  it('gives hq and factory their own greybox builders, distinct from the painterly ones', () => {
     for (const slot of ['hq', 'factory'] as const)
       expect(getSlot(slot, 'greybox')).not.toBe(getSlot(slot, 'painterly'));
   });

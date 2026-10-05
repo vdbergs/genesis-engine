@@ -306,7 +306,8 @@ export function createFactoryShell(factory: Factory): FactoryShell {
   }
 
   const chimney = part('factory.chimney', chimneyGeo, M.furniture);
-  chimney.position.set(7, 0, -3.2);
+  // Back right, just behind the far wall so it clears the fourth assembly station.
+  chimney.position.set(7, 0, -4.9);
 
   // The roller door: raised to a band over the opening when open, down to the floor when closed.
   const door = part('factory.roller-door', doorGeo, M.wallCutTop);

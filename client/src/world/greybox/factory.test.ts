@@ -238,6 +238,14 @@ describe('greybox factory', () => {
     asset.dispose();
   });
 
+  it('keeps the chimney clear of the fourth assembly station', () => {
+    const asset = build();
+    const chimney = bounds(part(asset.object, 'factory.chimney'));
+    const station = new THREE.Box3(new THREE.Vector3(6.3, 0, -3.6), new THREE.Vector3(7.5, 1.4, -2.6));
+    expect(chimney.intersectsBox(station)).toBe(false);
+    asset.dispose();
+  });
+
   it('draws the static shell in four calls', () => {
     const asset = build();
     const shell = part(asset.object, 'factory');
@@ -255,10 +263,16 @@ describe('greybox factory', () => {
       a.update(undefined, 0);
     });
     assets[0]!.mesh.setHighlight(true, true);
-    // Everything each factory draws, nameplate, halo, ring, road, zones, dock, press and visitors
-    // included; only the agent figures are left out, as they come from the figure slot.
-    const calls = assets.reduce((sum, a, i) => sum + drawCalls(a.object, figures(a, town[i]!)), 0);
+    // Everything each factory draws, nameplate, halo, ring, road, zones, dock, press and visitors.
+    // Agent figures come from the figure slot and are budgeted on their own, just below.
+    const own = assets.map((a, k) => figures(a, town[k]!));
+    const calls = assets.reduce((sum, a, k) => sum + drawCalls(a.object, own[k]), 0);
     expect(calls).toBeLessThanOrEqual(150);
+    // A figure is a handful of meshes, so the busy town's figures stay in proportion.
+    const people = own.flatMap((set) => [...set]);
+    expect(people.length).toBeGreaterThan(0);
+    const figureCalls = people.reduce((sum, f) => sum + drawCalls(f), 0);
+    expect(figureCalls / people.length).toBeLessThanOrEqual(6);
     for (const asset of assets) asset.dispose();
   });
 
