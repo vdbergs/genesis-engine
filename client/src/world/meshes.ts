@@ -16,6 +16,7 @@ import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
 import { ReviewPressMesh } from './review-press';
 import { REVIEW_PRESS_POS, zoneOffset } from './visuals';
+import { RoadMesh, roadLength } from './roads';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -289,6 +290,7 @@ export class FactoryMesh {
   private readonly zones = new Map<string, ZoneMesh>();
   private readonly dock: DockMesh;
   private readonly reviewPress: ReviewPressMesh;
+  private road: RoadMesh | null = null;
   private drawnKey = '';
   private pulsing = false;
   private hovered = false;
@@ -379,6 +381,21 @@ export class FactoryMesh {
     this.group.add(this.reviewPress.group);
 
     this.setFactory(factory);
+  }
+
+  /** Lay the road to HQ for a building `distance` away from it. */
+  setHqDistance(distance: number): void {
+    const length = roadLength(distance);
+    if (this.road) {
+      this.road.setLength(length);
+    } else {
+      this.road = new RoadMesh(length);
+      this.group.add(this.road.group);
+    }
+  }
+
+  get roadMesh(): RoadMesh | null {
+    return this.road;
   }
 
   /** Follow a factory's state; redraws the plaque only when its text or colours change. */
@@ -508,6 +525,11 @@ export class FactoryMesh {
     this.dock.dispose();
     this.group.remove(this.reviewPress.group);
     this.reviewPress.dispose();
+    // The road shares its strip geometry and material; it owns only its dashes.
+    if (this.road) {
+      this.group.remove(this.road.group);
+      this.road.dispose();
+    }
     disposeObject(this.group);
   }
 }

@@ -56,10 +56,13 @@ export class WorldManager extends EventTarget {
       const existing = this.factories.get(factoryId);
       if (existing) {
         existing.setFactory(factory);
+        existing.setHqDistance(Math.hypot(position.x, position.z));
         continue;
       }
       const mesh = new FactoryMesh(factory, this.createCanvas);
       mesh.group.position.set(position.x, position.y, position.z);
+      // The road to HQ is as long as the slot is far from it.
+      mesh.setHqDistance(Math.hypot(position.x, position.z));
       // Face the front (door, window) towards HQ.
       mesh.group.lookAt(0, 0, 0);
       // So it can be picked before the next render updates matrices.

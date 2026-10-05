@@ -9,6 +9,7 @@ import { demoFactoryCount, withDemoFactories } from './demo';
 import { GE } from './palette';
 import { WorldStore } from '../data/store';
 import type { AgentFigure } from './figures';
+import { roadLength } from './roads';
 import { figureSpot, pressSpot, REVIEW_PRESS_POS } from './visuals';
 
 /** A canvas stand-in for Node: records the text drawn on it. */
@@ -248,6 +249,25 @@ describe('WorldManager', () => {
     expect(world.factoryIds.sort()).toEqual(['a/one', 'a/two', closed.id].sort());
     expect(scene.children).toContain(world.hq.group);
     expect(world.factory(closed.id)!.isOpen).toBe(false);
+  });
+
+  it('lays a road per factory, follows layout changes and drops it with the factory', () => {
+    const { world } = setup();
+    world.sync([factory('a/one'), factory('a/two')]);
+    const one = world.factory('a/one')!;
+    const two = world.factory('a/two')!;
+    expect(one.roadMesh).not.toBeNull();
+    expect(two.roadMesh).not.toBeNull();
+    expect(one.roadMesh!.group.parent).toBe(one.group);
+    const dispose = vi.spyOn(two.roadMesh!, 'dispose');
+
+    world.sync([factory('a/one'), factory('a/three'), factory('a/four'), factory('a/five')]);
+    expect(world.factory('a/one')!.roadMesh).toBe(one.roadMesh);
+    expect(world.factory('a/three')!.roadMesh).not.toBeNull();
+    expect(dispose).toHaveBeenCalled();
+    expect(two.roadMesh!.group.parent).toBeNull();
+    const distance = Math.hypot(one.group.position.x, one.group.position.z);
+    expect(one.roadMesh!.length).toBeCloseTo(roadLength(distance));
   });
 
   it('updates in place and removes and disposes buildings that leave', () => {
