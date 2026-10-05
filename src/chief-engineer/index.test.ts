@@ -15,10 +15,13 @@ import type { ApprovalsConfig } from '../approvals/types.js';
 import { TokenLedger } from '../caps/token-ledger.js';
 import { FakeEventLog } from '../events/fake.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
+import { loadConfig } from '../config/load.js';
+import type { ChiefEngineerConfig } from '../config/types.js';
 import {
   ChiefEngineer,
   CHIEF_ENGINEER_USAGE_CLASS,
   DEFAULT_CHIEF_ENGINEER_CONFIG,
+  chiefEngineerConfig,
   type ChiefEngineerActions,
   type Snapshot,
 } from './index.js';
@@ -43,7 +46,9 @@ const actions: ChiefEngineerActions = {
   needsYou: async (message) => void calls.push(`needsYou:${message}`),
 };
 
-function build(opts: { approvals?: ApprovalsConfig; provider?: FakeProvider; cap?: number } = {}) {
+function build(
+  opts: { approvals?: ApprovalsConfig; provider?: FakeProvider; cap?: number; config?: ChiefEngineerConfig } = {},
+) {
   approvals = new Approvals({
     policy: new ApprovalPolicy(opts.approvals ?? DEFAULT_APPROVALS, ['test', 'lint', 'typecheck', 'build']),
     store: new ApprovalStore({ stateDir: dir }),
@@ -58,9 +63,10 @@ function build(opts: { approvals?: ApprovalsConfig; provider?: FakeProvider; cap
     provider: opts.provider,
     role: { model: 'opus', effort: 'medium' },
     ledger: new TokenLedger({
-      dailyBudgets: { [CHIEF_ENGINEER_USAGE_CLASS]: opts.cap ?? 1000 },
+      dailyBudgets: opts.cap === undefined ? {} : { [CHIEF_ENGINEER_USAGE_CLASS]: opts.cap },
       clock: () => clock,
     }),
+    config: opts.config,
     now: () => clock,
   });
 }
@@ -267,15 +273,40 @@ describe('approval gate on fixes and branches', () => {
     ]);
   });
 
-  it('asks, and does not fix, when a file lies outside the repo root; a denial stops it', async () => {
+  it.each([
+    ['a non-swarm branch', { branch: 'main-copy' }],
+    ['a file outside the worktree', { fixFiles: ['../elsewhere/x.ts'] }],
+    ['an absolute path', { fixFiles: ['/etc/passwd'] }],
+    ['a Windows drive path', { fixFiles: ['C:\\Windows\\x.ts'] }],
+    ['too many files', { fixFiles: ['a.ts', 'b.ts', 'c.ts', 'd.ts'] }],
+    ['no listed files', { fixFiles: [] }],
+  ])('sends small findings back instead of fixing on %s, without asking', async (_name, over) => {
     const ce = build();
-    const pending = ce.tick(fixPr({ fixFiles: ['../elsewhere/x.ts'] }));
-    await waitFor(() => approvals.list({ status: 'pending' }).length === 1);
-    expect(calls).toEqual([]);
-    approvals.decide(approvals.list({ status: 'pending' })[0].id, 'deny', 'cli', 'no');
-    const [record] = await pending;
-    expect(record.outcome).toBe('denied');
-    expect(calls).toEqual([]);
+    const [record] = await ce.tick(fixPr(over));
+    expect(record.action).toBe('send_back');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^sendBack:12:/);
+    expect(approvals.list()).toEqual([]);
+  });
+
+  it('sends a stale lockfile on a non-swarm branch back instead of fixing it', async () => {
+    const ce = build();
+    const [record] = await ce.tick(
+      snap({ prs: [{ number: 7, branch: 'feature/x', ci: 'failure', ciCause: 'stale_lockfile' }] }),
+    );
+    expect(record.action).toBe('send_back');
+    expect(calls[0]).toMatch(/^sendBack:7:/);
+  });
+
+  it('refuses a model-chosen fix out of scope and keeps the rule default', async () => {
+    const provider = new FakeProvider([
+      createFakeResponse({ text: '[{"index":0,"action":"fix","reason":"easy"}]' }),
+    ]);
+    const ce = build({ provider });
+    await ce.tick(fixPr({ branch: 'main', small: false }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^sendBack:12:/);
+    expect(approvals.list()).toEqual([]);
   });
 
   it('asks before updating a branch that is not a swarm/ branch', async () => {
@@ -289,15 +320,67 @@ describe('approval gate on fixes and branches', () => {
     expect((await pending)[0].outcome).toBe('denied');
     expect(calls).toEqual([]);
   });
+});
 
-  it('asks before fixing on a non-swarm branch', async () => {
-    const ce = build();
-    const pending = ce.tick(fixPr({ branch: 'main-copy' }));
+describe('ask and deny for every gated action', () => {
+  const cases: Array<[string, Snapshot, ApprovalsConfig['allow'][number]['kind']]> = [
+    ['requeue_qa', snap({ prs: [{ number: 5, branch: 'swarm/a', qa: 'interrupted' }] }), 'pr'],
+    ['update_branch', snap({ prs: [{ number: 6, branch: 'swarm/b', ci: 'failure', ciCause: 'drift' }] }), 'git'],
+    [
+      'fix',
+      snap({ prs: [{ number: 12, branch: 'swarm/c', qa: 'failed', small: true, findings: ['x'], fixFiles: ['src/a.ts'] }] }),
+      'file.edit',
+    ],
+    [
+      'reset_reassign',
+      snap({ agents: [{ id: 'w1', issue: 9, state: 'error', cause: 'branch_checked_out', lastActivityAt: NOW }] }),
+      'agent',
+    ],
+    [
+      'reassign',
+      snap({ agents: [{ id: 'w2', issue: 10, state: 'error', cause: 'rate_limited', lastActivityAt: NOW }] }),
+      'agent',
+    ],
+  ];
+
+  it.each(cases)('%s: asks first, does nothing on a refusal and never asks again', async (action, world, kind) => {
+    const ce = build({ approvals: { allow: [], ask: [{ kind, match: '**' }], deny: [] } });
+    const pending = ce.tick(world);
     await waitFor(() => approvals.list({ status: 'pending' }).length === 1);
     expect(calls).toEqual([]);
-    approvals.decide(approvals.list({ status: 'pending' })[0].id, 'deny', 'cli');
-    expect((await pending)[0].outcome).toBe('denied');
+    approvals.decide(approvals.list({ status: 'pending' })[0].id, 'deny', 'cli', 'no');
+    const [record] = await pending;
+    expect(record).toMatchObject({ action, outcome: 'denied' });
     expect(calls).toEqual([]);
+
+    await ce.tick(snap());
+    const [again] = await ce.tick(world);
+    expect(again.outcome).toBe('skipped');
+    expect(approvals.list()).toHaveLength(1);
+    expect(calls).toEqual([]);
+  });
+
+  it.each(cases)('%s: runs once the owner approves', async (action, world, kind) => {
+    const ce = build({ approvals: { allow: [{ kind: 'git', match: '**' }], ask: [{ kind, match: '**' }], deny: [] } });
+    const pending = ce.tick(world);
+    for (;;) {
+      await waitFor(() => approvals.list({ status: 'pending' }).length > 0 || calls.length > 0);
+      const [ask] = approvals.list({ status: 'pending' });
+      if (!ask) break;
+      expect(calls).toEqual([]);
+      approvals.decide(ask.id, 'approve', 'cli');
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect((await pending)[0]).toMatchObject({ action, outcome: 'done' });
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it.each(cases)('%s: a deny rule is never attempted and never asked about', async (action, world, kind) => {
+    const ce = build({ approvals: { allow: [{ kind: 'git', match: '**' }], ask: [], deny: [{ kind, match: '**' }] } });
+    const [record] = await ce.tick(world);
+    expect(record).toMatchObject({ action, outcome: 'denied' });
+    expect(calls).toEqual([]);
+    expect(approvals.list()).toEqual([]);
   });
 });
 
@@ -339,6 +422,22 @@ describe('model judgement and usage cap', () => {
     expect(await ce.tick(other)).toEqual([]);
     expect(provider.requests).toHaveLength(1);
     expect(calls.filter((c) => c.startsWith('needsYou:'))).toHaveLength(1);
+  });
+
+  it('enforces chief_engineer.daily_token_cap from genesis.config.yaml, with no ledger budget set', async () => {
+    const config = chiefEngineerConfig(loadConfig(join(process.cwd(), 'genesis.config.yaml')));
+    expect(config.daily_token_cap).toBe(400_000);
+    const provider = new FakeProvider([
+      createFakeResponse({ text: '[]', usage: { input: 300_000, output: 100_000 } }),
+    ]);
+    const ce = build({ provider, config });
+    await ce.tick(qa);
+    expect(provider.requests).toHaveLength(1);
+
+    clock += 31 * MIN;
+    expect(await ce.tick(snap({ prs: [{ number: 8, branch: 'swarm/b', qa: 'interrupted' }] }))).toEqual([]);
+    expect(provider.requests).toHaveLength(1);
+    expect(calls.at(-1)).toMatch(/^needsYou:.*daily usage cap/);
   });
 });
 

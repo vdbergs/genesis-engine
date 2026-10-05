@@ -19,7 +19,7 @@
 import type { ApprovalAction, GateOutcome } from '../approvals/types.js';
 import type { RequestContext } from '../approvals/service.js';
 import type { TokenLedger } from '../caps/token-ledger.js';
-import type { ChiefEngineerConfig, RoleAssignment } from '../config/types.js';
+import type { ChiefEngineerConfig, GenesisConfig, RoleAssignment } from '../config/types.js';
 import type { CheckState } from '../github/types.js';
 import type { ModelProvider } from '../providers/types.js';
 
@@ -34,6 +34,14 @@ export const DEFAULT_CHIEF_ENGINEER_CONFIG: ChiefEngineerConfig = {
 export const CHIEF_ENGINEER_USAGE_CLASS = 'chief_engineer';
 
 const MINUTE_MS = 60_000;
+
+/** The most files a fix of its own may touch; anything bigger goes back to the author. */
+export const MAX_FIX_FILES = 3;
+
+/** The Chief Engineer settings from config, or the built-in defaults. */
+export function chiefEngineerConfig(config: GenesisConfig): ChiefEngineerConfig {
+  return config.chief_engineer ?? DEFAULT_CHIEF_ENGINEER_CONFIG;
+}
 
 export type QaState = 'passed' | 'failed' | 'interrupted' | 'needs_human';
 export type CiCause = 'drift' | 'stale_lockfile' | 'other';
@@ -201,6 +209,30 @@ function describeItem(item: BlockedItem): string {
   }
 }
 
+/** Files a fix would edit: the listed ones, or the lockfile for a stale-lockfile failure. */
+function fixFiles(pr: PrState): string[] {
+  if (pr.fixFiles?.length) return pr.fixFiles;
+  return pr.ciCause === 'stale_lockfile' ? ['package-lock.json'] : [];
+}
+
+/**
+ * Why the Chief Engineer may not fix this PR itself, or null when it may: only
+ * on a swarm/ branch, and only a few listed, relative files inside the worktree.
+ * Checked before the approvals gate, so a fix out of scope is never attempted.
+ */
+export function fixOutOfScope(pr: PrState): string | null {
+  if (!pr.branch.startsWith('swarm/')) return `branch ${pr.branch} is not a swarm/ branch`;
+  const files = fixFiles(pr);
+  if (files.length === 0) return 'no files listed for the fix';
+  if (files.length > MAX_FIX_FILES) return `${files.length} files is more than a small fix (max ${MAX_FIX_FILES})`;
+  for (const file of files) {
+    if (/^([\\/]|[A-Za-z]:)/.test(file) || file.split(/[\\/]/).includes('..')) {
+      return `${file} is not a path inside the worktree`;
+    }
+  }
+  return null;
+}
+
 const findingsText = (pr: PrState): string =>
   (pr.findings ?? []).map((f) => `- ${f}`).join('\n') || '- see the QA report on the PR';
 
@@ -210,7 +242,7 @@ export function defaultDecision(item: BlockedItem): Decision {
     case 'qa_interrupted':
       return { item, action: 'requeue_qa', reason: 'QA was interrupted, not failed: run it again' };
     case 'qa_failed':
-      return item.pr.small
+      return item.pr.small && !fixOutOfScope(item.pr)
         ? {
             item,
             action: 'fix',
@@ -227,7 +259,7 @@ export function defaultDecision(item: BlockedItem): Decision {
       if (item.pr.ciCause === 'drift') {
         return { item, action: 'update_branch', reason: 'CI broke from drift: update the branch from main' };
       }
-      if (item.pr.ciCause === 'stale_lockfile') {
+      if (item.pr.ciCause === 'stale_lockfile' && !fixOutOfScope(item.pr)) {
         return {
           item,
           action: 'fix',
@@ -284,7 +316,7 @@ export function gatesFor(decision: Decision, repoRoot: string): ApprovalAction[]
     case 'update_branch':
       return [{ kind: 'git', op: 'update-from-main', ref: pr?.branch }];
     case 'fix': {
-      const files = pr?.ciCause === 'stale_lockfile' && !pr.fixFiles?.length ? ['package-lock.json'] : (pr?.fixFiles ?? []);
+      const files = pr ? fixFiles(pr) : [];
       return [
         ...files.map((path): ApprovalAction => ({ kind: 'file.edit', path, worktree: repoRoot })),
         { kind: 'git', op: 'commit', ref: pr?.branch },
@@ -322,6 +354,8 @@ function parseModelChoices(text: string, items: BlockedItem[]): Map<number, Part
     if (typeof index !== 'number' || !items[index]) continue;
     const action = entry.action as ActionName;
     if (!VALID_ACTIONS[items[index].kind].includes(action)) continue;
+    const item = items[index];
+    if (action === 'fix' && 'pr' in item && fixOutOfScope(item.pr)) continue;
     choices.set(index, {
       action,
       reason: typeof entry.reason === 'string' && entry.reason ? entry.reason : 'model choice',
@@ -372,7 +406,7 @@ export class ChiefEngineer {
     this.lastWakeAt = now;
     if (fresh.length === 0) return [];
 
-    if (!this.o.ledger.canSpend(this.o.factory, CHIEF_ENGINEER_USAGE_CLASS).allowed) {
+    if (this.capReached()) {
       const day = new Date(now).toDateString();
       if (this.capNotifiedDay !== day) {
         this.capNotifiedDay = day;
@@ -387,6 +421,16 @@ export class ChiefEngineer {
     const records: DecisionRecord[] = [];
     for (const decision of decisions) records.push(await this.execute(decision));
     return records;
+  }
+
+  /**
+   * The daily cap from config (`chief_engineer.daily_token_cap`), measured on
+   * the ledger's count for this class; a budget set on the ledger also applies.
+   */
+  private capReached(): boolean {
+    const { ledger, factory } = this.o;
+    if (ledger.getCurrentUsage(factory, CHIEF_ENGINEER_USAGE_CLASS) >= this.config.daily_token_cap) return true;
+    return !ledger.canSpend(factory, CHIEF_ENGINEER_USAGE_CLASS).allowed;
   }
 
   /** Short daily summary: merged, blocked and why, decisions taken. */
@@ -457,6 +501,12 @@ export class ChiefEngineer {
 
     if (this.refused.has(refusalKey)) return finish('skipped', 'refused earlier; not retried');
     this.handled.add(key);
+
+    const outOfScope = decision.action === 'fix' && 'pr' in decision.item ? fixOutOfScope(decision.item.pr) : null;
+    if (outOfScope) {
+      this.refused.add(refusalKey);
+      return finish('denied', `fix out of scope: ${outOfScope}`);
+    }
 
     const item = decision.item;
     const issue = 'pr' in item ? item.pr.issue : 'agent' in item ? item.agent.issue : undefined;
