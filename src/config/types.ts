@@ -153,6 +153,13 @@ export interface ToolsConfig {
   allowed_commands: string[];
   /** Maximum number of bytes to return from a single tool call result. */
   max_output_bytes: number;
+  /**
+   * The command a worker must pass before its work counts as done; it should run what CI
+   * runs (typecheck, lint, tests, build). Defaults to `test`.
+   */
+  verify_command?: string;
+  /** Timeout for the verify command, which takes minutes, not the 30 s of other commands. */
+  verify_timeout_ms?: number;
 }
 
 export interface DispatcherConfig {

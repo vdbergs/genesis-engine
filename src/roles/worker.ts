@@ -12,7 +12,7 @@
 import type { RoleAssignment } from '../config/types.js';
 import { clampClaudeEffort, type ModelProvider, ProviderError } from '../providers/types.js';
 import type { GitHubIssue } from '../github/types.js';
-import { createToolDefinitions, executeTool, ToolError } from '../tools/index.js';
+import { createToolDefinitions, executeTool, ToolError, verifyToolsConfig } from '../tools/index.js';
 import type { ToolsConfig } from '../config/types.js';
 
 /** Parameters for running a worker. */
@@ -157,7 +157,7 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
         const testResult = await executeTool(
           { name: 'run_command', input: { command: testCommand } },
           worktree,
-          toolsConfig || defaultToolsConfig(),
+          verifyToolsConfig(toolsConfig || defaultToolsConfig(), testCommand),
         );
         testOutput = testResult;
         // Test completed; consider it passing and return done.

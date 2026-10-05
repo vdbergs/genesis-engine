@@ -72,7 +72,11 @@ context:
 
 tools:
   command_timeout_ms: 30000 # timeout for run_command (30 seconds)
-  allowed_commands: [test, lint, typecheck, build] # allow-listed commands workers can run
+  allowed_commands: [test, lint, typecheck, build, verify] # allow-listed commands workers can run
+  # A worker's work counts as done only when this passes: it runs what CI runs
+  # (typecheck, lint, tests, build), so CI and the reviewers see finished work.
+  verify_command: verify
+  verify_timeout_ms: 900000 # 15 minutes; the full suite takes minutes on a busy machine
   max_output_bytes: 100000 # cap output size at 100 KB per tool call
 
 dispatcher:

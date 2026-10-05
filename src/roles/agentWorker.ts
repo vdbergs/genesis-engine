@@ -28,7 +28,7 @@ import {
   type AgentQuery,
   type ClaudeAgentConfig,
 } from '../providers/claude-agent.js';
-import { executeTool, ToolError } from '../tools/index.js';
+import { executeTool, ToolError, verifyToolsConfig } from '../tools/index.js';
 import type { WorkerResult } from './worker.js';
 import { buildUserPrompt } from './worker.js';
 
@@ -85,6 +85,9 @@ function insideWorktree(worktree: string, target: string): boolean {
 
 const BLOCKED_COMMANDS = /(^|[\s;&|(])(git\s+push|gh|curl|wget)(\s|$)/;
 
+/** `npm run format` and `prettier --write .`: reformat every file, so the diff fills with unrelated changes. */
+const WHOLE_REPO_FORMAT = /(^|[\s;&|(])(npm\s+run\s+format|(npx\s+)?prettier\s+(--write|-w)\s+\.(\/)?(\s|$))/;
+
 /**
  * Git commands that move branches or worktrees. The orchestrator owns the branch;
  * on 2026-10-05 a worker's session switched the main checkout to its issue branch.
@@ -125,6 +128,12 @@ export function guardToolUse(
     if (BLOCKED_COMMANDS.test(command)) {
       return deny('git push, gh, curl and wget are not allowed; the orchestrator publishes your work');
     }
+    if (WHOLE_REPO_FORMAT.test(command)) {
+      return deny(
+        'Formatting the whole repository is not allowed: reviewers reject unrelated changes. ' +
+          'Format only the files you changed, e.g. `npx prettier --write src/a.ts`.',
+      );
+    }
     if (BRANCH_COMMANDS.test(command)) {
       return deny(
         'Switching branches, stashing, hard resets and worktree commands are not allowed; stay on the branch you were given. ' +
@@ -154,6 +163,8 @@ function buildSystemPrompt(rejectionNotes: string[], handoffNote?: string): stri
     'Your working directory is a git worktree of the repository. Stay inside it: use relative paths.',
     'Do not push, open pull requests or call GitHub; the orchestrator publishes your work.',
     'When you are done making changes, stop; the tests will be run to verify your work.',
+    'Before you stop, run `npm run verify` (typecheck, lint, tests and build, the same as CI) and fix what fails.',
+    'Change only what the issue needs: no reformatting or tidying of files you did not otherwise change.',
   ];
   if (handoffNote) {
     parts.push('', 'Previous session notes:', handoffNote);
@@ -299,7 +310,11 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
 
     // The model says it is done: run the tests to verify.
     try {
-      testOutput = executeTool({ name: 'run_command', input: { command: testCommand } }, worktree, toolsConfig);
+      testOutput = executeTool(
+        { name: 'run_command', input: { command: testCommand } },
+        worktree,
+        verifyToolsConfig(toolsConfig, testCommand),
+      );
       return result('done', { commitSha: '' });
     } catch (error) {
       testOutput = error instanceof ToolError ? error.message : String(error);

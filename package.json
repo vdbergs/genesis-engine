@@ -15,6 +15,7 @@
     "build": "tsc -p tsconfig.build.json && npm run build -w client",
     "typecheck": "tsc --noEmit && npm run typecheck -w client",
     "lint": "eslint .",
+    "verify": "npm run typecheck && npm run lint && npm test && npm run build",
     "test": "vitest run && npm test -w client",
     "test:e2e": "npm run test:e2e -w client",
     "format": "prettier --write .",
