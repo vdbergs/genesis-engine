@@ -16,7 +16,8 @@
     "types": ["vite/client", "node"],
     "paths": {
       "@world/*": ["../src/world/*"],
-      "@config/*": ["../src/config/*"]
+      "@config/*": ["../src/config/*"],
+      "@escalation/*": ["../src/escalation/*"]
     }
   },
   "include": ["src", "e2e", "vite.config.ts", "playwright.config.ts"]

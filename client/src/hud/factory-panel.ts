@@ -141,11 +141,13 @@ export function mountFactoryPanel(
       .send(factorySwitchCommand(id, toggle.checked))
       .catch((err: unknown) => {
         error.textContent = err instanceof Error ? err.message : String(err);
+        // Revert toggle on error since the command failed.
+        toggle.checked = !toggle.checked;
       })
       .finally(() => {
         toggle.disabled = false;
-        // State changes only when the server's events come back; until then show the real one.
-        if (!panel.hidden && factoryId === id) render();
+        // Don't re-render here; wait for the server event to update the store via subscribe.
+        // This allows optimistic updates: toggle shows user intent immediately, not store state.
       });
   });
   closeBtn.addEventListener('click', () => close());
