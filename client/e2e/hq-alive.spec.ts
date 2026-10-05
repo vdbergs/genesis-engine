@@ -43,11 +43,12 @@ test('limit: red gauge, CEO waiting with the phone out, baler stops when the pro
 });
 
 test('looping fixture state in one page does not leak geometries', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   await page.goto('/?fixture=limit');
   await page.waitForFunction(() => window.__genesis?.fps > 0);
-  // Two loops first, so every bale has been drawn once; then compare across two more.
-  for (let i = 0; i < 2; i++) {
+  // Three loops first, so every bale has been drawn once (the last takes about two
+  // loops to appear); then compare across two more.
+  for (let i = 0; i < 3; i++) {
     await balerBecomes(page, false);
     await balerBecomes(page, true);
   }

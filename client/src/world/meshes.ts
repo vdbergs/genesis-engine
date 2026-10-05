@@ -16,7 +16,9 @@ import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
 import { ReviewPressMesh } from './review-press';
 import { REVIEW_PRESS_POS, zoneOffset } from './visuals';
-import { RoadMesh, roadLength } from './roads';
+import { RoadMesh, roadLength, visitRoute } from './roads';
+import { VisitTracker, isVisitor, type Route, type VisitState } from './visits';
+import { VisitorsMesh } from './visitors';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -291,6 +293,12 @@ export class FactoryMesh {
   private readonly dock: DockMesh;
   private readonly reviewPress: ReviewPressMesh;
   private road: RoadMesh | null = null;
+  private readonly visitors = new VisitorsMesh();
+  private readonly visits: VisitTracker;
+  private hqDistance = 0;
+  private cameraDistance = 100;
+  private lastVisitMs: number | null = null;
+  private zoneIds: string[] = [];
   private drawnKey = '';
   private pulsing = false;
   private hovered = false;
@@ -300,6 +308,8 @@ export class FactoryMesh {
 
   constructor(factory: Factory, createCanvas: CanvasFactory = defaultCanvas) {
     this.createCanvas = createCanvas;
+    this.visits = new VisitTracker((zoneId) => this.routeTo(zoneId));
+    this.group.add(this.visitors.group);
     const body = box(6, 5, 6, this.wall);
     body.position.y = 2.5;
 
@@ -385,6 +395,7 @@ export class FactoryMesh {
 
   /** Lay the road to HQ for a building `distance` away from it. */
   setHqDistance(distance: number): void {
+    this.hqDistance = distance;
     const length = roadLength(distance);
     if (this.road) {
       this.road.setLength(length);
@@ -427,16 +438,33 @@ export class FactoryMesh {
         this.zones.set(zone.id, zoneMesh);
         this.group.add(zoneMesh.group);
       }
-      zoneMesh.update(zone);
+      // Rescues and the crew walk in from HQ rather than standing in the zone.
+      zoneMesh.update({ ...zone, agents: zone.agents.filter((a) => !isVisitor(a)) });
       const at = zoneOffset(index, factory.zones.length);
       zoneMesh.group.position.set(at.x, 0, at.z);
     });
+
+    this.zoneIds = factory.zones.map((z) => z.id);
+    this.visits.sync(factory);
 
     // Sync dock
     this.dock.update(factory.dockQueue);
 
     // Sync review press
     this.reviewPress.update(factory);
+  }
+
+  /** Route from HQ to a zone's bench, or null if the zone is unknown. */
+  private routeTo(zoneId: string): Route | null {
+    const index = this.zoneIds.indexOf(zoneId);
+    if (index < 0) return null;
+    const at = zoneOffset(index, this.zoneIds.length);
+    return visitRoute(this.hqDistance, at.x, { x: 0, z: 0.8 });
+  }
+
+  /** Where each rescue and crew visitor of this factory stands. */
+  get visitStates(): VisitState[] {
+    return this.visits.states();
   }
 
   private setOpen(open: boolean): void {
@@ -511,10 +539,16 @@ export class FactoryMesh {
     }
     // Animate review press
     this.reviewPress.tick(timeMs);
+    // Advance visitors by elapsed time.
+    const dtMs = this.lastVisitMs === null ? 0 : Math.min(timeMs - this.lastVisitMs, 100);
+    this.lastVisitMs = timeMs;
+    this.visits.step(dtMs);
+    this.visitors.update(this.visits.states(), this.cameraDistance, timeMs);
   }
 
   /** Size the nameplate for its distance from the camera. */
   setPlateDistance(distance: number): void {
+    this.cameraDistance = distance;
     const k = plateScale(distance);
     this.nameplate.scale.set(PLATE_SCALE.x * k, PLATE_SCALE.y * k, 1);
     this.halo.scale.set((PLATE_SCALE.x + 1.2) * k, (PLATE_SCALE.y + 1) * k, 1);
@@ -531,6 +565,8 @@ export class FactoryMesh {
       zone.dispose();
     }
     this.zones.clear();
+    this.group.remove(this.visitors.group);
+    this.visitors.dispose();
     this.group.remove(this.dock.group);
     this.dock.dispose();
     this.group.remove(this.reviewPress.group);
