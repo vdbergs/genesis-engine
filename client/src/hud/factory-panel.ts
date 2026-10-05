@@ -157,6 +157,8 @@ export function mountFactoryPanel(
     factoryId = id;
     render();
     modal.open({ focus: options.focus !== false });
+    // Already open (switching factories from the list): modal.open is a no-op, so refocus here.
+    if (options.focus !== false) panel.focus();
   }
 
   function close(): void {

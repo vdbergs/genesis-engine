@@ -14,6 +14,8 @@ interface ModalEntry {
   focusDialog: boolean;
   fallbackFocus?: HTMLElement;
   opener: HTMLElement | null;
+  // Tab is only held inside once focus was moved in.
+  trapping: boolean;
   onClosed?: () => void;
 }
 
@@ -36,6 +38,7 @@ class ModalManager {
       e.stopPropagation();
       (top.onEscape ?? (() => this.close(top)))();
     } else if (e.key === 'Tab') {
+      if (!top.trapping) return;
       const items = [...top.dialog.querySelectorAll<HTMLElement>(FOCUSABLE)];
       if (items.length === 0) {
         e.preventDefault();
@@ -73,6 +76,7 @@ class ModalManager {
     entry.dialog.hidden = false;
     entry.backdrop.hidden = false;
     this.stack.push(entry);
+    entry.trapping = focus;
     if (focus) focusEntry(entry);
   }
 
@@ -81,6 +85,7 @@ class ModalManager {
     const index = this.stack.indexOf(entry);
     if (index < 0) return;
     const wasTop = index === this.stack.length - 1;
+    const hadFocus = entry.dialog.contains(document.activeElement);
     this.stack.splice(index, 1);
 
     entry.dialog.hidden = true;
@@ -91,11 +96,18 @@ class ModalManager {
 
     if (this.stack.length === 0) {
       document.removeEventListener('keydown', this.onKey, true);
-      if (restoreFocus && opener?.isConnected) opener.focus();
+      if (restoreFocus) {
+        const target = opener?.isConnected ? opener : entry.fallbackFocus;
+        if (target?.isConnected) target.focus();
+      }
     } else if (wasTop) {
       const next = this.top()!;
       next.backdrop.hidden = false;
-      if (restoreFocus) focusEntry(next);
+      // Never leave focus on the hidden dialog, even when the caller skips restoring it.
+      if (restoreFocus || hadFocus) {
+        next.trapping = true;
+        focusEntry(next);
+      }
     }
   }
 
@@ -134,6 +146,7 @@ export function makeModal(
     focusDialog: options.focusDialog ?? false,
     fallbackFocus: options.fallbackFocus,
     opener: null,
+    trapping: false,
     // The manager can close an entry itself (default Esc, closeAll).
     onClosed: () => {
       shown = false;

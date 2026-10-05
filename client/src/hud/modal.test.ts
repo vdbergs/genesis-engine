@@ -281,4 +281,79 @@ describe('modal manager', () => {
     expect(escaped).toBe(true);
     expect(dialog.hidden).toBe(false); // onEscape prevents default close
   });
+  const addButtons = (dialog: HTMLElement): HTMLElement[] => {
+    const extra = document.createElement('button');
+    extra.textContent = 'Second';
+    dialog.append(extra);
+    return [...dialog.querySelectorAll<HTMLElement>('button')];
+  };
+  const press = (key: string, shiftKey = false): KeyboardEvent => {
+    const e = new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true });
+    document.dispatchEvent(e);
+    return e;
+  };
+
+  it('wraps Tab from last to first and Shift+Tab from first to last', () => {
+    const { backdrop, dialog } = createDialog('modal1');
+    const modal = makeModal(dialog, backdrop);
+    const [first, last] = addButtons(dialog) as [HTMLElement, HTMLElement];
+    modal.open();
+    last.focus();
+    expect(press('Tab').defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(press('Tab', true).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(last);
+    first.focus();
+    expect(press('Tab').defaultPrevented).toBe(false);
+  });
+
+  it('Esc on the top modal returns focus to the modal below, not the original trigger', () => {
+    const { backdrop: b1, dialog: d1 } = createDialog('modal1');
+    const { backdrop: b2, dialog: d2 } = createDialog('modal2');
+    const trigger = document.createElement('button');
+    document.body.prepend(trigger);
+    trigger.focus();
+    makeModal(d1, b1).open();
+    makeModal(d2, b2).open();
+    press('Escape');
+    expect(d2.hidden).toBe(true);
+    expect(b1.hidden).toBe(false);
+    expect(document.activeElement).toBe(d1);
+    press('Escape');
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('closing the top with restoreFocus: false still moves focus off the hidden dialog', () => {
+    const { backdrop: b1, dialog: d1 } = createDialog('modal1');
+    const { backdrop: b2, dialog: d2 } = createDialog('modal2');
+    makeModal(d1, b1).open();
+    const top = makeModal(d2, b2);
+    top.open();
+    top.close({ restoreFocus: false });
+    expect(b1.hidden).toBe(false);
+    expect(d1.contains(document.activeElement)).toBe(true);
+  });
+
+  it('falls back to fallbackFocus when the opener was removed', () => {
+    const { backdrop, dialog } = createDialog('modal1');
+    const fallback = document.createElement('button');
+    const opener = document.createElement('button');
+    document.body.prepend(fallback, opener);
+    opener.focus();
+    const modal = makeManagedModal(dialog, backdrop, { fallbackFocus: fallback });
+    modal.open();
+    opener.remove();
+    modal.close();
+    expect(document.activeElement).toBe(fallback);
+  });
+
+  it('a modal opened with focus: false does not trap Tab', () => {
+    const { backdrop, dialog } = createDialog('modal1');
+    const outside = document.createElement('button');
+    document.body.prepend(outside);
+    outside.focus();
+    makeModal(dialog, backdrop).open({ focus: false });
+    expect(press('Tab').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(outside);
+  });
 });
