@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import type { AlertLevel, Factory, Usage } from '@world/types';
+import { createPainterlyMaterial } from '../render/painterly-material';
 import { GE, css } from './palette';
 import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nameplate';
 
@@ -34,8 +35,8 @@ export function gaugeColor(usage: Usage | null): number {
   return GAUGE_COLOR[usage?.alertLevel ?? 'green'];
 }
 
-function lambert(color: number): THREE.MeshLambertMaterial {
-  return new THREE.MeshLambertMaterial({ color });
+function lambert(color: number): THREE.MeshToonMaterial {
+  return createPainterlyMaterial(color);
 }
 
 function box(w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
@@ -223,7 +224,7 @@ export class FactoryMesh {
   private readonly roof = lambert(GE.terracotta);
   private readonly trim = lambert(GE.tierSilver);
   private readonly chimney = lambert(GE.slate);
-  private readonly windowMat = new THREE.MeshLambertMaterial({ color: GE.ochre });
+  private readonly windowMat = createPainterlyMaterial(GE.ochre);
   private readonly shutter: THREE.Mesh;
   private readonly selectRing: THREE.Mesh;
   private readonly plaqueCanvas: HTMLCanvasElement;
@@ -276,7 +277,8 @@ export class FactoryMesh {
     this.nameplate = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.plaqueTexture,
-        depthWrite: false,
+        // Writes depth so the ink-outline pass edges the plaque, not the roof behind it.
+        depthWrite: true,
         fog: false,
         toneMapped: false,
       }),
