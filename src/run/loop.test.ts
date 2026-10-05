@@ -126,6 +126,36 @@ describe('RunLoop', () => {
       expect(callCount).toBe(2);
     });
 
+    it('overlapping ticks never run past the concurrency cap', async () => {
+      const issues: GitHubIssue[] = [1, 2, 3].map((number) => ({
+        number,
+        title: `Issue ${number}`,
+        body: 'Independent',
+        labels: [],
+        state: 'open',
+      }));
+      // GitHub is slower than the poll interval, so the next tick starts mid-pick.
+      mockGitHub.listOpenIssues = vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return issues;
+      });
+      const run = vi.fn(() => new Promise<'success'>(() => undefined));
+      const loop = new RunLoop({
+        factoryId: 'test-factory',
+        github: mockGitHub,
+        runner: { run },
+        canStartNewIssue,
+        isClaudePaused,
+        maxConcurrent: 2,
+      });
+
+      await Promise.all([loop.tickOnce(), loop.tickOnce(), loop.tickOnce()]);
+      await loop.tickOnce();
+      await loop.tickOnce();
+
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+
     it('handles runner errors without killing the loop', async () => {
       const issue: GitHubIssue = {
         number: 1,

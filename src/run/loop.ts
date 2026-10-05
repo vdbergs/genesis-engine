@@ -91,6 +91,8 @@ interface RunState {
 export class RunLoop {
   private options: RunLoopOptions;
   private state: RunState;
+  /** True while a tick is picking an issue. */
+  private picking = false;
   private pollingInterval: NodeJS.Timeout | null = null;
 
   constructor(options: RunLoopOptions) {
@@ -162,6 +164,21 @@ export class RunLoop {
    * Used for testing and the --once flag.
    */
   async tickOnce(): Promise<void> {
+    // A tick awaits GitHub before it counts the issue it picked. Overlapping ticks
+    // would both see a free slot and run past the concurrency cap, so a tick that
+    // starts while another is picking skips.
+    if (this.picking) {
+      return;
+    }
+    this.picking = true;
+    try {
+      await this.pickNext();
+    } finally {
+      this.picking = false;
+    }
+  }
+
+  private async pickNext(): Promise<void> {
     // Don't take new work if shutting down.
     if (this.state.isShuttingDown) {
       return;
