@@ -7,7 +7,7 @@ import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { buildRunLoop } from './run/compose.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
-import { SavingsStore } from './savings/index.js';
+import { SavingsRecorder, SavingsStore } from './savings/index.js';
 import { LiveSources } from './serve/live.js';
 import { StatusLineFileSource } from './usage/readings.js';
 import { FactoryStore } from './factory/store.js';
@@ -20,6 +20,21 @@ import { ReferencesCommand } from './commands/references.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from './approvals/index.js';
 import { CeoCommand } from './commands/ceo.js';
 import { ProposalStore } from './ceo/index.js';
+import { ChatStore } from './ceo/chat.js';
+import { RoutingProvider } from './run/realRunner.js';
+import { createClaudeBackends } from './providers/registry.js';
+import type { ModelProvider } from './providers/types.js';
+
+/** A provider built on its first call (a failure to build surfaces on that call, not at startup). */
+function lazyProvider(build: () => ModelProvider): ModelProvider {
+  let provider: ModelProvider | undefined;
+  return {
+    complete: (request) => {
+      provider ??= build();
+      return provider.complete(request);
+    },
+  };
+}
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -187,12 +202,13 @@ async function main(): Promise<void> {
         console.warn(`GITHUB_TOKEN is not set: ${factoryId} shows no in-flight issue or open PRs.`);
       }
 
+      const savings = new SavingsStore({ stateDir });
       const server = new GenesisServer(
         { port, staticDir },
         {
           config,
           factoryStore: new FactoryStore({ stateDir }),
-          savings: new SavingsStore({ stateDir }),
+          savings,
           eventLog,
           usageState: {
             weeklyLimit: config.usage?.weekly_limit_default ?? 0.5,
@@ -227,6 +243,9 @@ async function main(): Promise<void> {
           }),
           github,
           proposalStore: new ProposalStore({ stateDir }),
+          chatStore: new ChatStore({ stateDir }),
+          // Built on the first chat message, so a server without Headroom settings still starts.
+          provider: lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings))),
           configPath: resolveConfigPath(configPath),
           references: {
             repoRoot: process.cwd(),

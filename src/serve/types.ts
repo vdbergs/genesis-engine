@@ -15,6 +15,8 @@ import type { GitRunner } from '../git/worktrees.js';
 import type { UsageReadingsSource } from '../usage/readings.js';
 import type { LiveData } from './live.js';
 import type { ProposalStore } from '../ceo/index.js';
+import type { ChatStore } from '../ceo/chat.js';
+import type { ModelProvider } from '../providers/types.js';
 import type { SavingsStore } from '../savings/index.js';
 
 /** Server configuration. */
@@ -46,6 +48,10 @@ export interface ServeDependencies {
   github?: GitHubClient;
   /** Proposal store; required for the ceo.* commands. */
   proposalStore?: ProposalStore;
+  /** Chat store; required for the CEO chat endpoint. */
+  chatStore?: ChatStore;
+  /** Model provider for CEO chat and planning. */
+  provider?: ModelProvider;
   /**
    * Reference board: the repo checkout whose docs/visual/references the panel lists. `github`
    * and `gitRunner` let it add references through a PR; without `github`, POST answers 501.

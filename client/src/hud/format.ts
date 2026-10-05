@@ -141,7 +141,9 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
     case 'escalation':
       return `Issue ${ref(event.issue)} moved up to rung ${event.rung}: ${event.reason}`;
     case 'verdict':
-      return `${event.role} ${event.pass ? 'passed' : 'rejected'} issue ${ref(event.issue)}`;
+      return event.stage === 'plan'
+        ? `plan reviewer ${event.pass ? 'approved' : 'rejected'} the plan for issue ${ref(event.issue)}`
+        : `${event.role} ${event.pass ? 'passed' : 'rejected'} issue ${ref(event.issue)}`;
     case 'compact':
       return `Compacted context on issue ${ref(event.issue)}: ${event.reason}`;
     case 'clear':

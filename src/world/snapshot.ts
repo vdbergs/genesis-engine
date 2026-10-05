@@ -163,6 +163,7 @@ export function mapEventToWorldEvent(event: Event): WorldEvent | null {
         factory: event.factory,
         issue: event.issue,
         role,
+        ...(event.role === 'plan_reviewer' ? { stage: 'plan' as const } : {}),
         pass: event.pass,
         timestamp: event.timestamp,
       };

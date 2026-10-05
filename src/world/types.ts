@@ -160,6 +160,8 @@ export type WorldEvent =
       factory: string;
       issue: number;
       role: VisibleRole;
+      /** 'plan' for a plan review before coding; absent for code reviews. */
+      stage?: 'plan';
       pass: boolean;
       timestamp: number;
     }

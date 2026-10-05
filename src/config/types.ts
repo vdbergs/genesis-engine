@@ -89,7 +89,10 @@ export interface RoleAssignment {
   effort?: Effort;
 }
 
-export type RolesConfig = Record<RoleName, RoleAssignment>;
+export type RolesConfig = Record<RoleName, RoleAssignment> & {
+  /** Approves the worker's plan before coding (plan_review); falls back to `reviewer`. */
+  plan_reviewer?: RoleAssignment;
+};
 
 /** One rung of the escalation ladder: a model takes over with full rejection notes. */
 export interface EscalationRung {
@@ -257,4 +260,13 @@ export interface GenesisConfig {
   chief_engineer?: ChiefEngineerConfig;
   /** CEO planner settings; built-in defaults apply when absent. */
   ceo?: CeoConfig;
+  /** Plan review before coding (see src/roles/plan.ts). Off when absent. */
+  plan_review?: PlanReviewConfig;
+}
+
+/** Plan review: the worker's model writes a plan; `roles.plan_reviewer` approves it before coding. */
+export interface PlanReviewConfig {
+  enabled: boolean;
+  /** Plans written and reviewed before the worker goes ahead anyway with the notes. */
+  max_rounds: number;
 }

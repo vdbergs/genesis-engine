@@ -402,6 +402,25 @@ describe('runIssue', () => {
     expect(workerRequests(fixture.provider)[0]?.model).toBe('sonnet');
   });
 
+  it('with plan review on, the approved plan becomes the worker brief and the review is logged', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([
+      createFakeResponse({ text: 'PLAN: change src/a.ts; test it in src/a.test.ts' }),
+      verdict('approve'),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+    const recorded: unknown[] = [];
+
+    const result = await fixture.run({ planReview: { maxRounds: 2 }, eventLog: { record: (e) => recorded.push(e) } });
+
+    expect(result.outcome).toBe('merged');
+    expect(systemPrompt(workerRequests(fixture.provider)[0])).toContain('Approved plan');
+    expect(systemPrompt(workerRequests(fixture.provider)[0])).toContain('PLAN: change src/a.ts');
+    expect(recorded).toContainEqual(expect.objectContaining({ kind: 'review_verdict', role: 'plan_reviewer', pass: true }));
+  });
+
   it('starts at the rung the owner chose for a retry, and clears that label', async () => {
     const fixture = setupFixture({ title: 'Fix issue', body: 'Please fix this bug', labels: ['genesis:rung-2'] });
     fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
