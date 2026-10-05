@@ -1,20 +1,31 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as THREE from 'three';
 import { VisitorMesh, VisitorsMesh, visitKindColor } from './visitors';
 import { ROLE_COLORS } from './figures';
 
 describe('VisitorMesh', () => {
+  let disposeSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    disposeSpy = vi.spyOn(THREE.BufferGeometry.prototype, 'dispose');
+  });
+
+  afterEach(() => {
+    disposeSpy.mockRestore();
+  });
+
   it('rescue-senior creates a walking figure with overalls and tool bag', () => {
     const visitor = new VisitorMesh('senior', ROLE_COLORS['rescue-senior']);
     expect(visitor.group.children.length).toBe(2); // pawn + full figure
     const full = visitor.group.children[1];
     expect(full).toBeDefined();
-    // Full figure should have limbs, body, head, overalls, tool bag, sash
+
     let meshCount = 0;
     full?.traverse((obj) => {
-      if (obj instanceof THREE.Group) return;
-      if (obj.type === 'Mesh') meshCount++;
+      if (obj instanceof THREE.Mesh) meshCount++;
     });
+
+    // Body, head, 4 limbs, sash, overalls and tool bag.
     expect(meshCount).toBeGreaterThan(5);
     visitor.dispose();
   });
@@ -24,12 +35,13 @@ describe('VisitorMesh', () => {
     expect(visitor.group.children.length).toBe(2); // pawn + go-kart
     const full = visitor.group.children[1];
     expect(full).toBeDefined();
+
     let meshCount = 0;
     full?.traverse((obj) => {
-      if (obj instanceof THREE.Group) return;
       if (obj.type === 'Mesh') meshCount++;
     });
-    // Go-kart has body, 4 wheels, and trim = 6 meshes
+
+    // Body, trim and 4 wheels.
     expect(meshCount).toBe(6);
     visitor.dispose();
   });
@@ -172,7 +184,7 @@ describe('VisitorsMesh', () => {
     expect(visitor?.children[1]?.visible).toBe(false); // full hidden
   });
 
-  it('has no geometries or materials left after disposal', () => {
+  it('disposes all visitors and clears scene', () => {
     const visitors = new VisitorsMesh();
     const states = [
       {
@@ -184,10 +196,19 @@ describe('VisitorsMesh', () => {
         z: 0,
         heading: 0,
       },
+      {
+        key: 'chief:c',
+        kind: 'chief' as const,
+        zoneId: 'z',
+        phase: 'arriving' as const,
+        x: 1,
+        z: 1,
+        heading: 0,
+      },
     ];
 
     visitors.update(states, 50);
-    expect(visitors.group.children.length).toBe(1);
+    expect(visitors.group.children.length).toBe(2);
 
     visitors.dispose();
     expect(visitors.group.children.length).toBe(0);
@@ -199,5 +220,13 @@ describe('visitKindColor', () => {
     expect(visitKindColor('senior')).toBe(ROLE_COLORS['rescue-senior']);
     expect(visitKindColor('chief')).toBe(ROLE_COLORS['rescue-chief']);
     expect(visitKindColor('crew')).toBe(ROLE_COLORS['cleaning-crew']);
+  });
+
+  it('rescue-senior is slate colored', () => {
+    expect(visitKindColor('senior')).toBe(0x4e5d6c); // GE.slate
+  });
+
+  it('rescue-chief is terracotta colored', () => {
+    expect(visitKindColor('chief')).toBe(0xc4643f); // GE.terracotta
   });
 });

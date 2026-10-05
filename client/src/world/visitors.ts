@@ -1,23 +1,17 @@
 /**
  * Visitor meshes: rescue engineers and crew as they travel between HQ and zones.
- * For each visitor, provides pawn (far zoom) and full figure/vehicle (near zoom),
+ * For each visitor, provides pawn (far zoom) and full figure (near zoom),
  * switches between them based on camera distance, and disposes all resources when done.
  */
 
 import * as THREE from 'three';
-import { AgentFigure, ROLE_COLORS } from './figures';
-import { GE } from './palette';
+import { AgentFigure, GoKart, ROLE_COLORS } from './figures';
 import type { VisitKind, VisitState } from './visits';
 
 /** Distance in world units below which to show full detail; above this, show pawn. */
 const DETAIL_THRESHOLD = 60;
 
-function part(g: THREE.BufferGeometry, m: THREE.Material): THREE.Mesh {
-  const mesh = new THREE.Mesh(g, m);
-  mesh.castShadow = true;
-  return mesh;
-}
-
+/** Shared geometries and materials for all pawns. */
 const pawnGeo = new THREE.CylinderGeometry(0.2, 0.24, 0.6, 8);
 const pawnMats = new Map<number, THREE.MeshLambertMaterial>();
 
@@ -30,31 +24,20 @@ function pawnMaterial(color: number): THREE.MeshLambertMaterial {
   return m;
 }
 
-/** A go-kart: small terracotta body with brass trim. */
-class GoKart {
-  readonly group = new THREE.Group();
-
-  constructor() {
-    const body = part(new THREE.BoxGeometry(0.6, 0.4, 1), new THREE.MeshLambertMaterial({ color: GE.terracotta }));
-    body.position.y = 0.3;
-
-    const wheelMat = new THREE.MeshLambertMaterial({ color: GE.ink });
-    const wheelGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.12, 16);
-
-    for (const [x, z] of [[-0.3, -0.2], [0.3, -0.2], [-0.3, 0.2], [0.3, 0.2]]) {
-      const wheel = part(wheelGeo, wheelMat);
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(x, 0.15, z);
-      this.group.add(wheel);
-    }
-
-    const trim = part(new THREE.BoxGeometry(0.7, 0.1, 1.1), new THREE.MeshLambertMaterial({ color: GE.brass }));
-    trim.position.y = 0.66;
-    this.group.add(trim, body);
-  }
+function part(g: THREE.BufferGeometry, m: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(g, m);
+  mesh.castShadow = true;
+  return mesh;
 }
 
-/** One visitor: pawn or full figure/vehicle, positioned and oriented along its route. */
+/** Dispose all shared pawn resources. */
+function disposePawnResources(): void {
+  pawnGeo.dispose();
+  for (const mat of pawnMats.values()) mat.dispose();
+  pawnMats.clear();
+}
+
+/** One visitor: pawn or full figure, positioned and oriented along its route. */
 export class VisitorMesh {
   readonly group = new THREE.Group();
   private readonly pawn: THREE.Mesh;
@@ -66,12 +49,10 @@ export class VisitorMesh {
     this.pawn.visible = false;
     this.group.add(this.pawn);
 
-    if (kind === 'chief') {
-      this.fullGroup = new GoKart().group;
-    } else {
-      const figure = new AgentFigure(kind === 'senior' ? 'rescue-senior' : 'cleaning-crew', color);
-      this.fullGroup = figure.group;
-    }
+    this.fullGroup =
+      kind === 'chief'
+        ? new GoKart(color).group
+        : new AgentFigure(kind === 'senior' ? 'rescue-senior' : 'cleaning-crew', color).group;
     this.fullGroup.visible = false;
     this.group.add(this.fullGroup);
   }
@@ -89,9 +70,8 @@ export class VisitorMesh {
     }
   }
 
-  /** Free resources: shared geometries stay, figure/vehicle groups dispose their own. */
+  /** Free resources: shared geometries stay, figures dispose their own. */
   dispose(): void {
-    // Full figures/vehicles own their geometries and materials within their own class.
   }
 }
 
@@ -142,5 +122,6 @@ export class VisitorsMesh {
       visitor.dispose();
     }
     this.visitors.clear();
+    disposePawnResources();
   }
 }

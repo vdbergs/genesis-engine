@@ -13,8 +13,8 @@ export const ROLE_COLORS: Record<VisibleRole, number> = {
   worker: GE.tierBronze,
   reviewer: GE.tierSilver,
   critic: GE.brass,
-  'rescue-senior': GE.tierGold,
-  'rescue-chief': GE.tierGold,
+  'rescue-senior': GE.slate,
+  'rescue-chief': GE.terracotta,
   'cleaning-crew': GE.slate,
 };
 
@@ -32,12 +32,15 @@ const geo = {
   bucket: new THREE.BoxGeometry(0.16, 0.16, 0.16),
   overalls: new THREE.BoxGeometry(0.36, 0.6, 0.24),
   toolBag: new THREE.BoxGeometry(0.2, 0.3, 0.12),
-  pawn: new THREE.CylinderGeometry(0.2, 0.24, 0.6, 8),
+  kartBody: new THREE.BoxGeometry(0.6, 0.3, 1),
+  kartTrim: new THREE.BoxGeometry(0.66, 0.06, 1.06),
+  kartWheel: new THREE.CylinderGeometry(0.15, 0.15, 0.12, 12),
 };
 
 const skin = new THREE.MeshLambertMaterial({ color: GE.paper });
 const legs = new THREE.MeshLambertMaterial({ color: GE.slate });
 const trim = new THREE.MeshLambertMaterial({ color: GE.ochre });
+const rubber = new THREE.MeshLambertMaterial({ color: GE.ink });
 const bodyMats = new Map<number, THREE.MeshLambertMaterial>();
 
 function bodyMaterial(color: number): THREE.MeshLambertMaterial {
@@ -189,5 +192,26 @@ export class AgentFigure {
     this.clipboard.visible = this.role === 'reviewer' || (!this.walking && activity === 'reviewing');
     this.body.position.y = 0.73 + pose.bob;
     this.head.position.y = 1.27 + pose.bob;
+  }
+}
+
+/** The chief engineer's go-kart: terracotta body, brass trim. Origin at ground level, facing +z. */
+export class GoKart {
+  readonly group = new THREE.Group();
+
+  constructor(color: number = ROLE_COLORS['rescue-chief']) {
+    const body = part(geo.kartBody, bodyMaterial(color));
+    body.position.y = 0.3;
+    const trimBar = part(geo.kartTrim, bodyMaterial(GE.brass));
+    trimBar.position.y = 0.48;
+    this.group.add(body, trimBar);
+    for (const x of [-0.33, 0.33]) {
+      for (const z of [-0.3, 0.3]) {
+        const wheel = part(geo.kartWheel, rubber);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(x, 0.15, z);
+        this.group.add(wheel);
+      }
+    }
   }
 }
