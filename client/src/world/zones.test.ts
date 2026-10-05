@@ -35,7 +35,10 @@ describe('ZoneMesh', () => {
   it('shows clutter by context fill without rearranging pieces', () => {
     const z = new ZoneMesh(canvas);
     const at = (fill: number) =>
-      z.update({ id: 'a', agents: [agent({ currentIssue: 1, activity: 'working', contextFill: fill })] });
+      z.update({
+        id: 'a',
+        agents: [agent({ currentIssue: 1, activity: 'working', contextFill: fill })],
+      });
     at(0.2);
     expect(z.clutterShown).toBe(0);
     at(0.5);
@@ -53,6 +56,22 @@ describe('ZoneMesh', () => {
     expect(z.figureCount).toBe(2);
     z.update({ id: 'a', agents: [agent({ id: '2' })] });
     expect(z.figureCount).toBe(1);
+  });
+
+  it('leaves reviewers and critics to the review press', () => {
+    const z = new ZoneMesh(canvas);
+    z.update({
+      id: 'a',
+      agents: [
+        agent({ id: '1' }),
+        agent({ id: '2', role: 'reviewer', activity: 'reviewing' }),
+        agent({ id: '3', role: 'critic' }),
+      ],
+    });
+    expect(z.figureCount).toBe(1);
+    expect(z.figure('1')).toBeDefined();
+    expect(z.figure('2')).toBeUndefined();
+    expect(z.figure('3')).toBeUndefined();
   });
 });
 

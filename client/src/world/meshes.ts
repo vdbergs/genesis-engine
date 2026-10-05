@@ -13,7 +13,7 @@ import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nam
 import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
 import { ReviewPressMesh } from './review-press';
-import { zoneOffset } from './visuals';
+import { REVIEW_PRESS_POS, zoneOffset } from './visuals';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -323,7 +323,7 @@ export class FactoryMesh {
     this.group.add(this.dock.group);
 
     this.reviewPress = new ReviewPressMesh();
-    this.reviewPress.group.position.set(-3.5, 0, -5);
+    this.reviewPress.group.position.set(REVIEW_PRESS_POS.x, 0, REVIEW_PRESS_POS.z);
     this.group.add(this.reviewPress.group);
 
     this.setFactory(factory);

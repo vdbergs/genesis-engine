@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import type { Agent, Factory } from '@world/types';
 import { AgentFigure } from './figures';
 import { GE } from './palette';
-import { figureSpot } from './visuals';
+import { pressSpot } from './visuals';
 
 const pressGeo = new THREE.BoxGeometry(2, 0.04, 1);
 const pressMat = new THREE.MeshLambertMaterial({ color: GE.paper });
@@ -53,7 +53,7 @@ export class ReviewPressMesh {
         this.group.add(figure.group);
       }
       this.agents.set(agent.id, agent);
-      figure.setSpot(figureSpot(index, agent.activity));
+      figure.setSpot(pressSpot(index, agent.activity));
       index++;
     }
   }

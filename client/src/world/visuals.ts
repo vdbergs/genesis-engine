@@ -88,7 +88,15 @@ const ROLE_TEMPO: Record<VisibleRole, number> = {
 export function poseFor(activity: AgentActivity, role: VisibleRole, timeMs: number): Pose {
   const tempo = ROLE_TEMPO[role];
   const s = (hz: number): number => Math.sin((timeMs / 1000) * hz * tempo * Math.PI * 2);
-  const pose: Pose = { leftArm: 0, rightArm: 0, leftLeg: 0, rightLeg: 0, headX: 0, headZ: 0, bob: 0 };
+  const pose: Pose = {
+    leftArm: 0,
+    rightArm: 0,
+    leftLeg: 0,
+    rightLeg: 0,
+    headX: 0,
+    headZ: 0,
+    bob: 0,
+  };
   switch (activity) {
     case 'idle':
       return pose;
@@ -137,6 +145,15 @@ export function zoneOffset(index: number, count: number): Vec2 {
 export function figureSpot(index: number, activity: AgentActivity): Vec2 {
   if (activity === 'idle') return { x: 1.25, z: 0.2 + index * 0.45 };
   return { x: -0.9 + index * 0.6, z: 0.6 };
+}
+
+/** Where the review press stands in a factory (factory-local); clear of the zones and the dock. */
+export const REVIEW_PRESS_POS: Vec2 = { x: -5, z: 0 };
+
+/** Where a reviewer or critic stands, relative to the review press: at its front to review, to the side to rest. */
+export function pressSpot(index: number, activity: AgentActivity): Vec2 {
+  if (activity === 'idle') return { x: 1.5, z: -0.3 + index * 0.45 };
+  return { x: -0.6 + index * 0.6, z: 0.9 };
 }
 
 /** Crates stack at most this high, then a new stack starts. */
