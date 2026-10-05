@@ -87,6 +87,9 @@ describe('pickNextIssue', () => {
       getFailedCheckLog: async () => '',
       getLastMergeTime: async () => null,
       updatePullRequestBranch: async () => {},
+      createIssue: async () => {
+        throw new Error('Not implemented');
+      },
     };
   }
 

@@ -189,7 +189,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     runner:
       injectedRunner ??
       (useRealGitHub
-        ? createRealIssueRunner({ config, github, notifier, factoryId, repoRoot, shouldPause: isClaudePaused })
+        ? createRealIssueRunner({ config, github, notifier, factoryId, repoRoot, shouldPause: isClaudePaused, eventLog })
         : new FakeIssueRunner('success')),
     canStartNewIssue,
     isClaudePaused,

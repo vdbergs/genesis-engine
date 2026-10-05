@@ -82,6 +82,8 @@ export interface RealIssueRunnerOptions {
   workspace?: IssueWorkspace;
   provider?: ModelProvider;
   worker?: WorkerFn;
+  /** Event log that records review and critic verdicts. */
+  eventLog?: RunIssueParams['eventLog'];
   run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
 }
 
@@ -108,6 +110,8 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         notify: (message) => notifier.send({ type: 'needs_you', factory: factoryId, issue: issue.number, summary: message }),
         testCommand: 'test',
         worker,
+        factory: factoryId,
+        eventLog: options.eventLog,
       });
       console.log(`Issue #${issue.number}: ${result.outcome} (${result.message})`);
       if (result.outcome === 'error' || result.outcome === 'stopped') {

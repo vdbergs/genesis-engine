@@ -1,6 +1,6 @@
 """Password-protected LAN gateways for local-only web apps.
 
-Headroom and cubefarm only listen on 127.0.0.1 and have no login. Rather than
+Headroom, cubefarm and the Genesis view only listen on 127.0.0.1 and have no login. Rather than
 binding them to the network, this gateway:
 
 - listens on the LAN and accepts only private-range clients
@@ -11,10 +11,12 @@ binding them to the network, this gateway:
 Profiles:
   headroom  port 8788 -> 127.0.0.1:8787  read-only dashboard; /v1/* model routes blocked
   cubefarm  port 4318 -> 127.0.0.1:4317  full office UI incl. WebSockets; agent hook/MCP routes blocked
+  genesis   port 8791 -> 127.0.0.1:8790  Genesis 3D view incl. live events and owner commands
 
 Run it with Headroom's Python (aiohttp ships with headroom-ai):
     start-gateway.ps1                    # headroom
     start-gateway.ps1 --profile cubefarm
+    start-gateway.ps1 --profile genesis
 """
 
 from __future__ import annotations
@@ -47,6 +49,9 @@ class Profile:
     allowed_prefixes: tuple[str, ...] = ()
     blocked_prefixes: tuple[str, ...] = ()
     allow_all: bool = False
+    # The app only accepts loopback origins. Once the password has been checked,
+    # present the app's own origin, as if the browser were on this PC.
+    rewrite_origin: bool = False
 
     def allows(self, path: str) -> bool:
         if path.startswith(self.blocked_prefixes):
@@ -83,6 +88,17 @@ PROFILES = {
         allow_all=True,
         # Agents call these on loopback with per-session tokens; never expose them.
         blocked_prefixes=("/api/hooks/", "/api/mcp/"),
+    ),
+    "genesis": Profile(
+        user="genesis",
+        port=8791,
+        upstream="http://127.0.0.1:8790",
+        password_file=HERE / ".lan-password-genesis",
+        read_only=False,
+        websockets=True,
+        landing="/",
+        allow_all=True,
+        rewrite_origin=True,
     ),
 }
 
@@ -135,7 +151,11 @@ def make_app(profile: Profile, password: str) -> web.Application:
         session: ClientSession = request.app["session"]
         upstream_url = profile.upstream.replace("http", "ws", 1) + request.rel_url.path_qs
         try:
-            upstream = await session.ws_connect(upstream_url, timeout=aiohttp.ClientWSTimeout(ws_close=10))
+            upstream = await session.ws_connect(
+                upstream_url,
+                timeout=aiohttp.ClientWSTimeout(ws_close=10),
+                origin=profile.upstream if profile.rewrite_origin else None,
+            )
         except (OSError, aiohttp.ClientError):
             return web.Response(status=502, text="App is not running on this PC")
         client = web.WebSocketResponse()
@@ -173,6 +193,8 @@ def make_app(profile: Profile, password: str) -> web.Application:
 
         session: ClientSession = request.app["session"]
         headers = {k: v for k, v in request.headers.items() if k.lower() not in DROP_REQUEST}
+        if profile.rewrite_origin and "Origin" in request.headers:
+            headers["Origin"] = profile.upstream
         body = await request.read() if request.can_read_body else None
         try:
             async with session.request(

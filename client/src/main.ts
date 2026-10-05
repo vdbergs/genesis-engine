@@ -5,8 +5,13 @@ import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
 import { mountAgentPanel } from './hud/agent-panel';
 import { mountConsole } from './hud/console';
+import { mountReferencesPanel } from './hud/references-panel';
 import { mountHud } from './hud/hud';
 import { fixtureSource } from './hud/source';
+import { Effects } from './render/effects';
+import { createPainterlyMaterial } from './render/painterly-material';
+import { effectsFor, parseRenderOptions, QualityMonitor, type Quality } from './render/quality';
+import { createTestScene, disposeTestScene } from './render/test-scene';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
 import { WorldManager } from './world/manager';
 
@@ -21,6 +26,9 @@ export interface GenesisStats {
   /** Factory buildings in the scene and the selected one. */
   factories: number;
   selected: string | null;
+  /** Render quality; drops to low on its own when fps stays under 45 for 3 s. */
+  quality: Quality;
+  setQuality(quality: Quality): void;
   /** Viewport pixel position of a factory building, for QA to click on. */
   factoryScreen(id: string): { x: number; y: number } | null;
   /** Current world store state, for QA. */
@@ -85,7 +93,7 @@ scene.add(sun);
 
 const ground = new THREE.Mesh(
   new THREE.CircleGeometry(GROUND_RADIUS, 64),
-  new THREE.MeshLambertMaterial({ color: GROUND }),
+  createPainterlyMaterial(GROUND),
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
@@ -94,7 +102,7 @@ scene.add(ground);
 // Low plinth marking where HQ will stand; gives the orbit a reference point.
 const hqPad = new THREE.Mesh(
   new THREE.CylinderGeometry(8, 8.6, 0.8, 48),
-  new THREE.MeshLambertMaterial({ color: PAD }),
+  createPainterlyMaterial(PAD),
 );
 hqPad.position.y = 0.4;
 hqPad.castShadow = true;
@@ -105,11 +113,32 @@ function resize(): void {
   const width = window.innerWidth;
   const height = window.innerHeight;
   renderer.setSize(width, height, false);
+  effects.setSize(width, height);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
 }
+
+// Post-processing: outlines, paper grain and colour grade. `?fx=off` disables all of them;
+// quality drops to low by itself when fps stays under 45 for 3 seconds.
+const renderOptions = parseRenderOptions(window.location.search);
+const effects = new Effects(renderer, scene, camera);
+const qualityMonitor = new QualityMonitor(renderOptions.quality);
+const applyQuality = (): void => {
+  genesis.quality = qualityMonitor.quality;
+  effects.configure(
+    renderOptions.fxEnabled
+      ? effectsFor(qualityMonitor.quality, renderOptions.toggles)
+      : { outlines: false, grain: false, grade: false },
+  );
+};
+
+let testScene: ReturnType<typeof createTestScene> | null = null;
+if (renderOptions.testScene) {
+  testScene = createTestScene();
+  scene.add(testScene);
+}
+
 window.addEventListener('resize', resize);
-resize();
 
 const frameStats = new FrameStats();
 const worldData = startWorldData(window.location.search);
@@ -135,17 +164,24 @@ const genesis: GenesisStats = {
   textures: 0,
   factories: 0,
   selected: null,
+  quality: renderOptions.quality,
+  setQuality: (quality) => {
+    qualityMonitor.set(quality);
+    applyQuality();
+  },
   factoryScreen: (id) => worldManager.screenPosition(id),
   get world() {
     return worldData.store.getState();
   },
 };
 window.__genesis = genesis;
+resize();
+applyQuality();
 
 renderer.setAnimationLoop((now) => {
   controls.update();
   worldManager.update(now);
-  renderer.render(scene, camera);
+  effects.render();
   Object.assign(genesis, frameStats.tick(now), {
     drawCalls: renderer.info.render.calls,
     geometries: renderer.info.memory.geometries,
@@ -153,6 +189,9 @@ renderer.setAnimationLoop((now) => {
     factories: worldManager.factoryIds.length,
     selected: worldManager.selectedId,
   });
+  if (renderOptions.autoQuality && qualityMonitor.update(genesis.fps, now) !== genesis.quality) {
+    applyQuality();
+  }
 });
 
 // Vite HMR: tear the old scene down so reloads don't stack render loops.
@@ -163,6 +202,8 @@ import.meta.hot?.dispose(() => {
   window.removeEventListener('resize', resize);
   controls.dispose();
   worldManager.dispose();
+  effects.dispose();
+  if (testScene) disposeTestScene(testScene);
   for (const mesh of [ground, hqPad]) {
     mesh.geometry.dispose();
     mesh.material.dispose();
@@ -182,6 +223,10 @@ import.meta.hot?.dispose(unmountHud);
 // Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).
 const managerConsole = mountConsole(hudRoot, { api: worldData.config, store: worldData.store });
 import.meta.hot?.dispose(() => managerConsole.destroy());
+
+// Reference board: upload an image plus a note; the CEO turns it into a brief and issues.
+const referencesPanel = mountReferencesPanel(hudRoot, worldData.references);
+import.meta.hot?.dispose(() => referencesPanel.destroy());
 
 // Right-click panel: what the agents in a factory are doing, in plain words.
 const agentPanel = mountAgentPanel(hudRoot, worldData.store, canvas);

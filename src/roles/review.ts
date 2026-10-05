@@ -19,8 +19,15 @@ export interface Verdict {
   risk?: string[];
 }
 
-/** Maximum characters to include in a diff before truncating. */
-const MAX_DIFF_LENGTH = 8000;
+/**
+ * Maximum diff characters sent to the reviewer and critic (about 50k tokens).
+ * Sonnet and Opus have 1M-token windows. The old 8,000 limit showed them under a fifth
+ * of a typical 1,000-line change, so every large issue was rejected (#95, #113).
+ */
+export const MAX_DIFF_LENGTH = 200_000;
+
+/** Maximum issue-body characters sent with a review. */
+const MAX_ISSUE_BODY_LENGTH = 20_000;
 
 /** Truncate very large diffs with a clear marker. */
 function truncateDiff(diff: string): string {
@@ -111,7 +118,8 @@ Respond with a strict JSON object: { "verdict": "approve" | "reject", "notes": [
 Notes explain your decision. Risk flags highlight security or operational concerns. \
 Be concise and focus on real issues, not style preferences.`;
 
-  const userPrompt = `Review this change for issue #${issue.number} "${issue.title}":\n\n${truncated}`;
+  const body = issue.body.slice(0, MAX_ISSUE_BODY_LENGTH);
+  const userPrompt = `Review this change for issue #${issue.number} "${issue.title}".\n\nIssue body (the requirements):\n${body}\n\nDiff:\n${truncated}`;
 
   // First attempt
   let response = await provider.complete({
@@ -190,7 +198,7 @@ Notes explain your decision and reference the specific requirements. \
 Risk flags highlight operational or compliance concerns. \
 Be concise and factual.`;
 
-  const userPrompt = `Judge this change for issue #${issue.number} "${issue.title}":\n\nIssue body:\n${issue.body}\n\nDiff:\n${truncated}\n\nTest output:\n${testOutput}`;
+  const userPrompt = `Judge this change for issue #${issue.number} "${issue.title}":\n\nIssue body:\n${issue.body.slice(0, MAX_ISSUE_BODY_LENGTH)}\n\nDiff:\n${truncated}\n\nTest output:\n${testOutput}`;
 
   // First attempt
   let response = await provider.complete({

@@ -349,6 +349,50 @@
   left: 8px;
   padding: 6px 8px;
 }
+/* Reference board: sits under the HQ controls. */
+.ge-ref-controls {
+  position: absolute;
+  top: 52px;
+  left: 8px;
+  padding: 6px 8px;
+}
+.ge-ref-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ge-ref-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--ge-paper-shadow);
+}
+.ge-ref-thumb {
+  width: 120px;
+  height: 80px;
+  object-fit: cover;
+  border: 2px solid var(--ge-ink);
+  border-radius: 4px;
+  background: var(--ge-paper-shadow);
+}
+.ge-ref-status {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--ge-ink);
+}
+.ge-ref-new {
+  background: var(--ge-brass);
+}
+.ge-ref-briefed {
+  color: var(--ge-paper);
+  background: var(--ge-slate);
+}
+.ge-ref-applied {
+  background: var(--ge-paper-shadow);
+}
 .ge-btn {
   font: inherit;
   font-weight: 700;

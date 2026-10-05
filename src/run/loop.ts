@@ -16,6 +16,9 @@ import type { GitHubIssue } from '../github/types.js';
 import { pickNextIssue } from '../dispatcher/queue.js';
 import type { GitHubClient } from '../github/types.js';
 
+/** Label on issues waiting for the owner; the loop never picks them. */
+export const NEEDS_YOU_LABEL = 'needs-you';
+
 /** Outcome of an issue run. */
 export type Outcome = 'success' | 'failure';
 
@@ -58,6 +61,10 @@ export interface RunLoopOptions {
   shutdownTimeoutMs?: number;
   /** Only issues passing this filter are picked (e.g. `--issue 12`, `--label genesis`). */
   issueFilter?: (issue: GitHubIssue) => boolean;
+  /** After a failed run, an issue is not picked again for this long (ms). Default 30 minutes. */
+  retryAfterFailureMs?: number;
+  /** Clock, for tests. */
+  now?: () => number;
 }
 
 /** RunLoop state during execution. */
@@ -68,6 +75,8 @@ interface RunState {
   activeIssueNumbers: Set<number>;
   /** Epoch ms each in-flight issue started. */
   activeStartedAt: Map<number, number>;
+  /** Issue number -> epoch ms before which it is not picked again (after a failure). */
+  coolingDown: Map<number, number>;
 }
 
 /**
@@ -89,6 +98,7 @@ export class RunLoop {
       activeCount: 0,
       activeIssueNumbers: new Set(),
       activeStartedAt: new Map(),
+      coolingDown: new Map(),
     };
   }
 
@@ -170,8 +180,15 @@ export class RunLoop {
     // Pick the next issue from the queue, excluding issues already in flight.
     const allIssues = await this.options.github.listOpenIssues();
     const filter = this.options.issueFilter ?? (() => true);
+    const now = (this.options.now ?? Date.now)();
+    // Skip issues waiting on the owner (needs-you) and ones that just failed, or the
+    // loop re-picks them every tick and hammers GitHub.
     const availableIssues = allIssues.filter(
-      (issue) => !this.state.activeIssueNumbers.has(issue.number) && filter(issue),
+      (issue) =>
+        !this.state.activeIssueNumbers.has(issue.number) &&
+        !issue.labels.includes(NEEDS_YOU_LABEL) &&
+        (this.state.coolingDown.get(issue.number) ?? 0) <= now &&
+        filter(issue),
     );
     const nextIssue = await pickNextIssue(availableIssues, this.options.github);
 
@@ -200,17 +217,24 @@ export class RunLoop {
     try {
       const outcome = await this.options.runner.run(issue, this.state.controller.signal);
       console.log(`Issue #${issue.number} completed with outcome: ${outcome}`);
+      if (outcome === 'failure') this.coolDown(issue.number);
     } catch (error) {
       if (this.state.controller.signal.aborted) {
         console.log(`Issue #${issue.number} was aborted during shutdown`);
       } else {
         console.error(`Issue #${issue.number} failed:`, error);
+        this.coolDown(issue.number);
       }
     } finally {
       this.state.activeCount -= 1;
       this.state.activeIssueNumbers.delete(issue.number);
       this.state.activeStartedAt.delete(issue.number);
     }
+  }
+
+  private coolDown(issueNumber: number): void {
+    const now = (this.options.now ?? Date.now)();
+    this.state.coolingDown.set(issueNumber, now + (this.options.retryAfterFailureMs ?? 30 * 60 * 1000));
   }
 
   private stopPolling(): void {

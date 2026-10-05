@@ -49,6 +49,13 @@ export interface OpenPullRequestOptions {
   body?: string;
 }
 
+/** Options for creating an issue. */
+export interface CreateIssueOptions {
+  title: string;
+  body?: string;
+  labels?: string[];
+}
+
 /** Options for merging a pull request. */
 export interface MergePullRequestOptions {
   mergeMethod?: MergeMethod;
@@ -103,6 +110,9 @@ export class GitHubRateLimitError extends GitHubError {
 export interface GitHubClient {
   /** List open issues, optionally filtered to issues carrying every label. */
   listOpenIssues(labels?: string[]): Promise<GitHubIssue[]>;
+
+  /** Create an issue and return it. */
+  createIssue(options: CreateIssueOptions): Promise<GitHubIssue>;
 
   /** Add labels to an issue or PR (GitHub shares the endpoint). Idempotent. */
   addLabels(issueNumber: number, labels: string[]): Promise<void>;

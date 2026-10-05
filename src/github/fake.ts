@@ -3,6 +3,7 @@
  * comments and labels as plain state; no network, no token.
  */
 import {
+  CreateIssueOptions,
   GitHubClient,
   GitHubIssue,
   GitHubNotFoundError,
@@ -89,6 +90,22 @@ export class FakeGitHub implements GitHubClient {
     const existing = this.comments.get(issueOrPrNumber) ?? [];
     existing.push(body);
     this.comments.set(issueOrPrNumber, existing);
+  }
+
+  async createIssue(options: CreateIssueOptions): Promise<GitHubIssue> {
+    if (options.title.trim() === '') {
+      throw new GitHubValidationError('Issue title must not be empty.');
+    }
+    const number = this.nextNumber++;
+    const issue: GitHubIssue = {
+      number,
+      title: options.title,
+      body: options.body ?? '',
+      labels: [...(options.labels ?? [])],
+      state: 'open',
+    };
+    this.issues.set(number, issue);
+    return { ...issue, labels: [...issue.labels] };
   }
 
   async openPullRequest(options: OpenPullRequestOptions): Promise<GitHubPullRequest> {

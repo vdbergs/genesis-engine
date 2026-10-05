@@ -222,3 +222,12 @@ Accessibility is part of the style, not an add-on:
 ## 10. Placeholder art rule
 
 Until final art exists, every asset is a **procedural or low-poly placeholder** built from the palette above (see the placeholder column in the asset list). Placeholders must already follow this guide's colours, outlines and budgets, so replacing them with painted models later changes nothing in the code. No binary client assets are committed with this guide (the owner's reference images in `references/` are direction, not assets).
+
+## Viewing the painterly pipeline
+
+- Test scene: `/?scene=test` (primitive shapes in the palette).
+- `?fx=off` disables every post effect; `?outlines=off`, `?grain=off`, `?grade=off` toggle one.
+- `?quality=high|low` pins the quality. Low drops outlines and grain. Unpinned, quality drops to low once the 500 ms-averaged `window.__genesis.fps` stays under 45 for 3 s, and it does not switch back up on its own. `window.__genesis.setQuality()` changes it by hand.
+- Screenshots: `docs/visual/screenshots/71-painterly-high.png` and `71-painterly-low.png`, produced by `client/e2e/painterly.spec.ts` at 1920x1080 on the real GPU (it launches Chromium with hardware WebGL; headless otherwise falls back to SwiftShader). The spec fails on any console error or warning, unfiltered.
+- The same spec asserts 60 fps at 1080p on the test scene (median of six 500 ms readings at least 58, none under 50), and skips that one assertion with a note when only software GL is available. Measured on an RTX 5070 (D3D11): 60 fps at high and low, vsync-capped; uncapped (`--disable-gpu-vsync --disable-frame-rate-limit`) about 1,800 to 2,500 fps, roughly 0.5 ms a frame, which leaves a wide margin for a mid-range GPU.
+- The auto-switch is covered end to end: unpinned, with 40 ms of main-thread work burned per frame (about 20 fps), quality drops to low about 3 s after the first reading; on the GPU, unpinned quality stays high.
