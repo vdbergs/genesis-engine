@@ -23,6 +23,11 @@ export interface SavingsRecord {
   tokensSaved: number;
   /** Output tokens, when the response reported them. */
   tokensOut?: number;
+  /** True when the output shaper ran on this call's response; absent when it was off. */
+  shaped?: boolean;
+  /** Output tokens before and after shaping, when the shaper reported them. */
+  tokensOutBefore?: number;
+  tokensOutAfter?: number;
   location: SavingsLocation;
 }
 
@@ -31,6 +36,8 @@ export interface HeadroomStats {
   tokensBefore?: number;
   tokensAfter?: number;
   tokensOut?: number;
+  tokensOutBefore?: number;
+  tokensOutAfter?: number;
 }
 
 /** What the recorder is told about one call. */
@@ -39,6 +46,8 @@ export interface SavingsCall {
   model: string;
   location: SavingsLocation;
   stats?: HeadroomStats;
+  /** Set when the output shaper is on: true if it shaped this response, false if it failed. */
+  shaped?: boolean;
   /** Epoch ms; defaults to now. */
   timestamp?: number;
 }
@@ -68,6 +77,10 @@ export const UNKNOWN_CALLER = 'unknown';
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
+/** Output-side stats the shaper reports (names unverified against the installed binary; see the PR notes). */
+export const HEADER_OUTPUT_TOKENS_BEFORE = 'x-headroom-output-tokens-before';
+export const HEADER_OUTPUT_TOKENS_AFTER = 'x-headroom-output-tokens-after';
+
 /** A non-negative finite number from a header value, or undefined. */
 function headerNumber(value: string | null | undefined): number | undefined {
   if (value === null || value === undefined || value.trim() === '') return undefined;
@@ -95,7 +108,11 @@ export function parseHeadroomHeaders(
     if (saved !== undefined) after = Math.max(0, before - saved);
   }
   const out = headerNumber(get('x-headroom-tokens-output'));
+  const outBefore = headerNumber(get(HEADER_OUTPUT_TOKENS_BEFORE));
+  const outAfter = headerNumber(get(HEADER_OUTPUT_TOKENS_AFTER));
   const stats: HeadroomStats = {};
+  if (outBefore !== undefined) stats.tokensOutBefore = outBefore;
+  if (outAfter !== undefined) stats.tokensOutAfter = outAfter;
   if (before !== undefined) stats.tokensBefore = before;
   if (after !== undefined) stats.tokensAfter = after;
   if (out !== undefined) stats.tokensOut = out;
@@ -117,6 +134,9 @@ export function buildSavingsRecord(call: SavingsCall): SavingsRecord {
     location: call.location,
   };
   if (call.stats?.tokensOut !== undefined) record.tokensOut = call.stats.tokensOut;
+  if (call.shaped !== undefined) record.shaped = call.shaped;
+  if (call.shaped && call.stats?.tokensOutBefore !== undefined) record.tokensOutBefore = call.stats.tokensOutBefore;
+  if (call.shaped && call.stats?.tokensOutAfter !== undefined) record.tokensOutAfter = call.stats.tokensOutAfter;
   return record;
 }
 

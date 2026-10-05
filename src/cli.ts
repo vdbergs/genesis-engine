@@ -2,7 +2,7 @@
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { headroomLaunchArgs } from './providers/headroom.js';
+import { headroomLaunchArgs, headroomLaunchEnv } from './providers/headroom.js';
 import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { buildRunLoop } from './run/compose.js';
@@ -77,6 +77,20 @@ async function main(): Promise<void> {
     try {
       const config = loadConfig(at >= 0 ? args[at + 1] : undefined);
       process.stdout.write(`${headroomLaunchArgs(config.compression).join('\n')}\n`);
+    } catch (error) {
+      process.stderr.write(`${error instanceof ConfigError ? error.message : String((error as Error)?.message || error)}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (args[0] === 'headroom-env') {
+    // KEY=VALUE lines for tools/headroom-service.ps1; empty when the output shaper is off.
+    const at = args.indexOf('--config');
+    try {
+      const config = loadConfig(at >= 0 ? args[at + 1] : undefined);
+      const lines = Object.entries(headroomLaunchEnv(config.compression)).map(([k, v]) => `${k}=${v}\n`);
+      process.stdout.write(lines.join(''));
     } catch (error) {
       process.stderr.write(`${error instanceof ConfigError ? error.message : String((error as Error)?.message || error)}\n`);
       process.exitCode = 1;

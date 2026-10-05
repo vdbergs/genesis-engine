@@ -39,6 +39,18 @@ while ($true) {
         Start-Sleep -Seconds 60
         continue
     }
+    # The output shaper is switched on by environment variable; set or clear it from the config each round.
+    $launchEnv = @(node (Join-Path $repo 'dist/cli.js') headroom-env --config $Config)
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "could not read launch env from $Config; retrying in 60s"
+        Start-Sleep -Seconds 60
+        continue
+    }
+    $env:HEADROOM_OUTPUT_SHAPER = $null
+    foreach ($line in $launchEnv) {
+        $name, $value = $line -split '=', 2
+        Set-Item -Path "Env:$name" -Value $value
+    }
     $port = [int]$launchArgs[[array]::IndexOf($launchArgs, '--port') + 1]
     & (Join-Path $PSScriptRoot 'start-headroom.ps1') -Port $port -Headroom $Headroom
     Write-Host "headroom exited ($LASTEXITCODE); restarting in 3s"

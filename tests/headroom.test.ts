@@ -11,6 +11,7 @@ import type { CompressionConfig, ModelProvider } from '../src/config/types.js';
 import {
   checkHealth,
   headroomLaunchArgs,
+  headroomLaunchEnv,
   proxyPort,
   DEFAULT_PROXY_URL,
   makeStartHeadroomRestart,
@@ -286,5 +287,12 @@ describe('launcher config', () => {
     expect(proxyPort(custom)).toBe(9911);
     const args = headroomLaunchArgs(custom);
     expect(args[args.indexOf('--port') + 1]).toBe('9911');
+  });
+});
+
+describe('headroomLaunchEnv', () => {
+  it('sets HEADROOM_OUTPUT_SHAPER only when the output shaper is on', () => {
+    expect(headroomLaunchEnv({ ...compression, output_shaper: true })).toEqual({ HEADROOM_OUTPUT_SHAPER: '1' });
+    expect(headroomLaunchEnv(compression)).toEqual({});
   });
 });

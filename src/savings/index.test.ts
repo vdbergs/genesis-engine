@@ -130,3 +130,59 @@ describe('recording on the model-call path', () => {
     ]);
   });
 });
+
+describe('output shaper on the model-call path', () => {
+  const config = { models: { sonnet: { provider: 'claude', id: 'x' } } };
+  const compression = { proxy: 'http://127.0.0.1:8787', route: 'all' as const, on_proxy_down: 'restart_then_pause' as const };
+  const upstream = (headroom?: object): ModelProvider => ({
+    complete: async () => ({ text: '  raw é text\n', toolCalls: [], usage: { input: 1, output: 1 }, stopReason: 'stop', headroom }),
+  });
+  const logger = () => {
+    const warnings: string[] = [];
+    return { warnings, warn: (m: string) => void warnings.push(m) };
+  };
+
+  it('flag off: the response is the upstream one and the record has no shaped flag', async () => {
+    const store = memoryStore();
+    const provider = createProvider('sonnet', config, { claude: upstream({ tokensOutBefore: 9, tokensOutAfter: 5 }) }, {
+      savings: new SavingsRecorder(store),
+      compression: { ...compression, output_shaper: false },
+    });
+    const response = await provider.complete({ model: 'sonnet', prompt: 'hi' });
+    expect(response.text).toBe('  raw é text\n');
+    expect(store.records[0]?.shaped).toBeUndefined();
+    expect(store.records[0]?.tokensOutBefore).toBeUndefined();
+  });
+
+  it('flag on: a recorded-headers fixture gives shaped=true with token counts before and after', async () => {
+    const store = memoryStore();
+    const headroom = parseHeadroomHeaders({
+      'x-headroom-tokens-before': '100',
+      'x-headroom-tokens-after': '80',
+      'x-headroom-output-tokens-before': '40',
+      'x-headroom-output-tokens-after': '25',
+    });
+    const provider = createProvider('sonnet', config, { claude: upstream(headroom) }, {
+      savings: new SavingsRecorder(store),
+      compression: { ...compression, output_shaper: true },
+    });
+    const response = await provider.complete({ model: 'sonnet', prompt: 'hi' });
+    expect(response.text).toBe('  raw é text\n');
+    expect(store.records[0]).toMatchObject({ shaped: true, tokensOutBefore: 40, tokensOutAfter: 25 });
+  });
+
+  it('flag on: when the shaper step throws, the raw response comes back and a warning is logged', async () => {
+    const store = memoryStore();
+    const log = logger();
+    const provider = createProvider('sonnet', config, { claude: upstream() }, {
+      savings: new SavingsRecorder(store),
+      compression: { ...compression, output_shaper: true },
+      shaperStep: { read: () => { throw new Error('shaper boom'); }, logger: log },
+    });
+    const response = await provider.complete({ model: 'sonnet', prompt: 'hi' });
+    expect(response.text).toBe('  raw é text\n');
+    expect(log.warnings).toHaveLength(1);
+    expect(log.warnings[0]).toContain('shaper boom');
+    expect(store.records[0]?.shaped).toBe(false);
+  });
+});
