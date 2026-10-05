@@ -108,7 +108,6 @@ export class SavingsRecordingProvider implements ModelProvider {
       try {
         stats = this.shaper.read(response);
         shaped = stats?.tokensOutBefore !== undefined && stats.tokensOutAfter !== undefined;
-        if (!shaped) this.shaper.logger.warn(`Output shaper reported no token counts for model "${request.model}"`);
       } catch (error) {
         shaped = false;
         stats = response.headroom;

@@ -46,7 +46,7 @@ export interface SavingsCall {
   model: string;
   location: SavingsLocation;
   stats?: HeadroomStats;
-  /** Set when the output shaper is on: true if it shaped this response, false if it failed. */
+  /** Set when the output shaper is on: true if it reported before/after counts for this response, false if it failed or reported none. */
   shaped?: boolean;
   /** Epoch ms; defaults to now. */
   timestamp?: number;
