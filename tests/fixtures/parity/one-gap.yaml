@@ -1,0 +1,6 @@
+- duty: Keep the lights on
+  replacement: src/run/loop.ts
+  status: covered
+- duty: Water the plants
+  replacement: none
+  status: gap

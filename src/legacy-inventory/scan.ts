@@ -32,6 +32,8 @@ export const SCAN_EXCLUDES = [
   'tests/fixtures/legacy-inventory/',
   // The allowlist names every accepted reference by design.
   'legacy-allowlist.yaml',
+  // The parity manifest has to name the seed factory it tracks.
+  'docs/parity-manifest.yaml',
   // The generated report quotes every hit, so scanning it would add new hits on each run.
   'docs/legacy-inventory.md',
 ];

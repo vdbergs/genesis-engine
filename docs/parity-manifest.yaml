@@ -1,0 +1,40 @@
+# What cubefarm does today and what replaces it in Genesis Engine.
+# Derived from tools/start-cubefarm.ps1, tools/usage-guard.py and tools/headroom-lan/gateway.py.
+# replacement: a repo path, or "none". status: covered | partial | gap.
+# Check it with: npm run parity:retire
+- duty: Launch cubefarm and restart it when it exits
+  replacement: tools/start-genesis.ps1
+  status: partial
+- duty: Send the factory's own model calls through Headroom
+  replacement: src/providers/headroom.ts
+  status: covered
+- duty: Read weekly and 5-hour usage from Headroom for the usage limits
+  replacement: src/usage/readings.ts
+  status: partial
+- duty: Hard stop at the weekly limit (50% by default)
+  replacement: src/usage/limits.ts
+  status: covered
+- duty: Soft stop within 5% of the weekly limit
+  replacement: src/usage/limits.ts
+  status: partial
+- duty: Pause Claude work at 80% of the 5-hour window and lift it at reset
+  replacement: src/usage/limits.ts
+  status: covered
+- duty: Stop busy agents on a hard stop
+  replacement: src/session/stop-controller.ts
+  status: covered
+- duty: Resume stopped work once usage reopens
+  replacement: src/session/handoff.ts
+  status: partial
+- duty: Switch the CEO heartbeat off while the factory is closed
+  replacement: src/ceo/schedule.ts
+  status: partial
+- duty: Assign open issues to agents
+  replacement: src/dispatcher/queue.ts
+  status: covered
+- duty: Office UI on port 4317
+  replacement: src/serve/server.ts
+  status: partial
+- duty: Password-protected LAN gateway for the office UI
+  replacement: tools/headroom-lan/gateway.py
+  status: covered

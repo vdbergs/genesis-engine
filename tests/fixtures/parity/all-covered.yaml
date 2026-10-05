@@ -1,0 +1,3 @@
+- duty: Keep the lights on
+  replacement: src/run/loop.ts
+  status: covered
