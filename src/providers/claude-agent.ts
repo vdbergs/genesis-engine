@@ -13,8 +13,8 @@
  */
 
 import { query, type Options, type SDKMessage, type SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { ClaudeAuth } from '../config/types.js';
-import { normalizeProxyUrl } from './headroom.js';
+import type { ClaudeAuth, CompressionConfig } from '../config/types.js';
+import { createModelClient, DEFAULT_CALLER, mergeCustomHeaders } from './client-factory.js';
 import type { ModelProvider, ModelRequest, ModelResponse, StopReason } from './types.js';
 import { clampClaudeEffort, ProviderError } from './types.js';
 
@@ -70,6 +70,7 @@ export function buildAgentEnv(
   proxyUrl: string,
   auth: ClaudeAuth = 'subscription',
   baseEnv: NodeJS.ProcessEnv = process.env,
+  caller?: string,
 ): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...baseEnv };
   if (auth === 'subscription') {
@@ -77,7 +78,20 @@ export function buildAgentEnv(
       delete env[name];
     }
   }
-  env.ANTHROPIC_BASE_URL = normalizeProxyUrl(proxyUrl);
+  const compression: CompressionConfig = {
+    proxy: proxyUrl,
+    route: 'all',
+    output_shaper: false,
+    on_proxy_down: 'restart_then_pause',
+  };
+  // Startup check: a base URL the environment already resolved must be the proxy.
+  const client = createModelClient('claude', compression, {
+    agent: caller?.trim() || DEFAULT_CALLER,
+    ...(baseEnv.ANTHROPIC_BASE_URL && { resolvedBaseUrl: baseEnv.ANTHROPIC_BASE_URL }),
+  });
+  env.ANTHROPIC_BASE_URL = client.baseUrl;
+  // Claude Code sends these as extra request headers, so the proxy can attribute the session.
+  env.ANTHROPIC_CUSTOM_HEADERS = mergeCustomHeaders(baseEnv.ANTHROPIC_CUSTOM_HEADERS, client.headers(caller));
   return env;
 }
 
@@ -187,7 +201,7 @@ export class ClaudeAgentProvider implements ModelProvider {
       settingSources: [],
       persistSession: false,
       ...(system && { systemPrompt: system }),
-      env: buildAgentEnv(this.config.proxyUrl, this.config.auth, this.baseEnv),
+      env: buildAgentEnv(this.config.proxyUrl, this.config.auth, this.baseEnv, request.caller),
       abortController,
     };
 

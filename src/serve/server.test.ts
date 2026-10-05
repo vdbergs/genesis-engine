@@ -16,6 +16,8 @@ import { FactoryStore } from '../factory/store.js';
 import { EventLog } from '../events/index.js';
 import type { LadderConfig } from '../escalation/ladder.js';
 import { testConfig } from '../config/test-config.js';
+import { ProposalStore } from '../ceo/index.js';
+import { FakeGitHub } from '../github/fake.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../approvals/index.js';
 
 /** Ask the OS for a free port; a random pick can land in a Windows-reserved range (EACCES). */
@@ -81,6 +83,21 @@ describe('GenesisServer', () => {
     const data = await response.json() as { ok: boolean; version: string };
     expect(data.ok).toBe(true);
     expect(data.version).toBe('0.1.0');
+  });
+
+  it('serves /api/headroom/savings with hour, day and allTime', async () => {
+    deps.savings = {
+      readAll: () => [
+        { timestamp: Date.now() - 1000, caller: 'ceo', model: 'opus', tokensBefore: 100, tokensAfter: 60, tokensSaved: 40, location: 'cloud' },
+      ],
+    };
+    await server.start();
+    const response = await fetch(`http://127.0.0.1:${port}/api/headroom/savings`);
+    expect(response.status).toBe(200);
+    const data = await response.json() as Record<string, { tokensSaved: number; percentSaved: number }>;
+    for (const key of ['hour', 'day', 'allTime']) {
+      expect(data[key]).toMatchObject({ tokensSaved: 40, percentSaved: 40 });
+    }
   });
 
   it('serves /api/snapshot with 200', async () => {
@@ -247,6 +264,41 @@ describe('GenesisServer', () => {
         ok: false,
         error: { command: 'approval.approve', reason: 'approvals_unavailable' },
       });
+    });
+  });
+
+  describe('ceo commands', () => {
+    const post = (body: unknown) =>
+      fetch(`http://127.0.0.1:${port}/api/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:5717' },
+        body: JSON.stringify(body),
+      });
+
+    it('ceo.approve files the issue and the snapshot lists pending proposals', async () => {
+      const proposalStore = new ProposalStore({ stateDir: tempDir });
+      const github = new FakeGitHub();
+      const [stored] = proposalStore.add([
+        { title: 'Add status page', why: 'Status', build: ['a', 'b'], acceptance: ['t'], ownerChecks: [], dependsOn: [], labels: [] },
+      ]);
+      server = new GenesisServer(config, { ...deps, github, proposalStore });
+      await server.start();
+      const snap = await (await fetch(`http://127.0.0.1:${port}/api/snapshot`)).json() as { proposals: unknown[] };
+      expect(snap.proposals).toEqual([{ id: stored.id, title: 'Add status page', why: 'Status', buildCount: 2, build: ['a', 'b'], acceptance: ['t'] }]);
+
+      const response = await post({ type: 'ceo.approve', proposalId: stored.id });
+      expect(response.status).toBe(200);
+      const issue = github.getIssue(proposalStore.get(stored.id)!.issue!);
+      expect(issue.title).toBe('Add status page');
+      expect(issue.labels).toContain('ceo:proposed');
+    });
+
+    it('returns an error result, not a 500, for an unknown id', async () => {
+      server = new GenesisServer(config, { ...deps, github: new FakeGitHub(), proposalStore: new ProposalStore({ stateDir: tempDir }) });
+      await server.start();
+      const response = await post({ type: 'ceo.approve', proposalId: 'nope' });
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ ok: false, error: { reason: 'proposal_not_found' } });
     });
   });
 
@@ -505,6 +557,18 @@ describe('GenesisServer', () => {
       expect(png.status).toBe(200);
       expect(png.headers.get('content-type')).toBe('image/png');
       expect([...new Uint8Array(await png.arrayBuffer())]).toEqual([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
+    });
+
+    it('serves the web app manifest and the apple-touch-icon', async () => {
+      writeFileSync(join(staticDir, 'manifest.webmanifest'), '{"name":"Genesis Engine"}');
+      writeFileSync(join(staticDir, 'apple-touch-icon.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      await server.start();
+      const manifest = await fetch(`http://127.0.0.1:${port}/manifest.webmanifest`);
+      expect(manifest.status).toBe(200);
+      expect(manifest.headers.get('content-type')).toContain('application/manifest+json');
+      expect(await manifest.json()).toEqual({ name: 'Genesis Engine' });
+      const icon = await fetch(`http://127.0.0.1:${port}/apple-touch-icon.png`);
+      expect(icon.headers.get('content-type')).toBe('image/png');
     });
 
     it('falls back to index.html for unknown paths', async () => {

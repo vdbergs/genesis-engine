@@ -32,6 +32,7 @@ import {
   REFERENCES_REPO_PATH,
 } from '../references/index.js';
 import { spawnGitRunner } from '../git/worktrees.js';
+import { savingsReport } from '../savings/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
 
 type PathImpl = Pick<typeof nodePath, 'resolve' | 'join' | 'sep'>;
@@ -199,6 +200,12 @@ export class GenesisServer {
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/headroom/savings') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(savingsReport(this.deps.savings?.readAll() ?? [])));
+        return;
+      }
+
       if (pathname === '/api/config' && ['GET', 'PUT', 'OPTIONS'].includes(req.method ?? '')) {
         await this.handleConfig(req, res);
         return;
@@ -238,6 +245,9 @@ export class GenesisServer {
     }
     const live = await this.deps.live?.read();
     return buildSnapshot({
+      proposals: (this.deps.proposalStore?.list() ?? [])
+        .filter((p) => p.status === 'proposed')
+        .map((p) => ({ id: p.id, title: p.proposal.title, why: p.proposal.why, buildCount: p.proposal.build.length, build: p.proposal.build, acceptance: p.proposal.acceptance })),
       factoryStore: this.deps.factoryStore.getState(),
       usageLimits: this.deps.usageState,
       raiseOptions: this.deps.config.usage.raise_options,
@@ -247,6 +257,8 @@ export class GenesisServer {
       queuedIssues: [],
       activeIssues: live?.activeIssues ?? [],
       openPulls: live?.openPulls,
+      needsYouIssues: live?.needsYouIssues,
+      issueTitles: live?.issueTitles,
       eventLog: this.deps.eventLog.getAll(),
       factoryTiers,
       headroomTokensSavedToday: live?.headroomTokensSavedToday ?? 0,
@@ -587,6 +599,7 @@ export class GenesisServer {
             'usage.raiseLimit', 'usage.keepClosed',
             'needsYou.retry', 'needsYou.dismiss',
             'approval.approve', 'approval.deny',
+            'ceo.approve', 'ceo.reject',
           ];
           if (!validTypes.includes(cmd.type)) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -602,6 +615,8 @@ export class GenesisServer {
             usageState: this.deps.usageState,
             ladderConfig: this.deps.ladderConfig,
             approvals: this.deps.approvals,
+            github: this.deps.github,
+            proposalStore: this.deps.proposalStore,
           });
 
           if (result.ok) {
@@ -616,6 +631,9 @@ export class GenesisServer {
               already_decided: 409,
               request_unknown: 404,
               approvals_unavailable: 503,
+              proposal_not_found: 404,
+              github_unavailable: 503,
+              proposals_unavailable: 503,
             };
             const statusCode = statusByReason[result.error.reason] ?? 400;
             res.writeHead(statusCode, { 'Content-Type': 'application/json' });
@@ -732,6 +750,8 @@ export class GenesisServer {
           contentType = 'text/css; charset=utf-8';
         } else if (ext.endsWith('.js')) {
           contentType = 'application/javascript; charset=utf-8';
+        } else if (ext.endsWith('.webmanifest')) {
+          contentType = 'application/manifest+json; charset=utf-8';
         } else if (ext.endsWith('.json')) {
           contentType = 'application/json; charset=utf-8';
         } else if (ext.endsWith('.svg')) {

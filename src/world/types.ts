@@ -101,6 +101,24 @@ export interface Factory {
   zones: Zone[];
   /** Pull requests waiting for review. */
   dockQueue: DockQueueItem[];
+  /** Open issues waiting on the owner (labelled needs-you, not parked). */
+  needsYou?: number[];
+}
+
+/** Pending CEO proposal summary for display. */
+export interface ProposalSummary {
+  /** Proposal ID. */
+  id: string;
+  /** Proposal title. */
+  title: string;
+  /** Proposal motivation. */
+  why: string;
+  /** Number of build items. */
+  buildCount: number;
+  /** Build bullets. */
+  build: string[];
+  /** Acceptance bullets. */
+  acceptance: string[];
 }
 
 /** Current usage metrics and alerts. */
@@ -177,6 +195,10 @@ export interface WorldSnapshot {
   };
   /** All factories and their current state. */
   factories: Factory[];
+  /** Pending proposals waiting for CEO approval. */
+  proposals?: ProposalSummary[];
+  /** Issue titles by issue number, so the view can say what an issue is about. */
+  issueTitles?: Record<string, string>;
   /** Recent events (newest first). */
   events: WorldEvent[];
 }

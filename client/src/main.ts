@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { startWorldData } from './data';
 import type { WorldState } from './data';
+import type { WorldSnapshot } from '@world/types';
 import { FrameStats } from './frame-stats';
 import { gaugeState } from './world/hq-state';
 import { freshAlert } from './hud/alerts';
@@ -10,6 +11,7 @@ import { mountConsole } from './hud/console';
 import { mountReferencesPanel } from './hud/references-panel';
 import { mountFactoryPanel } from './hud/factory-panel';
 import { mountHqPanel } from './hud/hq-panel';
+import { mountProposalsPanel } from './hud/proposals-panel';
 import type { CommandSink } from './hud/controls';
 import { mountLimitPrompt } from './hud/limit-prompt';
 import { mountNeedsYouPrompt } from './hud/needs-you-prompt';
@@ -17,10 +19,18 @@ import { mountHud } from './hud/hud';
 import { storeSource } from './hud/source';
 import { Effects } from './render/effects';
 import { createPainterlyMaterial } from './render/painterly-material';
-import { effectsFor, parseRenderOptions, QualityMonitor, type Quality } from './render/quality';
+import {
+  effectsFor,
+  parseRenderOptions,
+  presetFor,
+  QualityMonitor,
+  type Quality,
+} from './render/quality';
 import { createTestScene, disposeTestScene } from './render/test-scene';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
 import { WorldManager } from './world/manager';
+import { parseStyle } from './world/assets';
+import { greyboxMaterials } from './world/greybox/palette';
 
 /** Frame and scene stats read by QA's Playwright checks. */
 export interface GenesisStats {
@@ -40,6 +50,12 @@ export interface GenesisStats {
   factoryScreen(id: string): { x: number; y: number } | null;
   /** Current world store state, for QA. */
   readonly world: WorldState;
+  /** Rescue and crew visitors on their way to, at or back from a zone, for QA. */
+  readonly visits: { key: string; kind: string; phase: string; factory: string }[];
+  /** Crew pawns tidying zones and the most clutter a zone shows, for QA. */
+  readonly tidying: { crew: number; clutter: number };
+  /** Replace the world with a snapshot, for QA (a fixture loop will overwrite it later). */
+  applySnapshot(snapshot: WorldSnapshot): void;
   /** What HQ currently shows, for QA. */
   readonly hq: { ceo: string; baler: boolean; gauge: string };
 }
@@ -64,10 +80,22 @@ const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="world-ca
 if (!canvas) throw new Error('world canvas missing from index.html');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// Phones and small screens get the light preset: no shadows, no outlines or grain, DPR capped at 2.
+const renderOptions = parseRenderOptions(window.location.search);
+// `?style=greybox|painterly`: greybox turns off outlines, grain and grade and flattens the ground.
+const style = parseStyle(window.location.search);
+const greybox = style === 'greybox';
+const devicePreset = presetFor({
+  touch: window.matchMedia('(pointer: coarse)').matches,
+  width: window.innerWidth,
+  pixelRatio: window.devicePixelRatio,
+});
+// An explicit `?quality=` pins the quality and keeps the shadows.
+const shadows = renderOptions.autoQuality ? devicePreset.shadows : true;
+renderer.setPixelRatio(devicePreset.pixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = shadows;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
@@ -90,7 +118,7 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.9));
 
 const sun = new THREE.DirectionalLight(SUN, 2.2);
 sun.position.set(60, 90, 30);
-sun.castShadow = true;
+sun.castShadow = shadows;
 sun.shadow.mapSize.set(2048, 2048);
 const shadowExtent = 80;
 sun.shadow.camera.left = -shadowExtent;
@@ -102,7 +130,7 @@ scene.add(sun);
 
 const ground = new THREE.Mesh(
   new THREE.CircleGeometry(GROUND_RADIUS, 64),
-  createPainterlyMaterial(GROUND),
+  greybox ? greyboxMaterials.ground : createPainterlyMaterial(GROUND),
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
@@ -111,7 +139,7 @@ scene.add(ground);
 // Low plinth marking where HQ will stand; gives the orbit a reference point.
 const hqPad = new THREE.Mesh(
   new THREE.CylinderGeometry(8, 8.6, 0.8, 48),
-  createPainterlyMaterial(PAD),
+  greybox ? greyboxMaterials.floor : createPainterlyMaterial(PAD),
 );
 hqPad.position.y = 0.4;
 hqPad.castShadow = true;
@@ -129,13 +157,14 @@ function resize(): void {
 
 // Post-processing: outlines, paper grain and colour grade. `?fx=off` disables all of them;
 // quality drops to low by itself when fps stays under 45 for 3 seconds.
-const renderOptions = parseRenderOptions(window.location.search);
 const effects = new Effects(renderer, scene, camera);
-const qualityMonitor = new QualityMonitor(renderOptions.quality);
+// `?quality=` pins the quality; otherwise the device preset picks the starting point.
+const startQuality = renderOptions.autoQuality ? devicePreset.quality : renderOptions.quality;
+const qualityMonitor = new QualityMonitor(startQuality);
 const applyQuality = (): void => {
   genesis.quality = qualityMonitor.quality;
   effects.configure(
-    renderOptions.fxEnabled
+    renderOptions.fxEnabled && !greybox
       ? effectsFor(qualityMonitor.quality, renderOptions.toggles)
       : { outlines: false, grain: false, grade: false },
   );
@@ -147,16 +176,52 @@ if (renderOptions.testScene) {
   scene.add(testScene);
 }
 
-window.addEventListener('resize', resize);
+// Until the owner moves the camera, a resize or rotation re-frames the town for the new aspect.
+let cameraTouched = false;
+controls.addEventListener('start', () => {
+  cameraTouched = true;
+});
+window.addEventListener('resize', () => {
+  resize();
+  if (framed && !cameraTouched) frameTown();
+});
 
 const frameStats = new FrameStats();
 const worldData = startWorldData(window.location.search);
 
 // HQ and the factory buildings follow the store; `?factories=N` pads the town for perf checks.
-const worldManager = new WorldManager(scene, camera, canvas);
+const worldManager = new WorldManager(scene, camera, canvas, undefined, style);
 const demoCount = demoFactoryCount(window.location.search);
-const syncFactories = (): void =>
+// The camera looks from the south-east, HQ centred, from far enough that every factory fits.
+const HOME_DIRECTION = new THREE.Vector3(1, 0.8, 1).normalize();
+const HOME_MARGIN = 1.15;
+const HOME_ELEVATION = Math.asin(HOME_DIRECTION.y);
+function frameTown(): void {
+  const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+  const halfFovX = Math.atan(Math.tan(halfFov) * camera.aspect);
+  const radius = worldManager.townRadius * HOME_MARGIN;
+  // Sideways the ground circle spans its full width; seen from above at an angle it is
+  // squashed vertically, and its near edge (closer to the camera) sets the height.
+  const across = radius / Math.sin(halfFovX);
+  const down = radius * Math.cos(HOME_ELEVATION) + (radius * Math.sin(HOME_ELEVATION)) / Math.tan(halfFov);
+  const fitted = Math.max(across, down, 60);
+  // A big town must still fit: let the owner zoom out a bit past the framing, and see that far.
+  controls.maxDistance = Math.max(180, fitted * 1.5);
+  camera.far = Math.max(1000, controls.maxDistance * 2);
+  camera.updateProjectionMatrix();
+  controls.target.set(0, 0, 0);
+  camera.position.copy(HOME_DIRECTION).multiplyScalar(fitted);
+  controls.update();
+}
+// Frame once, when the first factories arrive; after that the owner's camera is theirs.
+let framed = false;
+const syncFactories = (): void => {
   worldManager.sync(withDemoFactories(worldData.store.getState().factories, demoCount));
+  if (!framed && worldManager.factoryIds.length > 0) {
+    framed = true;
+    frameTown();
+  }
+};
 const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().usage);
 const syncProxy = (): void => worldManager.setProxyHealthy(worldData.store.getState().proxyHealthy);
 // A usage_alert that arrives live rings the CEO's phone; alerts in a snapshot are history.
@@ -167,11 +232,25 @@ const ringOnAlert = (): void => {
   lastAlertAt = alert.timestamp;
   worldManager.alert();
 };
+// Live compact and clear events send the cleaning crew; events in a snapshot are history.
+let lastCrewEventAt = -Infinity;
+const sendCrew = (): void => {
+  const { generatedAt, events } = worldData.store.getState();
+  const after = Math.max(lastCrewEventAt, generatedAt);
+  const fresh = events.filter(
+    (e) => (e.kind === 'compact' || e.kind === 'clear') && e.timestamp > after,
+  );
+  for (const e of fresh.reverse()) {
+    lastCrewEventAt = Math.max(lastCrewEventAt, e.timestamp);
+    worldManager.handleEvent(e);
+  }
+};
 const unsubscribeWorld = [
   worldData.store.subscribe('factories', syncFactories),
   worldData.store.subscribe('usage', syncUsage),
   worldData.store.subscribe('hq', syncProxy),
   worldData.store.subscribe('events', ringOnAlert),
+  worldData.store.subscribe('events', sendCrew),
 ];
 syncFactories();
 syncUsage();
@@ -185,7 +264,7 @@ const genesis: GenesisStats = {
   textures: 0,
   factories: 0,
   selected: null,
-  quality: renderOptions.quality,
+  quality: startQuality,
   setQuality: (quality) => {
     qualityMonitor.set(quality);
     applyQuality();
@@ -194,6 +273,13 @@ const genesis: GenesisStats = {
   get world() {
     return worldData.store.getState();
   },
+  get visits() {
+    return worldManager.visits;
+  },
+  get tidying() {
+    return worldManager.tidying;
+  },
+  applySnapshot: (snapshot) => worldData.store.applySnapshot(snapshot),
   get hq() {
     const { hq } = worldManager;
     return {
@@ -205,9 +291,11 @@ const genesis: GenesisStats = {
 };
 window.__genesis = genesis;
 resize();
+// The first framing ran before the canvas had its real aspect ratio.
+if (framed) frameTown();
 applyQuality();
 
-renderer.setAnimationLoop((now) => {
+function frame(now: number): void {
   controls.update();
   worldManager.update(now);
   effects.render();
@@ -221,11 +309,19 @@ renderer.setAnimationLoop((now) => {
   if (renderOptions.autoQuality && qualityMonitor.update(genesis.fps, now) !== genesis.quality) {
     applyQuality();
   }
-});
+}
+
+// No rendering while the tab is hidden (a locked phone, another tab).
+const onVisibility = (): void => {
+  renderer.setAnimationLoop(document.hidden ? null : frame);
+};
+document.addEventListener('visibilitychange', onVisibility);
+onVisibility();
 
 // Vite HMR: tear the old scene down so reloads don't stack render loops.
 import.meta.hot?.dispose(() => {
   renderer.setAnimationLoop(null);
+  document.removeEventListener('visibilitychange', onVisibility);
   unsubscribeWorld.forEach((off) => off());
   worldData.stop();
   window.removeEventListener('resize', resize);
@@ -235,7 +331,9 @@ import.meta.hot?.dispose(() => {
   if (testScene) disposeTestScene(testScene);
   for (const mesh of [ground, hqPad]) {
     mesh.geometry.dispose();
-    mesh.material.dispose();
+    if (mesh.material !== greyboxMaterials.ground && mesh.material !== greyboxMaterials.floor) {
+      mesh.material.dispose();
+    }
   }
   renderer.dispose();
 });
@@ -244,7 +342,9 @@ import.meta.hot?.dispose(() => {
 const hudRoot = document.getElementById('hud');
 if (!hudRoot) throw new Error('#hud missing from index.html');
 let reopenLimitPrompt = (): void => {};
-const unmountHud = mountHud(hudRoot, storeSource(worldData.store), () => reopenLimitPrompt());
+const unmountHud = mountHud(hudRoot, storeSource(worldData.store), () => reopenLimitPrompt(), {
+  fetchSavings: () => worldData.savings(),
+});
 import.meta.hot?.dispose(unmountHud);
 
 // Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).
@@ -270,10 +370,17 @@ const sink: CommandSink = {
   },
 };
 const factoryPanel = mountFactoryPanel(hudRoot, worldData.store, sink, canvas);
-const hqPanel = mountHqPanel(hudRoot, worldData.store, sink, (id) => {
-  worldManager.select(id);
-  factoryPanel.open(id);
-});
+const proposalsPanel = mountProposalsPanel(hudRoot, worldData.store, sink);
+const hqPanel = mountHqPanel(
+  hudRoot,
+  worldData.store,
+  sink,
+  (id) => {
+    worldManager.select(id);
+    factoryPanel.open(id);
+  },
+  () => proposalsPanel.open(),
+);
 const limitPrompt = mountLimitPrompt(hudRoot, worldData.store, sink);
 // The paused badge brings the raise options back after Esc.
 reopenLimitPrompt = () => limitPrompt.reopen();
@@ -314,6 +421,40 @@ const onCanvasContextMenu = (e: MouseEvent): void => {
   worldManager.select(id);
   agentPanel.open(id, { x: e.clientX, y: e.clientY });
 };
+/* Touch has no right-click: a long press on a factory opens its agent panel. */
+const LONG_PRESS_MS = 550;
+const LONG_PRESS_SLOP = 10;
+let pressTimer: ReturnType<typeof setTimeout> | null = null;
+let pressAt: { x: number; y: number } | null = null;
+const cancelPress = (): void => {
+  if (pressTimer !== null) clearTimeout(pressTimer);
+  pressTimer = null;
+  pressAt = null;
+};
+const onTouchPointerDown = (e: PointerEvent): void => {
+  cancelPress();
+  if (e.pointerType !== 'touch' || !e.isPrimary) return;
+  const at = { x: e.clientX, y: e.clientY };
+  pressAt = at;
+  pressTimer = setTimeout(() => {
+    pressTimer = null;
+    const rect = canvas.getBoundingClientRect();
+    const id = worldManager.factoryAt(
+      new THREE.Vector2(
+        ((at.x - rect.left) / rect.width) * 2 - 1,
+        -((at.y - rect.top) / rect.height) * 2 + 1,
+      ),
+    );
+    if (!id) return;
+    worldManager.select(id);
+    agentPanel.open(id, at);
+  }, LONG_PRESS_MS);
+};
+const onTouchPointerMove = (e: PointerEvent): void => {
+  if (pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > LONG_PRESS_SLOP) {
+    cancelPress();
+  }
+};
 const onCanvasKeyDown = (e: KeyboardEvent): void => {
   const ids = worldManager.factoryIds;
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -331,16 +472,37 @@ const onCanvasKeyDown = (e: KeyboardEvent): void => {
   }
 };
 canvas.addEventListener('pointerdown', onCanvasPointerDown);
+canvas.addEventListener('pointerdown', onTouchPointerDown);
+canvas.addEventListener('pointermove', onTouchPointerMove);
+canvas.addEventListener('pointerup', cancelPress);
+canvas.addEventListener('pointercancel', cancelPress);
 canvas.addEventListener('contextmenu', onCanvasContextMenu);
 canvas.addEventListener('keydown', onCanvasKeyDown);
+// `Home` re-centres the camera on HQ with the whole town in view.
+const onHomeKey = (e: KeyboardEvent): void => {
+  if (e.key !== 'Home') return;
+  const target = e.target;
+  if (target instanceof HTMLElement && target.closest('input, textarea, select')) return;
+  e.preventDefault();
+  cameraTouched = false;
+  frameTown();
+};
+window.addEventListener('keydown', onHomeKey);
 import.meta.hot?.dispose(() => {
+  window.removeEventListener('keydown', onHomeKey);
+  cancelPress();
   canvas.removeEventListener('pointerdown', onCanvasPointerDown);
+  canvas.removeEventListener('pointerdown', onTouchPointerDown);
+  canvas.removeEventListener('pointermove', onTouchPointerMove);
+  canvas.removeEventListener('pointerup', cancelPress);
+  canvas.removeEventListener('pointercancel', cancelPress);
   canvas.removeEventListener('contextmenu', onCanvasContextMenu);
   canvas.removeEventListener('keydown', onCanvasKeyDown);
   agentPanel.destroy();
   worldManager.removeEventListener('select', onSelect);
   factoryPanel.destroy();
   hqPanel.destroy();
+  proposalsPanel.destroy();
   limitPrompt.destroy();
   needsYouPrompt.destroy();
 });

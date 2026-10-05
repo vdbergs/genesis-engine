@@ -1,3 +1,4 @@
+import { issueRef } from './format';
 import type { WorldStore } from '../data';
 import { factoryIssues, factorySwitchCommand, type CommandSink } from './controls';
 import { el, modalShell } from './dom';
@@ -84,6 +85,8 @@ export function mountFactoryPanel(
   });
 
   let factoryId: string | null = null;
+  /** The state the user asked for, shown until the server's event confirms it or the command fails. */
+  let pending: boolean | null = null;
 
   function render(): void {
     const state = store.getState();
@@ -95,10 +98,12 @@ export function mountFactoryPanel(
     title.textContent = factory.name;
     repo.textContent = factory.repo;
     tier.textContent = factory.tier;
-    status.textContent = factory.isOpen ? 'Open' : 'Closed';
-    toggle.checked = factory.isOpen;
-    toggle.setAttribute('aria-checked', String(factory.isOpen));
-    toggleText.textContent = factory.isOpen
+    if (pending === factory.isOpen) pending = null;
+    const shownOpen = pending ?? factory.isOpen;
+    status.textContent = shownOpen ? 'Open' : 'Closed';
+    toggle.checked = shownOpen;
+    toggle.setAttribute('aria-checked', String(shownOpen));
+    toggleText.textContent = shownOpen
       ? 'Open (turn off to close)'
       : 'Closed (turn on to open)';
 
@@ -110,7 +115,7 @@ export function mountFactoryPanel(
         el('li', {
           cls: 'ge-factory-issue-item',
           testid: 'factory-issue',
-          text: `#${r.issue} · ${rung} · ${r.agent}`,
+          text: `${issueRef(r.issue, state.issueTitles)} · ${rung} · ${r.agent}`,
         }),
       );
     }
@@ -134,17 +139,26 @@ export function mountFactoryPanel(
   toggle.addEventListener('change', () => {
     if (!factoryId) return;
     const id = factoryId;
+    const wanted = toggle.checked;
+    pending = wanted;
+    render();
     toggle.disabled = true;
     error.textContent = '';
+    const fail = (message: string): void => {
+      pending = null;
+      error.textContent = message;
+    };
     sink
-      .send(factorySwitchCommand(id, toggle.checked))
-      .catch((err: unknown) => {
-        error.textContent = err instanceof Error ? err.message : String(err);
+      .send(factorySwitchCommand(id, wanted))
+      .then((result) => {
+        const failure = result as { ok?: boolean; error?: unknown } | null;
+        if (failure && failure.ok === false) fail(String(failure.error ?? 'Command failed'));
       })
+      .catch((err: unknown) => fail(err instanceof Error ? err.message : String(err)))
       .finally(() => {
         toggle.disabled = false;
-        // State changes only when the server's events come back; until then show the real one.
-        if (factoryId === id) render();
+        // On success the wanted state stays until the server's event arrives; a failure shows the store's.
+        if (modal.isOpen() && factoryId === id && pending === null) render();
       });
   });
   closeBtn.addEventListener('click', () => close());
@@ -153,16 +167,20 @@ export function mountFactoryPanel(
   });
 
   function open(id: string, options: { focus?: boolean } = {}): void {
-    if (factoryId !== id) error.textContent = '';
+    if (factoryId !== id) {
+      error.textContent = '';
+      pending = null;
+    }
     factoryId = id;
     render();
     modal.open({ focus: options.focus !== false });
-    // Already open (switching factories from the list): modal.open is a no-op, so refocus here.
+    // Picking another factory from the list while the panel is open moves focus back to it.
     if (options.focus !== false) panel.focus();
   }
 
   function close(): void {
     factoryId = null;
+    pending = null;
     modal.close();
   }
 

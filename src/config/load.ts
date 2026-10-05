@@ -183,11 +183,22 @@ const approvalRuleSchema = z.object({
 const positiveInt = (name: string) =>
   z.number({ error: `${name} must be a number` }).int(`${name} must be an integer`).positive(`${name} must be > 0`);
 
+const nonNegativeInt = (name: string) =>
+  z.number({ error: `${name} must be a number` }).int(`${name} must be an integer`).nonnegative(`${name} must be >= 0`);
+
 const chiefEngineerSchema = z.object({
   backstop_minutes: positiveInt('chief_engineer.backstop_minutes'),
   silent_agent_minutes: positiveInt('chief_engineer.silent_agent_minutes'),
   no_merge_minutes: positiveInt('chief_engineer.no_merge_minutes'),
   daily_token_cap: positiveInt('chief_engineer.daily_token_cap'),
+}).strict();
+
+const ceoSchema = z.object({
+  max_proposals: positiveInt('ceo.max_proposals'),
+  min_queue: nonNegativeInt('ceo.min_queue').optional(),
+  plan_minutes: positiveInt('ceo.plan_minutes').optional(),
+  max_pending: positiveInt('ceo.max_pending').optional(),
+  auto_approve: z.boolean({ error: 'ceo.auto_approve must be a boolean' }).optional(),
 }).strict();
 
 const approvalsSchema = z.object({
@@ -278,6 +289,7 @@ const configSchema = z.object({
   }),
   approvals: approvalsSchema.optional(),
   chief_engineer: chiefEngineerSchema.optional(),
+  ceo: ceoSchema.optional(),
 });
 
 type RawConfig = z.infer<typeof configSchema>;

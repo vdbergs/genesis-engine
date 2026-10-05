@@ -9,11 +9,13 @@
  * - Worktrees live under `<repoRoot>/.genesis/worktrees`.
  */
 
+import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
 import type { Notifier } from '../notify/index.js';
 import { WorktreeManager } from '../git/worktrees.js';
+import type { SavingsRecorder } from '../savings/index.js';
 import { createClaudeBackends, createProvider, type ProviderBackends } from '../providers/registry.js';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
 import { runAgentWorker } from '../roles/agentWorker.js';
@@ -31,12 +33,16 @@ export class RoutingProvider implements ModelProvider {
   constructor(
     private readonly config: GenesisConfig,
     private readonly backends: ProviderBackends,
+    private readonly savings?: SavingsRecorder,
   ) {}
 
   complete(request: ModelRequest): Promise<ModelResponse> {
     let provider = this.byKey.get(request.model);
     if (provider === undefined) {
-      provider = createProvider(request.model, this.config, this.backends, { compression: this.config.compression });
+      provider = createProvider(request.model, this.config, this.backends, {
+        compression: this.config.compression,
+        savings: this.savings,
+      });
       this.byKey.set(request.model, provider);
     }
     return provider.complete(request);
@@ -81,6 +87,8 @@ export interface RealIssueRunnerOptions {
   /** Overrides for tests. */
   workspace?: IssueWorkspace;
   provider?: ModelProvider;
+  /** Records Headroom savings for each model call, when `provider` is not given. */
+  savings?: SavingsRecorder;
   worker?: WorkerFn;
   /** Event log that records review and critic verdicts. */
   eventLog?: RunIssueParams['eventLog'];
@@ -91,6 +99,19 @@ export interface RealIssueRunnerOptions {
    */
   activity?: Map<number, number>;
   run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
+  /** Branch checked out in the main checkout; defaults to asking git. */
+  mainBranch?: () => Promise<string>;
+}
+
+/** The main checkout must stay on the default branch: the view and dist are built from it. */
+const MAIN_BRANCH = 'main';
+
+function currentBranch(repoRoot: string): Promise<string> {
+  return new Promise((resolve) => {
+    execFile('git', ['branch', '--show-current'], { cwd: repoRoot }, (error, stdout) => {
+      resolve(error ? '' : stdout.trim());
+    });
+  });
 }
 
 /** The loop's {@link IssueRunner}, backed by {@link runIssue}. */
@@ -98,7 +119,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
   const { config, github, notifier, factoryId, repoRoot, shouldPause, tier = 'silver' } = options;
   const workspace =
     options.workspace ?? new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees') });
-  const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config));
+  const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config), options.savings);
   const worker = options.worker ?? chooseWorker(config);
   const run = options.run ?? runIssue;
 
@@ -129,6 +150,13 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         eventLog: options.eventLog,
       }).finally(() => activity?.delete(issue.number));
       console.log(`Issue #${issue.number}: ${result.outcome} (${result.message})`);
+      // Workers run in their own worktree; if the main checkout moved anyway, say so loudly.
+      const branch = await (options.mainBranch ?? (() => currentBranch(repoRoot)))();
+      if (branch !== '' && branch !== MAIN_BRANCH) {
+        const summary = `The main checkout is on "${branch}", not ${MAIN_BRANCH}, after issue #${issue.number}. Switch it back before rebuilding.`;
+        console.error(`WARNING: ${summary}`);
+        await notifier.send({ type: 'needs_you', factory: factoryId, summary }).catch(() => undefined);
+      }
       if (result.outcome === 'error' || result.outcome === 'stopped') {
         for (const label of IN_PROGRESS_LABELS) {
           await github.removeLabel(issue.number, label).catch(() => undefined);

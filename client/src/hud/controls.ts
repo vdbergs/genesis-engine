@@ -1,7 +1,7 @@
 import type { WorldCommand } from '@world/commands';
 import type { Factory, FactoryTier, WorldEvent } from '@world/types';
 import type { EscalationConfig, TiersConfig } from '@config/types';
-import { capIndexFor, terminalIndex } from '../../../src/escalation/ladder';
+import { capIndexFor, terminalIndex } from '@escalation/ladder';
 
 /** What the panels need from the data layer; the real `sendCommand` plugs in here. */
 export interface CommandSink {
@@ -23,6 +23,17 @@ export const factorySwitchCommand = (factoryId: string, open: boolean): WorldCom
 
 export const bulkCommand = (open: boolean): WorldCommand => ({
   type: open ? 'factory.openAll' : 'factory.closeAll',
+});
+
+export const approveProposalCommand = (proposalId: string): WorldCommand => ({
+  type: 'ceo.approve',
+  proposalId,
+});
+
+export const rejectProposalCommand = (proposalId: string, reason?: string): WorldCommand => ({
+  type: 'ceo.reject',
+  proposalId,
+  ...(reason ? { reason } : {}),
 });
 
 export const keepClosedCommand = (): WorldCommand => ({ type: 'usage.keepClosed' });
@@ -108,6 +119,7 @@ export function pendingNeedsYou(
     if (e.kind !== 'needs_you' || dismissed.has(e.issue)) continue;
     const factory = factories.find((f) => f.id === e.factory);
     if (!factory || factory.nameplate !== 'needs-you') continue;
+    if (factory.needsYou && !factory.needsYou.includes(e.issue)) continue;
     const resolved = events.some(
       (x) =>
         x.kind === 'issue_finished' &&

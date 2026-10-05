@@ -1,15 +1,20 @@
 import type { CommandResult, WorldCommand } from '@world/commands';
 import { busySnapshot, limitReachedSnapshot, quietSnapshot } from '@world/fixtures';
-import type { WorldEvent, WorldSnapshot } from '@world/types';
+import type { Agent, Factory, WorldEvent, WorldSnapshot } from '@world/types';
 import type { WorldApi } from './api';
 import type { WorldStore } from './store';
 
-export type FixtureName = 'quiet' | 'busy' | 'limit';
+export type FixtureName = 'quiet' | 'busy' | 'limit' | 'rescue' | 'greybox';
 
-export const FIXTURE_NAMES: readonly FixtureName[] = ['quiet', 'busy', 'limit'];
+export const FIXTURE_NAMES: readonly FixtureName[] = ['quiet', 'busy', 'limit', 'rescue', 'greybox'];
 
-/** An event to emit `at` ms after the loop starts; the timestamp is filled in on emit. */
-type Step = { at: number; event: (timestamp: number) => WorldEvent };
+/**
+ * An event to emit `at` ms after the loop starts, or a snapshot to swap in (how agents
+ * come and go); the timestamp is filled in on emit.
+ */
+type Step =
+  | { at: number; event: (timestamp: number) => WorldEvent }
+  | { at: number; snapshot: WorldSnapshot };
 
 interface Fixture {
   snapshot: WorldSnapshot;
@@ -21,7 +26,79 @@ interface Fixture {
 const QUIET = 'owner/quiet-repo';
 const BUSY = 'owner/busy-repo';
 
+const agent = (id: string, role: Agent['role'], over: Partial<Agent> = {}): Agent => ({
+  id,
+  role,
+  model: 'sonnet',
+  activity: 'working',
+  currentIssue: 50,
+  contextFill: 0.9,
+  ...over,
+});
+
+/** The busy factory with one zone holding exactly these agents. */
+function rescueSnapshot(...agents: Agent[]): WorldSnapshot {
+  const [first] = busySnapshot.factories;
+  if (!first) throw new Error('busy fixture has no factory');
+  const [zone] = first.zones;
+  return {
+    ...busySnapshot,
+    factories: [{ ...first, zones: [{ id: zone?.id ?? 'main', agents }] }],
+  };
+}
+
+const worker = agent('worker-1', 'worker');
+const senior = agent('senior-1', 'rescue-senior');
+const chief = agent('chief-1', 'rescue-chief');
+/** A compacting worker brings the zone's own crew in to tidy the clutter. */
+const compacting = agent('worker-1', 'worker', { activity: 'compacting' });
+
+/**
+ * HQ plus four factories in different states: active (with the zone's agents), quiet,
+ * closed and needs-you. The gauge stays amber (the busy fixture's usage).
+ */
+function greyboxSnapshot(...activeAgents: Agent[]): WorldSnapshot {
+  const [template] = busySnapshot.factories;
+  if (!template) throw new Error('busy fixture has no factory');
+  const make = (name: string, over: Partial<Factory>, agents: Agent[]): Factory => ({
+    ...template,
+    id: `owner/${name}`,
+    name,
+    repo: `https://github.com/owner/${name}`,
+    zones: [{ id: 'main', agents }],
+    dockQueue: [],
+    needsYou: [],
+    ...over,
+  });
+  // Each factory gets its own idle agent, so agent ids stay unique across the world.
+  const idle = (id: string): Agent => agent(id, 'critic', { activity: 'idle', currentIssue: null, contextFill: 0 });
+  return {
+    ...busySnapshot,
+    generatedAt: Date.now(),
+    factories: [
+      make('active-repo', { isOpen: true, nameplate: 'normal' }, activeAgents),
+      make('quiet-repo', { isOpen: true, nameplate: 'normal' }, [idle('critic-quiet')]),
+      make('closed-repo', { isOpen: false, nameplate: 'normal' }, []),
+      make('needs-you-repo', { isOpen: true, nameplate: 'needs-you', needsYou: [39] }, [idle('critic-needs-you')]),
+    ],
+    events: [],
+  };
+}
+
 const FIXTURES: Record<FixtureName, Fixture> = {
+  // The greybox review scene: the senior engineer walks out, the chief arrives by
+  // go-kart and the crew tidies, all at the active factory.
+  greybox: {
+    snapshot: greyboxSnapshot(worker),
+    loopMs: 60_000,
+    script: [
+      { at: 1000, snapshot: greyboxSnapshot(worker, senior) },
+      { at: 3000, snapshot: greyboxSnapshot(worker, senior, chief) },
+      { at: 8000, snapshot: greyboxSnapshot(compacting, senior, chief) },
+      { at: 22_000, snapshot: greyboxSnapshot(worker, chief) },
+      { at: 30_000, snapshot: greyboxSnapshot(worker) },
+    ],
+  },
   quiet: {
     snapshot: quietSnapshot,
     loopMs: 12_000,
@@ -110,6 +187,19 @@ const FIXTURES: Record<FixtureName, Fixture> = {
       },
     ],
   },
+  // A cluttered zone: the senior engineer walks out and back, the chief arrives by
+  // go-kart, and the crew tidies while the worker compacts.
+  rescue: {
+    snapshot: rescueSnapshot(worker),
+    loopMs: 60_000,
+    script: [
+      { at: 1000, snapshot: rescueSnapshot(worker, senior) },
+      { at: 3000, snapshot: rescueSnapshot(worker, senior, chief) },
+      { at: 8000, snapshot: rescueSnapshot(compacting, senior, chief) },
+      { at: 22_000, snapshot: rescueSnapshot(worker, chief) },
+      { at: 30_000, snapshot: rescueSnapshot(worker) },
+    ],
+  },
   limit: {
     snapshot: limitReachedSnapshot,
     loopMs: 12_000,
@@ -174,7 +264,11 @@ export class FixturePlayer implements WorldApi {
     const loopStart = Date.now();
     for (const step of this.fixture.script) {
       this.timers.push(
-        setTimeout(() => this.store.applyEvent(step.event(loopStart + step.at)), step.at),
+        setTimeout(() => {
+          if ('snapshot' in step)
+            this.store.applySnapshot({ ...step.snapshot, generatedAt: Date.now() });
+          else this.store.applyEvent(step.event(loopStart + step.at));
+        }, step.at),
       );
     }
     this.timers.push(setTimeout(() => this.runLoop(), this.fixture.loopMs));
@@ -193,7 +287,10 @@ export class FixturePlayer implements WorldApi {
   sendCommand(command: WorldCommand): Promise<CommandResult> {
     const now = Date.now();
     const state = this.store.getState();
-    const emit = (events: WorldEvent[]) => events.forEach((e) => this.store.applyEvent(e));
+    const emit = (events: WorldEvent[]) => {
+      // Like the server, the events arrive after the command has been answered.
+      setTimeout(() => events.forEach((e) => this.store.applyEvent(e)), 0);
+    };
     switch (command.type) {
       case 'factory.open':
         emit([{ kind: 'factory_opened', factory: command.factoryId, timestamp: now }]);

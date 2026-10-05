@@ -120,10 +120,40 @@ describe('RunLoop', () => {
       // Wait for the first to finish
       await new Promise((resolve) => setTimeout(resolve, 100));
 
-      // Third tick: issue is no longer in flight, so it could be picked again
-      // but the queue still has only one issue
+      // Third tick: the issue finished (merged); GitHub may still list it as open
+      // for a moment, but the loop never picks a merged issue again
       await loop.tickOnce();
-      expect(callCount).toBe(2);
+      expect(callCount).toBe(1);
+    });
+
+    it('overlapping ticks never run past the concurrency cap', async () => {
+      const issues: GitHubIssue[] = [1, 2, 3].map((number) => ({
+        number,
+        title: `Issue ${number}`,
+        body: 'Independent',
+        labels: [],
+        state: 'open',
+      }));
+      // GitHub is slower than the poll interval, so the next tick starts mid-pick.
+      mockGitHub.listOpenIssues = vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return issues;
+      });
+      const run = vi.fn(() => new Promise<'success'>(() => undefined));
+      const loop = new RunLoop({
+        factoryId: 'test-factory',
+        github: mockGitHub,
+        runner: { run },
+        canStartNewIssue,
+        isClaudePaused,
+        maxConcurrent: 2,
+      });
+
+      await Promise.all([loop.tickOnce(), loop.tickOnce(), loop.tickOnce()]);
+      await loop.tickOnce();
+      await loop.tickOnce();
+
+      expect(run).toHaveBeenCalledTimes(2);
     });
 
     it('handles runner errors without killing the loop', async () => {

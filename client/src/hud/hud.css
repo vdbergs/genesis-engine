@@ -9,6 +9,7 @@
   --ge-gauge-amber: #e0a21b;
   --ge-gauge-red: #c23b2e;
   --ge-paused: #6c7fa3;
+  --ge-tidy: #6a8f9a;
   --ge-focus: #1f5fbf;
 }
 
@@ -135,6 +136,59 @@
   color: var(--ge-ink);
 }
 
+.ge-savings {
+  background: none;
+  border: 0;
+  padding: 2px 6px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-height: 32px;
+  border-radius: 4px;
+}
+.ge-savings:hover,
+.ge-savings:focus-visible {
+  background: rgb(59 42 32 / 10%);
+}
+.ge-savings[data-state='empty'] .ge-num {
+  color: var(--ge-ink-soft);
+  font-style: italic;
+}
+.ge-modal-backdrop:has(.ge-savings-dialog) {
+  pointer-events: auto;
+}
+.ge-savings-dialog {
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  box-shadow:
+    0 3px 0 var(--ge-paper-shadow),
+    0 6px 14px rgb(59 42 32 / 25%);
+  width: min(520px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.ge-savings-dialog[hidden] {
+  display: none;
+}
+.ge-savings-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.ge-savings-table th,
+.ge-savings-table td {
+  padding: 4px 6px;
+  text-align: right;
+  border-bottom: 1px solid var(--ge-paper-shadow);
+}
+.ge-savings-table th:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 .ge-conn {
   font-size: 12px;
   font-weight: 700;
@@ -156,7 +210,8 @@
 .ge-conn[data-state='offline']::before {
   background: var(--ge-gauge-red);
 }
-.ge-conn[data-state='connecting']::before {
+.ge-conn[data-state='connecting']::before,
+.ge-conn[data-state='reconnecting']::before {
   background: var(--ge-gauge-amber);
 }
 
@@ -696,6 +751,15 @@
 .ge-factory-panel[hidden] {
   display: none;
 }
+/* The factory panel is a modal dialog for focus, but it stays docked beside the world:
+   no dimming, and the scene keeps taking clicks so another factory can be picked. */
+.ge-modal-backdrop:has(.ge-factory-panel) {
+  background: transparent;
+  pointer-events: none;
+}
+.ge-factory-panel.ge-modal {
+  position: absolute;
+}
 .ge-factory-head {
   display: flex;
   justify-content: space-between;
@@ -870,6 +934,16 @@
 .ge-modal {
   position: relative;
   z-index: 1000;
+  /* The HUD overlay lets clicks through to the world; a pop-up must take them. */
+  pointer-events: auto;
+  /* Every pop-up is a paper card, so it reads over the 3D scene. */
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  box-shadow:
+    0 3px 0 var(--ge-paper-shadow),
+    0 6px 14px rgb(59 42 32 / 25%);
+  color: var(--ge-ink);
 }
 .ge-modal-content {
   padding: 16px;
@@ -972,6 +1046,15 @@
 /* Needs-you prompt */
 .ge-needsyou-dialog {
   max-width: 500px;
+}
+.ge-needsyou-done {
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  border-left: 4px solid var(--ge-gauge-green);
+  font-size: 13px;
+}
+.ge-needsyou-done:empty {
+  display: none;
 }
 .ge-needsyou-title {
   margin: 0 0 4px;
@@ -1093,4 +1176,356 @@
   margin-left: auto;
   font: inherit;
   cursor: pointer;
+}
+
+/* Phones: safe areas, bottom sheets, 44 pt tap targets. */
+#hud {
+  --ge-safe-top: env(safe-area-inset-top, 0px);
+  --ge-safe-right: env(safe-area-inset-right, 0px);
+  --ge-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --ge-safe-left: env(safe-area-inset-left, 0px);
+  -webkit-text-size-adjust: 100%;
+  -webkit-touch-callout: none;
+}
+.ge-resource-bar {
+  top: calc(8px + var(--ge-safe-top));
+}
+.ge-hq-panel {
+  bottom: calc(8px + var(--ge-safe-bottom));
+  left: calc(8px + var(--ge-safe-left));
+}
+.ge-feed {
+  right: calc(8px + var(--ge-safe-right));
+  bottom: calc(8px + var(--ge-safe-bottom));
+}
+.ge-factory-panel {
+  top: calc(80px + var(--ge-safe-top));
+  right: calc(8px + var(--ge-safe-right));
+}
+.ge-modal-backdrop,
+.ge-con-backdrop {
+  padding: calc(16px + var(--ge-safe-top)) calc(16px + var(--ge-safe-right))
+    calc(16px + var(--ge-safe-bottom)) calc(16px + var(--ge-safe-left));
+  overflow-y: auto;
+}
+.ge-modal,
+.ge-modal-content {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.ge-modal-content {
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+/* The HQ tab only exists in the phone layout. */
+.ge-hq-toggle {
+  display: none;
+}
+
+/*
+ * Phone layout (portrait phones and short landscape phones; see PHONE_QUERY in
+ * phone.ts). Desktop and laptop windows never match, so their layout is untouched.
+ * Top: the resource bar, then the HQ and reference buttons on their own row.
+ * Bottom: HQ and Events as two tabs side by side; one opens at a time as a sheet.
+ */
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
+  .ge-resource-bar {
+    left: calc(8px + var(--ge-safe-left));
+    right: calc(8px + var(--ge-safe-right));
+    transform: none;
+    max-width: none;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .ge-meter {
+    grid-template-columns: auto minmax(40px, 1fr) auto;
+    column-gap: 6px;
+    min-width: 0;
+  }
+  .ge-num {
+    font-size: 14px;
+  }
+  /* The launchers sit in one row under the resource bar, never on top of it. */
+  .ge-hq-controls,
+  .ge-ref-controls {
+    top: calc(var(--ge-bar-bottom, 64px) + 6px);
+    padding: 3px;
+  }
+  .ge-hq-controls {
+    left: calc(8px + var(--ge-safe-left));
+  }
+  .ge-ref-controls {
+    left: auto;
+    right: calc(8px + var(--ge-safe-right));
+  }
+  .ge-hq-controls .ge-btn,
+  .ge-ref-controls .ge-btn {
+    font-size: 14px;
+    padding: 6px 10px;
+  }
+  .ge-toast {
+    top: calc(var(--ge-bar-bottom, 64px) + 64px);
+    left: calc(8px + var(--ge-safe-left));
+    right: calc(8px + var(--ge-safe-right));
+    transform: none;
+    max-width: none;
+  }
+  .ge-toast-close {
+    flex-shrink: 0;
+    padding: 0 12px;
+  }
+  /* Bottom tabs: HQ on the left half, Events on the right half. */
+  .ge-hq-panel,
+  .ge-feed {
+    bottom: calc(8px + var(--ge-safe-bottom));
+    width: calc(50% - 12px - var(--ge-safe-left));
+    max-height: 55vh;
+    padding: 0;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+  .ge-hq-panel {
+    left: calc(8px + var(--ge-safe-left));
+    right: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .ge-feed {
+    left: auto;
+    right: calc(8px + var(--ge-safe-right));
+  }
+  .ge-hq-title {
+    display: none;
+  }
+  .ge-hq-toggle {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 10px;
+    font: inherit;
+    font-weight: 700;
+    color: var(--ge-ink);
+    background: var(--ge-brass);
+    border: 0;
+    cursor: pointer;
+  }
+  .ge-feed-toggle {
+    min-height: 44px;
+  }
+  .ge-hq-panel[data-collapsed='true'] .ge-hqp-controls,
+  .ge-hq-panel[data-collapsed='true'] .ge-factory-issues-list {
+    display: none;
+  }
+  .ge-hq-panel[data-collapsed='false'] .ge-hqp-controls {
+    padding: 8px 10px 0;
+  }
+  .ge-hq-panel[data-collapsed='false'] .ge-factory-issues-list {
+    padding: 8px 10px;
+    overflow-y: auto;
+  }
+  /* An open tab becomes a full-width sheet; the other tab steps aside. */
+  .ge-hq-panel[data-collapsed='false'],
+  .ge-feed[data-collapsed='false'] {
+    left: calc(8px + var(--ge-safe-left));
+    right: calc(8px + var(--ge-safe-right));
+    width: auto;
+    z-index: 4;
+  }
+  .ge-hud:has(.ge-feed[data-collapsed='false']) .ge-hq-panel,
+  .ge-hud:has(.ge-hq-panel[data-collapsed='false']) .ge-feed {
+    display: none;
+  }
+  /* Factory and agent panels become bottom sheets. */
+  .ge-factory-panel,
+  .ge-agent-panel {
+    top: auto !important;
+    left: 0 !important;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 70vh;
+    overflow-y: auto;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(12px + var(--ge-safe-bottom));
+    padding-left: calc(12px + var(--ge-safe-left));
+    padding-right: calc(12px + var(--ge-safe-right));
+    z-index: 5;
+  }
+  .ge-console {
+    max-width: 100%;
+  }
+}
+
+/* Portrait phones: the two meters share a row, the rest wraps below. */
+@media (max-width: 700px) {
+  .ge-resource-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 12px;
+  }
+  .ge-resource-bar > .ge-badge {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Landscape phones are short: one row on top, sheets cap at most of the height. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .ge-resource-bar {
+    flex-wrap: nowrap;
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+  .ge-meter {
+    flex: 0 1 auto;
+  }
+  .ge-hq-panel,
+  .ge-feed {
+    max-height: 70vh;
+  }
+  .ge-factory-panel,
+  .ge-agent-panel {
+    top: calc(var(--ge-bar-bottom, 48px) + 4px) !important;
+    left: auto !important;
+    right: 0;
+    bottom: 0;
+    width: min(420px, 60%);
+    max-height: none;
+    border-radius: 14px 0 0 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .ge-btn,
+  .ge-hq-btn,
+  .ge-factory-close,
+  .ge-agent-close,
+  .ge-agent-tab,
+  .ge-feed-toggle,
+  .ge-badge,
+  .ge-limit-option,
+  .ge-needsyou-rung,
+  .ge-needsyou-dismiss,
+  .ge-confirm-yes,
+  .ge-confirm-no,
+  .ge-toast-close {
+    min-width: 44px;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  .ge-factory-toggle-label {
+    min-height: 44px;
+  }
+  .ge-factory-toggle {
+    width: 52px;
+    height: 32px;
+  }
+  /* The HUD panels fill a phone screen, so a modal has to sit above them. */
+  .ge-modal-backdrop {
+    z-index: 100;
+    pointer-events: auto;
+  }
+}
+
+/* CEO proposals panel */
+.ge-modal-backdrop:has(.ge-proposals-dialog) {
+  pointer-events: auto;
+}
+.ge-proposals-dialog {
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  box-shadow:
+    0 3px 0 var(--ge-paper-shadow),
+    0 6px 14px rgb(59 42 32 / 25%);
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.ge-proposals-dialog[hidden] {
+  display: none;
+}
+.ge-prop-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.ge-prop-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ge-prop-item {
+  padding: 8px 0 10px;
+  border-bottom: 1px solid var(--ge-paper-shadow);
+}
+.ge-prop-title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.ge-prop-why {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+.ge-prop-details {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.ge-prop-details summary {
+  cursor: pointer;
+  min-height: 24px;
+}
+.ge-prop-h4 {
+  margin: 6px 0 2px;
+}
+.ge-prop-bullets {
+  margin: 0;
+  padding-left: 20px;
+}
+.ge-prop-item .ge-con-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+}
+.ge-prop-buttons {
+  display: flex;
+  gap: 8px;
+}
+.ge-prop-item .ge-confirm-error:empty {
+  display: none;
+}
+
+/* Phones: the panel is a bottom sheet, like HQ and Events. */
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
+  .ge-modal-backdrop:has(.ge-proposals-dialog) {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .ge-proposals-dialog {
+    width: 100%;
+    max-height: 70vh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: var(--ge-safe-bottom);
+  }
+  .ge-proposals-dialog .ge-hq-btn,
+  .ge-proposals-dialog .ge-confirm-yes,
+  .ge-proposals-dialog .ge-confirm-no,
+  .ge-proposals-dialog .ge-con-input,
+  .ge-prop-details summary {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  .ge-prop-details summary {
+    display: flex;
+    align-items: center;
+  }
+  .ge-prop-buttons .ge-confirm-yes,
+  .ge-prop-buttons .ge-confirm-no {
+    flex: 1;
+  }
 }

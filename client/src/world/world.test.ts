@@ -9,6 +9,8 @@ import { demoFactoryCount, withDemoFactories } from './demo';
 import { GE } from './palette';
 import { WorldStore } from '../data/store';
 import type { AgentFigure } from './figures';
+import { roadLength } from './roads';
+import { isVisitor } from './visits';
 import { figureSpot, pressSpot, REVIEW_PRESS_POS } from './visuals';
 
 /** A canvas stand-in for Node: records the text drawn on it. */
@@ -250,6 +252,25 @@ describe('WorldManager', () => {
     expect(world.factory(closed.id)!.isOpen).toBe(false);
   });
 
+  it('lays a road per factory, follows layout changes and drops it with the factory', () => {
+    const { world } = setup();
+    world.sync([factory('a/one'), factory('a/two')]);
+    const one = world.factory('a/one')!;
+    const two = world.factory('a/two')!;
+    expect(one.roadMesh).not.toBeNull();
+    expect(two.roadMesh).not.toBeNull();
+    expect(one.roadMesh!.group.parent).toBe(one.group);
+    const dispose = vi.spyOn(two.roadMesh!, 'dispose');
+
+    world.sync([factory('a/one'), factory('a/three'), factory('a/four'), factory('a/five')]);
+    expect(world.factory('a/one')!.roadMesh).toBe(one.roadMesh);
+    expect(world.factory('a/three')!.roadMesh).not.toBeNull();
+    expect(dispose).toHaveBeenCalled();
+    expect(two.roadMesh!.group.parent).toBeNull();
+    const distance = Math.hypot(one.group.position.x, one.group.position.z);
+    expect(one.roadMesh!.length).toBeCloseTo(roadLength(distance));
+  });
+
   it('updates in place and removes and disposes buildings that leave', () => {
     const { scene, world } = setup();
     world.sync([factory('a/one'), factory('a/two')]);
@@ -264,6 +285,28 @@ describe('WorldManager', () => {
     expect(one.group.position.equals(position)).toBe(true);
     expect(dispose).toHaveBeenCalledOnce();
     expect(scene.children).not.toContain(two.group);
+  });
+
+  it('animates HQ and buildings through their slots', () => {
+    const { world } = setup();
+    world.sync([factory('a/one')]);
+    const hqTick = vi.spyOn(world.hq, 'tick');
+    const buildingTick = vi.spyOn(world.factory('a/one')!, 'tick');
+    world.update(1000);
+    world.update(1050);
+    expect(hqTick.mock.calls).toEqual([[0], [0.05]]);
+    expect(buildingTick.mock.calls).toEqual([[1000], [1050]]);
+  });
+
+  it('disposes HQ and every building on dispose', () => {
+    const { scene, world } = setup();
+    world.sync([factory('a/one'), factory('a/two')]);
+    const meshes = [world.hq, world.factory('a/one')!, world.factory('a/two')!];
+    const spies = meshes.map((m) => vi.spyOn(m, 'dispose'));
+    world.dispose();
+    for (const spy of spies) expect(spy).toHaveBeenCalledOnce();
+    for (const m of meshes) expect(scene.children).not.toContain(m.group);
+    expect(world.factoryIds).toEqual([]);
   });
 
   it('keeps buildings in place when another factory is added', () => {
@@ -355,7 +398,9 @@ describe('World with the busy fixture', () => {
   it('shows working figures, reviewing figures, clutter and crates', () => {
     const { zone, press, mesh } = live();
     const agents = busy.zones[0]!.agents;
-    const workers = agents.filter((a) => a.role !== 'reviewer' && a.role !== 'critic');
+    const workers = agents.filter(
+      (a) => !isVisitor(a) && a.role !== 'reviewer' && a.role !== 'critic',
+    );
     const reviewers = agents.filter((a) => a.role === 'reviewer' || a.role === 'critic');
     expect(workers.length).toBeGreaterThan(0);
     expect(reviewers.length).toBeGreaterThan(0);

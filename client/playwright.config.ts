@@ -9,7 +9,11 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: 'list',
   use: { baseURL },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: /phone\.spec\.ts/ },
+    // The owner's iPhone: touch, 390x844, Safari's engine. Runs the phone flows.
+    { name: 'webkit-iphone', use: { ...devices['iPhone 14'] }, testMatch: /phone\.spec\.ts/ },
+  ],
   webServer: {
     command: 'npm run dev',
     url: baseURL,

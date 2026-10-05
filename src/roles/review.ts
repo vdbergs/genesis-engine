@@ -123,6 +123,7 @@ Be concise and focus on real issues, not style preferences.`;
 
   // First attempt
   let response = await provider.complete({
+    caller: 'reviewer',
     model: modelName,
     messages: [
       { role: 'system', content: systemPrompt },
@@ -138,6 +139,7 @@ Be concise and focus on real issues, not style preferences.`;
 
   // Retry once on malformed output
   response = await provider.complete({
+    caller: 'reviewer',
     model: modelName,
     messages: [
       { role: 'system', content: systemPrompt },
@@ -202,6 +204,7 @@ Be concise and factual.`;
 
   // First attempt
   let response = await provider.complete({
+    caller: 'critic',
     model: modelName,
     messages: [
       { role: 'system', content: systemPrompt },
@@ -217,6 +220,7 @@ Be concise and factual.`;
 
   // Retry once on malformed output
   response = await provider.complete({
+    caller: 'critic',
     model: modelName,
     messages: [
       { role: 'system', content: systemPrompt },

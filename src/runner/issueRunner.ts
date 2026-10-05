@@ -43,7 +43,8 @@ import type { Event } from '../events/types.js';
  * `src/git` satisfies it; tests inject an in-memory fake.
  */
 export interface IssueWorkspace {
-  create(issueNumber: number): Promise<CreatedWorktree>;
+  /** `resume` continues in a worktree an earlier process left for the issue. */
+  create(issueNumber: number, options?: { resume?: boolean }): Promise<CreatedWorktree>;
   commitAll(issueNumber: number, message: string): Promise<{ committed: boolean; commit: string | null }>;
   push(issueNumber: number): Promise<unknown>;
   diff(issueNumber: number): Promise<string>;
@@ -94,6 +95,9 @@ export interface IssueRunnerResult {
 }
 
 /** Issue state labels the runner moves through. */
+/** `genesis:rung-<n>` on an issue: the owner asked to retry it from rung n. */
+export const RETRY_RUNG_LABEL_PREFIX = 'genesis:rung-';
+
 export const STATE_LABELS = {
   working: 'genesis:working',
   review: 'genesis:review',
@@ -159,11 +163,21 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     { small: classification.size === 'small', risky: classification.risky },
     ladderConfig,
   );
+  // The owner chose a rung for a retry (needs-you prompt): start there, once.
+  const chosen = issue.labels
+    .map((label) => (label.startsWith(RETRY_RUNG_LABEL_PREFIX) ? Number(label.slice(RETRY_RUNG_LABEL_PREFIX.length)) : NaN))
+    .find((n) => Number.isInteger(n) && n >= 0 && n < config.escalation.length && config.escalation[n] !== 'needs_you');
+  if (chosen !== undefined) {
+    ladderState = { ...ladderState, rungIndex: chosen, roundsUsed: 0 };
+    await github.removeLabel(issue.number, `${RETRY_RUNG_LABEL_PREFIX}${chosen}`).catch(() => undefined);
+  }
   const escalationHistory: EscalationHistory = { attempts: [] };
 
   let worktree: CreatedWorktree;
   try {
-    worktree = await worktreeManager.create(issue.number);
+    // The run loop runs an issue once at a time, so a worktree that already exists
+    // was left by an earlier Genesis process: continue in it.
+    worktree = await worktreeManager.create(issue.number, { resume: true });
   } catch (error) {
     return { outcome: 'error', message: `Issue #${issue.number} worktree setup failed: ${errorText(error)}` };
   }

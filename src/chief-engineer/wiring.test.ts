@@ -184,6 +184,22 @@ describe('Chief Engineer wiring', () => {
     expect(await schedule.wake()).toEqual([]);
   });
 
+  it('does not send the same PR back again when its red CI comes back after a retry', async () => {
+    const pr = await openPr();
+    github.setPullRequestChecks(pr, redCi);
+    github.setFailedCheckLog(pr, 'AssertionError: expected 1 to be 2');
+    const schedule = setup();
+
+    await schedule.wake();
+    // The run loop retries the issue: the PR leaves the snapshot, then fails again.
+    github.setPullRequestChecks(pr, { state: 'pending', total: 1, succeeded: 0, failed: 0, pending: 1 });
+    await schedule.wake();
+    github.setPullRequestChecks(pr, redCi);
+    await schedule.wake();
+
+    expect(github.getComments(pr).filter((c) => c.includes('sending this back'))).toHaveLength(1);
+  });
+
   it('sends a real CI failure back to the author with a comment', async () => {
     const pr = await openPr();
     github.setPullRequestChecks(pr, redCi);

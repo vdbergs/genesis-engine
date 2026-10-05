@@ -1,0 +1,15 @@
+{
+  "name": "Genesis Engine",
+  "short_name": "Genesis",
+  "description": "Watch and steer the Genesis Engine software factory.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#e9dcc3",
+  "theme_color": "#e9dcc3",
+  "icons": [
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

@@ -1,4 +1,4 @@
-import type { Agent, Factory, Usage, WorldEvent, WorldSnapshot } from '@world/types';
+import type { Agent, Factory, ProposalSummary, Usage, WorldEvent, WorldSnapshot } from '@world/types';
 
 /** How the client is talking to the orchestrator. */
 export type ConnectionState = 'connected' | 'reconnecting' | 'offline';
@@ -16,12 +16,16 @@ export interface WorldState {
   proxyHealthy: boolean;
   usage: Usage | null;
   factories: Factory[];
+  /** Pending CEO proposals. */
+  proposals: ProposalSummary[];
   /** Newest first, capped at MAX_EVENTS. */
   events: WorldEvent[];
+  /** Issue titles by number (from the server); empty in fixtures without them. */
+  issueTitles: Record<string, string>;
 }
 
 /** Slices a subscriber can listen to; a listener fires only when its slice changes. */
-export type Slice = 'factories' | 'usage' | 'events' | 'connection' | 'hq';
+export type Slice = 'factories' | 'usage' | 'events' | 'connection' | 'hq' | 'proposals';
 
 export const MAX_EVENTS = 200;
 
@@ -34,7 +38,9 @@ export function initialState(): WorldState {
     proxyHealthy: true,
     usage: null,
     factories: [],
+    proposals: [],
     events: [],
+    issueTitles: {},
   };
 }
 
@@ -186,7 +192,9 @@ export class WorldStore {
       proxyHealthy: snapshot.hq.proxyHealthy,
       usage: snapshot.hq.usage,
       factories: snapshot.factories,
+      proposals: snapshot.proposals ?? [],
       events: snapshot.events.slice(0, MAX_EVENTS),
+      issueTitles: snapshot.issueTitles ?? this.state.issueTitles,
     });
   }
 
@@ -211,6 +219,8 @@ export class WorldStore {
           return prev.events !== next.events;
         case 'connection':
           return prev.connection !== next.connection || prev.source !== next.source;
+        case 'proposals':
+          return prev.proposals !== next.proposals;
         case 'hq':
           return prev.proxyHealthy !== next.proxyHealthy;
       }

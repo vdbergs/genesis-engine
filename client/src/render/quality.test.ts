@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GE } from '../world/palette';
-import { effectsFor, parseRenderOptions, QualityMonitor } from './quality';
+import { effectsFor, parseRenderOptions, presetFor, QualityMonitor } from './quality';
 
 describe('palette tokens', () => {
   it('are 24-bit colours', () => {
@@ -79,5 +79,29 @@ describe('effects and options', () => {
     expect(low).toMatchObject({ quality: 'low', autoQuality: false });
     expect(parseRenderOptions('').autoQuality).toBe(true);
     expect(parseRenderOptions('?scene=test').testScene).toBe(true);
+  });
+});
+
+describe('presetFor', () => {
+  it('uses light settings on touch or small screens and caps the pixel ratio at 2', () => {
+    expect(presetFor({ touch: true, width: 390, pixelRatio: 3 })).toEqual({
+      quality: 'low',
+      pixelRatio: 2,
+      shadows: false,
+    });
+    expect(presetFor({ touch: false, width: 600, pixelRatio: 1 })).toMatchObject({
+      quality: 'low',
+    });
+    expect(presetFor({ touch: true, width: 1180, pixelRatio: 2 })).toMatchObject({
+      quality: 'low',
+    });
+  });
+
+  it('keeps full quality on a desktop but still caps the pixel ratio', () => {
+    expect(presetFor({ touch: false, width: 1440, pixelRatio: 3 })).toEqual({
+      quality: 'high',
+      pixelRatio: 2,
+      shadows: true,
+    });
   });
 });

@@ -1,3 +1,4 @@
+import { isPhoneLayout } from './phone';
 import './hud.css';
 import type { WorldSnapshot } from '@world/types';
 import {
@@ -10,11 +11,11 @@ import {
   formatPercent,
   formatRelativeTime,
   formatResetAt,
-  formatTokens,
   latestEvents,
 } from './format';
 import { AlertTracker, type UsageAlert } from './alerts';
 import type { ConnectionState, HudSource } from './source';
+import { mountSavings, type SavingsOptions } from './savings';
 
 /** The orchestrator pauses new work at this share of the 5-hour window. */
 export const FIVE_HOUR_PAUSE_AT = 0.8;
@@ -24,6 +25,7 @@ const FEED_CAP = 200;
 const CONNECTION_LABEL: Record<ConnectionState, string> = {
   fixture: 'Demo data',
   connecting: 'Connecting…',
+  reconnecting: 'Reconnecting…',
   live: 'Live',
   offline: 'Offline',
 };
@@ -82,7 +84,12 @@ function createMeter(key: 'weekly' | 'five-hour', label: string): Meter {
  * Mounts the resource bar and event feed into `root`. Reads only from
  * `source`; returns a function that unmounts everything.
  */
-export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => void): () => void {
+export function mountHud(
+  root: HTMLElement,
+  source: HudSource,
+  onBadge?: () => void,
+  options: { fetchSavings?: SavingsOptions['fetchSavings']; savingsPollMs?: number } = {},
+): () => void {
   root.classList.add('ge-hud');
 
   const bar = el('header', { cls: 'ge-panel ge-resource-bar', testid: 'resource-bar' });
@@ -96,12 +103,13 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
   });
   badge.title = 'Show the limit options';
   badge.addEventListener('click', () => onBadge?.());
-  const saved = el('div', { cls: 'ge-stat', testid: 'tokens-saved' });
-  const savedValue = el('span', { cls: 'ge-num', testid: 'tokens-saved-value' });
-  saved.append(el('span', { text: 'Tokens saved today' }), savedValue);
+  const savings = mountSavings(root, {
+    fetchSavings: options.fetchSavings ?? (() => Promise.reject(new Error('no savings source'))),
+    pollMs: options.savingsPollMs,
+  });
   const conn = el('span', { cls: 'ge-conn', testid: 'connection-state' });
   conn.setAttribute('role', 'status');
-  bar.append(weekly.root, fiveHour.root, badge, saved, conn);
+  bar.append(weekly.root, fiveHour.root, badge, savings.item, conn);
 
   const feed = el('aside', { cls: 'ge-panel ge-feed', testid: 'event-feed' });
   feed.setAttribute('aria-label', 'Event feed');
@@ -174,9 +182,10 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
     toast.hidden = false;
   }
 
-  let collapsed = false;
-  feed.dataset.collapsed = 'false';
-  toggle.setAttribute('aria-expanded', 'true');
+  // On a phone the feed starts as a closed tab so the world stays visible.
+  let collapsed = isPhoneLayout();
+  feed.dataset.collapsed = String(collapsed);
+  toggle.setAttribute('aria-expanded', String(!collapsed));
   toggle.addEventListener('click', () => {
     collapsed = !collapsed;
     feed.dataset.collapsed = String(collapsed);
@@ -209,7 +218,7 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
       item.dataset.kind = event.kind;
       const icon = el('span', { cls: 'ge-feed-icon', text: eventIcon(event) });
       icon.setAttribute('aria-hidden', 'true');
-      const text = el('span', { cls: 'ge-feed-text', text: formatEventText(event) });
+      const text = el('span', { cls: 'ge-feed-text', text: formatEventText(event, snapshot.issueTitles) });
       const meta = el('span', { cls: 'ge-feed-meta' });
       const time = el('time', { testid: 'event-feed-time' });
       time.dateTime = new Date(event.timestamp).toISOString();
@@ -259,7 +268,6 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
       `${formatPercent(u.fiveHourFraction)} of the 5-hour window, pause at ${formatPercent(FIVE_HOUR_PAUSE_AT)}. ${fiveLabel}`,
     );
     badge.hidden = !u.awaitingCEO;
-    savedValue.textContent = formatTokens(u.headroomTokensSavedToday);
     const state = source.connection();
     conn.dataset.state = state;
     conn.textContent = CONNECTION_LABEL[state];
@@ -283,8 +291,21 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
   const unsubscribe = source.subscribe(render);
   const timer = setInterval(tick, 1000);
 
+  // The phone layout stacks the HQ buttons and the toast under the resource bar,
+  // whose height changes as it wraps; publish where it ends.
+  const syncBarBottom = (): void => {
+    root.style.setProperty('--ge-bar-bottom', `${Math.ceil(bar.getBoundingClientRect().bottom)}px`);
+  };
+  const barObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncBarBottom);
+  barObserver?.observe(bar);
+  window.addEventListener('resize', syncBarBottom);
+  syncBarBottom();
+
   return () => {
+    barObserver?.disconnect();
+    window.removeEventListener('resize', syncBarBottom);
     clearInterval(timer);
+    savings.destroy();
     unsubscribe();
     document.removeEventListener('keydown', onEscape);
     toast.remove();

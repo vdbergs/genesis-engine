@@ -29,6 +29,7 @@ export {
 } from './formatter.js';
 
 export {
+  type CeoProposalsNotification,
   type FiveHourPauseNotification,
   type LimitReachedNotification,
   type NeedsYouNotification,

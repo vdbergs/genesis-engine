@@ -274,8 +274,13 @@ export class WorktreeManager {
    * Reuses the branch when it already exists (e.g. after a prior cleanup,
    * which keeps the branch); a branch that exists only on the remote is
    * checked out from there.
+   *
+   * A worktree git still tracks for the issue throws `AlreadyExists`, unless
+   * `resume` is set: then it is returned as is, uncommitted work included.
+   * The issue runner resumes, because a worktree left by a previous Genesis
+   * process (stopped or restarted mid-run) is the work to continue.
    */
-  async create(issueNumber: number): Promise<CreatedWorktree> {
+  async create(issueNumber: number, options: { resume?: boolean } = {}): Promise<CreatedWorktree> {
     assertValidIssueNumber(issueNumber);
     const branch = branchForIssue(issueNumber);
     const target = this.worktreePath(issueNumber);
@@ -287,7 +292,10 @@ export class WorktreeManager {
       exists = false;
     }
     if (exists) {
-      const registered = (await this.list()).some((w) => path.resolve(w.path) === path.resolve(target));
+      const registered = (await this.list()).find((w) => path.resolve(w.path) === path.resolve(target));
+      if (registered && options.resume && registered.branch === branch) {
+        return { issueNumber, branch, path: target };
+      }
       if (registered) {
         throw new WorktreeError(
           'AlreadyExists',
@@ -319,6 +327,14 @@ export class WorktreeManager {
     const remoteBranch = `${this.remote}/${branch}`;
 
     if (await this.refExists(`refs/heads/${branch}`)) {
+      // A local branch left by an earlier run may be behind the pushed one (a later
+      // run pushed more): fast-forward it first, or the next push is rejected.
+      if (
+        (await this.refExists(`refs/remotes/${remoteBranch}`)) &&
+        (await this.tryExec(['merge-base', '--is-ancestor', branch, remoteBranch], this.repoRoot)) !== null
+      ) {
+        await this.tryExec(['branch', '-f', branch, remoteBranch], this.repoRoot);
+      }
       await this.exec(['worktree', 'add', target, branch], this.repoRoot);
     } else if (await this.refExists(`refs/remotes/${remoteBranch}`)) {
       await this.exec(['worktree', 'add', target, '-b', branch, remoteBranch], this.repoRoot);
@@ -372,7 +388,19 @@ export class WorktreeManager {
     const branch = branchForIssue(issueNumber);
     const target = this.worktreePath(issueNumber);
     await this.requireRegistered(target);
-    await this.exec(['push', '-u', this.remote, branch], target);
+    if ((await this.tryExec(['push', '-u', this.remote, branch], target)) === null) {
+      // Usually the remote branch moved on (an earlier run, or a branch update from
+      // main): bring its commits in and push once more. A conflict stops here.
+      await this.exec(['fetch', this.remote, branch], target);
+      if ((await this.tryExec(['merge', '--no-edit', `${this.remote}/${branch}`], target)) === null) {
+        await this.tryExec(['merge', '--abort'], target);
+        throw new WorktreeError(
+          'GitFailed',
+          `git push ${branch} was rejected and merging ${this.remote}/${branch} conflicts; resolve it in "${target}".`,
+        );
+      }
+      await this.exec(['push', '-u', this.remote, branch], target);
+    }
     return { branch, remote: this.remote };
   }
 

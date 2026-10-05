@@ -11,6 +11,7 @@ import {
   formatRelativeTime,
   formatResetAt,
   formatTokens,
+  issueRef,
   latestEvents,
 } from './format';
 import type { WorldEvent } from '@world/types';
@@ -18,6 +19,33 @@ import type { WorldEvent } from '@world/types';
 // Local-time constructors keep these tests independent of the machine's timezone.
 const local = (y: number, mo: number, d: number, h = 0, mi = 0) =>
   new Date(y, mo - 1, d, h, mi).getTime();
+
+describe('issue titles', () => {
+  const titles = {
+    '165': 'Greybox: factory as a roofless cutaway with its five rooms',
+    '7': 'A very long title that goes on and on about many things the issue is about, far too long',
+  };
+
+  it('shows the title next to the number, shortened when long, and the number alone when unknown', () => {
+    expect(issueRef(165, titles)).toBe('#165 Greybox: factory as a roofless cutaway with its five rooms');
+    expect(issueRef(7, titles).length).toBeLessThanOrEqual(64);
+    expect(issueRef(7, titles).endsWith('…')).toBe(true);
+    expect(issueRef(9, titles)).toBe('#9');
+    expect(issueRef(9)).toBe('#9');
+  });
+
+  it('uses titles in event text, including worker summaries', () => {
+    expect(formatEventText({ kind: 'issue_started', factory: 'f', issue: 165, timestamp: 1 }, titles)).toBe(
+      'Started issue #165 Greybox: factory as a roofless cutaway with its five rooms',
+    );
+    expect(
+      formatEventText(
+        { kind: 'summary', factory: 'f', agentId: 'worker-1', issue: 165, text: 'Worker round 2 on issue #165 (opus)', timestamp: 1 },
+        titles,
+      ),
+    ).toBe('worker-1: Worker round 2 on issue #165 Greybox: factory as a roofless cutaway with its five rooms (opus)');
+  });
+});
 
 describe('formatPercent', () => {
   it('rounds and clamps', () => {

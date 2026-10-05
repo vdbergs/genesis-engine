@@ -2,7 +2,12 @@ const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
 export interface Modal {
+  /**
+   * Show the modal. `focus: false` shows it without taking focus or trapping Tab
+   * (a panel opened by selecting in the scene); a later `open()` with focus makes it modal.
+   */
   open(options?: { focus?: boolean }): void;
+  /** Hide it. `restoreFocus: false` skips returning focus to the opener. */
   close(options?: { restoreFocus?: boolean }): void;
   isOpen(): boolean;
 }
@@ -13,33 +18,40 @@ interface ModalEntry {
   onEscape?: () => void;
   focusDialog: boolean;
   fallbackFocus?: HTMLElement;
+  /** What had focus when it opened; focus goes back there on close. */
   opener: HTMLElement | null;
-  // Tab is only held inside once focus was moved in.
+  /** Holds focus and Tab. False while shown with `focus: false`. */
   trapping: boolean;
-  onClosed?: () => void;
+  onClosed(): void;
 }
 
-function focusEntry(entry: ModalEntry): void {
-  const first = entry.focusDialog ? null : entry.dialog.querySelector<HTMLElement>(FOCUSABLE);
-  (first ?? entry.dialog).focus();
-}
+const visible = (node: HTMLElement | null | undefined): node is HTMLElement =>
+  !!node && node.isConnected && !node.closest('[hidden]');
 
-// Global modal manager: one focus trap, one visible modal, Esc closes only the top.
-// Modals stack: opening a new one suspends (hides) the previous top; closing the top
-// resumes the one below it. Every entry is on the stack at most once.
+/**
+ * One manager for every modal in the HUD: only the top modal is shown, it alone traps
+ * focus, and Esc reaches only it. Opening a modal while another is shown hides the one
+ * below until the new one closes; it then comes back with focus. Every entry is on the
+ * stack at most once, wherever it is closed from.
+ */
 class ModalManager {
   private stack: ModalEntry[] = [];
+
+  /** Capture phase: the top modal gets Esc and Tab before anything else. */
   private onKey = (e: KeyboardEvent): void => {
+    this.prune();
     const top = this.top();
     if (!top) return;
-
     if (e.key === 'Escape') {
+      // A panel shown without focus behaves like the old non-modal panel: other dialogs
+      // handle Esc first (see onPassiveEscape).
+      if (!top.trapping && !top.dialog.contains(document.activeElement)) return;
       e.preventDefault();
-      e.stopPropagation();
-      (top.onEscape ?? (() => this.close(top)))();
-    } else if (e.key === 'Tab') {
-      if (!top.trapping) return;
+      e.stopImmediatePropagation();
+      this.escape(top);
+    } else if (e.key === 'Tab' && top.trapping) {
       const items = [...top.dialog.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const active = document.activeElement;
       if (items.length === 0) {
         e.preventDefault();
         top.dialog.focus();
@@ -47,10 +59,9 @@ class ModalManager {
       }
       const first = items[0]!;
       const last = items[items.length - 1]!;
-      const active = document.activeElement;
       if (active === top.dialog || !top.dialog.contains(active)) {
         e.preventDefault();
-        first.focus();
+        (e.shiftKey ? last : first).focus();
       } else if (e.shiftKey && active === first) {
         e.preventDefault();
         last.focus();
@@ -61,63 +72,127 @@ class ModalManager {
     }
   };
 
+  /** Bubble phase: Esc closes a passively shown top panel unless something else took it. */
+  private onPassiveEscape = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    this.prune();
+    const top = this.top();
+    if (!top || top.trapping) return;
+    e.preventDefault();
+    this.escape(top);
+  };
+
   open(entry: ModalEntry, focus: boolean): void {
-    if (this.stack.includes(entry)) return;
+    this.prune();
+    if (this.stack.includes(entry)) {
+      if (focus && !entry.trapping) this.trap(entry);
+      return;
+    }
     const active = document.activeElement;
     entry.opener =
       active instanceof HTMLElement && active !== document.body
         ? active
         : (entry.fallbackFocus ?? null);
+    entry.trapping = focus;
+    entry.dialog.setAttribute('aria-modal', String(focus));
+    entry.dialog.hidden = false;
 
     const below = this.top();
+    if (!below) {
+      document.addEventListener('keydown', this.onKey, true);
+      document.addEventListener('keydown', this.onPassiveEscape);
+    }
+    if (below && !focus && below.trapping) {
+      // A passive panel never covers a modal the user is answering: it waits beneath.
+      entry.backdrop.hidden = true;
+      this.stack.splice(this.stack.length - 1, 0, entry);
+      return;
+    }
     if (below) below.backdrop.hidden = true;
-    else document.addEventListener('keydown', this.onKey, true);
-
-    entry.dialog.hidden = false;
     entry.backdrop.hidden = false;
     this.stack.push(entry);
-    entry.trapping = focus;
     if (focus) focusEntry(entry);
   }
 
   /** Close one entry wherever it sits in the stack. */
-  close(entry: ModalEntry, restoreFocus = true): void {
+  close(entry: ModalEntry, restoreFocus: boolean): void {
     const index = this.stack.indexOf(entry);
     if (index < 0) return;
     const wasTop = index === this.stack.length - 1;
     const hadFocus = entry.dialog.contains(document.activeElement);
     this.stack.splice(index, 1);
-
     entry.dialog.hidden = true;
     entry.backdrop.hidden = true;
     const opener = entry.opener;
     entry.opener = null;
-    entry.onClosed?.();
+    entry.trapping = false;
+    entry.onClosed();
+    this.prune();
 
-    if (this.stack.length === 0) {
+    const next = this.top();
+    if (!next) {
       document.removeEventListener('keydown', this.onKey, true);
-      if (restoreFocus) {
-        const target = opener?.isConnected ? opener : entry.fallbackFocus;
-        if (target?.isConnected) target.focus();
-      }
+      document.removeEventListener('keydown', this.onPassiveEscape);
     } else if (wasTop) {
-      const next = this.top()!;
       next.backdrop.hidden = false;
-      // Never leave focus on the hidden dialog, even when the caller skips restoring it.
-      if (restoreFocus || hadFocus) {
-        next.trapping = true;
-        focusEntry(next);
-      }
     }
+    if (!wasTop) return;
+
+    if (next?.trapping && (restoreFocus || hadFocus)) {
+      focusEntry(next);
+    } else if (restoreFocus) {
+      const target = visible(opener) ? opener : entry.fallbackFocus;
+      if (visible(target)) target.focus();
+    }
+    // Never leave focus on a hidden dialog.
+    if (entry.dialog.contains(document.activeElement))
+      (document.activeElement as HTMLElement).blur();
   }
 
   closeAll(): void {
-    while (this.stack.length > 0) this.close(this.top()!);
+    while (this.stack.length > 0) this.close(this.top()!, true);
   }
 
-  top(): ModalEntry | undefined {
+  private escape(entry: ModalEntry): void {
+    if (entry.onEscape) entry.onEscape();
+    else this.close(entry, true);
+  }
+
+  private trap(entry: ModalEntry): void {
+    entry.trapping = true;
+    entry.dialog.setAttribute('aria-modal', 'true');
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body && !entry.dialog.contains(active))
+      entry.opener = active;
+    if (entry === this.top()) focusEntry(entry);
+  }
+
+  /** Drop entries whose dialog was removed from the page (a destroyed panel). */
+  private prune(): void {
+    const gone = this.stack.filter((entry) => !entry.dialog.isConnected);
+    if (gone.length === 0) return;
+    this.stack = this.stack.filter((entry) => entry.dialog.isConnected);
+    for (const entry of gone) {
+      entry.opener = null;
+      entry.trapping = false;
+      entry.onClosed();
+    }
+    const top = this.top();
+    if (top) top.backdrop.hidden = false;
+    else {
+      document.removeEventListener('keydown', this.onKey, true);
+      document.removeEventListener('keydown', this.onPassiveEscape);
+    }
+  }
+
+  private top(): ModalEntry | undefined {
     return this.stack[this.stack.length - 1];
   }
+}
+
+function focusEntry(entry: ModalEntry): void {
+  const first = entry.focusDialog ? null : entry.dialog.querySelector<HTMLElement>(FOCUSABLE);
+  (first ?? entry.dialog).focus();
 }
 
 const manager = new ModalManager();
@@ -128,10 +203,9 @@ export function closeAllModals(): void {
 }
 
 /**
- * Show `dialog` modally: focus moves in, Tab stays inside, Esc calls `onEscape`
- * (or closes), and focus returns to whatever had it before. Modals stack: a new
- * one hides the previous until it closes, and only the top one traps focus.
- * `fallbackFocus` receives focus on close when nothing had it at open.
+ * Show `dialog` modally through the shared manager: focus moves in (the first control,
+ * or the dialog itself with `focusDialog`), Tab stays inside, Esc calls `onEscape` (or
+ * closes), and focus returns to whatever had it before, else to `fallbackFocus`.
  */
 export function makeModal(
   dialog: HTMLElement,
@@ -147,7 +221,7 @@ export function makeModal(
     fallbackFocus: options.fallbackFocus,
     opener: null,
     trapping: false,
-    // The manager can close an entry itself (default Esc, closeAll).
+    // The manager can close an entry itself (default Esc, closeAllModals, removal).
     onClosed: () => {
       shown = false;
     },
@@ -155,13 +229,11 @@ export function makeModal(
 
   return {
     open(openOptions) {
-      if (shown) return;
       shown = true;
       manager.open(entry, openOptions?.focus !== false);
     },
     close(closeOptions) {
       if (!shown) return;
-      shown = false;
       manager.close(entry, closeOptions?.restoreFocus !== false);
     },
     isOpen: () => shown,

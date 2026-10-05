@@ -7,7 +7,7 @@
  * paths outside the worktrees folder are never touched.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -114,6 +114,53 @@ describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_T
     expect(infos.some((info) => info.issueNumber === null)).toBe(true);
   });
 
+  /** Push one more commit to the issue branch from another clone, as a later run would. */
+  function pushFromElsewhere(fx: Fixture, issue: number, file: string): void {
+    const other = path.join(fx.tmpRoot, `other-${issue}-${file}`);
+    git(['clone', '-b', `genesis/issue-${issue}`, fx.bareDir, other], fx.tmpRoot);
+    git(['config', 'user.email', 'ada@example.com'], other);
+    git(['config', 'user.name', 'Ada Lovelace'], other);
+    writeFileSync(path.join(other, file), `${file}\n`);
+    git(['add', '-A'], other);
+    git(['commit', '-m', `add ${file}`], other);
+    git(['push', 'origin', `genesis/issue-${issue}`], other);
+  }
+
+  // Two clones and about twenty git steps: slower than the rest.
+  it('catches a stale local branch up with the pushed one before working on it', { timeout: 60_000 }, async () => {
+    const fx = makeFixture();
+    const first = await fx.manager.create(5);
+    writeFileSync(path.join(first.path, 'a.txt'), 'a\n');
+    await fx.manager.commitAll(5, 'a');
+    await fx.manager.push(5);
+    await fx.manager.remove(5, { force: true });
+    pushFromElsewhere(fx, 5, 'b.txt');
+
+    const again = await fx.manager.create(5);
+    expect(existsSync(path.join(again.path, 'b.txt'))).toBe(true);
+    writeFileSync(path.join(again.path, 'c.txt'), 'c\n');
+    await fx.manager.commitAll(5, 'c');
+    await expect(fx.manager.push(5)).resolves.toMatchObject({ branch: 'genesis/issue-5' });
+  });
+
+  // Two clones and about twenty git steps: slower than the rest.
+  it('merges commits pushed meanwhile and pushes again instead of failing', { timeout: 60_000 }, async () => {
+    const fx = makeFixture();
+    const created = await fx.manager.create(6);
+    writeFileSync(path.join(created.path, 'a.txt'), 'a\n');
+    await fx.manager.commitAll(6, 'a');
+    await fx.manager.push(6);
+    pushFromElsewhere(fx, 6, 'b.txt');
+    writeFileSync(path.join(created.path, 'c.txt'), 'c\n');
+    await fx.manager.commitAll(6, 'c');
+
+    await fx.manager.push(6);
+
+    const files = git(['ls-tree', '--name-only', 'genesis/issue-6'], fx.bareDir);
+    expect(files).toContain('b.txt');
+    expect(files).toContain('c.txt');
+  });
+
   it('commits and pushes to the local bare remote, then removes cleanly', async () => {
     const { manager, bareDir } = makeFixture();
     const created = await manager.create(1);
@@ -162,6 +209,17 @@ describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_T
 
     await manager.create(4);
     await expectWorktreeError(manager.create(4), 'AlreadyExists');
+  });
+
+  it('resumes a worktree an earlier process left, keeping uncommitted work, when asked', async () => {
+    const { manager } = makeFixture();
+    const first = await manager.create(22);
+    writeFileSync(path.join(first.path, 'unfinished.txt'), 'work in progress');
+
+    const resumed = await manager.create(22, { resume: true });
+
+    expect(resumed).toEqual(first);
+    expect(readFileSync(path.join(resumed.path, 'unfinished.txt'), 'utf8')).toBe('work in progress');
   });
 
   it('clears a leftover folder git no longer tracks, then creates the worktree', async () => {

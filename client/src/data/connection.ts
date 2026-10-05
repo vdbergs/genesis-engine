@@ -4,6 +4,8 @@ import type { WorldStore } from './store';
 
 export const BACKOFF_MIN_MS = 1000;
 export const BACKOFF_MAX_MS = 30_000;
+/** While the socket is down the snapshot is polled this often, so the view keeps moving. */
+export const POLL_MS = 4000;
 
 /** 1 s, 2 s, 4 s ... capped at 30 s. */
 export function backoffDelay(attempt: number): number {
@@ -26,6 +28,7 @@ export class Connection {
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private disconnect: (() => void) | null = null;
+  private poller: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly api: WorldApi,
@@ -43,6 +46,7 @@ export class Connection {
     this.stopped = true;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
+    this.stopPolling();
     this.disconnect?.();
     this.disconnect = null;
   }
@@ -72,6 +76,7 @@ export class Connection {
           }
           buffered.length = 0;
           synced = true;
+          this.stopPolling();
           this.attempt = 0;
           this.everConnected = true;
           this.store.setConnection('connected', 'server');
@@ -91,6 +96,25 @@ export class Connection {
       return;
     }
     this.store.setConnection('reconnecting');
+    this.startPolling();
     this.timer = setTimeout(() => this.open(), backoffDelay(this.attempt++));
+  }
+
+  /** Safari behind Basic auth may never open the socket, and phones sleep: poll meanwhile. */
+  private startPolling(): void {
+    if (this.poller !== null) return;
+    this.poller = setInterval(() => {
+      this.api.getSnapshot().then(
+        (snapshot) => {
+          if (this.poller !== null && !this.stopped) this.store.applySnapshot(snapshot);
+        },
+        () => {},
+      );
+    }, POLL_MS);
+  }
+
+  private stopPolling(): void {
+    if (this.poller !== null) clearInterval(this.poller);
+    this.poller = null;
   }
 }

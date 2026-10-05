@@ -2,6 +2,7 @@ import type { WorldStore } from '../data';
 import { bulkCommand, type CommandSink } from './controls';
 import { el, modalShell } from './dom';
 import { makeModal } from './modal';
+import { isPhoneLayout } from './phone';
 
 export interface HqPanel {
   destroy(): void;
@@ -13,16 +14,33 @@ export function mountHqPanel(
   store: WorldStore,
   sink: CommandSink,
   onOpenFactory: (factoryId: string) => void,
+  onOpenProposals: () => void = () => undefined,
 ): HqPanel {
   const panel = el('section', { cls: 'ge-panel ge-hq-panel', testid: 'hq-panel' });
   panel.setAttribute('aria-label', 'HQ controls');
   const openAll = el('button', { cls: 'ge-hq-btn', testid: 'hq-open-all', text: 'Open all' });
   const closeAll = el('button', { cls: 'ge-hq-btn', testid: 'hq-close-all', text: 'Close all' });
   const controls = el('div', { cls: 'ge-hqp-controls' });
-  controls.append(openAll, closeAll);
+  const proposalsBtn = el('button', { cls: 'ge-hq-btn', testid: 'hq-proposals' });
+  proposalsBtn.addEventListener('click', onOpenProposals);
+  const renderProposals = (): void => {
+    proposalsBtn.textContent = `CEO proposals (${store.getState().proposals.length})`;
+  };
+  renderProposals();
+  const unsubscribeProposals = store.subscribe('proposals', renderProposals);
+  controls.append(openAll, closeAll, proposalsBtn);
   const list = el('ul', { cls: 'ge-factory-issues-list', testid: 'factory-list' });
   list.setAttribute('aria-label', 'Factories');
-  panel.append(el('h2', { cls: 'ge-hq-title', text: 'HQ' }), controls, list);
+  // Phones only (CSS hides it elsewhere): the title becomes a tab that opens the panel.
+  const toggle = el('button', { cls: 'ge-hq-toggle', testid: 'hq-toggle', text: 'HQ' });
+  toggle.type = 'button';
+  const setCollapsed = (collapsed: boolean): void => {
+    panel.dataset.collapsed = String(collapsed);
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+  };
+  setCollapsed(isPhoneLayout());
+  toggle.addEventListener('click', () => setCollapsed(panel.dataset.collapsed !== 'true'));
+  panel.append(toggle, el('h2', { cls: 'ge-hq-title', text: 'HQ' }), controls, list);
   root.append(panel);
 
   const { backdrop, dialog } = modalShell(root, {
@@ -110,6 +128,7 @@ export function mountHqPanel(
   return {
     destroy() {
       unsubscribe();
+      unsubscribeProposals();
       modal.close();
       panel.remove();
       backdrop.remove();
