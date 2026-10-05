@@ -9,7 +9,6 @@ import {
 } from './loop.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
 
-
 describe('RunLoop', () => {
   let mockGitHub: GitHubClient;
   let mockRunner: IssueRunner;
@@ -687,6 +686,31 @@ describe('RunLoop', () => {
       expect(mockGitHub.removeLabel).toHaveBeenCalledWith(999, NEEDS_YOU_LABEL);
       expect(mockGitHub.closeIssue).toHaveBeenCalledWith(999);
       expect(run).toHaveBeenCalled();
+    });
+
+    it('retries resolving the item next tick when GitHub fails', async () => {
+      const healthy = { value: false };
+      const { loop } = setup(healthy);
+      for (let i = 0; i < 3; i++) await loop.tickOnce();
+      healthy.value = true;
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      mockGitHub.closeIssue = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue(undefined);
+      await loop.tickOnce();
+      await loop.tickOnce();
+      errorSpy.mockRestore();
+      expect(mockGitHub.closeIssue).toHaveBeenCalledTimes(2);
+      expect(mockGitHub.closeIssue).toHaveBeenLastCalledWith(999);
+    });
+
+    it('reuses an open Headroom down item from an earlier run instead of creating another', async () => {
+      const healthy = { value: false };
+      const { loop } = setup(healthy);
+      mockGitHub.listOpenIssues = vi.fn(async () => [{ ...issue(42), title: 'Headroom down' }]);
+      for (let i = 0; i < 3; i++) await loop.tickOnce();
+      expect(mockGitHub.createIssue).not.toHaveBeenCalled();
+      healthy.value = true;
+      await loop.tickOnce();
+      expect(mockGitHub.closeIssue).toHaveBeenCalledWith(42);
     });
 
     it('fewer than 3 failures create no needs-you item', async () => {

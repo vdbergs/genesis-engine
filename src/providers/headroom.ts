@@ -132,13 +132,22 @@ export async function checkHealth(proxyUrl: string, options: CheckHealthOptions 
   }
 }
 
-/** Port the proxy listens on, taken from `compression.proxy` (never a literal). */
+/**
+ * Port the proxy listens on, taken from `compression.proxy` (never a literal).
+ * The URL must name its port: a default 80/443 is not where Headroom listens.
+ */
 export function proxyPort(compression: CompressionConfig): number {
   const url = new URL(normalizeProxyUrl(compression.proxy));
-  return Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+  if (!url.port) {
+    throw new Error(`compression.proxy must include an explicit port: ${compression.proxy}`);
+  }
+  return Number(url.port);
 }
 
-/** Arguments the service launcher passes to `headroom`, port from shared config. */
+/**
+ * Port-bearing arguments the service launcher passes to `headroom`. The upstream
+ * routing flags live in `tools/start-headroom.ps1`, which the launcher runs with this port.
+ */
 export function headroomLaunchArgs(compression: CompressionConfig): string[] {
   return ['proxy', '--port', String(proxyPort(compression))];
 }

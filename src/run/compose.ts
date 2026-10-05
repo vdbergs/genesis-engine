@@ -66,6 +66,8 @@ export interface BuildRunLoopOptions {
   issueFilter?: (issue: GitHubIssue) => boolean;
   /** Issue runner override (tests). Real GitHub runs use the real runner; fake GitHub uses a fake. */
   runner?: IssueRunner;
+  /** Headroom health probe override (tests). Real GitHub runs probe compression.proxy; fake runs skip it. */
+  healthCheck?: () => Promise<boolean>;
 }
 
 export interface BuildRunLoopResult {
@@ -98,6 +100,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     logger,
     repoRoot = process.cwd(),
     issueFilter,
+    healthCheck: injectedHealthCheck,
     runner: injectedRunner,
   } = options;
 
@@ -234,7 +237,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
     issueFilter: (issue) => !fixing.has(issue.number) && (issueFilter?.(issue) ?? true),
     eventLog,
-    healthCheck: useRealGitHub ? () => checkHealth(config.compression.proxy) : undefined,
+    healthCheck: injectedHealthCheck ?? (useRealGitHub ? () => checkHealth(config.compression.proxy) : undefined),
   });
 
   // Chief Engineer: unblocks PRs, QA, CI and agents alongside the loop (real runs only)

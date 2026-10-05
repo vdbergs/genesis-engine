@@ -277,6 +277,10 @@ describe('restart wiring', () => {
 });
 
 describe('launcher config', () => {
+  it('refuses a proxy URL without an explicit port instead of guessing 80', () => {
+    expect(() => proxyPort({ ...compression, proxy: 'http://127.0.0.1' })).toThrow(/explicit port/);
+  });
+
   it('reads the port from the shared config, not a literal', () => {
     const custom = { ...compression, proxy: 'http://127.0.0.1:9911' };
     expect(proxyPort(custom)).toBe(9911);
