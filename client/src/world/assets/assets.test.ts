@@ -180,9 +180,15 @@ describe('asset slots', () => {
     }
   });
 
-  it('painterly falls back to the greybox builder for slots without painterly art yet', () => {
-    for (const name of GREYBOX_SLOTS)
-      expect(getSlot(name, 'painterly')).toBe(getSlot(name, 'greybox'));
+  it('painterly shows the greybox shapes for slots without painterly art yet', () => {
+    for (const name of GREYBOX_SLOTS) {
+      const names = (style: AssetStyle): string[] => {
+        const found: string[] = [];
+        getSlot(name, style)({}).object.traverse((o) => found.push(o.name));
+        return found;
+      };
+      expect(names('painterly'), name).toEqual(names('greybox'));
+    }
   });
 });
 

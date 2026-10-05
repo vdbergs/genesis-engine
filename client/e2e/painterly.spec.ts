@@ -8,11 +8,24 @@ test.use({
   launchOptions: { args: ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11'] },
 });
 
-/** Collects every console error and warning, unfiltered, plus uncaught page errors. */
+/** The asset loader's one warning per slot still waiting for its painterly file (issue #217). */
+const MISSING_ASSET = /^No painterly asset for \S+ \(\S+\); using its greybox$/;
+
+/**
+ * Collects every console error and warning, plus uncaught page errors. The only warnings let
+ * through are the missing-asset ones, at most once per asset.
+ */
 function watchConsole(page: Page): string[] {
   const problems: string[] = [];
+  const missing = new Set<string>();
   page.on('console', (msg) => {
-    if (msg.type() === 'error' || msg.type() === 'warning') problems.push(msg.text());
+    if (msg.type() !== 'error' && msg.type() !== 'warning') return;
+    const text = msg.text();
+    if (msg.type() === 'warning' && MISSING_ASSET.test(text) && !missing.has(text)) {
+      missing.add(text);
+      return;
+    }
+    problems.push(text);
   });
   page.on('pageerror', (err) => problems.push(err.message));
   return problems;
