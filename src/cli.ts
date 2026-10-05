@@ -119,7 +119,8 @@ async function main(): Promise<void> {
         });
 
         chiefEngineer?.start();
-        await runLoop.start(1000);
+        // Check for new work every 10 s: issues take minutes, and each check calls GitHub.
+        await runLoop.start(10_000);
       }
     } catch (error) {
       const message =
