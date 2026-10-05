@@ -6,7 +6,7 @@ import { headroomLaunchArgs } from './providers/headroom.js';
 import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { buildRunLoop } from './run/compose.js';
-import { acquireRunLock, installRunLock, type RunLock } from './run/lock.js';
+import { acquireRunLockOrReport, installRunLock } from './run/lock.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
 import { SavingsRecorder, SavingsStore } from './savings/index.js';
 import { LiveSources } from './serve/live.js';
@@ -114,16 +114,14 @@ async function main(): Promise<void> {
     }
 
     const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
-    let lock: RunLock;
-    try {
-      lock = acquireRunLock({ stateDir });
-    } catch (error) {
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-      process.exitCode = 1;
-      return;
-    }
-    // Loop mode has its own signal handler (which releases after cleanup); --once exits on a signal.
-    installRunLock(lock, process, once ? (code) => process.exit(code) : () => undefined);
+    const lock = acquireRunLockOrReport(
+      { stateDir },
+      { stderr: process.stderr, setExitCode: (code) => (process.exitCode = code) },
+    );
+    if (!lock) return;
+    // Cleanup exists only once the loop is built; a signal before then still releases and exits.
+    let cleanupRun: (() => Promise<void>) | undefined;
+    installRunLock(lock, { cleanup: () => cleanupRun?.() });
 
     try {
       const config = loadConfig(configPath);
@@ -139,6 +137,8 @@ async function main(): Promise<void> {
           (onlyLabel === undefined || issue.labels.includes(onlyLabel)),
       });
 
+      cleanupRun = cleanup;
+
       if (once) {
         // For --once, pick one issue, let it run to the end, then clean up.
         await runLoop.tickOnce();
@@ -147,18 +147,6 @@ async function main(): Promise<void> {
         lock.release();
         process.exitCode = 0;
       } else {
-        // Full run mode with graceful shutdown
-        const signals = ['SIGINT', 'SIGTERM'] as const;
-        signals.forEach((sig) => {
-          process.on(sig, async () => {
-            console.log(`\nReceived ${sig}, shutting down...`);
-            await cleanup();
-            lock.release();
-            process.exitCode = 0;
-            process.exit(0);
-          });
-        });
-
         // Start poller and loop
         poller.start().catch((error: unknown) => {
           console.error('Poller error:', error);

@@ -2,7 +2,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { acquireRunLock, installRunLock, RunLockHeldError, RUN_LOCK_FILE } from './lock.js';
+import {
+  acquireRunLock,
+  acquireRunLockOrReport,
+  installRunLock,
+  RunLockHeldError,
+  RUN_LOCK_FILE,
+} from './lock.js';
 
 describe('run lock', () => {
   let stateDir: string;
@@ -61,21 +67,65 @@ describe('run lock', () => {
     expect(existsSync(lockPath)).toBe(true);
   });
 
-  it.each(['SIGINT', 'SIGTERM'] as const)('is removed on %s', (sig) => {
+  const fakeSource = () => {
     const handlers = new Map<string, () => void>();
+    return {
+      handlers,
+      source: {
+        on: (s: NodeJS.Signals, l: () => void) => handlers.set(s, l),
+        once: (s: 'exit', l: () => void) => handlers.set(s, l),
+      },
+    };
+  };
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it.each([
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const)('is removed on %s, after cleanup, with a non-zero exit', async (sig, code) => {
+    const { handlers, source } = fakeSource();
     const exit = vi.fn();
     const lock = acquireRunLock({ stateDir });
-    installRunLock(lock, { once: (s, l) => handlers.set(s, l) }, exit);
+    let existedDuringCleanup = false;
+    const cleanup = vi.fn(async () => {
+      await flush();
+      existedDuringCleanup = existsSync(lockPath);
+    });
+    installRunLock(lock, { source, cleanup, exit });
     handlers.get(sig)!();
+    await flush();
+    await flush();
+    expect(existedDuringCleanup).toBe(true);
     expect(existsSync(lockPath)).toBe(false);
-    expect(exit).toHaveBeenCalledWith(0);
+    expect(exit).toHaveBeenCalledWith(code);
+  });
+
+  it('is removed and exits on a signal that arrives before cleanup is available', async () => {
+    const { handlers, source } = fakeSource();
+    const exit = vi.fn();
+    const lock = acquireRunLock({ stateDir });
+    installRunLock(lock, { source, exit });
+    handlers.get('SIGINT')!();
+    await flush();
+    expect(existsSync(lockPath)).toBe(false);
+    expect(exit).toHaveBeenCalledWith(130);
   });
 
   it('is removed on process exit', () => {
-    const handlers = new Map<string, () => void>();
+    const { handlers, source } = fakeSource();
     const lock = acquireRunLock({ stateDir });
-    installRunLock(lock, { once: (s, l) => handlers.set(s, l) });
+    installRunLock(lock, { source });
     handlers.get('exit')!();
     expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('reports a held lock on stderr with a non-zero exit code', () => {
+    writeLock(4242);
+    const stderr = { write: vi.fn() };
+    const setExitCode = vi.fn();
+    const lock = acquireRunLockOrReport({ stateDir, isAlive: () => true }, { stderr, setExitCode });
+    expect(lock).toBeUndefined();
+    expect(stderr.write).toHaveBeenCalledWith(expect.stringContaining('already running'));
+    expect(setExitCode).toHaveBeenCalledWith(1);
   });
 });

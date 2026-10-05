@@ -2,7 +2,7 @@
  * Single-run lock: `genesis run` takes an exclusive lock file holding its PID and start time,
  * so a second run refuses to start while the first is alive.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const RUN_LOCK_FILE = 'genesis-run.lock';
@@ -55,15 +55,26 @@ function readLock(path: string): RunLockInfo | undefined {
   return undefined;
 }
 
+/**
+ * Publishes `body` at `path` only if nothing is there. The content goes to a private temp file
+ * first and is hard-linked into place, so a reader never sees a half-written lock.
+ */
 function tryCreate(path: string, body: string): boolean {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, body);
   try {
-    writeFileSync(path, body, { flag: 'wx' });
+    linkSync(tmp, path);
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw error;
+  } finally {
+    rmSync(tmp, { force: true });
   }
 }
+
+const unknownHolder = (found: RunLockInfo | undefined): RunLockInfo =>
+  found ?? { pid: -1, startedAt: 'unknown' };
 
 export function acquireRunLock(options: AcquireRunLockOptions): RunLock {
   const {
@@ -75,7 +86,8 @@ export function acquireRunLock(options: AcquireRunLockOptions): RunLock {
   } = options;
   mkdirSync(stateDir, { recursive: true });
   const path = join(stateDir, RUN_LOCK_FILE);
-  const body = JSON.stringify({ pid, startedAt: now().toISOString() });
+  const startedAt = now().toISOString();
+  const body = JSON.stringify({ pid, startedAt });
 
   if (!tryCreate(path, body)) {
     const holder = readLock(path);
@@ -85,11 +97,22 @@ export function acquireRunLock(options: AcquireRunLockOptions): RunLock {
         ? `Replacing stale run lock (pid ${holder.pid} is not running, started ${holder.startedAt})`
         : 'Replacing stale run lock (unreadable lock file)',
     );
+    // Re-check just before removing: if another run already replaced the stale lock, keep theirs.
+    const current = readLock(path);
+    if (current?.pid !== holder?.pid || current?.startedAt !== holder?.startedAt) {
+      throw new RunLockHeldError(unknownHolder(current));
+    }
     rmSync(path, { force: true });
     if (!tryCreate(path, body)) {
       // Someone else took it between our remove and create.
-      throw new RunLockHeldError(readLock(path) ?? { pid: -1, startedAt: 'unknown' });
+      throw new RunLockHeldError(unknownHolder(readLock(path)));
     }
+  }
+
+  // Confirm the lock is still ours (a racing replacement of the same stale lock could have won).
+  const owner = readLock(path);
+  if (owner?.pid !== pid || owner.startedAt !== startedAt) {
+    throw new RunLockHeldError(unknownHolder(owner));
   }
 
   return {
@@ -100,24 +123,63 @@ export function acquireRunLock(options: AcquireRunLockOptions): RunLock {
   };
 }
 
-export interface LockSignalSource {
-  once(signal: NodeJS.Signals, listener: () => void): unknown;
+export interface RunLockIo {
+  stderr: { write(text: string): unknown };
+  setExitCode(code: number): void;
 }
 
 /**
- * Release the lock on SIGINT/SIGTERM and on process exit. When `exit` is given, a signal also
- * ends the process with it (for paths that have no shutdown handler of their own).
+ * Takes the lock for a CLI run. When another live run holds it, reports the reason on stderr,
+ * asks for a non-zero exit code and returns undefined.
  */
-export function installRunLock(
-  lock: RunLock,
-  source: LockSignalSource = process,
-  exit?: (code: number) => void,
-): void {
-  source.once('exit' as NodeJS.Signals, () => lock.release());
+export function acquireRunLockOrReport(
+  options: AcquireRunLockOptions,
+  io: RunLockIo,
+): RunLock | undefined {
+  try {
+    return acquireRunLock(options);
+  } catch (error) {
+    io.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    io.setExitCode(1);
+    return undefined;
+  }
+}
+
+export interface LockSignalSource {
+  on(signal: NodeJS.Signals, listener: () => void): unknown;
+  once(signal: 'exit', listener: () => void): unknown;
+}
+
+export interface InstallRunLockOptions {
+  source?: LockSignalSource;
+  /** Shuts the run down; the lock is released only after it finishes. */
+  cleanup?: () => Promise<void> | void;
+  exit?: (code: number) => void;
+}
+
+const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
+
+/**
+ * Release the lock when the process exits, and on SIGINT/SIGTERM run `cleanup`, release, then exit
+ * with the conventional 128+signal code. Install it before startup work so an early signal still
+ * ends the process.
+ */
+export function installRunLock(lock: RunLock, options: InstallRunLockOptions = {}): void {
+  const { source = process, cleanup, exit = (code) => process.exit(code) } = options;
+  source.once('exit', () => lock.release());
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-    source.once(sig, () => {
-      lock.release();
-      exit?.(0);
+    source.on(sig, () => {
+      console.log(`\nReceived ${sig}, shutting down...`);
+      void (async () => {
+        try {
+          await cleanup?.();
+        } catch (error) {
+          console.error('Shutdown error:', error);
+        } finally {
+          lock.release();
+          exit(SIGNAL_EXIT_CODES[sig]);
+        }
+      })();
     });
   }
 }
