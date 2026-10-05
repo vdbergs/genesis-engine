@@ -55,6 +55,8 @@ function setup(policy: ApprovalsConfig = DEFAULT_APPROVALS) {
       worker: async () => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 } }),
       provider: new FakeProvider(),
       role: { model: 'opus', effort: 'medium' },
+      isActive: () => false,
+      reserved: new Set(),
     }),
     ledger: new TokenLedger(),
   });
@@ -182,6 +184,8 @@ describe('Chief Engineer wiring', () => {
       worker: {} as never,
       provider: new FakeProvider(),
       role: { model: 'opus' },
+      isActive: () => false,
+      reserved: new Set(),
     });
 
     await actions.needsYou('look at this', pr);
@@ -202,11 +206,55 @@ describe('Chief Engineer wiring', () => {
       worker: {} as never,
       provider: new FakeProvider(),
       role: { model: 'opus' },
+      isActive: () => false,
+      reserved: new Set(),
     });
 
     await actions.resetAgent('issue-1');
 
     expect(issueGithub.getIssue(1).labels).toEqual(['keep']);
+  });
+
+  function requeueActions(issueGithub: FakeGitHub, guards: { active?: boolean; reserved?: number[] } = {}) {
+    return createChiefEngineerActions({
+      github: issueGithub,
+      notifier,
+      factoryId: 'o/r',
+      workspace: {} as never,
+      worker: {} as never,
+      provider: new FakeProvider(),
+      role: { model: 'opus' },
+      isActive: () => guards.active ?? false,
+      reserved: new Set(guards.reserved),
+    });
+  }
+
+  it('does not requeue an issue the run loop or a fix is working', async () => {
+    const issueGithub = new FakeGitHub({ issues: [{ title: 'i', labels: ['genesis:working'] }] });
+    await expect(requeueActions(issueGithub, { active: true }).resetAgent('issue-1')).rejects.toThrow(/run loop/);
+    await expect(requeueActions(issueGithub, { reserved: [1] }).reassign('issue-1', 1, 'x')).rejects.toThrow(/being fixed/);
+    expect(issueGithub.getIssue(1).labels).toEqual(['genesis:working']);
+    expect(issueGithub.getComments(1)).toEqual([]);
+  });
+
+  it('does not requeue an issue with an open PR', async () => {
+    const issueGithub = new FakeGitHub({
+      issues: [{ title: 'i', labels: ['genesis:review'] }],
+      pulls: [{ title: 'p', head: 'genesis/issue-1', base: 'main' }],
+    });
+    await expect(requeueActions(issueGithub).reassign('issue-1', 1, 'x')).rejects.toThrow(/open PR #2/);
+    expect(issueGithub.getIssue(1).labels).toEqual(['genesis:review']);
+  });
+
+  it('reassign comments before it clears the labels', async () => {
+    const issueGithub = new FakeGitHub({ issues: [{ title: 'i', labels: ['genesis:working'] }] });
+    const comment = vi.spyOn(issueGithub, 'comment').mockRejectedValueOnce(new Error('comment failed'));
+    await expect(requeueActions(issueGithub).reassign('issue-1', undefined, 'x')).rejects.toThrow(/comment failed/);
+    expect(issueGithub.getIssue(1).labels).toEqual(['genesis:working']);
+    comment.mockRestore();
+    await requeueActions(issueGithub).reassign('issue-1', undefined, 'rate limited');
+    expect(issueGithub.getIssue(1).labels).toEqual([]);
+    expect(issueGithub.getComments(1)).toEqual(['**Chief Engineer:** requeued for another run: rate limited']);
   });
 
   it('stop() ends the schedule', async () => {
@@ -250,6 +298,7 @@ describe('fix guard and schedule', () => {
       worker: async () => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 } }),
       provider: new FakeProvider(),
       role: { model: 'opus' },
+      isActive: () => false,
       reserved,
     });
     const pr = { number: 5, branch: 'genesis/issue-9', issue: 9 } as never;
@@ -271,6 +320,47 @@ describe('fix guard and schedule', () => {
     expect(reserved.size).toBe(0);
   });
 
+  it('logs a worktree it could not remove instead of swallowing it', async () => {
+    const lines: string[] = [];
+    const actions = createChiefEngineerActions({
+      github,
+      notifier,
+      factoryId: 'f',
+      workspace: {
+        create: async (issue) => ({ issueNumber: issue, branch: `genesis/issue-${issue}`, path: '/wt' }),
+        commitAll: async () => ({ committed: true, commit: 'abc' }),
+        push: async () => undefined,
+        diff: async () => '',
+        remove: async () => {
+          throw new Error('locked');
+        },
+      },
+      worker: async () => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 } }),
+      provider: new FakeProvider(),
+      role: { model: 'opus' },
+      isActive: () => false,
+      reserved: new Set(),
+      log: (line) => void lines.push(line),
+    });
+    await actions.fix({ number: 5, branch: 'genesis/issue-9', issue: 9 } as never, 'x');
+    expect(lines).toEqual([expect.stringMatching(/could not remove the worktree for issue #9.*locked/)]);
+  });
+
+  it('refuses a fix for an issue already being worked by the run loop', async () => {
+    const actions = createChiefEngineerActions({
+      github,
+      notifier,
+      factoryId: 'f',
+      workspace: {} as never,
+      worker: {} as never,
+      provider: new FakeProvider(),
+      role: { model: 'opus' },
+      isActive: (issue) => issue === 9,
+      reserved: new Set(),
+    });
+    await expect(actions.fix({ number: 5, branch: 'genesis/issue-9', issue: 9 } as never, 'x')).rejects.toThrow(/run loop/);
+  });
+
   it('refuses a fix for an issue already reserved', async () => {
     const { actions, pr, steps } = fixActions({ committed: true }, new Set([9]));
     await expect(actions.fix(pr, 'x')).rejects.toThrow(/already being fixed/);
@@ -286,6 +376,8 @@ describe('fix guard and schedule', () => {
       worker: (async () => ({ outcome: 'done' })) as never,
       provider: new FakeProvider(),
       role: { model: 'opus' },
+      isActive: () => false,
+      reserved: new Set(),
     });
     const pr = { number: 5, branch: 'other-branch', issue: 9, ci: 'red', qa: undefined } as never;
     await expect(actions.fix(pr, 'x')).rejects.toThrow(/other-branch/);

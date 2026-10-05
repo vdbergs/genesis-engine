@@ -11,7 +11,7 @@ import type { RoleAssignment } from '../config/types.js';
 import type { WorkerFn, IssueWorkspace } from '../runner/issueRunner.js';
 import { STATE_LABELS } from '../runner/issueRunner.js';
 import { MAX_FIX_FILES, type ChiefEngineerActions, type PrState } from './index.js';
-import { NEEDS_YOU_LABEL, QA_LABELS, QA_REQUESTED_LABEL } from './snapshot.js';
+import { issueOfPr, NEEDS_YOU_LABEL, QA_LABELS, QA_REQUESTED_LABEL } from './snapshot.js';
 
 export interface ChiefEngineerActionsOptions {
   github: GitHubClient;
@@ -24,14 +24,15 @@ export interface ChiefEngineerActionsOptions {
   /** Model for the fix; `roles.chief_engineer`. */
   role: RoleAssignment;
   testCommand?: string;
-  /** True when the run loop is working this issue; the fix then stands aside. */
-  isActive?: (issue: number) => boolean;
+  /** True when the run loop is working this issue; the fix and requeue then stand aside. */
+  isActive: (issue: number) => boolean;
   /**
    * Issues a fix is working now. The run loop's issue filter skips them; the
    * fix checks `isActive` and reserves with no await between, so the loop and
-   * the fix cannot both take an issue.
+   * the fix cannot both take an issue. Required: it must be the set the run
+   * loop's filter reads, or the guard does nothing.
    */
-  reserved?: Set<number>;
+  reserved: Set<number>;
   /** Where advisory lines go; defaults to the console like the rest of `genesis run`. */
   log?: (line: string) => void;
 }
@@ -72,12 +73,29 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
     role,
     testCommand,
     isActive,
-    reserved = new Set<number>(),
+    reserved,
     log = console.log,
   } = options;
 
-  const requeue = async (issue: number | undefined): Promise<void> => {
+  /**
+   * Refuse a requeue that would start duplicate work: a live worker or fix on
+   * the issue (nothing here can stop it), or an open PR for it.
+   */
+  const assertRequeueable = async (issue: number): Promise<void> => {
+    if (isActive(issue)) throw new Error(`issue #${issue} is still being worked by the run loop; not requeueing it`);
+    if (reserved.has(issue)) throw new Error(`issue #${issue} is being fixed; not requeueing it`);
+    const open = (await github.listOpenPullRequests()).find((pr) => issueOfPr(pr) === issue);
+    if (open) throw new Error(`issue #${issue} has open PR #${open.number}; not requeueing it`);
+  };
+
+  /** The issue to requeue, once it is safe to. */
+  const requeueTarget = async (issue: number | undefined): Promise<number> => {
     if (issue === undefined) throw new Error('no issue to requeue');
+    await assertRequeueable(issue);
+    return issue;
+  };
+
+  const requeue = async (issue: number): Promise<void> => {
     // removeLabel resolves when the label is absent (a 404 on an existing issue), so this clears whatever is there.
     for (const label of GENESIS_LABELS) await github.removeLabel(issue, label);
   };
@@ -110,7 +128,11 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
       if (files > MAX_FIX_FILES) throw new Error(`fix touched ${files} files, more than ${MAX_FIX_FILES}; not pushed`);
       await workspace.push(issue);
     } finally {
-      await workspace.remove(issue, { force: true }).catch(() => undefined);
+      // A stale worktree makes the next create() for this issue throw, so say so rather than swallow it.
+      await workspace.remove(issue, { force: true }).catch((error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        log(`Chief Engineer: could not remove the worktree for issue #${issue}; remove it by hand: ${reason}`);
+      });
     }
   };
 
@@ -131,7 +153,7 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
       if (pr.branch !== `genesis/issue-${issue}`) {
         throw new Error(`PR #${pr.number} is on ${pr.branch}, not genesis/issue-${issue}; cannot fix it in place`);
       }
-      if (isActive?.(issue)) throw new Error(`issue #${issue} is being worked by the run loop; not touching its worktree`);
+      if (isActive(issue)) throw new Error(`issue #${issue} is being worked by the run loop; not touching its worktree`);
       if (reserved.has(issue)) throw new Error(`issue #${issue} is already being fixed`);
       reserved.add(issue);
       try {
@@ -149,13 +171,15 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
     },
 
     async resetAgent(agentId) {
-      await requeue(issueOfAgent(agentId));
+      await requeue(await requeueTarget(issueOfAgent(agentId)));
     },
 
+    // Comment first: if it fails nothing has changed, so a retry starts clean
+    // rather than leaving a requeued issue with no explanation.
     async reassign(agentId, issue, note) {
-      const target = issue ?? issueOfAgent(agentId);
+      const target = await requeueTarget(issue ?? issueOfAgent(agentId));
+      await github.comment(target, `**Chief Engineer:** requeued for another run: ${note}`);
       await requeue(target);
-      await github.comment(target!, `**Chief Engineer:** requeued for another run: ${note}`);
     },
 
     async prioritise(issues) {
