@@ -76,7 +76,13 @@ describe('run scheduler', () => {
 
     expect(spawnFn).not.toHaveBeenCalled();
     expect(events).toEqual([
-      { kind: 'run_scheduled', factory: 'f', action: 'skip', reason: 'active-run', timestamp: 1100 },
+      {
+        kind: 'run_scheduled',
+        factory: 'f',
+        action: 'skip',
+        reason: 'active-run',
+        timestamp: 1100,
+      },
     ]);
     await schedule.stop();
   });
@@ -116,6 +122,11 @@ describe('run scheduler', () => {
       ['start', 'scheduled'],
       ['skip', 'active-run'],
     ]);
+  });
+
+  it('starts the run through the configured command', async () => {
+    await make({ command: ['node', 'cli.js'] }).tick();
+    expect(spawnFn).toHaveBeenCalledWith('node', ['cli.js', 'run', '--once'], expect.any(Object));
   });
 
   it('logs an async spawn error and records it as a skip', async () => {

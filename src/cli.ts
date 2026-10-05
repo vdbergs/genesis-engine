@@ -205,6 +205,8 @@ async function main(): Promise<void> {
         trigger,
         intervalMs: (config.scheduler?.interval_minutes ?? 5) * 60_000,
         stateDir,
+        // Run this same CLI through node: no reliance on a `genesis` shim on PATH (a .cmd on Windows).
+        command: [process.execPath, fileURLToPath(import.meta.url)],
         eventLog: new EventLog({ stateDir }),
       });
       schedule.start();

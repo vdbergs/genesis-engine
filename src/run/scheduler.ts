@@ -19,6 +19,8 @@ export interface RunSchedulerOptions {
   intervalMs: number;
   /** Path to state directory (holds the run lock). */
   stateDir: string;
+  /** Command and leading args that start the CLI; `run --once` is appended. Defaults to `genesis`. */
+  command?: [string, ...string[]];
   /** Records run_scheduled events. */
   eventLog?: { record(event: RunScheduledEvent): void };
   /** Process spawner for testing. */
@@ -47,6 +49,7 @@ export function createRunSchedule(options: RunSchedulerOptions): RunSchedule {
     trigger = 'cubefarm',
     intervalMs,
     stateDir,
+    command: [bin, ...binArgs] = ['genesis'],
     eventLog,
     spawn: spawnImpl = spawn,
     isAlive,
@@ -88,7 +91,7 @@ export function createRunSchedule(options: RunSchedulerOptions): RunSchedule {
       }
 
       // The child takes the run lock itself, so two starts can never overlap.
-      const spawned = spawnImpl('genesis', ['run', '--once'], {
+      const spawned = spawnImpl(bin, [...binArgs, 'run', '--once'], {
         stdio: 'inherit',
         detached: false,
       });
