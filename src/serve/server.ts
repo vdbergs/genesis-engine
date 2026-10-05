@@ -56,7 +56,10 @@ export function chatContext(
       const agents = f.zones.flatMap((z) => z.agents);
       const parts = [
         `Factory ${f.id}: ${f.isOpen ? 'open' : 'closed'}, ${f.nameplate}`,
-        `${agents.length} agent${agents.length === 1 ? '' : 's'} working`,
+        ...agents
+          .filter((a) => a.currentIssue !== null)
+          .map((a) => `${a.role} (${a.model}) ${a.activity} on ${issue(a.currentIssue as number)}`),
+        agents.some((a) => a.currentIssue !== null) ? '' : 'no issue in progress',
         f.dockQueue.length ? `PRs waiting: ${f.dockQueue.map((p) => `#${p.number} ${p.title}`).join('; ')}` : 'no PRs waiting',
         f.needsYou?.length ? `needs you: ${f.needsYou.map(issue).join(', ')}` : '',
       ];
@@ -67,7 +70,8 @@ export function chatContext(
     snapshot: lines.join('\n'),
     recentEvents: snapshot.events.slice(0, 20).map((e) => {
       const { kind, timestamp, ...rest } = e;
-      return `${new Date(timestamp).toISOString()} ${kind} ${JSON.stringify(rest)}`;
+      const about = 'issue' in e && typeof e.issue === 'number' ? ` ${issue(e.issue)}` : '';
+      return `${new Date(timestamp).toISOString()} ${kind}${about} ${JSON.stringify(rest)}`;
     }),
     openIssueTitles,
     pendingProposalTitles,

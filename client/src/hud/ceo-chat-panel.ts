@@ -69,7 +69,7 @@ export function mountCeoChatPanel(root: HTMLElement, api: CeoChatApi): CeoChatPa
   const addMessage = (role: CeoChatMessage['role'], content: string): HTMLElement => {
     empty.hidden = true;
     const item = el('div', { cls: `ge-ceo-chat-message ge-ceo-chat-${role}`, testid: `ceo-chat-${role}` });
-    item.append(el('p', { cls: 'ge-ceo-chat-text', text: content }));
+    item.append(el('p', { cls: 'ge-ceo-chat-text', text: role === 'assistant' ? plainText(content) : content }));
     log.append(item);
     scrollToEnd();
     return item;
@@ -166,4 +166,17 @@ export function mountCeoChatPanel(root: HTMLElement, api: CeoChatApi): CeoChatPa
       backdrop.remove();
     },
   };
+}
+
+/**
+ * The chat shows text as it is. The CEO is asked for plain text; markdown that slips
+ * through (bold, headings, bullets) is turned into readable text rather than shown raw.
+ */
+export function plainText(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*]\s+/gm, '• ');
 }
