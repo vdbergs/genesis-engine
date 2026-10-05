@@ -27,7 +27,7 @@ function makeFixture(): TestFixture {
   const worktreeRoot = mkdtempSync(path.join(tmpdir(), 'genesis-worker-'));
   const config: ToolsConfig = {
     command_timeout_ms: 5000,
-    allowed_commands: ['test', 'lint', 'typecheck', 'build', 'echo'],
+    allowed_commands: ['test', 'lint', 'typecheck', 'build'],
     max_output_bytes: 100000,
   };
   const fixture = { worktreeRoot, config };
@@ -63,6 +63,12 @@ describe('runWorker', () => {
     const fixture = makeFixture();
     const issue = createTestIssue();
 
+    // Create a minimal package.json with a test script that passes
+    writeFileSync(
+      path.join(fixture.worktreeRoot, 'package.json'),
+      JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }),
+    );
+
     // Create a fake provider that makes some tool calls then stops
     const provider = new FakeProvider([
       createFakeResponse({
@@ -88,7 +94,6 @@ describe('runWorker', () => {
       provider,
       roleConfig: { model: 'muse', effort: 'medium' },
       toolsConfig: fixture.config,
-      testCommand: 'echo',
     });
 
     expect(result.outcome).toBe('done');
