@@ -6,6 +6,7 @@ import { headroomLaunchArgs } from './providers/headroom.js';
 import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { buildRunLoop } from './run/compose.js';
+import { acquireRunLock, installRunLock, type RunLock } from './run/lock.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
 import { SavingsRecorder, SavingsStore } from './savings/index.js';
 import { LiveSources } from './serve/live.js';
@@ -112,9 +113,20 @@ async function main(): Promise<void> {
       }
     }
 
+    const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+    let lock: RunLock;
+    try {
+      lock = acquireRunLock({ stateDir });
+    } catch (error) {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    // Loop mode has its own signal handler (which releases after cleanup); --once exits on a signal.
+    installRunLock(lock, process, once ? (code) => process.exit(code) : () => undefined);
+
     try {
       const config = loadConfig(configPath);
-      const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
 
       const { runLoop, poller, chiefEngineer, ceo, cleanup } = await buildRunLoop({
         config,
@@ -132,6 +144,7 @@ async function main(): Promise<void> {
         await runLoop.tickOnce();
         await runLoop.waitForIdle();
         await cleanup();
+        lock.release();
         process.exitCode = 0;
       } else {
         // Full run mode with graceful shutdown
@@ -140,6 +153,7 @@ async function main(): Promise<void> {
           process.on(sig, async () => {
             console.log(`\nReceived ${sig}, shutting down...`);
             await cleanup();
+            lock.release();
             process.exitCode = 0;
             process.exit(0);
           });
@@ -159,6 +173,7 @@ async function main(): Promise<void> {
     } catch (error) {
       const message =
         error instanceof ConfigError ? error.message : String((error as Error)?.message || error);
+      lock.release();
       process.stderr.write(`config error: ${message}\n`);
       process.exitCode = 1;
       return;
