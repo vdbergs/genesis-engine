@@ -274,8 +274,13 @@ export class WorktreeManager {
    * Reuses the branch when it already exists (e.g. after a prior cleanup,
    * which keeps the branch); a branch that exists only on the remote is
    * checked out from there.
+   *
+   * A worktree git still tracks for the issue throws `AlreadyExists`, unless
+   * `resume` is set: then it is returned as is, uncommitted work included.
+   * The issue runner resumes, because a worktree left by a previous Genesis
+   * process (stopped or restarted mid-run) is the work to continue.
    */
-  async create(issueNumber: number): Promise<CreatedWorktree> {
+  async create(issueNumber: number, options: { resume?: boolean } = {}): Promise<CreatedWorktree> {
     assertValidIssueNumber(issueNumber);
     const branch = branchForIssue(issueNumber);
     const target = this.worktreePath(issueNumber);
@@ -287,7 +292,10 @@ export class WorktreeManager {
       exists = false;
     }
     if (exists) {
-      const registered = (await this.list()).some((w) => path.resolve(w.path) === path.resolve(target));
+      const registered = (await this.list()).find((w) => path.resolve(w.path) === path.resolve(target));
+      if (registered && options.resume && registered.branch === branch) {
+        return { issueNumber, branch, path: target };
+      }
       if (registered) {
         throw new WorktreeError(
           'AlreadyExists',

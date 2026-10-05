@@ -43,7 +43,8 @@ import type { Event } from '../events/types.js';
  * `src/git` satisfies it; tests inject an in-memory fake.
  */
 export interface IssueWorkspace {
-  create(issueNumber: number): Promise<CreatedWorktree>;
+  /** `resume` continues in a worktree an earlier process left for the issue. */
+  create(issueNumber: number, options?: { resume?: boolean }): Promise<CreatedWorktree>;
   commitAll(issueNumber: number, message: string): Promise<{ committed: boolean; commit: string | null }>;
   push(issueNumber: number): Promise<unknown>;
   diff(issueNumber: number): Promise<string>;
@@ -163,7 +164,9 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
   let worktree: CreatedWorktree;
   try {
-    worktree = await worktreeManager.create(issue.number);
+    // The run loop runs an issue once at a time, so a worktree that already exists
+    // was left by an earlier Genesis process: continue in it.
+    worktree = await worktreeManager.create(issue.number, { resume: true });
   } catch (error) {
     return { outcome: 'error', message: `Issue #${issue.number} worktree setup failed: ${errorText(error)}` };
   }
