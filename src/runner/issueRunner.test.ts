@@ -258,6 +258,19 @@ describe('runIssue', () => {
     expect(fixture.workspace.removed).toBe(true);
   });
 
+  it('still reports merged when GitHub already closed the issue (Fixes #n), and labels it merged', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    fixture.github.closeIssue = async () => {
+      throw new Error('PATCH /issues/1 failed with status 422: Validation Failed');
+    };
+
+    const result = await fixture.run();
+
+    expect(result.outcome).toBe('merged');
+    expect(fixture.github.getIssue(1).labels).toEqual(['genesis:merged']);
+  });
+
   it('reviewer and critic see the real branch diff', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
