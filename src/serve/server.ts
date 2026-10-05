@@ -240,6 +240,7 @@ export class GenesisServer {
     return buildSnapshot({
       factoryStore: this.deps.factoryStore.getState(),
       usageLimits: this.deps.usageState,
+      raiseOptions: this.deps.config.usage.raise_options,
       usageReading: await this.readUsage(),
       factoryIds: [...new Set([...(this.deps.factoryIds ?? []), ...Object.keys(factoryTiers)])],
       escalation: this.deps.ladderConfig.escalation,

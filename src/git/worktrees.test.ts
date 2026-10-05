@@ -81,10 +81,11 @@ async function expectWorktreeError(
   return error as WorktreeError;
 }
 
-// Real git spawns are slow on Windows under a parallel suite; 5s is too tight.
+// Real git spawns are slow on Windows under a parallel suite; 5s is too tight. Each test has its
+// own fixture, so they run concurrently.
 const GIT_TIMEOUT = { timeout: 20_000 };
 
-describe('worktree lifecycle (integration, local bare remote)', GIT_TIMEOUT, () => {
+describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_TIMEOUT, () => {
   it('creates a branch genesis/issue-<n> from the default branch', async () => {
     const { manager, seedDir } = makeFixture();
     const created = await manager.create(7);
@@ -184,7 +185,7 @@ describe('worktree lifecycle (integration, local bare remote)', GIT_TIMEOUT, () 
   });
 });
 
-describe('safe cleanup refusals', GIT_TIMEOUT, () => {
+describe.concurrent('safe cleanup refusals', GIT_TIMEOUT, () => {
   it('refuses to remove a dirty worktree, then allows it after commit+push', async () => {
     const { manager } = makeFixture();
     const created = await manager.create(2);

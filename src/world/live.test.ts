@@ -56,6 +56,7 @@ describe('live snapshot', () => {
     const live = await new LiveSources({ factoryId: FACTORY, github, now: () => NOW }).read();
 
     const snapshot = buildSnapshot({
+      raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
       factoryStore: { factories: {} },
       usageLimits,
       usageReading,
@@ -90,6 +91,7 @@ describe('live snapshot', () => {
 
   it('shows an unknown usage reading as empty meters, not made-up numbers', () => {
     const snapshot = buildSnapshot({
+      raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
       factoryStore: { factories: {} },
       usageLimits,
       factoryIds: [FACTORY],
@@ -117,6 +119,7 @@ describe('live snapshot', () => {
 
   it('takes the worker and reviewer models from what genesis run logged for the in-flight issue', () => {
     const snapshot = buildSnapshot({
+      raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
       factoryStore: { factories: {} },
       usageLimits,
       factoryIds: [FACTORY],
@@ -137,6 +140,7 @@ describe('live snapshot', () => {
     expect(reviewer.model).toBe('sonnet-4');
 
     const idle = buildSnapshot({
+      raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
       factoryStore: { factories: {} },
       usageLimits,
       factoryIds: [FACTORY],

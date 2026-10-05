@@ -61,7 +61,9 @@ test('Esc with unsaved changes asks before discarding', async ({ page }) => {
   await expect(page.getByTestId('manager-console')).toBeHidden();
 });
 
-test('an invalid weekly limit shows its error next to the field, and nothing is saved', async ({ page }) => {
+test('an invalid weekly limit shows its error next to the field, and nothing is saved', async ({
+  page,
+}) => {
   await page.getByTestId('console-open').click();
   const weekly = page.getByTestId('console-field-usage.weekly_limit_default');
   await weekly.fill('150');
@@ -84,14 +86,18 @@ test('a weekly limit above the plan needs the explicit-raise box', async ({ page
   await page.getByTestId('console-field-usage.weekly_limit_default').fill('70');
   await expect(page.getByTestId('console-explicit-raise')).toBeVisible();
   await page.getByTestId('console-save').click();
-  await expect(page.getByTestId('console-error-usage.weekly_limit_default')).toContainText('explicit raise');
+  await expect(page.getByTestId('console-error-usage.weekly_limit_default')).toContainText(
+    'explicit raise',
+  );
 
   await page.getByTestId('console-explicit-raise').check();
   await page.getByTestId('console-save').click();
   await expect(page.getByTestId('console-status')).toContainText('Saved');
 });
 
-test('Bronze never offers Opus, and the ladder view follows the tier settings', async ({ page }) => {
+test('Bronze never offers Opus, and the ladder view follows the tier settings', async ({
+  page,
+}) => {
   await page.getByTestId('console-open').click();
   for (const slot of ['critic.model', 'reviewer.model', 'max_rung']) {
     const options = await page
@@ -102,21 +108,30 @@ test('Bronze never offers Opus, and the ladder view follows the tier settings', 
     expect(options.join(' ')).not.toMatch(/opus/);
   }
   // Silver can still pick it.
-  const silver = await page.getByTestId('console-field-tiers.silver.critic.model').locator('option').allTextContents();
+  const silver = await page
+    .getByTestId('console-field-tiers.silver.critic.model')
+    .locator('option')
+    .allTextContents();
   expect(silver.join(' ')).toMatch(/opus/);
 
-  await expect(page.getByTestId('console-ladder-tier-bronze')).toHaveText('Bronze: haiku → sonnet → Needs you');
+  await expect(page.getByTestId('console-ladder-tier-bronze')).toHaveText(
+    'Bronze: haiku → sonnet → Needs you',
+  );
   await expect(page.getByTestId('console-ladder-tier-gold')).toHaveText('Gold: opus → Needs you');
 });
 
-test('works by keyboard: Tab stays inside, focus is visible, Enter-free radio change', async ({ page }) => {
+test('works by keyboard: Tab stays inside, focus is visible, Enter-free radio change', async ({
+  page,
+}) => {
   await page.getByTestId('console-open').focus();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('manager-console')).toBeFocused();
   // Tab through the whole dialog a few times: focus never leaves it.
   for (let i = 0; i < 80; i += 1) {
     await page.keyboard.press('Tab');
-    const inside = await page.evaluate(() => !!document.activeElement?.closest('[data-testid="manager-console"]'));
+    const inside = await page.evaluate(
+      () => !!document.activeElement?.closest('[data-testid="manager-console"]'),
+    );
     expect(inside).toBe(true);
   }
   // A focused control has a visible outline.

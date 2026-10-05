@@ -81,18 +81,20 @@ function createMeter(key: 'weekly' | 'five-hour', label: string): Meter {
  * Mounts the resource bar and event feed into `root`. Reads only from
  * `source`; returns a function that unmounts everything.
  */
-export function mountHud(root: HTMLElement, source: HudSource): () => void {
+export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => void): () => void {
   root.classList.add('ge-hud');
 
   const bar = el('header', { cls: 'ge-panel ge-resource-bar', testid: 'resource-bar' });
   bar.setAttribute('aria-label', 'Resource usage');
   const weekly = createMeter('weekly', 'Weekly');
   const fiveHour = createMeter('five-hour', '5-hour');
-  const badge = el('span', {
+  const badge = el('button', {
     cls: 'ge-badge',
     testid: 'paused-badge',
     text: 'Paused · awaiting CEO',
   });
+  badge.title = 'Show the limit options';
+  badge.addEventListener('click', () => onBadge?.());
   const saved = el('div', { cls: 'ge-stat', testid: 'tokens-saved' });
   const savedValue = el('span', { cls: 'ge-num', testid: 'tokens-saved-value' });
   saved.append(el('span', { text: 'Tokens saved today' }), savedValue);
