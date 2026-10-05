@@ -219,7 +219,8 @@ import.meta.hot?.dispose(() => {
 // HUD overlay: reads the same store as the world (`?fixture=` plays demo data into it).
 const hudRoot = document.getElementById('hud');
 if (!hudRoot) throw new Error('#hud missing from index.html');
-const unmountHud = mountHud(hudRoot, storeSource(worldData.store));
+let reopenLimitPrompt = (): void => {};
+const unmountHud = mountHud(hudRoot, storeSource(worldData.store), () => reopenLimitPrompt());
 import.meta.hot?.dispose(unmountHud);
 
 // Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).
@@ -241,6 +242,8 @@ const hqPanel = mountHqPanel(hudRoot, worldData.store, sink, (id) => {
   factoryPanel.open(id);
 });
 const limitPrompt = mountLimitPrompt(hudRoot, worldData.store, sink);
+// The paused badge brings the raise options back after Esc.
+reopenLimitPrompt = () => limitPrompt.reopen();
 const needsYouPrompt = mountNeedsYouPrompt(hudRoot, worldData.store, sink, async () => {
   const { config } = await worldData.config.getConfig();
   return { escalation: config.escalation, tiers: config.tiers };

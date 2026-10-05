@@ -116,6 +116,9 @@
   background: var(--ge-slate);
   color: var(--ge-paper);
   white-space: nowrap;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
 }
 .ge-badge[hidden] {
   display: none;

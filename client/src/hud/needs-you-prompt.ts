@@ -69,7 +69,10 @@ export function mountNeedsYouPrompt(
     (dismiss as HTMLButtonElement).disabled = disabled;
   };
 
-  const finish = async (command: ReturnType<typeof dismissCommand>, issue: number): Promise<void> => {
+  const finish = async (
+    command: ReturnType<typeof dismissCommand> | ReturnType<typeof retryCommand>,
+    issue: number,
+  ): Promise<void> => {
     if (sending) return;
     sending = true;
     clearError();
@@ -94,7 +97,7 @@ export function mountNeedsYouPrompt(
     },
   });
   dismiss.addEventListener('click', () => {
-    if (current !== null) finish(dismissCommand(current), current);
+    if (current !== null) void finish(dismissCommand(current), current);
   });
 
   const sync = async (): Promise<void> => {
@@ -119,10 +122,7 @@ export function mountNeedsYouPrompt(
           label: `Retry at rung ${rung.index + 1}, ${rung.model}`,
         });
         btn.addEventListener('click', () => {
-          dismissed.add(item.issue);
-          current = null;
-          void sink.send(retryCommand(item.issue, rung.index, item.factory.tier));
-          modal.close();
+          void finish(retryCommand(item.issue, rung.index, item.factory.tier), item.issue);
         });
         rungs.append(btn);
       }
