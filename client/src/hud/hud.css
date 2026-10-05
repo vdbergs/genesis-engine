@@ -872,6 +872,14 @@
 .ge-modal {
   position: relative;
   z-index: 1000;
+  /* Every pop-up is a paper card, so it reads over the 3D scene. */
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  box-shadow:
+    0 3px 0 var(--ge-paper-shadow),
+    0 6px 14px rgb(59 42 32 / 25%);
+  color: var(--ge-ink);
 }
 .ge-modal-content {
   padding: 16px;
