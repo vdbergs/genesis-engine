@@ -7,7 +7,7 @@ import { mountAgentPanel } from './hud/agent-panel';
 import { mountConsole } from './hud/console';
 import { mountReferencesPanel } from './hud/references-panel';
 import { mountHud } from './hud/hud';
-import { fixtureSource } from './hud/source';
+import { storeSource } from './hud/source';
 import { Effects } from './render/effects';
 import { createPainterlyMaterial } from './render/painterly-material';
 import { effectsFor, parseRenderOptions, QualityMonitor, type Quality } from './render/quality';
@@ -211,13 +211,10 @@ import.meta.hot?.dispose(() => {
   renderer.dispose();
 });
 
-// HUD overlay: fixture-backed until the data layer lands (swap the source).
+// HUD overlay: reads the same store as the world (`?fixture=` plays demo data into it).
 const hudRoot = document.getElementById('hud');
 if (!hudRoot) throw new Error('#hud missing from index.html');
-const unmountHud = mountHud(
-  hudRoot,
-  fixtureSource(new URLSearchParams(location.search).get('fixture')),
-);
+const unmountHud = mountHud(hudRoot, storeSource(worldData.store));
 import.meta.hot?.dispose(unmountHud);
 
 // Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).

@@ -8,6 +8,7 @@
 
 import type { FactoryStoreState } from '../factory/types.js';
 import type { UsageLimitsState } from '../usage/limits.js';
+import type { UsageReading } from '../usage/readings.js';
 import type { Event } from '../events/types.js';
 import type { EscalationConfig } from '../config/types.js';
 import type {
@@ -43,7 +44,20 @@ export interface SnapshotDeps {
   /** Queued issues waiting to be started. */
   queuedIssues: IssueState[];
   /** Issues currently in progress (factory, issue, rung). */
-  activeIssues: Array<{ factory: string; issue: number; rungIndex: number; roundsUsed: number }>;
+  activeIssues: Array<{
+    factory: string;
+    issue: number;
+    rungIndex: number;
+    roundsUsed: number;
+    /** From the issue's `genesis:*` label; `review` and `approved` put the reviewer to work. */
+    stage?: 'working' | 'review' | 'approved';
+  }>;
+  /** Live usage reading (the usage file); absent or `unknown` shows the meters empty, never a made-up value. */
+  usageReading?: UsageReading;
+  /** Configured factory ids, listed even before the store has a record for them. */
+  factoryIds?: string[];
+  /** Open pull requests per factory id. */
+  openPulls?: Record<string, Array<{ number: number; title: string }>>;
   /** Event log records. */
   eventLog: Event[];
   /** Factory tier assignments (id -> tier). */
@@ -131,6 +145,35 @@ export function mapEventToWorldEvent(event: Event): WorldEvent | null {
       // Usage events are internal accounting; not shown in world.
       return null;
 
+    case 'run_progress':
+      switch (event.stage) {
+        case 'picked':
+          return { kind: 'issue_started', factory: event.factory, issue: event.issue, timestamp: event.timestamp };
+        case 'merged':
+          return { kind: 'issue_finished', factory: event.factory, issue: event.issue, timestamp: event.timestamp };
+        case 'needs_you':
+          return { kind: 'needs_you', factory: event.factory, issue: event.issue, timestamp: event.timestamp };
+        case 'worker_round':
+          return {
+            kind: 'summary',
+            factory: event.factory,
+            agentId: 'worker-1',
+            issue: event.issue,
+            text: `Worker round ${event.round ?? 1} on issue #${event.issue}${event.model ? ` (${event.model})` : ''}`,
+            timestamp: event.timestamp,
+          };
+        case 'pr_opened':
+          return {
+            kind: 'summary',
+            factory: event.factory,
+            agentId: 'worker-1',
+            issue: event.issue,
+            text: `Opened PR #${event.pr} for issue #${event.issue}`,
+            timestamp: event.timestamp,
+          };
+      }
+      return null;
+
     case 'factory_open_close':
       return event.event === 'open'
         ? { kind: 'factory_opened', factory: event.factory, timestamp: event.timestamp }
@@ -172,15 +215,16 @@ function computeNameplate(factoryOpen: boolean, closedReason: string | null): Na
 export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
   const nowMs = deps.nowMs;
 
-  // Map usage metrics.
-  const weeklyFraction = 0.5; // Placeholder; would come from live readings.
-  const fiveHourFraction = 0.4;
+  // Map usage metrics from the live reading; an unknown meter shows as empty, not as a guess.
+  const reading = deps.usageReading;
+  const weeklyFraction = reading?.weekly ?? 0;
+  const fiveHourFraction = reading?.fiveHour ?? 0;
 
   const usage: Usage = {
     weeklyFraction,
-    weeklyResetsAtMs: deps.usageLimits.lastWeeklyResetsAtMs ?? nowMs,
+    weeklyResetsAtMs: reading?.weeklyResetsAtMs ?? deps.usageLimits.lastWeeklyResetsAtMs ?? nowMs,
     fiveHourFraction,
-    fiveHourResetsAtMs: nowMs + 5 * 60 * 60 * 1000, // Placeholder.
+    fiveHourResetsAtMs: reading?.fiveHourResetsAtMs ?? nowMs,
     currentLimit: deps.usageLimits.weeklyLimit,
     alertLevel: computeAlertLevel(
       weeklyFraction,
@@ -193,14 +237,19 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
   };
 
   // Build factories.
-  const factories: Factory[] = Object.values(deps.factoryStore.factories).map((record) => {
+  const records = { ...deps.factoryStore.factories };
+  for (const id of deps.factoryIds ?? []) {
+    records[id] ??= { id, isOpen: true };
+  }
+  const factories: Factory[] = Object.values(records).map((record) => {
     const tier = deps.factoryTiers[record.id] ?? 'silver';
     const isOpen = record.isOpen;
     const closedReason = record.reason ?? null;
     const nameplate = computeNameplate(isOpen, closedReason);
 
-    // For now, each factory has a main zone with idle agents.
-    // A more complete implementation would wire in active agents from the dispatcher.
+    // One main zone: the worker takes the in-flight issue, the reviewer it once it is in review.
+    const inFlight = deps.activeIssues.find((a) => a.factory === record.id);
+    const reviewing = inFlight?.stage === 'review' || inFlight?.stage === 'approved';
     const zones: Zone[] = [
       {
         id: 'main',
@@ -209,8 +258,8 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
             id: 'worker-1',
             role: 'worker',
             model: 'muse',
-            activity: 'idle',
-            currentIssue: null,
+            activity: inFlight && !reviewing ? 'working' : 'idle',
+            currentIssue: inFlight && !reviewing ? inFlight.issue : null,
             contextFill: 0,
             ...summaryOf(deps, 'worker-1'),
           },
@@ -218,8 +267,8 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
             id: 'reviewer-1',
             role: 'reviewer',
             model: 'sonnet',
-            activity: 'idle',
-            currentIssue: null,
+            activity: reviewing ? 'reviewing' : 'idle',
+            currentIssue: reviewing && inFlight ? inFlight.issue : null,
             contextFill: 0,
             ...summaryOf(deps, 'reviewer-1'),
           },
@@ -227,8 +276,12 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
       },
     ];
 
-    // Dock queue: PRs waiting for review (placeholder).
-    const dockQueue: DockQueueItem[] = [];
+    // Dock queue: open pull requests waiting to merge.
+    const dockQueue: DockQueueItem[] = (deps.openPulls?.[record.id] ?? []).map((pr) => ({
+      number: pr.number,
+      title: pr.title,
+      waitingMs: 0,
+    }));
 
     return {
       id: record.id,

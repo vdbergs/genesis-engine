@@ -6,6 +6,8 @@ import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { buildRunLoop } from './run/compose.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
+import { LiveSources } from './serve/live.js';
+import { StatusLineFileSource } from './usage/readings.js';
 import { FactoryStore } from './factory/store.js';
 import { EventLog } from './events/index.js';
 import { FactoryCommand } from './commands/factory.js';
@@ -156,6 +158,10 @@ async function main(): Promise<void> {
       const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
       mkdirSync(stateDir, { recursive: true });
       const eventLog = new EventLog({ stateDir });
+      const owner = process.env.GITHUB_OWNER || 'vdbergs';
+      const repo = process.env.GITHUB_REPO || 'genesis-engine';
+      const factoryId = `${owner}/${repo}`;
+      const github = process.env.GITHUB_TOKEN ? new OctokitGitHubClient({ owner, repo }) : undefined;
 
       const server = new GenesisServer(
         { port, staticDir },
@@ -171,6 +177,12 @@ async function main(): Promise<void> {
             closedReason: null,
             lastWeeklyResetsAtMs: Date.now(),
           },
+          // The same usage file `genesis run`'s poller reads (the usage guard keeps it fresh).
+          usageReadings: new StatusLineFileSource({
+            filePath: process.env.GENESIS_USAGE_FILE || join(stateDir, 'usage.json'),
+          }),
+          factoryIds: [factoryId],
+          live: new LiveSources({ factoryId, github, headroomUrl: config.compression?.proxy }),
           ladderConfig: {
             escalation: config.escalation ?? [],
             tiers: config.tiers ?? {},

@@ -75,6 +75,10 @@ export class GenesisServer {
   private wss: WebSocketServer | null = null;
   private listeners: Set<WebSocket> = new Set();
   private heartbeatInterval: NodeJS.Timeout | null = null;
+  private tailInterval: NodeJS.Timeout | null = null;
+  private tailSeen = 0;
+  /** Messages already broadcast, so the event tail does not repeat them. */
+  private recentlySent = new Set<string>();
   private isRunning = false;
 
   constructor(
@@ -120,6 +124,7 @@ export class GenesisServer {
         this.isRunning = true;
         console.log(`Server listening on ${hostname}:${this.serveConfig.port}`);
         this.startHeartbeat();
+        this.startEventTail();
         resolve();
       });
       this.server!.once('error', reject);
@@ -130,6 +135,11 @@ export class GenesisServer {
   async stop(): Promise<void> {
     if (!this.isRunning) {
       return;
+    }
+
+    if (this.tailInterval) {
+      clearInterval(this.tailInterval);
+      this.tailInterval = null;
     }
 
     if (this.heartbeatInterval) {
@@ -215,23 +225,52 @@ export class GenesisServer {
   }
 
   /** Snapshot of the world now; factory tiers come from the config's `factories` section. */
-  private currentSnapshot(): ReturnType<typeof buildSnapshot> {
+  private async currentSnapshot(): Promise<ReturnType<typeof buildSnapshot>> {
     const factoryTiers: Record<string, FactoryTier> = {};
     for (const [id, settings] of Object.entries(this.deps.config.factories ?? {})) {
       factoryTiers[id] = settings.tier;
     }
+    const live = await this.deps.live?.read();
     return buildSnapshot({
       factoryStore: this.deps.factoryStore.getState(),
       usageLimits: this.deps.usageState,
+      usageReading: await this.deps.usageReadings?.read(),
+      factoryIds: [...new Set([...(this.deps.factoryIds ?? []), ...Object.keys(factoryTiers)])],
       escalation: this.deps.ladderConfig.escalation,
       queuedIssues: [],
-      activeIssues: [],
+      activeIssues: live?.activeIssues ?? [],
+      openPulls: live?.openPulls,
       eventLog: this.deps.eventLog.getAll(),
       factoryTiers,
-      headroomTokensSavedToday: 0,
-      proxyHealthy: true,
+      headroomTokensSavedToday: live?.headroomTokensSavedToday ?? 0,
+      proxyHealthy: live?.proxyHealthy ?? true,
       nowMs: Date.now(),
     });
+  }
+
+  /**
+   * Stream events other processes (`genesis run`) append to the event log. Events the server
+   * already broadcast itself (command results) are skipped by content.
+   */
+  private startEventTail(): void {
+    const pollMs = this.deps.eventPollMs ?? 1000;
+    if (pollMs <= 0) return;
+    this.tailSeen = this.deps.eventLog.getAll().length;
+    this.tailInterval = setInterval(() => {
+      try {
+        const all = this.deps.eventLog.getAll();
+        // A new day starts a new file: read it from the top.
+        if (all.length < this.tailSeen) this.tailSeen = 0;
+        const fresh = all.slice(this.tailSeen);
+        this.tailSeen = all.length;
+        for (const event of fresh) {
+          const worldEvent = mapEventToWorldEvent(event);
+          if (worldEvent) this.broadcastEvent(worldEvent);
+        }
+      } catch (error) {
+        console.error('Event tail error:', error);
+      }
+    }, pollMs);
   }
 
   /** Send JSON, with CORS headers when the caller's origin is allowed (client dev server on another port). */
@@ -618,6 +657,10 @@ export class GenesisServer {
   /** Broadcast event to all WebSocket listeners. */
   broadcastEvent(event: WorldEvent): void {
     const msg = JSON.stringify({ type: 'event', event });
+    // The event log tail would send this again when it reads the logged event back.
+    if (this.recentlySent.has(msg)) return;
+    this.recentlySent.add(msg);
+    if (this.recentlySent.size > 200) this.recentlySent.delete(this.recentlySent.values().next().value as string);
     for (const ws of this.listeners) {
       if (ws.readyState === 1) { // 1 = OPEN
         ws.send(msg);

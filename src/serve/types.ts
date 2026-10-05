@@ -12,6 +12,8 @@ import type { GenesisConfig } from '../config/types.js';
 import type { Approvals } from '../approvals/index.js';
 import type { GitHubClient } from '../github/types.js';
 import type { GitRunner } from '../git/worktrees.js';
+import type { UsageReadingsSource } from '../usage/readings.js';
+import type { LiveData } from './live.js';
 
 /** Server configuration. */
 export interface ServeConfig {
@@ -27,6 +29,14 @@ export interface ServeDependencies {
   eventLog: EventLog;
   usageState: UsageLimitsState;
   ladderConfig: LadderConfig;
+  /** Live usage readings (the usage file); without it the snapshot's usage meters read empty. */
+  usageReadings?: UsageReadingsSource;
+  /** The factories (repos) to show, e.g. `owner/repo`; the store's records are added to these. */
+  factoryIds?: string[];
+  /** Reads in-flight issues, open PRs and Headroom's tokens saved; without it the snapshot has none. */
+  live?: { read(): Promise<LiveData> };
+  /** How often the server checks the event log for new events to stream (ms); default 1000, 0 disables. */
+  eventPollMs?: number;
   version: string;
   /** Answers approval.approve/deny; without it those commands fail with approvals_unavailable. */
   approvals?: Approvals;
