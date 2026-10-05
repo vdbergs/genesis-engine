@@ -33,6 +33,27 @@ function summaryOf(deps: SnapshotDeps, agentId: string): { summary?: AgentSummar
   return summary ? { summary } : {};
 }
 
+/** The model `genesis run` last logged for this issue's worker round or review, if any. */
+function modelOf(deps: SnapshotDeps, factory: string, issue: number | undefined, role: 'worker' | 'reviewer'): string | undefined {
+  if (issue === undefined) return undefined;
+  for (let i = deps.eventLog.length - 1; i >= 0; i--) {
+    const e = deps.eventLog[i];
+    if (e.kind === 'run_progress' && role === 'worker' && e.stage === 'worker_round' && e.factory === factory && e.issue === issue && e.model) {
+      return e.model;
+    }
+    if (e.kind === 'review_verdict' && role === 'reviewer' && e.role === 'reviewer' && e.factory === factory && e.issue === issue) {
+      return e.model;
+    }
+  }
+  return undefined;
+}
+
+/** The ladder's first model rung: who a fresh issue starts with. */
+function firstRungModel(escalation: EscalationConfig): string | undefined {
+  const rung = escalation.find((step) => step !== 'needs_you');
+  return typeof rung === 'object' ? rung.model : undefined;
+}
+
 /** Snapshot builder dependencies: injected for testability. */
 export interface SnapshotDeps {
   /** Factory open/closed state. */
@@ -47,8 +68,9 @@ export interface SnapshotDeps {
   activeIssues: Array<{
     factory: string;
     issue: number;
-    rungIndex: number;
-    roundsUsed: number;
+    /** Ladder position, when the caller knows it (GitHub labels don't say). */
+    rungIndex?: number;
+    roundsUsed?: number;
     /** From the issue's `genesis:*` label; `review` and `approved` put the reviewer to work. */
     stage?: 'working' | 'review' | 'approved';
   }>;
@@ -257,7 +279,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
           {
             id: 'worker-1',
             role: 'worker',
-            model: 'muse',
+            model: modelOf(deps, record.id, inFlight?.issue, 'worker') ?? firstRungModel(deps.escalation) ?? 'muse',
             activity: inFlight && !reviewing ? 'working' : 'idle',
             currentIssue: inFlight && !reviewing ? inFlight.issue : null,
             contextFill: 0,
@@ -266,7 +288,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
           {
             id: 'reviewer-1',
             role: 'reviewer',
-            model: 'sonnet',
+            model: modelOf(deps, record.id, inFlight?.issue, 'reviewer') ?? 'sonnet',
             activity: reviewing ? 'reviewing' : 'idle',
             currentIssue: reviewing && inFlight ? inFlight.issue : null,
             contextFill: 0,

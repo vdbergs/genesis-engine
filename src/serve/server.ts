@@ -32,8 +32,14 @@ import {
   REFERENCES_REPO_PATH,
 } from '../references/index.js';
 import { spawnGitRunner } from '../git/worktrees.js';
+import { unknownReading, type UsageReading } from '../usage/readings.js';
 
 type PathImpl = Pick<typeof nodePath, 'resolve' | 'join' | 'sep'>;
+
+/** Today's UTC date (YYYY-MM-DD), the day `EventLog.getAll` reads. */
+function todayUtc(): string {
+  return new Date().toISOString().split('T')[0];
+}
 
 /**
  * Map a URL pathname onto a file under staticDir, or null if it would escape it.
@@ -76,9 +82,9 @@ export class GenesisServer {
   private listeners: Set<WebSocket> = new Set();
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private tailInterval: NodeJS.Timeout | null = null;
+  /** How many of the day's logged events have been streamed, and which UTC day that count is for. */
   private tailSeen = 0;
-  /** Messages already broadcast, so the event tail does not repeat them. */
-  private recentlySent = new Set<string>();
+  private tailDay = '';
   private isRunning = false;
 
   constructor(
@@ -234,7 +240,7 @@ export class GenesisServer {
     return buildSnapshot({
       factoryStore: this.deps.factoryStore.getState(),
       usageLimits: this.deps.usageState,
-      usageReading: await this.deps.usageReadings?.read(),
+      usageReading: await this.readUsage(),
       factoryIds: [...new Set([...(this.deps.factoryIds ?? []), ...Object.keys(factoryTiers)])],
       escalation: this.deps.ladderConfig.escalation,
       queuedIssues: [],
@@ -248,29 +254,48 @@ export class GenesisServer {
     });
   }
 
+  /** The usage file reading; a source that throws reads as unknown rather than failing the snapshot. */
+  private async readUsage(): Promise<UsageReading | undefined> {
+    if (!this.deps.usageReadings) return undefined;
+    try {
+      return await this.deps.usageReadings.read();
+    } catch (error) {
+      console.error('Usage reading error:', error);
+      return unknownReading('unreadable');
+    }
+  }
+
   /**
-   * Stream events other processes (`genesis run`) append to the event log. Events the server
-   * already broadcast itself (command results) are skipped by content.
+   * Stream what is appended to the event log, by position: `genesis run`'s events and the
+   * server's own command results alike, so each logged event is sent exactly once.
    */
   private startEventTail(): void {
+    this.tailDay = todayUtc();
+    this.tailSeen = this.deps.eventLog.getAll().length;
     const pollMs = this.deps.eventPollMs ?? 1000;
     if (pollMs <= 0) return;
-    this.tailSeen = this.deps.eventLog.getAll().length;
-    this.tailInterval = setInterval(() => {
-      try {
-        const all = this.deps.eventLog.getAll();
-        // A new day starts a new file: read it from the top.
-        if (all.length < this.tailSeen) this.tailSeen = 0;
-        const fresh = all.slice(this.tailSeen);
-        this.tailSeen = all.length;
-        for (const event of fresh) {
-          const worldEvent = mapEventToWorldEvent(event);
-          if (worldEvent) this.broadcastEvent(worldEvent);
-        }
-      } catch (error) {
-        console.error('Event tail error:', error);
+    this.tailInterval = setInterval(() => this.drainEventLog(), pollMs);
+  }
+
+  /** Broadcast events logged since the last drain. */
+  private drainEventLog(): void {
+    try {
+      // Each UTC day has its own file: a new day is read from the top.
+      const day = todayUtc();
+      if (day !== this.tailDay) {
+        this.tailDay = day;
+        this.tailSeen = 0;
       }
-    }, pollMs);
+      const all = this.deps.eventLog.getAll();
+      const fresh = all.slice(this.tailSeen);
+      this.tailSeen = all.length;
+      for (const event of fresh) {
+        const worldEvent = mapEventToWorldEvent(event);
+        if (worldEvent) this.broadcastEvent(worldEvent);
+      }
+    } catch (error) {
+      console.error('Event tail error:', error);
+    }
   }
 
   /** Send JSON, with CORS headers when the caller's origin is allowed (client dev server on another port). */
@@ -579,13 +604,8 @@ export class GenesisServer {
           });
 
           if (result.ok) {
-            // Broadcast all emitted events to WebSocket clients
-            for (const event of result.events) {
-              const worldEvent = mapEventToWorldEvent(event);
-              if (worldEvent) {
-                this.broadcastEvent(worldEvent);
-              }
-            }
+            // The command logged its events; stream them (and anything else new) now.
+            this.drainEventLog();
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: true, events: result.events }));
           } else {
@@ -657,10 +677,6 @@ export class GenesisServer {
   /** Broadcast event to all WebSocket listeners. */
   broadcastEvent(event: WorldEvent): void {
     const msg = JSON.stringify({ type: 'event', event });
-    // The event log tail would send this again when it reads the logged event back.
-    if (this.recentlySent.has(msg)) return;
-    this.recentlySent.add(msg);
-    if (this.recentlySent.size > 200) this.recentlySent.delete(this.recentlySent.values().next().value as string);
     for (const ws of this.listeners) {
       if (ws.readyState === 1) { // 1 = OPEN
         ws.send(msg);

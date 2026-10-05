@@ -4,6 +4,7 @@
  * never a throw, and results are cached briefly so snapshot requests don't hammer either.
  */
 
+import { readFileSync, writeFileSync } from 'node:fs';
 import type { GitHubClient } from '../github/types.js';
 import type { SnapshotDeps } from '../world/snapshot.js';
 
@@ -23,7 +24,17 @@ export interface LiveSourcesOptions {
   /** Headroom proxy base URL; `/stats` is read from it. */
   headroomUrl?: string;
   fetchImpl?: typeof fetch;
+  /** Where today's tokens-saved tally is kept across server restarts (JSON). */
+  savingsFile?: string;
   now?: () => number;
+}
+
+/** Tokens saved today: `carried` (from before a proxy restart) plus the counter's growth `last - start`. */
+interface SavingsTally {
+  day: string;
+  start: number;
+  carried: number;
+  last: number;
 }
 
 /** What the snapshot needs from the outside world. */
@@ -33,8 +44,7 @@ export type LiveData = Pick<SnapshotDeps, 'activeIssues' | 'openPulls' | 'headro
 export class LiveSources {
   private github: { at: number; issues: LiveData['activeIssues']; pulls: LiveData['openPulls'] } | null = null;
   private headroom: { at: number; tokens: number; healthy: boolean } | null = null;
-  private baseline: { day: string; total: number } | null = null;
-  private lastTotal = 0;
+  private tally: SavingsTally | null = null;
 
   constructor(private readonly options: LiveSourcesOptions) {}
 
@@ -62,7 +72,7 @@ export class LiveSources {
       const active: LiveData['activeIssues'] = [];
       for (const issue of issues) {
         const stage = STAGE_LABELS.find(([, label]) => issue.labels.includes(label))?.[0];
-        if (stage) active.push({ factory: factoryId, issue: issue.number, rungIndex: 0, roundsUsed: 0, stage });
+        if (stage) active.push({ factory: factoryId, issue: issue.number, stage });
       }
       this.github = {
         at: now,
@@ -76,11 +86,7 @@ export class LiveSources {
     return this.github;
   }
 
-  /**
-   * `compression.total_tokens_removed` from Headroom's `/stats`. The proxy's counter spans its
-   * uptime, so "today" is the growth since the first reading of the local day (the whole value
-   * for the first day seen).
-   */
+  /** `compression.total_tokens_removed` from Headroom's `/stats`, as today's share (`savedToday`). */
   private async readHeadroom(): Promise<{ tokens: number; healthy: boolean }> {
     const { headroomUrl, fetchImpl = fetch } = this.options;
     if (!headroomUrl) return { tokens: 0, healthy: true };
@@ -93,17 +99,55 @@ export class LiveSources {
       if (!res.ok) throw new Error(`stats ${res.status}`);
       const body = (await res.json()) as { compression?: { total_tokens_removed?: unknown } };
       const total = body.compression?.total_tokens_removed;
-      if (typeof total === 'number' && Number.isFinite(total)) {
-        const day = new Date(now).toDateString();
-        if (this.baseline && this.baseline.day !== day) this.baseline = { day, total: this.lastTotal };
-        this.lastTotal = total;
-        tokens = Math.max(0, total - (this.baseline?.total ?? 0));
-        this.baseline ??= { day, total: 0 };
-      }
+      if (typeof total === 'number' && Number.isFinite(total)) tokens = this.savedToday(total, now);
     } catch {
       healthy = false;
     }
     this.headroom = { at: now, tokens, healthy };
     return this.headroom;
+  }
+
+  /**
+   * Today's share of the proxy's uptime counter. The day's baseline is the last reading of the
+   * day before (or, the first time ever, this reading: earlier savings can't be told apart).
+   * A drop means the proxy restarted: what it saved earlier today is carried and its new count
+   * added. The tally is kept in `savingsFile`, when given, so a server restart keeps it.
+   */
+  private savedToday(total: number, now: number): number {
+    const day = new Date(now).toDateString();
+    const tally = this.loadTally();
+    if (!tally) {
+      this.tally = { day, start: total, carried: 0, last: total };
+    } else if (tally.day !== day) {
+      this.tally = { day, start: total < tally.last ? 0 : tally.last, carried: 0, last: total };
+    } else if (total < tally.last) {
+      this.tally = { day, start: 0, carried: tally.carried + tally.last - tally.start, last: total };
+    } else {
+      this.tally = { ...tally, last: total };
+    }
+    this.saveTally();
+    return this.tally.carried + this.tally.last - this.tally.start;
+  }
+
+  private loadTally(): SavingsTally | null {
+    if (this.tally || !this.options.savingsFile) return this.tally;
+    try {
+      const { day, start, carried, last } = JSON.parse(readFileSync(this.options.savingsFile, 'utf8')) as SavingsTally;
+      if (typeof day === 'string' && [start, carried, last].every((n) => typeof n === 'number' && Number.isFinite(n))) {
+        this.tally = { day, start, carried, last };
+      }
+    } catch {
+      // Missing or unreadable: start a fresh tally.
+    }
+    return this.tally;
+  }
+
+  private saveTally(): void {
+    if (!this.options.savingsFile || !this.tally) return;
+    try {
+      writeFileSync(this.options.savingsFile, JSON.stringify(this.tally), 'utf8');
+    } catch (error) {
+      console.error('Could not save the Headroom savings tally:', error);
+    }
   }
 }

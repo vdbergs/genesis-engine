@@ -14,7 +14,8 @@ import { LiveSources } from '../serve/live.js';
 import type { UsageLimitsState } from '../usage/limits.js';
 
 const FACTORY = 'vdbergs/genesis-engine';
-const NOW = Date.UTC(2026, 9, 5, 12, 0, 0);
+// The event log reads today's file, so the fixtures happen now.
+const NOW = Date.now();
 
 const usageLimits = {
   weeklyLimit: 0.5,
@@ -46,7 +47,7 @@ describe('live snapshot', () => {
     const eventLog = new EventLog({ stateDir: dir });
     eventLog.record({ kind: 'run_progress', factory: FACTORY, issue: 117, stage: 'picked', timestamp: NOW - 3000 });
     eventLog.record({ kind: 'run_progress', factory: FACTORY, issue: 117, stage: 'worker_round', round: 1, model: 'muse', timestamp: NOW - 2000 });
-    eventLog.record({ kind: 'review_verdict', factory: FACTORY, issue: 117, role: 'reviewer', rung: 0, pass: true, timestamp: NOW - 1000 });
+    eventLog.record({ kind: 'review_verdict', factory: FACTORY, issue: 117, role: 'reviewer', rung: 0, model: 'sonnet', pass: true, timestamp: NOW - 1000 });
 
     const github = new FakeGitHub({
       issues: [{ title: 'Make it live', labels: ['genesis:working'] }, { title: 'Other' }],
@@ -114,9 +115,82 @@ describe('live snapshot', () => {
     expect(mapEventToWorldEvent({ ...base, stage: 'pr_opened', pr: 9 })).toMatchObject({ kind: 'summary', text: 'Opened PR #9 for issue #5' });
   });
 
+  it('takes the worker and reviewer models from what genesis run logged for the in-flight issue', () => {
+    const snapshot = buildSnapshot({
+      factoryStore: { factories: {} },
+      usageLimits,
+      factoryIds: [FACTORY],
+      escalation: [{ model: 'gemma', max_rounds: 1 }, 'needs_you'] as never,
+      queuedIssues: [],
+      activeIssues: [{ factory: FACTORY, issue: 7, stage: 'working' }],
+      eventLog: [
+        { kind: 'run_progress', factory: FACTORY, issue: 7, stage: 'worker_round', round: 2, model: 'qwen', timestamp: 1 },
+        { kind: 'review_verdict', factory: FACTORY, issue: 7, role: 'reviewer', rung: 1, model: 'sonnet-4', pass: false, timestamp: 2 },
+      ] as never,
+      factoryTiers: {},
+      headroomTokensSavedToday: 0,
+      proxyHealthy: true,
+      nowMs: NOW,
+    });
+    const [worker, reviewer] = snapshot.factories[0].zones[0].agents;
+    expect(worker.model).toBe('qwen');
+    expect(reviewer.model).toBe('sonnet-4');
+
+    const idle = buildSnapshot({
+      factoryStore: { factories: {} },
+      usageLimits,
+      factoryIds: [FACTORY],
+      escalation: [{ model: 'gemma', max_rounds: 1 }, 'needs_you'] as never,
+      queuedIssues: [],
+      activeIssues: [],
+      eventLog: [],
+      factoryTiers: {},
+      headroomTokensSavedToday: 0,
+      proxyHealthy: true,
+      nowMs: NOW,
+    });
+    // No issue in flight: the ladder's first rung, not a made-up model.
+    expect(idle.factories[0].zones[0].agents[0].model).toBe('gemma');
+  });
+
+  it("counts Headroom's tokens saved from the day's baseline, across proxy and server restarts", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'genesis-headroom-'));
+    const savingsFile = join(dir, 'headroom-savings.json');
+    let total = 0;
+    const stats = (async () => new Response(JSON.stringify({ compression: { total_tokens_removed: total } }))) as typeof fetch;
+    let now = new Date(2026, 9, 4, 23, 0).getTime();
+    const sources = (): LiveSources =>
+      new LiveSources({ factoryId: FACTORY, headroomUrl: 'http://x', fetchImpl: stats, savingsFile, now: () => now });
+    const read = async (source: LiveSources, at: number, counter: number): Promise<number> => {
+      now = at;
+      total = counter;
+      return (await source.read()).headroomTokensSavedToday;
+    };
+    const day = (hour: number): number => new Date(2026, 9, 5, hour, 0).getTime();
+
+    let source = sources();
+    // First reading ever: earlier savings can't be told apart from today's.
+    expect(await read(source, new Date(2026, 9, 4, 23, 0).getTime(), 5000)).toBe(0);
+    expect(await read(source, new Date(2026, 9, 4, 23, 30).getTime(), 6000)).toBe(1000);
+    // A new day starts from the last reading of the day before.
+    expect(await read(source, day(9), 6500)).toBe(500);
+    // A server restart keeps the day's baseline.
+    source = sources();
+    expect(await read(source, day(10), 7000)).toBe(1000);
+    // The proxy restarted: today's earlier savings carry, its new count adds.
+    expect(await read(source, day(11), 300)).toBe(1300);
+    expect(await read(source, day(12), 800)).toBe(1800);
+  });
+
   it('reads tokens saved from Headroom /stats and tolerates it being down', async () => {
-    const ok = (async () => new Response(JSON.stringify({ compression: { total_tokens_removed: 1234 } }))) as typeof fetch;
-    const up = await new LiveSources({ factoryId: FACTORY, headroomUrl: 'http://x', fetchImpl: ok, now: () => NOW }).read();
+    let total = 1000;
+    let now = NOW;
+    const ok = (async () => new Response(JSON.stringify({ compression: { total_tokens_removed: total } }))) as typeof fetch;
+    const source = new LiveSources({ factoryId: FACTORY, headroomUrl: 'http://x', fetchImpl: ok, now: () => now });
+    await source.read();
+    total = 2234;
+    now += 10_000;
+    const up = await source.read();
     expect(up.headroomTokensSavedToday).toBe(1234);
     expect(up.proxyHealthy).toBe(true);
 

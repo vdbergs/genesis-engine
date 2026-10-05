@@ -162,6 +162,9 @@ async function main(): Promise<void> {
       const repo = process.env.GITHUB_REPO || 'genesis-engine';
       const factoryId = `${owner}/${repo}`;
       const github = process.env.GITHUB_TOKEN ? new OctokitGitHubClient({ owner, repo }) : undefined;
+      if (!github) {
+        console.warn(`GITHUB_TOKEN is not set: ${factoryId} shows no in-flight issue or open PRs.`);
+      }
 
       const server = new GenesisServer(
         { port, staticDir },
@@ -182,7 +185,12 @@ async function main(): Promise<void> {
             filePath: process.env.GENESIS_USAGE_FILE || join(stateDir, 'usage.json'),
           }),
           factoryIds: [factoryId],
-          live: new LiveSources({ factoryId, github, headroomUrl: config.compression?.proxy }),
+          live: new LiveSources({
+            factoryId,
+            github,
+            headroomUrl: config.compression?.proxy,
+            savingsFile: join(stateDir, 'headroom-savings.json'),
+          }),
           ladderConfig: {
             escalation: config.escalation ?? [],
             tiers: config.tiers ?? {},
