@@ -91,6 +91,57 @@ describe('greybox HQ', () => {
     for (const f of floors) expect(f.material).toBe(M.dim);
   });
 
+  it('colours the gauge green, amber and red by alert level', () => {
+    const hq = new GreyboxHq();
+    const fill = named(hq, 'hq.fuel-gauge.fill') as THREE.Mesh;
+    const base = quietSnapshot.hq.usage;
+    const expected = { green: M.gaugeGreen, amber: M.gaugeAmber, red: M.gaugeRed } as const;
+    for (const level of ['green', 'amber', 'red'] as const) {
+      hq.setUsage({ ...base, alertLevel: level });
+      expect(fill.material, level).toBe(expected[level]);
+    }
+  });
+
+  it('cuts near walls to 1 m and keeps far walls full height, with darker tops', () => {
+    const hq = new GreyboxHq();
+    const top = (n: string): number => {
+      const box = new THREE.Box3().setFromObject(named(hq, n));
+      return box.max.y - box.min.y;
+    };
+    for (const storey of [0, 1]) {
+      expect(top(`hq.wall-${storey}.south`) + top(`hq.wall-${storey}.south.top`)).toBeCloseTo(1);
+      expect(top(`hq.wall-${storey}.east`) + top(`hq.wall-${storey}.east.top`)).toBeCloseTo(1);
+      expect(top(`hq.wall-${storey}.north`) + top(`hq.wall-${storey}.north.top`)).toBeCloseTo(3);
+    }
+    expect((named(hq, 'hq.wall-0.north.top') as THREE.Mesh).material).toBe(M.wallCutTop);
+    expect(top('hq.wall-0.west') + top('hq.wall-0.west.top')).toBeCloseTo(3);
+  });
+
+  it('leaves the ground floor visible from above', () => {
+    const hq = new GreyboxHq();
+    const slab = new THREE.Box3().setFromObject(named(hq, 'hq.floor-1'));
+    const ground = new THREE.Box3().setFromObject(named(hq, 'hq.floor-0'));
+    const area = (b: THREE.Box3): number => (b.max.x - b.min.x) * (b.max.z - b.min.z);
+    expect(area(slab)).toBeLessThan(area(ground) / 2);
+    for (const name of ['hq.board', 'hq.garage', 'hq.baler']) {
+      const box = new THREE.Box3().setFromObject(named(hq, name));
+      const overlaps =
+        box.min.x < slab.max.x &&
+        box.max.x > slab.min.x &&
+        box.min.z < slab.max.z &&
+        box.max.z > slab.min.z;
+      expect(overlaps, name).toBe(false);
+    }
+  });
+
+  it('has stairs that reach the slab top without entering the slab', () => {
+    const hq = new GreyboxHq();
+    const stairs = new THREE.Box3().setFromObject(named(hq, 'hq.stairs'));
+    const slab = new THREE.Box3().setFromObject(named(hq, 'hq.floor-1'));
+    expect(stairs.max.y).toBeCloseTo(slab.max.y);
+    expect(stairs.max.x).toBeLessThanOrEqual(slab.min.x + 1e-6);
+  });
+
   it('stays within the triangle budget', () => {
     expect(triangles(new GreyboxHq().object)).toBeLessThanOrEqual(15000);
   });
