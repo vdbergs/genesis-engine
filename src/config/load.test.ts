@@ -62,10 +62,10 @@ describe('loadConfig', () => {
     expect(config.context.compact_at).toBe(0.7);
   });
 
-  it('turns the output shaper on in the default config', () => {
+  it('ships with the output shaper off until the owner has trialled it', () => {
     const config = loadConfig(DEFAULT_PATH);
-    expect(config.compression.outputShaper?.enabled).toBe(true);
-    expect(config.compression.output_shaper).toBe(true);
+    expect(config.compression.outputShaper?.enabled).toBe(false);
+    expect(config.compression.output_shaper).toBe(false);
   });
 
   it('keeps the output shaper off when neither key is given, and honours the old key', () => {
