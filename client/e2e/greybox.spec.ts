@@ -11,6 +11,7 @@ test('?fixture=greybox shows HQ and four factories with a clean console', async 
   await page.waitForFunction(() => window.__genesis?.factories === 4);
   await page.waitForFunction(() => window.__genesis.frames > 5);
   expect(await page.evaluate(() => window.__genesis.factories)).toBe(4);
-  expect(await page.evaluate(() => window.__genesis.hq.gauge)).toBe('amber');
+  // `hq.gauge` comes from the store's usage; wait in case it lands after the first sync.
+  await page.waitForFunction(() => window.__genesis.hq.gauge === 'amber');
   expect(errors).toEqual([]);
 });

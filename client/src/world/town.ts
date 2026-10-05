@@ -50,6 +50,8 @@ const LAMP_OFFSET = ROAD_WIDTH / 2 + 1;
 const LAMP_PITCH = 12;
 /** Clear space around a prop and the thing it must avoid. */
 const PROP_CLEARANCE = 2.5;
+/** A lamp keeps at least this much space from a building's walls. */
+const LAMP_CLEARANCE = 1;
 const TREE_RADIUS = 1.2;
 const TREE_CLEARANCE = 2;
 /** Trees grow on a grid this coarse, a deterministic scatter. */
@@ -185,7 +187,7 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
         z: road.from.z + uz * along + ux * LAMP_OFFSET,
       };
       // Lamps stand on one side of the road; a neighbouring road may need the spot.
-      if (blocked(p, 0) || roads.some((r) => r !== road && distanceToSegment(p, r.from, r.to) < ROAD_WIDTH / 2 + PROP_CLEARANCE)) continue;
+      if (blocked(p, LAMP_CLEARANCE) || roads.some((r) => r !== road && distanceToSegment(p, r.from, r.to) < ROAD_WIDTH / 2 + PROP_CLEARANCE)) continue;
       lamps.push({ name: `lamp-${road.factoryId}-${k}`, ...p });
     }
   }

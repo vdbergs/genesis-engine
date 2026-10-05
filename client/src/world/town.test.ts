@@ -39,8 +39,8 @@ describe.each([1, 4, 10])('town with %i factories', (n) => {
       for (const road of plan.roads) {
         expect(distanceToSegment(prop, road.from, road.to)).toBeGreaterThan(ROAD_WIDTH / 2);
       }
-      expect(distanceToFootprint(prop, plan.hq)).toBeGreaterThan(0);
-      for (const f of plan.factories) expect(distanceToFootprint(prop, f.footprint)).toBeGreaterThan(0);
+      expect(distanceToFootprint(prop, plan.hq)).toBeGreaterThanOrEqual(1);
+      for (const f of plan.factories) expect(distanceToFootprint(prop, f.footprint)).toBeGreaterThanOrEqual(1);
     }
   });
 
@@ -51,6 +51,24 @@ describe.each([1, 4, 10])('town with %i factories', (n) => {
 
   it('is deterministic', () => {
     expect(town(n)).toEqual(plan);
+  });
+});
+
+describe('lamps near road ends', () => {
+  it('stand clear of HQ and the factory at every angle, including diagonals where HQ reaches furthest', () => {
+    for (let deg = 0; deg < 360; deg += 5) {
+      for (let distance = 18; distance <= 48; distance += 1.5) {
+        const a = (deg * Math.PI) / 180;
+        const plan = planTown([
+          { factoryId: 'f', slot: 0, position: { x: Math.cos(a) * distance, y: 0, z: Math.sin(a) * distance } },
+        ]);
+        for (const lamp of plan.lamps) {
+          expect(distanceToFootprint(lamp, plan.hq)).toBeGreaterThanOrEqual(1);
+          expect(distanceToFootprint(lamp, plan.factories[0]!.footprint)).toBeGreaterThanOrEqual(1);
+          expect(distanceToSegment(lamp, plan.roads[0]!.from, plan.roads[0]!.to)).toBeGreaterThan(ROAD_WIDTH / 2);
+        }
+      }
+    }
   });
 });
 

@@ -70,15 +70,16 @@ function greyboxSnapshot(...activeAgents: Agent[]): WorldSnapshot {
     needsYou: [],
     ...over,
   });
-  const idle = agent('critic-1', 'critic', { activity: 'idle', currentIssue: null, contextFill: 0 });
+  // Each factory gets its own idle agent, so agent ids stay unique across the world.
+  const idle = (id: string): Agent => agent(id, 'critic', { activity: 'idle', currentIssue: null, contextFill: 0 });
   return {
     ...busySnapshot,
     generatedAt: Date.now(),
     factories: [
       make('active-repo', { isOpen: true, nameplate: 'normal' }, activeAgents),
-      make('quiet-repo', { isOpen: true, nameplate: 'normal' }, [idle]),
+      make('quiet-repo', { isOpen: true, nameplate: 'normal' }, [idle('critic-quiet')]),
       make('closed-repo', { isOpen: false, nameplate: 'normal' }, []),
-      make('needs-you-repo', { isOpen: true, nameplate: 'needs-you', needsYou: [39] }, [idle]),
+      make('needs-you-repo', { isOpen: true, nameplate: 'needs-you', needsYou: [39] }, [idle('critic-needs-you')]),
     ],
     events: [],
   };

@@ -195,13 +195,20 @@ const demoCount = demoFactoryCount(window.location.search);
 // The camera looks from the south-east, HQ centred, from far enough that every factory fits.
 const HOME_DIRECTION = new THREE.Vector3(1, 0.8, 1).normalize();
 const HOME_MARGIN = 1.15;
+const HOME_ELEVATION = Math.asin(HOME_DIRECTION.y);
 function frameTown(): void {
   const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
   const halfFovX = Math.atan(Math.tan(halfFov) * camera.aspect);
-  const distance = (worldManager.townRadius * HOME_MARGIN) / Math.sin(Math.min(halfFov, halfFovX));
-  const fitted = Math.max(distance, 60);
-  // A big town must still fit: let the owner zoom out at least as far as the framing.
-  controls.maxDistance = Math.max(controls.maxDistance, fitted * 1.5);
+  const radius = worldManager.townRadius * HOME_MARGIN;
+  // Sideways the ground circle spans its full width; seen from above at an angle it is
+  // squashed vertically, and its near edge (closer to the camera) sets the height.
+  const across = radius / Math.sin(halfFovX);
+  const down = radius * Math.cos(HOME_ELEVATION) + (radius * Math.sin(HOME_ELEVATION)) / Math.tan(halfFov);
+  const fitted = Math.max(across, down, 60);
+  // A big town must still fit: let the owner zoom out a bit past the framing, and see that far.
+  controls.maxDistance = Math.max(180, fitted * 1.5);
+  camera.far = Math.max(1000, controls.maxDistance * 2);
+  camera.updateProjectionMatrix();
   controls.target.set(0, 0, 0);
   camera.position.copy(HOME_DIRECTION).multiplyScalar(fitted);
   controls.update();
