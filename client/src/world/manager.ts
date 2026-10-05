@@ -9,13 +9,16 @@
 import * as THREE from 'three';
 import type { Factory, Usage, WorldEvent } from '@world/types';
 import type { VisitState } from './visits';
-import { placeFactories } from './layout';
+import { placeFactories, type FactoryPlacement } from './layout';
+import { planTown, townRadius, type TownProp } from './town';
 import { defaultCanvas, type FactoryMesh, type CanvasFactory } from './meshes';
 import {
   buildFactory,
   buildHq,
   DEFAULT_STYLE,
+  getSlot,
   type AssetStyle,
+  type BuiltAsset,
   type FactoryAsset,
   type HqAsset,
   type HqControl,
@@ -33,6 +36,8 @@ export class WorldManager extends EventTarget {
   private readonly hqAsset: HqAsset;
   /** One asset per building: the only place a building is held, so add and remove stay in step. */
   private readonly factories = new Map<string, FactoryAsset>();
+  private props: BuiltAsset[] = [];
+  private propsKey = '';
   private latest = new Map<string, Factory>();
   private slots = new Map<string, number>();
   private readonly raycaster = new THREE.Raycaster();
@@ -67,6 +72,7 @@ export class WorldManager extends EventTarget {
     }
     const placements = placeFactories([...byId.keys()], this.slots);
     this.slots = new Map(placements.map((p) => [p.factoryId, p.slot]));
+    this.rebuildProps(placements);
     for (const { factoryId, position } of placements) {
       const factory = byId.get(factoryId)!;
       const existing = this.factories.get(factoryId)?.mesh;
@@ -202,8 +208,46 @@ export class WorldManager extends EventTarget {
     this.dom.style.cursor = next ? 'pointer' : '';
   }
 
+  /** Greybox street furniture: lamps along the roads and trees round the town, rebuilt when a slot changes. */
+  private rebuildProps(placements: readonly FactoryPlacement[]): void {
+    if (this.style !== 'greybox') return;
+    const key = placements
+      .map((p) => `${p.factoryId}:${p.slot}`)
+      .sort()
+      .join('|');
+    if (key === this.propsKey) return;
+    this.propsKey = key;
+    for (const asset of this.props) {
+      this.scene.remove(asset.object);
+      asset.dispose();
+    }
+    this.props = [];
+    const plan = planTown(placements);
+    const build = (slot: 'prop.tree' | 'prop.lamp', items: readonly TownProp[]): void => {
+      for (const item of items) {
+        const asset = getSlot(slot, this.style)({});
+        asset.object.name = item.name;
+        asset.object.position.set(item.x, 0, item.z);
+        this.scene.add(asset.object);
+        this.props.push(asset);
+      }
+    };
+    build('prop.lamp', plan.lamps);
+    build('prop.tree', plan.trees);
+  }
+
+  /** Radius of the circle round HQ that holds every factory, for camera framing. */
+  get townRadius(): number {
+    return townRadius(placeFactories([...this.factories.keys()], this.slots));
+  }
+
   dispose(): void {
     this.detach();
+    for (const asset of this.props) {
+      this.scene.remove(asset.object);
+      asset.dispose();
+    }
+    this.props = [];
     for (const id of [...this.factories.keys()]) this.remove(id);
     this.scene.remove(this.hqAsset.object);
     this.hqAsset.dispose();

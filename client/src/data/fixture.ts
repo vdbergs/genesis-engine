@@ -1,12 +1,12 @@
 import type { CommandResult, WorldCommand } from '@world/commands';
 import { busySnapshot, limitReachedSnapshot, quietSnapshot } from '@world/fixtures';
-import type { Agent, WorldEvent, WorldSnapshot } from '@world/types';
+import type { Agent, Factory, WorldEvent, WorldSnapshot } from '@world/types';
 import type { WorldApi } from './api';
 import type { WorldStore } from './store';
 
-export type FixtureName = 'quiet' | 'busy' | 'limit' | 'rescue';
+export type FixtureName = 'quiet' | 'busy' | 'limit' | 'rescue' | 'greybox';
 
-export const FIXTURE_NAMES: readonly FixtureName[] = ['quiet', 'busy', 'limit', 'rescue'];
+export const FIXTURE_NAMES: readonly FixtureName[] = ['quiet', 'busy', 'limit', 'rescue', 'greybox'];
 
 /**
  * An event to emit `at` ms after the loop starts, or a snapshot to swap in (how agents
@@ -53,7 +53,51 @@ const chief = agent('chief-1', 'rescue-chief');
 /** A compacting worker brings the zone's own crew in to tidy the clutter. */
 const compacting = agent('worker-1', 'worker', { activity: 'compacting' });
 
+/**
+ * HQ plus four factories in different states: active (with the zone's agents), quiet,
+ * closed and needs-you. The gauge stays amber (the busy fixture's usage).
+ */
+function greyboxSnapshot(...activeAgents: Agent[]): WorldSnapshot {
+  const [template] = busySnapshot.factories;
+  if (!template) throw new Error('busy fixture has no factory');
+  const make = (name: string, over: Partial<Factory>, agents: Agent[]): Factory => ({
+    ...template,
+    id: `owner/${name}`,
+    name,
+    repo: `https://github.com/owner/${name}`,
+    zones: [{ id: 'main', agents }],
+    dockQueue: [],
+    needsYou: [],
+    ...over,
+  });
+  const idle = agent('critic-1', 'critic', { activity: 'idle', currentIssue: null, contextFill: 0 });
+  return {
+    ...busySnapshot,
+    generatedAt: Date.now(),
+    factories: [
+      make('active-repo', { isOpen: true, nameplate: 'normal' }, activeAgents),
+      make('quiet-repo', { isOpen: true, nameplate: 'normal' }, [idle]),
+      make('closed-repo', { isOpen: false, nameplate: 'normal' }, []),
+      make('needs-you-repo', { isOpen: true, nameplate: 'needs-you', needsYou: [39] }, [idle]),
+    ],
+    events: [],
+  };
+}
+
 const FIXTURES: Record<FixtureName, Fixture> = {
+  // The greybox review scene: the senior engineer walks out, the chief arrives by
+  // go-kart and the crew tidies, all at the active factory.
+  greybox: {
+    snapshot: greyboxSnapshot(worker),
+    loopMs: 60_000,
+    script: [
+      { at: 1000, snapshot: greyboxSnapshot(worker, senior) },
+      { at: 3000, snapshot: greyboxSnapshot(worker, senior, chief) },
+      { at: 8000, snapshot: greyboxSnapshot(compacting, senior, chief) },
+      { at: 22_000, snapshot: greyboxSnapshot(worker, chief) },
+      { at: 30_000, snapshot: greyboxSnapshot(worker) },
+    ],
+  },
   quiet: {
     snapshot: quietSnapshot,
     loopMs: 12_000,

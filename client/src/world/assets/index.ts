@@ -165,7 +165,7 @@ const greyboxTree: SlotBuilder = () =>
 const greyboxLamp: SlotBuilder = () =>
   shapes('prop.lamp', [
     piece('prop.lamp.post', geo.cylinder, M.furniture, [0.15, 3, 0.15], [0, 1.5, 0]),
-    piece('prop.lamp.head', geo.sphere, M.wallCutTop, [0.5, 0.5, 0.5], [0, 3.2, 0]),
+    piece('prop.lamp.head', geo.box, M.wallCutTop, [0.5, 0.35, 0.5], [0, 3.2, 0]),
   ]);
 
 /** Slots with painterly art. The rest have none yet, so painterly shows their greybox shapes. */

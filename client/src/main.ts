@@ -139,7 +139,7 @@ scene.add(ground);
 // Low plinth marking where HQ will stand; gives the orbit a reference point.
 const hqPad = new THREE.Mesh(
   new THREE.CylinderGeometry(8, 8.6, 0.8, 48),
-  createPainterlyMaterial(PAD),
+  greybox ? greyboxMaterials.floor : createPainterlyMaterial(PAD),
 );
 hqPad.position.y = 0.4;
 hqPad.castShadow = true;
@@ -184,8 +184,26 @@ const worldData = startWorldData(window.location.search);
 // HQ and the factory buildings follow the store; `?factories=N` pads the town for perf checks.
 const worldManager = new WorldManager(scene, camera, canvas, undefined, style);
 const demoCount = demoFactoryCount(window.location.search);
-const syncFactories = (): void =>
+// The camera looks from the south-east, HQ centred, from far enough that every factory fits.
+const HOME_DIRECTION = new THREE.Vector3(1, 0.8, 1).normalize();
+const HOME_MARGIN = 1.15;
+function frameTown(): void {
+  const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+  const halfFovX = Math.atan(Math.tan(halfFov) * camera.aspect);
+  const distance = (worldManager.townRadius * HOME_MARGIN) / Math.sin(Math.min(halfFov, halfFovX));
+  controls.target.set(0, 0, 0);
+  camera.position.copy(HOME_DIRECTION).multiplyScalar(THREE.MathUtils.clamp(distance, 60, controls.maxDistance));
+  controls.update();
+}
+// Frame once, when the first factories arrive; after that the owner's camera is theirs.
+let framed = false;
+const syncFactories = (): void => {
   worldManager.sync(withDemoFactories(worldData.store.getState().factories, demoCount));
+  if (!framed && worldManager.factoryIds.length > 0) {
+    framed = true;
+    frameTown();
+  }
+};
 const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().usage);
 const syncProxy = (): void => worldManager.setProxyHealthy(worldData.store.getState().proxyHealthy);
 // A usage_alert that arrives live rings the CEO's phone; alerts in a snapshot are history.
@@ -255,6 +273,8 @@ const genesis: GenesisStats = {
 };
 window.__genesis = genesis;
 resize();
+// The first framing ran before the canvas had its real aspect ratio.
+if (framed) frameTown();
 applyQuality();
 
 function frame(now: number): void {
@@ -293,7 +313,9 @@ import.meta.hot?.dispose(() => {
   if (testScene) disposeTestScene(testScene);
   for (const mesh of [ground, hqPad]) {
     mesh.geometry.dispose();
-    if (mesh.material !== greyboxMaterials.ground) mesh.material.dispose();
+    if (mesh.material !== greyboxMaterials.ground && mesh.material !== greyboxMaterials.floor) {
+      mesh.material.dispose();
+    }
   }
   renderer.dispose();
 });
@@ -436,7 +458,17 @@ canvas.addEventListener('pointerup', cancelPress);
 canvas.addEventListener('pointercancel', cancelPress);
 canvas.addEventListener('contextmenu', onCanvasContextMenu);
 canvas.addEventListener('keydown', onCanvasKeyDown);
+// `Home` re-centres the camera on HQ with the whole town in view.
+const onHomeKey = (e: KeyboardEvent): void => {
+  if (e.key !== 'Home') return;
+  const target = e.target;
+  if (target instanceof HTMLElement && target.closest('input, textarea, select')) return;
+  e.preventDefault();
+  frameTown();
+};
+window.addEventListener('keydown', onHomeKey);
 import.meta.hot?.dispose(() => {
+  window.removeEventListener('keydown', onHomeKey);
   cancelPress();
   canvas.removeEventListener('pointerdown', onCanvasPointerDown);
   canvas.removeEventListener('pointerdown', onTouchPointerDown);
