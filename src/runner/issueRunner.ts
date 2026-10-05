@@ -28,6 +28,7 @@ import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js'
 import type { ModelProvider } from '../providers/types.js';
 import type { CreatedWorktree } from '../git/worktrees.js';
 import { RuleClassifier } from '../dispatcher/classify.js';
+import { buildPRTitle } from './prTitle.js';
 import {
   startRung,
   onRoundResult,
@@ -371,7 +372,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       }
       if (prNumber === undefined) {
         const pr = await github.openPullRequest({
-          title: issue.title,
+          title: buildPRTitle(issue.title, issue.number, round),
           body: `Fixes #${issue.number}\n\nAutomated by Genesis Engine`,
           head: worktree.branch,
           base: baseBranch,

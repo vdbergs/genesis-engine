@@ -567,6 +567,41 @@ describe('runIssue', () => {
     expect(result.outcome).toBe('needs_you');
     expect(fixture.provider.requests).toHaveLength(0);
   });
+
+  it('sets PR title to include issue title and round number', async () => {
+    const fixture = setupFixture({ title: 'X', body: 'Please fix this' });
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+
+    const result = await fixture.run();
+
+    expect(result.outcome).toBe('merged');
+    const pr = fixture.github.getPullRequest(result.prNumber!);
+    expect(pr.title).toBe('X (#1, round 1)');
+  });
+
+  it('truncates long issue titles to fit PR title within max length', async () => {
+    const longTitle = 'a'.repeat(300);
+    const fixture = setupFixture({ title: longTitle, body: 'Please fix this' });
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+
+    const result = await fixture.run();
+
+    expect(result.outcome).toBe('merged');
+    const pr = fixture.github.getPullRequest(result.prNumber!);
+    expect(pr.title.length).toBeLessThanOrEqual(256);
+    expect(pr.title).toMatch(/\(#1, round 1\)$/);
+  });
+
+  it('uses fallback format when issue title is empty', async () => {
+    const fixture = setupFixture({ title: '', body: 'Please fix this' });
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+
+    const result = await fixture.run();
+
+    expect(result.outcome).toBe('merged');
+    const pr = fixture.github.getPullRequest(result.prNumber!);
+    expect(pr.title).toBe('Genesis: work on #1 (round 1)');
+  });
 });
 
 describe('browser tests for UI changes', () => {
