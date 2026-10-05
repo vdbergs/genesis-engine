@@ -4,7 +4,7 @@ const FACTORY = 'owner/busy-repo';
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   // Each test starts from the shipped fixture config, not an earlier test's save.
   await page.evaluate(() => localStorage.removeItem('genesis.fixture-config'));
   await page.reload();

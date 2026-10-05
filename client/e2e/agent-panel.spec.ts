@@ -13,7 +13,7 @@ async function openByRightClick(page: Page): Promise<void> {
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.factories > 0);
 });
 

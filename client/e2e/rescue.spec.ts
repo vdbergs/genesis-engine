@@ -9,7 +9,7 @@ const poll = { timeout: 50_000, intervals: [250] };
 
 test('rescue: senior, chief and crew appear, work and leave', async ({ page }) => {
   test.setTimeout(150_000);
-  await page.goto('/?fixture=rescue');
+  await page.goto('/?style=painterly&fixture=rescue');
   await page.waitForFunction(() => window.__genesis?.fps > 0);
 
   await expect.poll(() => kinds(page), poll).toContain('senior');
@@ -28,7 +28,7 @@ test('adding and removing rescues and factories 20 times leaves GPU counts where
   page,
 }) => {
   test.setTimeout(180_000);
-  await page.goto('/?fixture=quiet');
+  await page.goto('/?style=painterly&fixture=quiet');
   await page.waitForFunction(() => window.__genesis?.fps > 0);
 
   // Visitors walk home after they are dismissed; count once they have all gone. The

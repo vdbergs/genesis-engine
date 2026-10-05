@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('open the proposals panel from HQ and approve one', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.factories > 0);
   const open = page.getByTestId('hq-proposals');
   await expect(open).toHaveText('CEO proposals (2)');

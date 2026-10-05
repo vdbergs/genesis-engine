@@ -29,6 +29,8 @@ import {
 import { createTestScene, disposeTestScene } from './render/test-scene';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
 import { WorldManager } from './world/manager';
+import { parseStyle } from './world/assets';
+import { greyboxMaterials } from './world/greybox/palette';
 
 /** Frame and scene stats read by QA's Playwright checks. */
 export interface GenesisStats {
@@ -80,6 +82,9 @@ if (!canvas) throw new Error('world canvas missing from index.html');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 // Phones and small screens get the light preset: no shadows, no outlines or grain, DPR capped at 2.
 const renderOptions = parseRenderOptions(window.location.search);
+// `?style=greybox|painterly`: greybox turns off outlines, grain and grade and flattens the ground.
+const style = parseStyle(window.location.search);
+const greybox = style === 'greybox';
 const devicePreset = presetFor({
   touch: window.matchMedia('(pointer: coarse)').matches,
   width: window.innerWidth,
@@ -125,7 +130,7 @@ scene.add(sun);
 
 const ground = new THREE.Mesh(
   new THREE.CircleGeometry(GROUND_RADIUS, 64),
-  createPainterlyMaterial(GROUND),
+  greybox ? greyboxMaterials.ground : createPainterlyMaterial(GROUND),
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
@@ -159,7 +164,7 @@ const qualityMonitor = new QualityMonitor(startQuality);
 const applyQuality = (): void => {
   genesis.quality = qualityMonitor.quality;
   effects.configure(
-    renderOptions.fxEnabled
+    renderOptions.fxEnabled && !greybox
       ? effectsFor(qualityMonitor.quality, renderOptions.toggles)
       : { outlines: false, grain: false, grade: false },
   );
@@ -177,7 +182,7 @@ const frameStats = new FrameStats();
 const worldData = startWorldData(window.location.search);
 
 // HQ and the factory buildings follow the store; `?factories=N` pads the town for perf checks.
-const worldManager = new WorldManager(scene, camera, canvas);
+const worldManager = new WorldManager(scene, camera, canvas, undefined, style);
 const demoCount = demoFactoryCount(window.location.search);
 const syncFactories = (): void =>
   worldManager.sync(withDemoFactories(worldData.store.getState().factories, demoCount));
@@ -288,7 +293,7 @@ import.meta.hot?.dispose(() => {
   if (testScene) disposeTestScene(testScene);
   for (const mesh of [ground, hqPad]) {
     mesh.geometry.dispose();
-    mesh.material.dispose();
+    if (mesh.material !== greyboxMaterials.ground) mesh.material.dispose();
   }
   renderer.dispose();
 });

@@ -41,7 +41,7 @@ async function sampleFps(page: Page, ms: number): Promise<number[]> {
 for (const quality of ['high', 'low'] as const) {
   test(`test scene at ${quality} quality: clean console and 60 fps at 1080p`, async ({ page }) => {
     const problems = watchConsole(page);
-    await page.goto(`/?scene=test&fixture=quiet&quality=${quality}`);
+    await page.goto(`/?style=painterly&scene=test&fixture=quiet&quality=${quality}`);
     await page.waitForFunction(() => window.__genesis?.fps > 0);
     const renderer = await glRenderer(page);
     const fps = await sampleFps(page, 3000);
@@ -62,7 +62,7 @@ for (const quality of ['high', 'low'] as const) {
 
 test('auto quality stays high while fps holds up', async ({ page }) => {
   const problems = watchConsole(page);
-  await page.goto('/?scene=test&fixture=quiet');
+  await page.goto('/?style=painterly&scene=test&fixture=quiet');
   await page.waitForFunction(() => window.__genesis?.fps > 0);
   const renderer = await glRenderer(page);
   test.skip(isSoftware(renderer), `no GPU (${renderer}); software GL runs under 45 fps`);
@@ -83,7 +83,7 @@ test('auto quality drops to low after 3 s under 45 fps', async ({ page }) => {
     };
     requestAnimationFrame(burn);
   });
-  await page.goto('/?scene=test&fixture=quiet');
+  await page.goto('/?style=painterly&scene=test&fixture=quiet');
   await page.waitForFunction(() => window.__genesis?.fps > 0);
   const firstReading = Date.now();
   expect(await page.evaluate(() => window.__genesis.fps)).toBeLessThan(45);

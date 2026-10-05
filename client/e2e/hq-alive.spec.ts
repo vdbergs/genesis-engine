@@ -9,7 +9,7 @@ const balerBecomes = (page: Page, running: boolean) =>
   expect.poll(async () => (await hqState(page)).baler, poll).toBe(running);
 
 test('quiet: idle CEO, green gauge, baler running', async ({ page }) => {
-  await page.goto('/?fixture=quiet');
+  await page.goto('/?style=painterly&fixture=quiet');
   await page.waitForFunction(() => window.__genesis?.fps > 0);
   expect(await hqState(page)).toEqual({ ceo: 'idle', baler: true, gauge: 'green' });
   await page.screenshot({ path: shot('quiet-idle-green-baler-running') });
@@ -19,7 +19,7 @@ test('busy: amber gauge, CEO rings on the alert, then texts about a Needs-you fa
   page,
 }) => {
   test.setTimeout(60_000);
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await expect.poll(async () => (await hqState(page)).ceo, poll).toBe('ringing');
   expect((await hqState(page)).gauge).toBe('amber');
   await page.screenshot({ path: shot('busy-ringing-amber') });
@@ -31,7 +31,7 @@ test('limit: red gauge, CEO waiting with the phone out, baler stops when the pro
   page,
 }) => {
   test.setTimeout(60_000);
-  await page.goto('/?fixture=limit');
+  await page.goto('/?style=painterly&fixture=limit');
   await page.waitForFunction(() => window.__genesis?.fps > 0);
   expect(await hqState(page)).toMatchObject({ ceo: 'phone-out', gauge: 'red' });
   await page.screenshot({ path: shot('limit-phone-out-red') });
@@ -44,7 +44,7 @@ test('limit: red gauge, CEO waiting with the phone out, baler stops when the pro
 
 test('looping fixture state in one page does not leak geometries', async ({ page }) => {
   test.setTimeout(120_000);
-  await page.goto('/?fixture=limit');
+  await page.goto('/?style=painterly&fixture=limit');
   await page.waitForFunction(() => window.__genesis?.fps > 0);
   // Three loops first, so every bale has been drawn once (the last takes about two
   // loops to appear); then compare across two more.
@@ -63,7 +63,7 @@ test('looping fixture state in one page does not leak geometries', async ({ page
 test('an amber usage_alert shows a labelled toast that Escape dismisses without stealing focus', async ({
   page,
 }) => {
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   const toast = page.getByTestId('alert-toast');
   await expect(toast).toBeVisible({ timeout: 5000 });
   await expect(page.getByTestId('alert-toast-level')).toHaveText('Heads up:');
@@ -80,7 +80,7 @@ test('a dismissed toast stays dismissed when the fixture loop replays the alert'
   page,
 }) => {
   test.setTimeout(60_000);
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   const dismiss = page.getByTestId('alert-toast-dismiss');
   await expect(dismiss).toBeVisible({ timeout: 5000 });
   await dismiss.focus();
