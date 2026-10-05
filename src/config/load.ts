@@ -190,6 +190,10 @@ const chiefEngineerSchema = z.object({
   daily_token_cap: positiveInt('chief_engineer.daily_token_cap'),
 }).strict();
 
+const ceoSchema = z.object({
+  max_proposals: positiveInt('ceo.max_proposals'),
+}).strict();
+
 const approvalsSchema = z.object({
   allow: z.array(approvalRuleSchema, { error: 'approvals.allow must be an array' }),
   ask: z.array(approvalRuleSchema, { error: 'approvals.ask must be an array' }),
@@ -278,6 +282,7 @@ const configSchema = z.object({
   }),
   approvals: approvalsSchema.optional(),
   chief_engineer: chiefEngineerSchema.optional(),
+  ceo: ceoSchema.optional(),
 });
 
 type RawConfig = z.infer<typeof configSchema>;

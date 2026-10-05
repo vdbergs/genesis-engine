@@ -115,6 +115,9 @@ chief_engineer:
   no_merge_minutes: 120       # M: nothing merged for this long is a stall
   daily_token_cap: 400000     # the Chief Engineer's own Claude tokens per day
 
+ceo:
+  max_proposals: 5            # the most issue proposals one planning pass keeps
+
 approvals:
   # allow: no prompt. ask: pause that task and ask the owner. deny: never.
   # An action no rule matches is ask. Deny beats ask beats allow. See src/approvals/policy.ts.
