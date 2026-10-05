@@ -21,6 +21,63 @@ import {
 
 export { clutterCount } from './visuals';
 
+const BOARD_PX = 128;
+
+interface Board {
+  material: THREE.SpriteMaterial;
+  texture: THREE.CanvasTexture;
+  refs: number;
+}
+
+// Whiteboards are shared between zones: one texture and material per issue number
+// (null is the blank board), freed when the last zone showing it lets go. Canvases
+// are bounded by distinct issues in play, not by zone count.
+const boards = new Map<number | null, Board>();
+
+function acquireBoard(issue: number | null, createCanvas: () => HTMLCanvasElement): Board {
+  let board = boards.get(issue);
+  if (!board) {
+    const canvas = createCanvas();
+    canvas.width = BOARD_PX;
+    canvas.height = BOARD_PX;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = css(GE.paper);
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (issue !== null) {
+        ctx.fillStyle = css(GE.ink);
+        ctx.font = 'bold 50px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`#${issue}`, canvas.width / 2, canvas.height / 2);
+      }
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      // A zone with no issue gets a dark board: a colour change, visible on any backdrop.
+      color: issue === null ? GE.dim : 0xffffff,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+      transparent: true,
+    });
+    board = { material, texture, refs: 0 };
+    boards.set(issue, board);
+  }
+  board.refs++;
+  return board;
+}
+
+function releaseBoard(issue: number | null): void {
+  const board = boards.get(issue);
+  if (!board || --board.refs > 0) return;
+  board.texture.dispose();
+  board.material.dispose();
+  boards.delete(issue);
+}
+
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 const clutterMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
 const tableMat = new THREE.MeshLambertMaterial({ color: GE.ochre });
@@ -71,30 +128,19 @@ export class ZoneMesh {
   private readonly agents = new Map<string, Agent>();
   private readonly pad: THREE.Mesh;
   private readonly whiteboard: THREE.Sprite;
-  private readonly whiteboardMat: THREE.SpriteMaterial;
-  private readonly whiteboardTexture: THREE.CanvasTexture;
+  private readonly createCanvas: () => HTMLCanvasElement;
   private readonly clutter = createClutter();
-  private drawnIssue: number | null | undefined;
-  private active = true;
+  private drawnIssue: number | null = null;
+  private active = false;
+  private disposed = false;
 
   constructor(createCanvas: () => HTMLCanvasElement = () => document.createElement('canvas')) {
     this.pad = scaledBox(padMat, [3, 0.04, 3], [0, 0.02, 0]);
     this.pad.castShadow = false;
     const table = scaledBox(tableMat, [1.4, 0.5, 0.7], [0, 0.29, -0.45]);
 
-    const canvas = createCanvas();
-    canvas.width = 256;
-    canvas.height = 256;
-    this.whiteboardTexture = new THREE.CanvasTexture(canvas);
-    this.whiteboardTexture.colorSpace = THREE.SRGBColorSpace;
-    this.whiteboardMat = new THREE.SpriteMaterial({
-      map: this.whiteboardTexture,
-      depthWrite: false,
-      fog: false,
-      toneMapped: false,
-      transparent: true,
-    });
-    this.whiteboard = new THREE.Sprite(this.whiteboardMat);
+    this.createCanvas = createCanvas;
+    this.whiteboard = new THREE.Sprite(acquireBoard(null, createCanvas).material);
     this.whiteboard.scale.set(1.2, 1.2, 1);
     this.whiteboard.position.set(0, 1.5, -0.9);
 
@@ -130,12 +176,7 @@ export class ZoneMesh {
 
     this.clutter.count = clutterCount(zoneContextFill(zone));
 
-    const issue = zoneIssue(zone);
-    if (issue !== this.drawnIssue) {
-      this.drawWhiteboard(issue);
-      this.drawnIssue = issue;
-    }
-    this.setActive(issue !== null);
+    this.showIssue(zoneIssue(zone));
   }
 
   /** Number of clutter pieces currently shown. */
@@ -145,7 +186,7 @@ export class ZoneMesh {
 
   /** Issue number on the whiteboard, or null when blank. */
   get issue(): number | null {
-    return this.drawnIssue ?? null;
+    return this.drawnIssue;
   }
 
   get isActive(): boolean {
@@ -160,27 +201,27 @@ export class ZoneMesh {
     return this.figures.get(agentId);
   }
 
-  private drawWhiteboard(issue: number | null): void {
-    const canvas = this.whiteboardTexture.image as HTMLCanvasElement;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.fillStyle = css(GE.paper);
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (issue !== null) {
-      ctx.fillStyle = css(GE.ink);
-      ctx.font = 'bold 100px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`#${issue}`, canvas.width / 2, canvas.height / 2);
+  /** Show the issue's shared board; a zone with no issue gets a dark pad and a dark blank board. */
+  private showIssue(issue: number | null): void {
+    if (this.disposed) return;
+    if (issue !== this.drawnIssue) {
+      // Acquire before release so a board shared with this zone is never freed in between.
+      const next = acquireBoard(issue, this.createCanvas);
+      releaseBoard(this.drawnIssue);
+      this.whiteboard.material = next.material;
+      this.drawnIssue = issue;
     }
-    this.whiteboardTexture.needsUpdate = true;
+    this.active = issue !== null;
+    this.pad.material = this.active ? padMat : padDimMat;
   }
 
-  /** A zone with no issue gets a dark floor pad and a faded whiteboard. */
-  private setActive(active: boolean): void {
-    this.active = active;
-    this.pad.material = active ? padMat : padDimMat;
-    this.whiteboardMat.opacity = active ? 1 : 0.35;
+  /** The whiteboard's current material, for inspection. */
+  get whiteboardMaterial(): THREE.SpriteMaterial {
+    return this.whiteboard.material;
+  }
+
+  get padMaterial(): THREE.Material {
+    return this.pad.material as THREE.Material;
   }
 
   /** Animate figures each frame. */
@@ -193,9 +234,11 @@ export class ZoneMesh {
 
   /** Free what this zone owns; shared geometry and materials stay. */
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.clutter.dispose();
-    this.whiteboardTexture.dispose();
-    this.whiteboardMat.dispose();
+    releaseBoard(this.drawnIssue);
+    for (const figure of this.figures.values()) this.group.remove(figure.group);
     this.figures.clear();
     this.agents.clear();
   }

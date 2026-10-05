@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import * as THREE from 'three';
 import type { Agent, DockQueueItem, Zone } from '@world/types';
 import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
@@ -30,6 +31,55 @@ describe('ZoneMesh', () => {
     z.update({ id: 'a', agents: [agent({})] });
     expect(z.isActive).toBe(false);
     expect(z.issue).toBeNull();
+  });
+
+  it('dims the pad and whiteboard by colour when there is no issue', () => {
+    const z = new ZoneMesh(canvas);
+    z.update({ id: 'a', agents: [agent({ currentIssue: 9, activity: 'working' })] });
+    const litPad = z.padMaterial as THREE.MeshLambertMaterial;
+    const litBoard = z.whiteboardMaterial;
+    z.update({ id: 'a', agents: [agent({})] });
+    expect((z.padMaterial as THREE.MeshLambertMaterial).color.getHex()).not.toBe(litPad.color.getHex());
+    expect(z.whiteboardMaterial.color.getHex()).not.toBe(litBoard.color.getHex());
+    z.dispose();
+  });
+
+  it('keeps each zone on its own issue', () => {
+    const a = new ZoneMesh(canvas);
+    const b = new ZoneMesh(canvas);
+    a.update({ id: 'a', agents: [agent({ currentIssue: 1, activity: 'working' })] });
+    b.update({ id: 'b', agents: [agent({})] });
+    expect([a.issue, b.issue]).toEqual([1, null]);
+    expect([a.isActive, b.isActive]).toEqual([true, false]);
+    expect(a.whiteboardMaterial).not.toBe(b.whiteboardMaterial);
+    a.dispose();
+    b.dispose();
+  });
+
+  it('shares one whiteboard texture between zones on the same issue and frees it with the last', () => {
+    const a = new ZoneMesh(canvas);
+    const b = new ZoneMesh(canvas);
+    const work = { id: 'a', agents: [agent({ currentIssue: 5, activity: 'working' as const })] };
+    a.update(work);
+    b.update(work);
+    expect(a.whiteboardMaterial).toBe(b.whiteboardMaterial);
+    const dispose = vi.spyOn(a.whiteboardMaterial, 'dispose');
+    a.dispose();
+    a.dispose();
+    expect(dispose).not.toHaveBeenCalled();
+    b.dispose();
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+
+  it('detaches figures and ignores updates after dispose', () => {
+    const z = new ZoneMesh(canvas);
+    z.update({ id: 'a', agents: [agent({ id: '1', currentIssue: 3 })] });
+    const figure = z.figure('1')!;
+    z.dispose();
+    expect(z.figureCount).toBe(0);
+    expect(figure.group.parent).toBeNull();
+    z.update({ id: 'a', agents: [agent({ id: '1', currentIssue: 4 })] });
+    z.dispose();
   });
 
   it('shows clutter by context fill without rearranging pieces', () => {
@@ -117,6 +167,18 @@ describe('DockMesh', () => {
     expect(d.crateCount).toBe(1);
     d.update([]);
     expect(d.crateCount).toBe(0);
+  });
+
+  it('disposes only its instanced mesh, not the shared geometry and material', () => {
+    const d = new DockMesh();
+    const crates = d.group.children[0] as THREE.InstancedMesh;
+    const geo = vi.spyOn(crates.geometry, 'dispose');
+    const mat = vi.spyOn(crates.material as THREE.Material, 'dispose');
+    const own = vi.spyOn(crates, 'dispose');
+    d.dispose();
+    expect(own).toHaveBeenCalledOnce();
+    expect(geo).not.toHaveBeenCalled();
+    expect(mat).not.toHaveBeenCalled();
   });
 
   it('caps a very long queue', () => {
