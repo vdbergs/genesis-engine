@@ -1,0 +1,24 @@
+# Known, accepted references to the Phase 1 seed factory (issue #209).
+# `match` is a literal substring of the referencing line. Remove an entry when its dependency is removed.
+- {file: CLAUDE.md, match: "is the temporary seed factory", reason: "Project rules: describes the seed factory and its retirement"}
+- {file: README.md, match: "runs behind Headroom", reason: "Roadmap prose: Phase 1 description"}
+- {file: README.md, match: "is retired", reason: "Roadmap prose: Phase 3 description"}
+- {file: docs/model-routing-plan.md, match: "(MIT licensed)", reason: "Plan prose: Phase 1 description"}
+- {file: docs/model-routing-plan.md, match: "is retired", reason: "Plan prose: Phase 3 description"}
+- {file: docs/model-routing-plan.md, match: "issue #40", reason: "Link to the upstream issue that explains the rate-limit event"}
+- {file: docs/model-routing-plan.md, match: "(as cubefarm does)", reason: "Plan prose: how Claude roles are billed"}
+- {file: docs/roadmap.md, match: "is retired", reason: "Roadmap prose: Phase 3 description"}
+- {file: tools/headroom-lan/gateway.py, match: "Headroom, cubefarm and the Genesis view", reason: "Docstring: lists services the LAN gateway fronts"}
+- {file: tools/headroom-lan/gateway.py, match: "cubefarm  port 4318", reason: "Docstring: gateway profile table"}
+- {file: tools/headroom-lan/gateway.py, match: "--profile cubefarm", reason: "Docstring: gateway start example"}
+- {file: tools/headroom-lan/gateway.py, match: "\"cubefarm\": Profile(", reason: "Live dependency: gateway profile for the seed factory UI"}
+- {file: tools/headroom-lan/gateway.py, match: "user=\"cubefarm\"", reason: "Live dependency: gateway profile login name"}
+- {file: tools/headroom-lan/gateway.py, match: ".lan-password-cubefarm", reason: "Live dependency: gateway profile password file"}
+- {file: tools/start-cubefarm.ps1, match: "Runs cubefarm (the Phase 1", reason: "Live dependency: launcher for the seed factory"}
+- {file: tools/start-cubefarm.ps1, match: "covers cubefarm's own", reason: "Live dependency: launcher comment"}
+- {file: tools/start-cubefarm.ps1, match: "once for cubefarm", reason: "Live dependency: launcher comment"}
+- {file: tools/start-cubefarm.ps1, match: "npx --yes cubefarm @args", reason: "Live dependency: launches the seed factory"}
+- {file: tools/start-cubefarm.ps1, match: "cubefarm exited", reason: "Live dependency: launcher restart message"}
+- {file: tools/start-headroom.ps1, match: "cubefarm's Claude agents", reason: "Comment: documents which clients use the Anthropic route"}
+- {file: tools/usage-guard.py, match: "keeps cubefarm inside", reason: "Live dependency: guard exists to steer the seed factory"}
+- {file: tools/usage-guard.py, match: "steers cubefarm through", reason: "Live dependency: guard calls the seed factory API"}
