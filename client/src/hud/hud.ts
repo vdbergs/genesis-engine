@@ -24,6 +24,7 @@ const FEED_CAP = 200;
 const CONNECTION_LABEL: Record<ConnectionState, string> = {
   fixture: 'Demo data',
   connecting: 'Connecting…',
+  reconnecting: 'Reconnecting…',
   live: 'Live',
   offline: 'Offline',
 };

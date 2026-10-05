@@ -13,7 +13,10 @@ import { GenesisServer } from './server.js';
 import type { ServeDependencies } from './types.js';
 
 const ORIGIN = 'http://127.0.0.1:5717';
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('data')]);
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from('data'),
+]);
 
 describe('/api/references', () => {
   let dir: string;
@@ -23,7 +26,10 @@ describe('/api/references', () => {
   const gitCalls: string[] = [];
 
   const base = (): string => `http://127.0.0.1:${port}/api/references`;
-  const post = (body: unknown, headers: Record<string, string> = { Origin: ORIGIN }): Promise<Response> =>
+  const post = (
+    body: unknown,
+    headers: Record<string, string> = { Origin: ORIGIN },
+  ): Promise<Response> =>
     fetch(base(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...headers },
@@ -44,7 +50,12 @@ describe('/api/references', () => {
         closedReason: null,
         lastWeeklyResetsAtMs: Date.now(),
       },
-      ladderConfig: { escalation: config.escalation, tiers: config.tiers, roles: config.roles, limits: config.limits } as LadderConfig,
+      ladderConfig: {
+        escalation: config.escalation,
+        tiers: config.tiers,
+        roles: config.roles,
+        limits: config.limits,
+      } as LadderConfig,
       version: '0.1.0',
       references: {
         repoRoot: dir,
@@ -84,7 +95,9 @@ describe('/api/references', () => {
 
   it('lists references with status and issues, and serves their images', async () => {
     await start(true);
-    const body = (await (await fetch(base())).json()) as { references: Array<{ number: number; status: string; issueNumbers: number[] }> };
+    const body = (await (await fetch(base())).json()) as {
+      references: Array<{ number: number; status: string; issueNumbers: number[] }>;
+    };
     expect(body.references).toHaveLength(1);
     expect(body.references[0]).toMatchObject({ number: 1, status: 'applied', issueNumbers: [4] });
 
@@ -100,7 +113,12 @@ describe('/api/references', () => {
     await start(true);
     const res = await post({ filename: 'dusk.png', data: PNG.toString('base64'), note: 'warm' });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; prNumber: number; issueNumber: number; number: number };
+    const body = (await res.json()) as {
+      ok: boolean;
+      prNumber: number;
+      issueNumber: number;
+      number: number;
+    };
     expect(body).toMatchObject({ ok: true, number: 1 });
     expect(gitCalls).toContain('push');
     const issues = await github.listOpenIssues();
@@ -109,11 +127,20 @@ describe('/api/references', () => {
 
   it('refuses bad input, a missing Origin and a server without GitHub', async () => {
     await start(true);
-    expect((await post({ filename: 'a.png', data: Buffer.from('nope').toString('base64') })).status).toBe(400);
+    expect(
+      (await post({ filename: 'a.png', data: Buffer.from('nope').toString('base64') })).status,
+    ).toBe(400);
     expect((await post({ filename: 'a.gif', data: PNG.toString('base64') })).status).toBe(400);
     expect((await post({ filename: 'a.png' })).status).toBe(400);
     expect((await post({ filename: 'a.png', data: PNG.toString('base64') }, {})).status).toBe(403);
-    expect((await post({ filename: 'a.png', data: PNG.toString('base64') }, { Origin: 'http://evil.example' })).status).toBe(403);
+    expect(
+      (
+        await post(
+          { filename: 'a.png', data: PNG.toString('base64') },
+          { Origin: 'http://evil.example' },
+        )
+      ).status,
+    ).toBe(403);
     expect(gitCalls).toEqual([]);
     await server.stop();
 

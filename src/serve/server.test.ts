@@ -78,7 +78,7 @@ describe('GenesisServer', () => {
     await server.start();
     const response = await fetch(`http://127.0.0.1:${port}/api/health`);
     expect(response.status).toBe(200);
-    const data = await response.json() as { ok: boolean; version: string };
+    const data = (await response.json()) as { ok: boolean; version: string };
     expect(data.ok).toBe(true);
     expect(data.version).toBe('0.1.0');
   });
@@ -87,7 +87,13 @@ describe('GenesisServer', () => {
     await server.start();
     const response = await fetch(`http://127.0.0.1:${port}/api/snapshot`);
     expect(response.status).toBe(200);
-    const data = await response.json() as { schemaVersion: string; generatedAt: number; hq: unknown; factories: unknown; events: unknown };
+    const data = (await response.json()) as {
+      schemaVersion: string;
+      generatedAt: number;
+      hq: unknown;
+      factories: unknown;
+      events: unknown;
+    };
     expect(data.schemaVersion).toBe('1.0');
     expect(typeof data.generatedAt).toBe('number');
     expect(data.hq).toBeDefined();
@@ -107,14 +113,14 @@ describe('GenesisServer', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Origin': 'http://127.0.0.1:5717',
+        Origin: 'http://127.0.0.1:5717',
       },
       body: JSON.stringify({
         type: 'factory.openAll',
       }),
     });
     expect(response.status).toBe(200);
-    const data = await response.json() as { ok: boolean };
+    const data = (await response.json()) as { ok: boolean };
     expect(data.ok).toBe(true);
   });
 
@@ -124,7 +130,7 @@ describe('GenesisServer', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Origin': 'http://example.com',
+        Origin: 'http://example.com',
       },
       body: JSON.stringify({
         type: 'factory.openAll',
@@ -139,7 +145,7 @@ describe('GenesisServer', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Origin': 'http://127.0.0.1:5717',
+        Origin: 'http://127.0.0.1:5717',
       },
       body: 'not json',
     });
@@ -152,14 +158,14 @@ describe('GenesisServer', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Origin': 'http://127.0.0.1:5717',
+        Origin: 'http://127.0.0.1:5717',
       },
       body: JSON.stringify({
         type: 'factory.openAll',
       }),
     });
     expect(response.status).toBe(200);
-    const data = await response.json() as { ok: boolean };
+    const data = (await response.json()) as { ok: boolean };
     expect(data.ok).toBe(true);
   });
 
@@ -169,7 +175,7 @@ describe('GenesisServer', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Origin': 'http://127.0.0.1:5717',
+        Origin: 'http://127.0.0.1:5717',
       },
       body: JSON.stringify({
         type: 'usage.raiseLimit',
@@ -178,7 +184,7 @@ describe('GenesisServer', () => {
     });
     // Gets 409 because factory is open, which is correct behavior
     expect(response.status).toBe(409);
-    const data = await response.json() as { ok: boolean };
+    const data = (await response.json()) as { ok: boolean };
     expect(data.ok).toBe(false);
   });
 
@@ -222,7 +228,11 @@ describe('GenesisServer', () => {
 
     it('denies a pending request with a note', async () => {
       await server.start();
-      const response = await post({ type: 'approval.deny', requestId: id, note: 'wait for Monday' });
+      const response = await post({
+        type: 'approval.deny',
+        requestId: id,
+        note: 'wait for Monday',
+      });
       expect(response.status).toBe(200);
       expect(store.get(id)).toMatchObject({ status: 'denied', note: 'wait for Monday' });
     });
@@ -231,7 +241,10 @@ describe('GenesisServer', () => {
       await server.start();
       const unknown = await post({ type: 'approval.approve', requestId: 'apr-missing' });
       expect(unknown.status).toBe(404);
-      expect(await unknown.json()).toMatchObject({ ok: false, error: { reason: 'request_unknown' } });
+      expect(await unknown.json()).toMatchObject({
+        ok: false,
+        error: { reason: 'request_unknown' },
+      });
       await post({ type: 'approval.approve', requestId: id });
       const again = await post({ type: 'approval.deny', requestId: id });
       expect(again.status).toBe(409);
@@ -280,7 +293,7 @@ describe('GenesisServer', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Origin': 'http://127.0.0.1:5717',
+        Origin: 'http://127.0.0.1:5717',
       },
       body: JSON.stringify({
         type: 'usage.raiseLimit',
@@ -288,7 +301,7 @@ describe('GenesisServer', () => {
       }),
     });
     expect(response.status).toBe(409);
-    const data = await response.json() as { ok: boolean };
+    const data = (await response.json()) as { ok: boolean };
     expect(data.ok).toBe(false);
   });
 
@@ -298,7 +311,7 @@ describe('GenesisServer', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Origin': 'http://localhost.evil.com',
+        Origin: 'http://localhost.evil.com',
       },
       body: JSON.stringify({
         type: 'factory.openAll',
@@ -313,7 +326,7 @@ describe('GenesisServer', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Origin': 'http://127.0.0.1.attacker.net',
+        Origin: 'http://127.0.0.1.attacker.net',
       },
       body: JSON.stringify({
         type: 'factory.openAll',
@@ -328,28 +341,25 @@ describe('GenesisServer', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Origin': 'http://127.0.0.1:5717',
+        Origin: 'http://127.0.0.1:5717',
       },
       body: JSON.stringify({
         type: 'rm.rf',
       }),
     });
     expect(response.status).toBe(400);
-    const data = await response.json() as { ok: boolean };
+    const data = (await response.json()) as { ok: boolean };
     expect(data.ok).toBe(false);
   });
 
   it('rejects WebSocket connections with invalid origin', async () => {
     await server.start();
 
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/api/events`,
-      {
-        headers: {
-          'Origin': 'http://evil.example.com',
-        },
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/events`, {
+      headers: {
+        Origin: 'http://evil.example.com',
       },
-    );
+    });
 
     // Should not connect
     let connectAttempted = false;
@@ -378,7 +388,11 @@ describe('GenesisServer', () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/api/events`, {
       headers: { Origin: 'http://127.0.0.1:5717' },
     });
-    const messages: Array<{ type: string; snapshot?: unknown; event?: { kind: string; factory: string } }> = [];
+    const messages: Array<{
+      type: string;
+      snapshot?: unknown;
+      event?: { kind: string; factory: string };
+    }> = [];
     let notify: (() => void) | null = null;
     ws.on('message', (data) => {
       messages.push(JSON.parse(String(data)) as (typeof messages)[number]);
@@ -386,7 +400,10 @@ describe('GenesisServer', () => {
     });
     const waitFor = (count: number): Promise<void> =>
       new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`expected ${count} messages, got ${messages.length}`)), 3000);
+        const timer = setTimeout(
+          () => reject(new Error(`expected ${count} messages, got ${messages.length}`)),
+          3000,
+        );
         const check = (): void => {
           if (messages.length >= count) {
             clearTimeout(timer);
@@ -423,14 +440,24 @@ describe('GenesisServer', () => {
     });
     const events: Array<{ kind: string; text?: string }> = [];
     ws.on('message', (data) => {
-      const message = JSON.parse(String(data)) as { type: string; event?: { kind: string; text?: string } };
+      const message = JSON.parse(String(data)) as {
+        type: string;
+        event?: { kind: string; text?: string };
+      };
       if (message.type === 'event' && message.event) events.push(message.event);
     });
     await new Promise<void>((resolve) => ws.once('message', () => resolve()));
 
     // Another process (`genesis run`) appends to the same log; an identical repeat is still news.
     const other = new EventLog({ stateDir: tempDir });
-    const round = { kind: 'run_progress', factory: 'alpha', issue: 3, stage: 'worker_round', round: 1, timestamp: Date.now() } as const;
+    const round = {
+      kind: 'run_progress',
+      factory: 'alpha',
+      issue: 3,
+      stage: 'worker_round',
+      round: 1,
+      timestamp: Date.now(),
+    } as const;
     other.record(round);
     other.record(round);
     const response = await fetch(`http://127.0.0.1:${port}/api/commands`, {
@@ -448,7 +475,11 @@ describe('GenesisServer', () => {
   it('serves the snapshot with unknown usage when the usage source throws', async () => {
     server = new GenesisServer(config, {
       ...deps,
-      usageReadings: { read: async () => { throw new Error('disk gone'); } },
+      usageReadings: {
+        read: async () => {
+          throw new Error('disk gone');
+        },
+      },
     });
     await server.start();
     const response = await fetch(`http://127.0.0.1:${port}/api/snapshot`);
@@ -481,7 +512,10 @@ describe('GenesisServer', () => {
       mkdirSync(join(staticDir, 'assets'), { recursive: true });
       writeFileSync(join(staticDir, 'index.html'), '<!doctype html><title>world</title>');
       writeFileSync(join(staticDir, 'assets', 'app.js'), 'console.log("hi");');
-      writeFileSync(join(staticDir, 'assets', 'dot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]));
+      writeFileSync(
+        join(staticDir, 'assets', 'dot.png'),
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]),
+      );
       writeFileSync(join(tempDir, 'secret.txt'), 'outside');
       server = new GenesisServer({ ...config, staticDir }, deps);
     });
@@ -504,7 +538,21 @@ describe('GenesisServer', () => {
       const png = await fetch(`http://127.0.0.1:${port}/assets/dot.png`);
       expect(png.status).toBe(200);
       expect(png.headers.get('content-type')).toBe('image/png');
-      expect([...new Uint8Array(await png.arrayBuffer())]).toEqual([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
+      expect([...new Uint8Array(await png.arrayBuffer())]).toEqual([
+        0x89, 0x50, 0x4e, 0x47, 0xff, 0x00,
+      ]);
+    });
+
+    it('serves the web app manifest and the apple-touch-icon', async () => {
+      writeFileSync(join(staticDir, 'manifest.webmanifest'), '{"name":"Genesis Engine"}');
+      writeFileSync(join(staticDir, 'apple-touch-icon.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      await server.start();
+      const manifest = await fetch(`http://127.0.0.1:${port}/manifest.webmanifest`);
+      expect(manifest.status).toBe(200);
+      expect(manifest.headers.get('content-type')).toContain('application/manifest+json');
+      expect(await manifest.json()).toEqual({ name: 'Genesis Engine' });
+      const icon = await fetch(`http://127.0.0.1:${port}/apple-touch-icon.png`);
+      expect(icon.headers.get('content-type')).toBe('image/png');
     });
 
     it('falls back to index.html for unknown paths', async () => {
@@ -525,7 +573,11 @@ describe('GenesisServer', () => {
       await server.start();
       // Plain and %2e '..' segments are already removed by URL parsing; encoded
       // slashes and backslashes survive it and must be refused by the server.
-      for (const attack of ['/assets/%2e%2e%2f%2e%2e%2fsecret.txt', '/..%5csecret.txt', '/assets%5c..%5c..%5csecret.txt']) {
+      for (const attack of [
+        '/assets/%2e%2e%2f%2e%2e%2fsecret.txt',
+        '/..%5csecret.txt',
+        '/assets%5c..%5c..%5csecret.txt',
+      ]) {
         const response = await fetch(`http://127.0.0.1:${port}${attack}`);
         expect(response.status, attack).toBe(403);
         expect(await response.text()).not.toContain('outside');
@@ -540,8 +592,12 @@ describe('resolveStaticPath', () => {
   it('maps URL paths under a win32 staticDir (regression: every path collapsed to the drive root)', () => {
     const dir = 'C:\\genesis\\client\\dist';
     expect(resolveStaticPath(dir, '/', win32)).toBe(dir);
-    expect(resolveStaticPath(dir, '/index.html', win32)).toBe('C:\\genesis\\client\\dist\\index.html');
-    expect(resolveStaticPath(dir, '/assets/app.js', win32)).toBe('C:\\genesis\\client\\dist\\assets\\app.js');
+    expect(resolveStaticPath(dir, '/index.html', win32)).toBe(
+      'C:\\genesis\\client\\dist\\index.html',
+    );
+    expect(resolveStaticPath(dir, '/assets/app.js', win32)).toBe(
+      'C:\\genesis\\client\\dist\\assets\\app.js',
+    );
     expect(resolveStaticPath(dir, '/a%20b.txt', win32)).toBe('C:\\genesis\\client\\dist\\a b.txt');
   });
 
@@ -569,7 +625,9 @@ describe('resolveStaticPath', () => {
 
   it('maps URL paths under a posix staticDir', () => {
     expect(resolveStaticPath('/srv/dist', '/', posix)).toBe('/srv/dist');
-    expect(resolveStaticPath('/srv/dist', '/./assets//app.js', posix)).toBe('/srv/dist/assets/app.js');
+    expect(resolveStaticPath('/srv/dist', '/./assets//app.js', posix)).toBe(
+      '/srv/dist/assets/app.js',
+    );
     expect(resolveStaticPath('/srv/dist', '/../etc/passwd', posix)).toBeNull();
   });
 });
@@ -599,7 +657,12 @@ describe('installShutdownHandlers', () => {
     const source = new EventEmitter();
     const exit = vi.fn();
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    const done = installShutdownHandlers(() => Promise.reject(new Error('boom')), source, exit, () => {});
+    const done = installShutdownHandlers(
+      () => Promise.reject(new Error('boom')),
+      source,
+      exit,
+      () => {},
+    );
     source.emit('SIGTERM');
     await done;
     stderr.mockRestore();
@@ -639,7 +702,12 @@ describe('installShutdownHandlers', () => {
 
     const source = new EventEmitter();
     const exit = vi.fn();
-    const done = installShutdownHandlers(() => server.stop(), source, exit, () => {});
+    const done = installShutdownHandlers(
+      () => server.stop(),
+      source,
+      exit,
+      () => {},
+    );
     source.emit('SIGINT');
     await done;
     await closed;

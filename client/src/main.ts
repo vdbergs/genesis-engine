@@ -17,7 +17,13 @@ import { mountHud } from './hud/hud';
 import { storeSource } from './hud/source';
 import { Effects } from './render/effects';
 import { createPainterlyMaterial } from './render/painterly-material';
-import { effectsFor, parseRenderOptions, QualityMonitor, type Quality } from './render/quality';
+import {
+  effectsFor,
+  parseRenderOptions,
+  presetFor,
+  QualityMonitor,
+  type Quality,
+} from './render/quality';
 import { createTestScene, disposeTestScene } from './render/test-scene';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
 import { WorldManager } from './world/manager';
@@ -64,10 +70,16 @@ const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="world-ca
 if (!canvas) throw new Error('world canvas missing from index.html');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// Phones and small screens get the light preset: no shadows, no outlines or grain, DPR capped at 2.
+const devicePreset = presetFor({
+  touch: navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches,
+  width: Math.min(window.innerWidth, window.innerHeight),
+  pixelRatio: window.devicePixelRatio,
+});
+renderer.setPixelRatio(devicePreset.pixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = devicePreset.shadows;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
@@ -90,7 +102,7 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.9));
 
 const sun = new THREE.DirectionalLight(SUN, 2.2);
 sun.position.set(60, 90, 30);
-sun.castShadow = true;
+sun.castShadow = devicePreset.shadows;
 sun.shadow.mapSize.set(2048, 2048);
 const shadowExtent = 80;
 sun.shadow.camera.left = -shadowExtent;
@@ -131,7 +143,9 @@ function resize(): void {
 // quality drops to low by itself when fps stays under 45 for 3 seconds.
 const renderOptions = parseRenderOptions(window.location.search);
 const effects = new Effects(renderer, scene, camera);
-const qualityMonitor = new QualityMonitor(renderOptions.quality);
+// `?quality=` pins the quality; otherwise the device preset picks the starting point.
+const startQuality = renderOptions.autoQuality ? devicePreset.quality : renderOptions.quality;
+const qualityMonitor = new QualityMonitor(startQuality);
 const applyQuality = (): void => {
   genesis.quality = qualityMonitor.quality;
   effects.configure(
@@ -185,7 +199,7 @@ const genesis: GenesisStats = {
   textures: 0,
   factories: 0,
   selected: null,
-  quality: renderOptions.quality,
+  quality: startQuality,
   setQuality: (quality) => {
     qualityMonitor.set(quality);
     applyQuality();
@@ -207,7 +221,7 @@ window.__genesis = genesis;
 resize();
 applyQuality();
 
-renderer.setAnimationLoop((now) => {
+function frame(now: number): void {
   controls.update();
   worldManager.update(now);
   effects.render();
@@ -221,11 +235,19 @@ renderer.setAnimationLoop((now) => {
   if (renderOptions.autoQuality && qualityMonitor.update(genesis.fps, now) !== genesis.quality) {
     applyQuality();
   }
-});
+}
+
+// No rendering while the tab is hidden (a locked phone, another tab).
+const onVisibility = (): void => {
+  renderer.setAnimationLoop(document.hidden ? null : frame);
+};
+document.addEventListener('visibilitychange', onVisibility);
+onVisibility();
 
 // Vite HMR: tear the old scene down so reloads don't stack render loops.
 import.meta.hot?.dispose(() => {
   renderer.setAnimationLoop(null);
+  document.removeEventListener('visibilitychange', onVisibility);
   unsubscribeWorld.forEach((off) => off());
   worldData.stop();
   window.removeEventListener('resize', resize);
@@ -314,6 +336,40 @@ const onCanvasContextMenu = (e: MouseEvent): void => {
   worldManager.select(id);
   agentPanel.open(id, { x: e.clientX, y: e.clientY });
 };
+/* Touch has no right-click: a long press on a factory opens its agent panel. */
+const LONG_PRESS_MS = 550;
+const LONG_PRESS_SLOP = 10;
+let pressTimer: ReturnType<typeof setTimeout> | null = null;
+let pressAt: { x: number; y: number } | null = null;
+const cancelPress = (): void => {
+  if (pressTimer !== null) clearTimeout(pressTimer);
+  pressTimer = null;
+  pressAt = null;
+};
+const onTouchPointerDown = (e: PointerEvent): void => {
+  cancelPress();
+  if (e.pointerType !== 'touch' || !e.isPrimary) return;
+  const at = { x: e.clientX, y: e.clientY };
+  pressAt = at;
+  pressTimer = setTimeout(() => {
+    pressTimer = null;
+    const rect = canvas.getBoundingClientRect();
+    const id = worldManager.factoryAt(
+      new THREE.Vector2(
+        ((at.x - rect.left) / rect.width) * 2 - 1,
+        -((at.y - rect.top) / rect.height) * 2 + 1,
+      ),
+    );
+    if (!id) return;
+    worldManager.select(id);
+    agentPanel.open(id, at);
+  }, LONG_PRESS_MS);
+};
+const onTouchPointerMove = (e: PointerEvent): void => {
+  if (pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > LONG_PRESS_SLOP) {
+    cancelPress();
+  }
+};
 const onCanvasKeyDown = (e: KeyboardEvent): void => {
   const ids = worldManager.factoryIds;
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -331,10 +387,19 @@ const onCanvasKeyDown = (e: KeyboardEvent): void => {
   }
 };
 canvas.addEventListener('pointerdown', onCanvasPointerDown);
+canvas.addEventListener('pointerdown', onTouchPointerDown);
+canvas.addEventListener('pointermove', onTouchPointerMove);
+canvas.addEventListener('pointerup', cancelPress);
+canvas.addEventListener('pointercancel', cancelPress);
 canvas.addEventListener('contextmenu', onCanvasContextMenu);
 canvas.addEventListener('keydown', onCanvasKeyDown);
 import.meta.hot?.dispose(() => {
+  cancelPress();
   canvas.removeEventListener('pointerdown', onCanvasPointerDown);
+  canvas.removeEventListener('pointerdown', onTouchPointerDown);
+  canvas.removeEventListener('pointermove', onTouchPointerMove);
+  canvas.removeEventListener('pointerup', cancelPress);
+  canvas.removeEventListener('pointercancel', cancelPress);
   canvas.removeEventListener('contextmenu', onCanvasContextMenu);
   canvas.removeEventListener('keydown', onCanvasKeyDown);
   agentPanel.destroy();

@@ -69,7 +69,10 @@ export function resolveStaticPath(
 
   const baseDir = path.resolve(staticDir);
   const resolved = path.join(baseDir, ...segments);
-  if (resolved !== baseDir && !resolved.startsWith(baseDir.endsWith(path.sep) ? baseDir : baseDir + path.sep)) {
+  if (
+    resolved !== baseDir &&
+    !resolved.startsWith(baseDir.endsWith(path.sep) ? baseDir : baseDir + path.sep)
+  ) {
     return null;
   }
   return resolved;
@@ -315,7 +318,10 @@ export class GenesisServer {
   private async handleConfig(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const origin = req.headers.origin;
     // Host must be loopback (blocks DNS rebinding); a present Origin must be too, and PUT requires one.
-    if (!this.isAllowedHost(req.headers.host) || (origin !== undefined && !this.isAllowedOrigin(origin))) {
+    if (
+      !this.isAllowedHost(req.headers.host) ||
+      (origin !== undefined && !this.isAllowedOrigin(origin))
+    ) {
       this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
       return;
     }
@@ -355,7 +361,10 @@ export class GenesisServer {
       return;
     }
     if (!this.deps.configPath) {
-      this.sendJson(req, res, 501, { ok: false, error: 'This server was started without a config file to edit' });
+      this.sendJson(req, res, 501, {
+        ok: false,
+        error: 'This server was started without a config file to edit',
+      });
       return;
     }
 
@@ -410,15 +419,25 @@ export class GenesisServer {
    * Reference board: GET /api/references lists, GET /api/references/<file> serves an image,
    * POST /api/references {filename, data (base64), note?} adds one through a PR.
    */
-  private async handleReferences(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
+  private async handleReferences(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+  ): Promise<void> {
     const origin = req.headers.origin;
-    if (!this.isAllowedHost(req.headers.host) || (origin !== undefined && !this.isAllowedOrigin(origin))) {
+    if (
+      !this.isAllowedHost(req.headers.host) ||
+      (origin !== undefined && !this.isAllowedOrigin(origin))
+    ) {
       this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
       return;
     }
     const refs = this.deps.references;
     if (!refs) {
-      this.sendJson(req, res, 501, { ok: false, error: 'This server was started without a repo for references' });
+      this.sendJson(req, res, 501, {
+        ok: false,
+        error: 'This server was started without a repo for references',
+      });
       return;
     }
     const referencesDir = nodePath.join(refs.repoRoot, ...REFERENCES_REPO_PATH.split('/'));
@@ -456,7 +475,9 @@ export class GenesisServer {
         this.sendJson(req, res, 404, { ok: false, error: 'Not found' });
         return;
       }
-      const known = new ReferenceStore({ referencesDir }).listReferences().find((r) => r.imageFile === file);
+      const known = new ReferenceStore({ referencesDir })
+        .listReferences()
+        .find((r) => r.imageFile === file);
       if (!known) {
         this.sendJson(req, res, 404, { ok: false, error: 'Not found' });
         return;
@@ -479,7 +500,10 @@ export class GenesisServer {
       return;
     }
     if (!refs.github) {
-      this.sendJson(req, res, 501, { ok: false, error: 'Adding references needs GitHub access (set GITHUB_TOKEN)' });
+      this.sendJson(req, res, 501, {
+        ok: false,
+        error: 'Adding references needs GitHub access (set GITHUB_TOKEN)',
+      });
       return;
     }
 
@@ -504,7 +528,12 @@ export class GenesisServer {
       this.sendJson(req, res, 400, { ok: false, error: 'Invalid JSON' });
       return;
     }
-    if (typeof body !== 'object' || body === null || typeof body.filename !== 'string' || typeof body.data !== 'string') {
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      typeof body.filename !== 'string' ||
+      typeof body.data !== 'string'
+    ) {
       this.sendJson(req, res, 400, { ok: false, error: 'filename and data (base64) are required' });
       return;
     }
@@ -526,7 +555,10 @@ export class GenesisServer {
       );
       this.sendJson(req, res, 200, { ok: true, ...result });
     } catch (error) {
-      this.sendJson(req, res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
+      this.sendJson(req, res, 400, {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -583,10 +615,16 @@ export class GenesisServer {
 
           // Validate command type is known
           const validTypes = [
-            'factory.open', 'factory.close', 'factory.openAll', 'factory.closeAll',
-            'usage.raiseLimit', 'usage.keepClosed',
-            'needsYou.retry', 'needsYou.dismiss',
-            'approval.approve', 'approval.deny',
+            'factory.open',
+            'factory.close',
+            'factory.openAll',
+            'factory.closeAll',
+            'usage.raiseLimit',
+            'usage.keepClosed',
+            'needsYou.retry',
+            'needsYou.dismiss',
+            'approval.approve',
+            'approval.deny',
           ];
           if (!validTypes.includes(cmd.type)) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -668,7 +706,8 @@ export class GenesisServer {
   private startHeartbeat(): void {
     this.heartbeatInterval = setInterval(() => {
       for (const ws of this.listeners) {
-        if (ws.readyState === 1) { // 1 = OPEN
+        if (ws.readyState === 1) {
+          // 1 = OPEN
           ws.send(JSON.stringify({ type: 'heartbeat' }));
         }
       }
@@ -679,7 +718,8 @@ export class GenesisServer {
   broadcastEvent(event: WorldEvent): void {
     const msg = JSON.stringify({ type: 'event', event });
     for (const ws of this.listeners) {
-      if (ws.readyState === 1) { // 1 = OPEN
+      if (ws.readyState === 1) {
+        // 1 = OPEN
         ws.send(msg);
       }
     }
@@ -732,6 +772,8 @@ export class GenesisServer {
           contentType = 'text/css; charset=utf-8';
         } else if (ext.endsWith('.js')) {
           contentType = 'application/javascript; charset=utf-8';
+        } else if (ext.endsWith('.webmanifest')) {
+          contentType = 'application/manifest+json; charset=utf-8';
         } else if (ext.endsWith('.json')) {
           contentType = 'application/json; charset=utf-8';
         } else if (ext.endsWith('.svg')) {

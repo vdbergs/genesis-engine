@@ -156,7 +156,8 @@
 .ge-conn[data-state='offline']::before {
   background: var(--ge-gauge-red);
 }
-.ge-conn[data-state='connecting']::before {
+.ge-conn[data-state='connecting']::before,
+.ge-conn[data-state='reconnecting']::before {
   background: var(--ge-gauge-amber);
 }
 
@@ -863,6 +864,8 @@
   justify-content: center;
   padding: 16px;
   box-sizing: border-box;
+  z-index: 100;
+  pointer-events: auto;
 }
 .ge-modal-backdrop[hidden] {
   display: none;
@@ -1093,4 +1096,161 @@
   margin-left: auto;
   font: inherit;
   cursor: pointer;
+}
+
+/* Phones: safe areas, bottom sheets, 44 pt tap targets. */
+#hud {
+  --ge-safe-top: env(safe-area-inset-top, 0px);
+  --ge-safe-right: env(safe-area-inset-right, 0px);
+  --ge-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --ge-safe-left: env(safe-area-inset-left, 0px);
+  -webkit-text-size-adjust: 100%;
+  -webkit-touch-callout: none;
+}
+.ge-resource-bar {
+  top: calc(8px + var(--ge-safe-top));
+}
+.ge-hq-panel {
+  bottom: calc(8px + var(--ge-safe-bottom));
+  left: calc(8px + var(--ge-safe-left));
+}
+.ge-feed {
+  right: calc(8px + var(--ge-safe-right));
+  bottom: calc(8px + var(--ge-safe-bottom));
+}
+.ge-factory-panel {
+  top: calc(80px + var(--ge-safe-top));
+  right: calc(8px + var(--ge-safe-right));
+}
+.ge-modal-backdrop,
+.ge-con-backdrop {
+  padding: calc(16px + var(--ge-safe-top)) calc(16px + var(--ge-safe-right))
+    calc(16px + var(--ge-safe-bottom)) calc(16px + var(--ge-safe-left));
+  overflow-y: auto;
+}
+.ge-modal,
+.ge-modal-content {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.ge-modal-content {
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+@media (max-width: 700px) {
+  .ge-resource-bar {
+    left: calc(8px + var(--ge-safe-left));
+    right: calc(8px + var(--ge-safe-right));
+    transform: none;
+    max-width: none;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 6px 10px;
+  }
+  .ge-meter {
+    grid-template-columns: auto minmax(60px, 1fr) auto;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .ge-toast {
+    top: calc(120px + var(--ge-safe-top));
+    max-width: calc(100% - 16px);
+  }
+  /* HQ list and event feed share the bottom edge. */
+  .ge-hq-panel {
+    right: calc(8px + var(--ge-safe-right));
+    max-height: 28vh;
+    overflow-y: auto;
+    box-sizing: border-box;
+  }
+  .ge-feed {
+    left: calc(8px + var(--ge-safe-left));
+    width: auto;
+    bottom: calc(28vh + 16px + var(--ge-safe-bottom));
+    max-height: 26vh;
+  }
+  /* Factory and agent panels become bottom sheets. */
+  .ge-factory-panel,
+  .ge-agent-panel {
+    top: auto !important;
+    left: 0 !important;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 70vh;
+    overflow-y: auto;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(12px + var(--ge-safe-bottom));
+    padding-left: calc(12px + var(--ge-safe-left));
+    padding-right: calc(12px + var(--ge-safe-right));
+    z-index: 5;
+  }
+  .ge-console {
+    max-width: 100%;
+  }
+}
+
+/* Landscape phones are short: panels sit side by side and sheets go to the right. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .ge-resource-bar {
+    flex-wrap: nowrap;
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+  .ge-meter {
+    flex: 0 1 auto;
+  }
+  .ge-hq-panel {
+    right: auto;
+    width: calc(50% - 16px - var(--ge-safe-left));
+    max-height: 45vh;
+    overflow-y: auto;
+    box-sizing: border-box;
+  }
+  .ge-feed {
+    left: auto;
+    right: calc(8px + var(--ge-safe-right));
+    width: calc(50% - 16px - var(--ge-safe-right));
+    bottom: calc(8px + var(--ge-safe-bottom));
+    max-height: 45vh;
+  }
+  .ge-factory-panel,
+  .ge-agent-panel {
+    top: calc(48px + var(--ge-safe-top)) !important;
+    left: auto !important;
+    right: 0;
+    bottom: 0;
+    width: min(420px, 60%);
+    max-height: none;
+    border-radius: 14px 0 0 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .ge-btn,
+  .ge-hq-btn,
+  .ge-factory-close,
+  .ge-agent-close,
+  .ge-agent-tab,
+  .ge-feed-toggle,
+  .ge-badge,
+  .ge-limit-option,
+  .ge-needsyou-rung,
+  .ge-needsyou-dismiss,
+  .ge-confirm-yes,
+  .ge-confirm-no,
+  .ge-toast-close {
+    min-width: 44px;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  .ge-factory-toggle-label {
+    min-height: 44px;
+  }
+  .ge-factory-toggle {
+    width: 52px;
+    height: 32px;
+  }
 }

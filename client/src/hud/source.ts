@@ -2,7 +2,7 @@ import { busySnapshot, limitReachedSnapshot, quietSnapshot } from '@world/fixtur
 import type { WorldSnapshot } from '@world/types';
 import type { WorldState, WorldStore } from '../data/store';
 
-export type ConnectionState = 'fixture' | 'connecting' | 'live' | 'offline';
+export type ConnectionState = 'fixture' | 'connecting' | 'reconnecting' | 'live' | 'offline';
 
 /**
  * What the HUD reads. `storeSource` reads the live data store (the same one the
@@ -63,7 +63,8 @@ export function storeSource(store: WorldStore): HudSource {
       const { source, connection, ready } = store.getState();
       if (source === 'fixture') return 'fixture';
       if (connection === 'offline') return 'offline';
-      return connection === 'connected' && ready ? 'live' : 'connecting';
+      if (connection === 'connected' && ready) return 'live';
+      return connection === 'reconnecting' && ready ? 'reconnecting' : 'connecting';
     },
     snapshot: () => {
       const state = store.getState();

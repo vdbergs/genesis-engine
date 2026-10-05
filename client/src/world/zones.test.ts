@@ -51,7 +51,9 @@ describe('ZoneMesh', () => {
     const litPad = z.padMaterial as THREE.MeshLambertMaterial;
     const litBoard = z.whiteboardMaterial;
     z.update({ id: 'a', agents: [agent({})] });
-    expect((z.padMaterial as THREE.MeshLambertMaterial).color.getHex()).not.toBe(litPad.color.getHex());
+    expect((z.padMaterial as THREE.MeshLambertMaterial).color.getHex()).not.toBe(
+      litPad.color.getHex(),
+    );
     expect(z.whiteboardMaterial.color.getHex()).not.toBe(litBoard.color.getHex());
     z.dispose();
   });
@@ -104,7 +106,10 @@ describe('ZoneMesh', () => {
   it('shows clutter by context fill without rearranging pieces', () => {
     const z = makeZone();
     const at = (fill: number) =>
-      z.update({ id: 'a', agents: [agent({ currentIssue: 1, activity: 'working', contextFill: fill })] });
+      z.update({
+        id: 'a',
+        agents: [agent({ currentIssue: 1, activity: 'working', contextFill: fill })],
+      });
     at(0.2);
     expect(z.clutterShown).toBe(0);
     at(0.5);
@@ -144,7 +149,9 @@ describe('ZoneMesh', () => {
     const z = makeZone();
     z.update({
       id: 'a',
-      agents: [agent({ role: 'reviewer', activity: 'reviewing', currentIssue: 7, contextFill: 0.9 })],
+      agents: [
+        agent({ role: 'reviewer', activity: 'reviewing', currentIssue: 7, contextFill: 0.9 }),
+      ],
     });
     expect(z.figureCount).toBe(0);
     expect(z.isActive).toBe(true);

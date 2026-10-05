@@ -38,11 +38,18 @@ interface SavingsTally {
 }
 
 /** What the snapshot needs from the outside world. */
-export type LiveData = Pick<SnapshotDeps, 'activeIssues' | 'openPulls' | 'headroomTokensSavedToday' | 'proxyHealthy'>;
+export type LiveData = Pick<
+  SnapshotDeps,
+  'activeIssues' | 'openPulls' | 'headroomTokensSavedToday' | 'proxyHealthy'
+>;
 
 /** Reads GitHub and Headroom for the snapshot, caching each for a few seconds. */
 export class LiveSources {
-  private github: { at: number; issues: LiveData['activeIssues']; pulls: LiveData['openPulls'] } | null = null;
+  private github: {
+    at: number;
+    issues: LiveData['activeIssues'];
+    pulls: LiveData['openPulls'];
+  } | null = null;
   private headroom: { at: number; tokens: number; healthy: boolean } | null = null;
   private tally: SavingsTally | null = null;
 
@@ -62,13 +69,19 @@ export class LiveSources {
     return (this.options.now ?? Date.now)();
   }
 
-  private async readGitHub(): Promise<{ issues: LiveData['activeIssues']; pulls: LiveData['openPulls'] }> {
+  private async readGitHub(): Promise<{
+    issues: LiveData['activeIssues'];
+    pulls: LiveData['openPulls'];
+  }> {
     const { github, factoryId } = this.options;
     if (!github) return { issues: [], pulls: {} };
     const now = this.now();
     if (this.github && now - this.github.at < CACHE_MS) return this.github;
     try {
-      const [issues, pulls] = await Promise.all([github.listOpenIssues(), github.listOpenPullRequests()]);
+      const [issues, pulls] = await Promise.all([
+        github.listOpenIssues(),
+        github.listOpenPullRequests(),
+      ]);
       const active: LiveData['activeIssues'] = [];
       for (const issue of issues) {
         const stage = STAGE_LABELS.find(([, label]) => issue.labels.includes(label))?.[0];
@@ -95,7 +108,9 @@ export class LiveSources {
     let healthy = true;
     let tokens = this.headroom?.tokens ?? 0;
     try {
-      const res = await fetchImpl(`${headroomUrl.replace(/\/+$/, '')}/stats`, { signal: AbortSignal.timeout(2_000) });
+      const res = await fetchImpl(`${headroomUrl.replace(/\/+$/, '')}/stats`, {
+        signal: AbortSignal.timeout(2_000),
+      });
       if (!res.ok) throw new Error(`stats ${res.status}`);
       const body = (await res.json()) as { compression?: { total_tokens_removed?: unknown } };
       const total = body.compression?.total_tokens_removed;
@@ -121,7 +136,12 @@ export class LiveSources {
     } else if (tally.day !== day) {
       this.tally = { day, start: total < tally.last ? 0 : tally.last, carried: 0, last: total };
     } else if (total < tally.last) {
-      this.tally = { day, start: 0, carried: tally.carried + tally.last - tally.start, last: total };
+      this.tally = {
+        day,
+        start: 0,
+        carried: tally.carried + tally.last - tally.start,
+        last: total,
+      };
     } else {
       this.tally = { ...tally, last: total };
     }
@@ -132,8 +152,13 @@ export class LiveSources {
   private loadTally(): SavingsTally | null {
     if (this.tally || !this.options.savingsFile) return this.tally;
     try {
-      const { day, start, carried, last } = JSON.parse(readFileSync(this.options.savingsFile, 'utf8')) as SavingsTally;
-      if (typeof day === 'string' && [start, carried, last].every((n) => typeof n === 'number' && Number.isFinite(n))) {
+      const { day, start, carried, last } = JSON.parse(
+        readFileSync(this.options.savingsFile, 'utf8'),
+      ) as SavingsTally;
+      if (
+        typeof day === 'string' &&
+        [start, carried, last].every((n) => typeof n === 'number' && Number.isFinite(n))
+      ) {
         this.tally = { day, start, carried, last };
       }
     } catch {

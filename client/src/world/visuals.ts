@@ -88,7 +88,15 @@ const ROLE_TEMPO: Record<VisibleRole, number> = {
 export function poseFor(activity: AgentActivity, role: VisibleRole, timeMs: number): Pose {
   const tempo = ROLE_TEMPO[role];
   const s = (hz: number): number => Math.sin((timeMs / 1000) * hz * tempo * Math.PI * 2);
-  const pose: Pose = { leftArm: 0, rightArm: 0, leftLeg: 0, rightLeg: 0, headX: 0, headZ: 0, bob: 0 };
+  const pose: Pose = {
+    leftArm: 0,
+    rightArm: 0,
+    leftLeg: 0,
+    rightLeg: 0,
+    headX: 0,
+    headZ: 0,
+    bob: 0,
+  };
   switch (activity) {
     case 'idle':
       return pose;

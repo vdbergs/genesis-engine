@@ -3,7 +3,15 @@
  * write and backup, no secrets, loopback Origin and Host checks.
  */
 
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -28,7 +36,10 @@ describe('/api/config', () => {
   let reloads: string[][];
 
   const url = (): string => `http://127.0.0.1:${port}/api/config`;
-  const put = (body: unknown, headers: Record<string, string> = { Origin: ORIGIN }): Promise<Response> =>
+  const put = (
+    body: unknown,
+    headers: Record<string, string> = { Origin: ORIGIN },
+  ): Promise<Response> =>
     fetch(url(), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', ...headers },
@@ -82,13 +93,20 @@ describe('/api/config', () => {
   });
 
   it('GET returns the config and the plan limits, with no secrets', async () => {
-    deps.config = { ...deps.config, anthropic_api_key: 'sk-ant-abcdefghijkl' } as typeof deps.config;
+    deps.config = {
+      ...deps.config,
+      anthropic_api_key: 'sk-ant-abcdefghijkl',
+    } as typeof deps.config;
     const res = await fetch(url());
     expect(res.status).toBe(200);
     const text = await res.text();
     expect(text).not.toContain('sk-ant');
     expect(text).not.toContain('api_key');
-    const body = JSON.parse(text) as { config: typeof deps.config; plan: { weeklyLimit: number }; hotReload: string[] };
+    const body = JSON.parse(text) as {
+      config: typeof deps.config;
+      plan: { weeklyLimit: number };
+      hotReload: string[];
+    };
     expect(body.config.roles.worker.model).toBe('haiku');
     expect(body.plan.weeklyLimit).toBe(0.5);
     expect(body.hotReload).toContain('tiers');
@@ -97,7 +115,11 @@ describe('/api/config', () => {
   it('PUT saves a valid change, reloads it live and shows it in the snapshot', async () => {
     const res = await put({ changes: { factories: { 'owner/busy-repo': { tier: 'gold' } } } });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; applied: string[]; restartRequired: string[] };
+    const body = (await res.json()) as {
+      ok: boolean;
+      applied: string[];
+      restartRequired: string[];
+    };
     expect(body).toMatchObject({ ok: true, applied: ['factories'], restartRequired: [] });
     expect(reloads).toEqual([['factories']]);
     expect(loadConfig(file).factories?.['owner/busy-repo']?.tier).toBe('gold');
@@ -113,7 +135,9 @@ describe('/api/config', () => {
     const body = (await res.json()) as { ok: boolean; errors: { path: string; message: string }[] };
     expect(body.ok).toBe(false);
     expect(body.errors.map((e) => e.path)).toContain('roles.worker.model');
-    expect(body.errors.find((e) => e.path === 'roles.worker.model')?.message).toMatch(/unknown model/);
+    expect(body.errors.find((e) => e.path === 'roles.worker.model')?.message).toMatch(
+      /unknown model/,
+    );
     expect(readFileSync(file, 'utf8')).toBe(before);
     expect(existsSync(`${file}.bak`)).toBe(false);
     expect(reloads).toEqual([]);
@@ -122,13 +146,23 @@ describe('/api/config', () => {
   it.each([
     ['effort above medium', { roles: { worker: { effort: 'high' } } }, 'roles.worker.effort'],
     ['Bronze reaching Opus', { tiers: { bronze: { max_rung: 'opus' } } }, 'tiers.bronze.max_rung'],
-    ['a model ID outside models', { roles: { worker: { model: 'claude-opus-5-5' } } }, 'roles.worker.model'],
-    ['a weekly limit above the plan', { usage: { weekly_limit_default: 0.8 } }, 'usage.weekly_limit_default'],
+    [
+      'a model ID outside models',
+      { roles: { worker: { model: 'claude-opus-5-5' } } },
+      'roles.worker.model',
+    ],
+    [
+      'a weekly limit above the plan',
+      { usage: { weekly_limit_default: 0.8 } },
+      'usage.weekly_limit_default',
+    ],
   ])('PUT refuses %s with the reason', async (_name, changes, path) => {
     const before = readFileSync(file, 'utf8');
     const res = await put({ changes });
     expect(res.status).toBe(400);
-    const body = (await res.json()) as { errors: { path: string; message: string; kind: string }[] };
+    const body = (await res.json()) as {
+      errors: { path: string; message: string; kind: string }[];
+    };
     const error = body.errors.find((e) => e.path === path);
     expect(error?.kind).toBe('guardrail');
     expect(error?.message.length).toBeGreaterThan(10);
@@ -136,7 +170,10 @@ describe('/api/config', () => {
   });
 
   it('PUT allows a weekly limit above the plan only with an explicit raise', async () => {
-    const res = await put({ changes: { usage: { weekly_limit_default: 0.7 } }, explicitRaise: true });
+    const res = await put({
+      changes: { usage: { weekly_limit_default: 0.7 } },
+      explicitRaise: true,
+    });
     expect(res.status).toBe(200);
     expect(deps.usageState.weeklyLimit).toBe(0.7);
   });
@@ -160,9 +197,9 @@ describe('/api/config', () => {
   });
 
   it('PUT answers 413 for an oversized body', async () => {
-    const res = await put({ changes: { dispatcher: { rules: { risk_keywords: ['x'.repeat(400_000)] } } } }).catch(
-      () => null,
-    );
+    const res = await put({
+      changes: { dispatcher: { rules: { risk_keywords: ['x'.repeat(400_000)] } } },
+    }).catch(() => null);
     // The server may drop the connection once it has seen enough; either way nothing is written.
     if (res) expect(res.status).toBe(413);
     expect(existsSync(`${file}.bak`)).toBe(false);
@@ -193,7 +230,10 @@ describe('/api/config', () => {
     expect(ok.status).toBe(204);
     expect(ok.headers.get('access-control-allow-origin')).toBe(ORIGIN);
     expect(ok.headers.get('access-control-allow-methods')).toContain('PUT');
-    const bad = await fetch(url(), { method: 'OPTIONS', headers: { Origin: 'http://example.com' } });
+    const bad = await fetch(url(), {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://example.com' },
+    });
     expect(bad.status).toBe(403);
   });
 
