@@ -51,7 +51,7 @@ Before writing any code, write a short implementation plan (at most 40 lines, pl
 2. Approach: how you will do it.
 3. Tests: for every acceptance criterion, the test that proves it (file and what it checks).
 4. Out of scope: what you will not change (no reformatting or tidying of unrelated files).
-Plan only what the issue asks for.`;
+Plan only what the issue asks for. Reply with the plan as text only: do not use any tools or read files.`;
 
 const REVIEWER_SYSTEM = `You review an implementation plan before any code is written. \
 Approve when it covers every acceptance criterion with a concrete test, stays within the issue's scope, \

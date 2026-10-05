@@ -163,7 +163,9 @@ function buildSystemPrompt(rejectionNotes: string[], handoffNote?: string): stri
     'Your working directory is a git worktree of the repository. Stay inside it: use relative paths.',
     'Do not push, open pull requests or call GitHub; the orchestrator publishes your work.',
     'When you are done making changes, stop; the tests will be run to verify your work.',
-    'Before you stop, run `npm run verify` (typecheck, lint, tests and build, the same as CI) and fix what fails.',
+    'Before you stop, run quick, focused checks: `npx tsc --noEmit -p .`, `npx eslint <files you changed>` and the vitest '
+      + 'files for the code you changed (`npx vitest run <paths>`). Do not run the whole suite or `npm run verify` yourself: '
+      + 'it takes minutes, and the orchestrator runs it (and the browser tests for client/ changes) after you stop.',
     'Change only what the issue needs: no reformatting or tidying of files you did not otherwise change.',
   ];
   if (handoffNote) {
