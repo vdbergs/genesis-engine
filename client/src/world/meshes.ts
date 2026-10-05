@@ -277,7 +277,8 @@ export class FactoryMesh {
     this.nameplate = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.plaqueTexture,
-        depthWrite: false,
+        // Writes depth so the ink-outline pass edges the plaque, not the roof behind it.
+        depthWrite: true,
         fog: false,
         toneMapped: false,
       }),
