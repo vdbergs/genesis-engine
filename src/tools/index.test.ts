@@ -286,9 +286,9 @@ describe('run_command', () => {
   });
 
   it('runs an allow-listed command', () => {
-    // Use 'echo' which should be available on all platforms
-    const result = handleRunCommand({ command: 'echo', args: ['hello'] }, fixture.worktreeRoot, fixture.config);
-    expect(result.toLowerCase()).toContain('hello');
+    // Use 'node': 'echo' is a shell builtin on Windows, not an executable
+    const result = handleRunCommand({ command: 'node', args: ['--version'] }, fixture.worktreeRoot, fixture.config);
+    expect(result).toMatch(/v\d+\.\d+\.\d+/);
   });
 
   it('throws when the command exits non-zero', () => {
@@ -327,20 +327,21 @@ describe('run_command', () => {
 
   it('passes command arguments without shell interpolation', () => {
     // Test that arguments are passed safely (literal strings, no shell expansion)
-    const result = handleRunCommand({ command: 'echo', args: ['$VAR', '$(whoami)'] }, fixture.worktreeRoot, fixture.config);
+    const result = handleRunCommand({ command: 'node', args: ['-e', "console.log(process.argv.slice(1).join(' '))", '$VAR', '$(whoami)'] }, fixture.worktreeRoot, fixture.config);
     // The arguments should be literal, not expanded by shell
-    expect(result.toLowerCase()).toContain('$var');
+    expect(result).toContain('$VAR');
+    expect(result).toContain('$(whoami)');
   });
 
   it('returns output in the result', () => {
-    const result = handleRunCommand({ command: 'echo', args: ['test123'] }, fixture.worktreeRoot, fixture.config);
+    const result = handleRunCommand({ command: 'node', args: ['-e', "console.log('test123')"] }, fixture.worktreeRoot, fixture.config);
     expect(result).toContain('test123');
   });
 
   it('truncates oversized command output', () => {
     const smallConfig: ToolsConfig = { ...fixture.config, max_output_bytes: 10 };
     // Create a command that produces larger output
-    const result = handleRunCommand({ command: 'echo', args: ['a'.repeat(50)] }, fixture.worktreeRoot, smallConfig);
+    const result = handleRunCommand({ command: 'node', args: ['-e', "console.log('a'.repeat(50))"] }, fixture.worktreeRoot, smallConfig);
     expect(result).toContain('[... output truncated');
   });
 
@@ -481,9 +482,9 @@ describe('executeTool', () => {
   });
 
   it('executes run_command via the dispatcher', () => {
-    const call: ToolCall = { name: 'run_command', input: { command: 'echo', args: ['test'] } };
+    const call: ToolCall = { name: 'run_command', input: { command: 'node', args: ['-e', "console.log('test')"] } };
     const result = executeTool(call, fixture.worktreeRoot, fixture.config);
-    expect(result.toLowerCase()).toContain('test');
+    expect(result).toContain('test');
   });
 
   it('throws for unknown tool names', () => {

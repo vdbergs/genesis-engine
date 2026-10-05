@@ -63,6 +63,12 @@ describe('runWorker', () => {
     const fixture = makeFixture();
     const issue = createTestIssue();
 
+    // 'test' runs the npm script; 'echo' is not an executable on Windows
+    writeFileSync(
+      path.join(fixture.worktreeRoot, 'package.json'),
+      JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }),
+    );
+
     // Create a fake provider that makes some tool calls then stops
     const provider = new FakeProvider([
       createFakeResponse({
@@ -88,7 +94,6 @@ describe('runWorker', () => {
       provider,
       roleConfig: { model: 'muse', effort: 'medium' },
       toolsConfig: fixture.config,
-      testCommand: 'echo',
     });
 
     expect(result.outcome).toBe('done');
