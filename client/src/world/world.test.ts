@@ -295,6 +295,109 @@ describe('WorldManager', () => {
   });
 });
 
+describe('FactoryMesh with fixture', () => {
+  it('displays figures, clutter and crates from the busy fixture', () => {
+    const mesh = new FactoryMesh(busy, fakeCanvas);
+
+    expect(mesh.zoneMeshes.size).toBeGreaterThan(0);
+    const zoneMesh = [...mesh.zoneMeshes.values()][0];
+    expect(zoneMesh).toBeDefined();
+    expect(zoneMesh!.figureCount).toBe(busy.zones[0]!.agents.length);
+    expect(zoneMesh!.clutterShown).toBeGreaterThan(0);
+    expect(mesh.dockMesh.crateCount).toBe(busy.dockQueue.length);
+
+    mesh.dispose();
+  });
+
+  it('updates figures when agent activity changes', () => {
+    const mesh = new FactoryMesh(busy, fakeCanvas);
+    const zoneMesh = [...mesh.zoneMeshes.values()][0];
+    expect(zoneMesh).toBeDefined();
+
+    const allAgents = busy.zones[0]!.agents;
+    const workingAgent = allAgents.find((a) => a.activity === 'working')!;
+    const figure = zoneMesh!.figure(workingAgent.id);
+    expect(figure).toBeDefined();
+
+    zoneMesh!.tick(0);
+    expect(figure!.group.position.z).toBeCloseTo(0.6, 1);
+
+    const withAllIdle = {
+      ...busy,
+      zones: busy.zones.map((z) => ({
+        ...z,
+        agents: z.agents.map((a) => ({ ...a, activity: 'idle' as const })),
+      })),
+    };
+
+    mesh.setFactory(withAllIdle);
+    zoneMesh!.tick(0);
+    expect(figure!.group.position.z).toBeGreaterThan(0.15);
+
+    mesh.dispose();
+  });
+
+  it('changes clutter when context fill changes', () => {
+    const mesh = new FactoryMesh(busy, fakeCanvas);
+    const zoneMesh = [...mesh.zoneMeshes.values()][0];
+    expect(zoneMesh).toBeDefined();
+
+    const clutterBefore = zoneMesh!.clutterShown;
+    expect(clutterBefore).toBeGreaterThan(0);
+
+    const lessBusy = {
+      ...busy,
+      zones: busy.zones.map((z) => ({
+        ...z,
+        agents: z.agents.map((a) => ({ ...a, contextFill: 0.1 })),
+      })),
+    };
+
+    mesh.setFactory(lessBusy);
+    expect(zoneMesh!.clutterShown).toBeLessThan(clutterBefore);
+
+    mesh.dispose();
+  });
+
+  it('updates dock crates when queue changes', () => {
+    const mesh = new FactoryMesh(busy, fakeCanvas);
+    expect(mesh.dockMesh.crateCount).toBe(1);
+
+    const withMoreCrates = {
+      ...busy,
+      dockQueue: [
+        ...busy.dockQueue,
+        { number: 44, title: 'Another PR', waitingMs: 3 * 60 * 1000 },
+        { number: 45, title: 'Yet another', waitingMs: 2 * 60 * 1000 },
+      ],
+    };
+
+    mesh.setFactory(withMoreCrates);
+    expect(mesh.dockMesh.crateCount).toBe(3);
+
+    mesh.dispose();
+  });
+
+  it('animates figures when tick is called', () => {
+    const mesh = new FactoryMesh(busy, fakeCanvas);
+    const zoneMesh = [...mesh.zoneMeshes.values()][0];
+    expect(zoneMesh).toBeDefined();
+
+    const figure = zoneMesh!.figure(busy.zones[0]!.agents[0]!.id);
+    expect(figure).toBeDefined();
+
+    zoneMesh!.tick(0);
+    const pose0 = figure!.leftArm.rotation.x;
+
+    zoneMesh!.tick(500);
+    const pose500 = figure!.leftArm.rotation.x;
+
+    expect(pose500).not.toBe(pose0);
+
+    mesh.dispose();
+  });
+});
+
 describe('demo factories', () => {
   it('reads ?factories=N within 0-20', () => {
     expect(demoFactoryCount('')).toBe(0);
