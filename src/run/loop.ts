@@ -80,6 +80,8 @@ interface RunState {
   activeStartedAt: Map<number, number>;
   /** Issue number -> epoch ms before which it is not picked again (after a failure). */
   coolingDown: Map<number, number>;
+  /** Issues this run merged; never picked again (GitHub may lag in closing them). */
+  finished: Set<number>;
 }
 
 /**
@@ -104,6 +106,7 @@ export class RunLoop {
       activeIssueNumbers: new Set(),
       activeStartedAt: new Map(),
       coolingDown: new Map(),
+      finished: new Set(),
     };
   }
 
@@ -208,6 +211,7 @@ export class RunLoop {
         !this.state.activeIssueNumbers.has(issue.number) &&
         !issue.labels.includes(NEEDS_YOU_LABEL) &&
         (this.state.coolingDown.get(issue.number) ?? 0) <= now &&
+        !this.state.finished.has(issue.number) &&
         filter(issue),
     );
     const nextIssue = await pickNextIssue(availableIssues, this.options.github);
@@ -245,6 +249,9 @@ export class RunLoop {
       const outcome = await this.options.runner.run(issue, this.state.controller.signal);
       console.log(`Issue #${issue.number} completed with outcome: ${outcome}`);
       if (outcome === 'failure') this.coolDown(issue.number);
+      // Merged: GitHub can still list the issue as open for a moment after the merge
+      // closes it, so never pick it again in this run.
+      if (outcome === 'success') this.state.finished.add(issue.number);
     } catch (error) {
       if (this.state.controller.signal.aborted) {
         console.log(`Issue #${issue.number} was aborted during shutdown`);
