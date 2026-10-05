@@ -31,6 +31,9 @@ export function mountNeedsYouPrompt(
     testid: 'needsyou-prompt',
     titleId: 'ge-needsyou-title',
   });
+  // What the last answer did, shown on the next prompt so moving on is visible.
+  const done = el('p', { cls: 'ge-needsyou-done', testid: 'needsyou-done' });
+  done.setAttribute('role', 'status');
   const title = el('h2', { cls: 'ge-needsyou-title', testid: 'needsyou-title' });
   title.id = 'ge-needsyou-title';
   const summary = el('p', { cls: 'ge-needsyou-summary', testid: 'needsyou-summary' });
@@ -46,7 +49,7 @@ export function mountNeedsYouPrompt(
   });
   const error = el('p', { cls: 'ge-needsyou-error', testid: 'needsyou-error' });
   const body = el('div', { cls: 'ge-modal-content' });
-  body.append(title, summary, retryLabel, rungs, dismiss, error);
+  body.append(done, title, summary, retryLabel, rungs, dismiss, error);
   dialog.append(body);
 
   const dismissed = new Set<number>();
@@ -69,9 +72,11 @@ export function mountNeedsYouPrompt(
     (dismiss as HTMLButtonElement).disabled = disabled;
   };
 
+  let lastDone = '';
   const finish = async (
     command: ReturnType<typeof dismissCommand> | ReturnType<typeof retryCommand>,
     issue: number,
+    outcome: string,
   ): Promise<void> => {
     if (sending) return;
     sending = true;
@@ -79,10 +84,13 @@ export function mountNeedsYouPrompt(
     disableButtons(true);
     try {
       await sink.send(command);
+      lastDone = `Done: #${issue} ${outcome}.`;
       dismissed.add(issue);
       current = null;
       sending = false;
       modal.close();
+      // Straight on to the next issue waiting, if any, rather than at the next update.
+      void sync();
     } catch (err) {
       sending = false;
       disableButtons(false);
@@ -98,7 +106,7 @@ export function mountNeedsYouPrompt(
     },
   });
   dismiss.addEventListener('click', () => {
-    if (current !== null) void finish(dismissCommand(current), current);
+    if (current !== null) void finish(dismissCommand(current), current, 'is parked');
   });
 
   const sync = async (): Promise<void> => {
@@ -112,6 +120,8 @@ export function mountNeedsYouPrompt(
       if (mine !== token || modal.isOpen()) return;
       current = item.issue;
       clearError();
+      done.textContent = lastDone;
+      lastDone = '';
       title.textContent = `#${item.issue} needs you (${item.factory.name})`;
       summary.textContent = item.summary;
       rungs.replaceChildren();
@@ -123,7 +133,11 @@ export function mountNeedsYouPrompt(
           label: `Retry at rung ${rung.index + 1}, ${rung.model}`,
         });
         btn.addEventListener('click', () => {
-          void finish(retryCommand(item.issue, rung.index, item.factory.tier), item.issue);
+          void finish(
+            retryCommand(item.issue, rung.index, item.factory.tier),
+            item.issue,
+            `will retry from ${rung.model}`,
+          );
         });
         rungs.append(btn);
       }

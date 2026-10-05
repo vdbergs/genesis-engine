@@ -127,6 +127,23 @@ describe('needs-you prompt', () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(q(root, 'needsyou-prompt')!.hidden).toBe(true);
   });
+
+  it('says what the last answer did when it moves on to the next issue', async () => {
+    const store = new WorldStore();
+    const snapshot = needy();
+    snapshot.events.push({ kind: 'needs_you', factory: snapshot.factories[0]!.id, issue: 43, timestamp: 2 });
+    store.applySnapshot(snapshot);
+    mountNeedsYouPrompt(root, store, { send: vi.fn().mockResolvedValue({}) }, async () => ({ escalation, tiers }));
+    await flush();
+    const first = q(root, 'needsyou-title')!.textContent;
+    expect(q(root, 'needsyou-done')!.textContent).toBe('');
+    click(root, 'needsyou-rung-1');
+    await flush();
+    await flush();
+    expect(q(root, 'needsyou-prompt')!.hidden).toBe(false);
+    expect(q(root, 'needsyou-title')!.textContent).not.toBe(first);
+    expect(q(root, 'needsyou-done')!.textContent).toMatch(/^Done: #4[23] will retry from sonnet\.$/);
+  });
 });
 
 describe('command failures in the panels', () => {
