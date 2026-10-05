@@ -110,6 +110,8 @@ test('Bronze never offers Opus, and the ladder view follows the tier settings', 
 });
 
 test('works by keyboard: Tab stays inside, focus is visible, Enter-free radio change', async ({ page }) => {
+  // 80 Tabs, each checked, while the busy world renders: close to the default 30 s on its own.
+  test.slow();
   await page.getByTestId('console-open').focus();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('manager-console')).toBeFocused();

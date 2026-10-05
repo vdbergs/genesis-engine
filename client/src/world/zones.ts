@@ -11,13 +11,17 @@ import { AgentFigure } from './figures';
 import { GE, css } from './palette';
 import { atPress } from './review-press';
 import {
-  clutterCount,
-  clutterSlot,
-  figureSpot,
-  MAX_CLUTTER,
-  zoneContextFill,
-  zoneIssue,
-} from './visuals';
+  isVisitor,
+  settleLatch,
+  shownClutter,
+  summariseZone,
+  sweepTrigger,
+  zoneHandoff,
+  type Latch,
+  type SweepMode,
+  type ZoneSummary,
+} from './visits';
+import { clutterSlot, figureSpot, MAX_CLUTTER, zoneIssue } from './visuals';
 
 export { clutterCount } from './visuals';
 
@@ -76,6 +80,21 @@ export class ZoneMesh {
   private readonly clutter = createClutter();
   private drawnIssue: number | null | undefined;
   private active = true;
+  private lastZone: Zone | null = null;
+  private summary: ZoneSummary | null = null;
+  private trigger: SweepMode | null = null;
+  private handoff = false;
+  /** Clutter the crew left behind, hidden until the zone really refills. */
+  private latch: Latch | null = null;
+  /** The crew is sweeping: pieces clear away from `base` as `progress` goes to 1. */
+  private sweep: { base: number; progress: number; mode: SweepMode } | null = null;
+  private target = 0;
+  /** True while a clear sweep is pending or under way, so the board and floor still show the old issue. */
+  private holdIssue = false;
+  /** Clutter the zone had when the issue ended, for the crew to sweep. */
+  private heldClutter = 0;
+  /** Set by a factory that can send a crew; without one a cleared zone clears at once. */
+  crewOnCall = false;
 
   constructor(createCanvas: () => HTMLCanvasElement = () => document.createElement('canvas')) {
     this.pad = scaledBox(padMat, [3, 0.04, 3], [0, 0.02, 0]);
@@ -105,7 +124,7 @@ export class ZoneMesh {
   update(zone: Zone): void {
     // Reviewers and critics stand at the review press, but still count towards the
     // zone's clutter, whiteboard and dimming below, which read the whole zone.
-    const workingAgents = zone.agents.filter((a) => !atPress(a));
+    const workingAgents = zone.agents.filter((a) => !atPress(a) && !isVisitor(a));
     const ids = new Set(workingAgents.map((a) => a.id));
     for (const [id, figure] of [...this.figures]) {
       if (ids.has(id)) continue;
@@ -128,8 +147,57 @@ export class ZoneMesh {
       figure.setSpot(figureSpot(index, agent.activity));
     }
 
-    this.clutter.count = clutterCount(zoneContextFill(zone));
+    this.lastZone = zone;
+    this.handoff = zoneHandoff(zone);
+    const summary = summariseZone(zone);
+    // A sweep request waits for FactoryMesh to send the crew; a clear holds the display till they finish.
+    this.trigger = sweepTrigger(this.summary, summary) ?? this.trigger;
+    if (this.crewOnCall && this.trigger === 'clear' && this.drawnIssue !== undefined && !this.holdIssue) {
+      this.holdIssue = true;
+      this.heldClutter = this.summary?.clutter ?? 0;
+    }
+    this.summary = summary;
+    this.target = summary.clutter;
+    this.latch = settleLatch(this.latch, summary.issue, this.target);
+    this.refresh();
+  }
 
+  /** The sweep the crew should be called for, once; null if none is pending. */
+  takeSweep(): { mode: SweepMode; handoff: boolean } | null {
+    const mode = this.trigger;
+    this.trigger = null;
+    return mode ? { mode, handoff: this.handoff } : null;
+  }
+
+  /** The crew's sweep: progress 0..1 while they are here, null when none is. */
+  setSweep(crew: { progress: number; mode: SweepMode } | null): void {
+    if (crew) {
+      if (!this.sweep) this.sweep = { base: this.shownTarget, progress: 0, mode: crew.mode };
+      this.sweep.progress = crew.progress;
+      this.sweep.mode = crew.mode;
+    } else if (this.sweep) {
+      // Done: what they swept stays gone, and a cleared zone's board wipes and the zone dims.
+      if (this.sweep.base > 0 && this.summary) {
+        this.latch = { issue: this.summary.issue, count: this.sweep.base };
+      }
+      this.sweep = null;
+      this.holdIssue = false;
+    } else {
+      return;
+    }
+    this.refresh();
+  }
+
+  private get shownTarget(): number {
+    return this.holdIssue ? this.heldClutter : this.target;
+  }
+
+  /** Clutter pieces, whiteboard and dimming from the zone's state and the crew's sweep. */
+  private refresh(): void {
+    const zone = this.lastZone;
+    if (!zone) return;
+    this.clutter.count = shownClutter(this.shownTarget, this.latch, this.sweep);
+    if (this.holdIssue) return;
     const issue = zoneIssue(zone);
     if (issue !== this.drawnIssue) {
       this.drawWhiteboard(issue);
@@ -187,7 +255,9 @@ export class ZoneMesh {
   tick(timeMs: number): void {
     for (const [id, figure] of this.figures) {
       const agent = this.agents.get(id);
-      if (agent) figure.update(timeMs, agent.activity);
+      if (!agent) continue;
+      figure.carryClipboard = this.handoff && agent.activity === 'compacting';
+      figure.update(timeMs, agent.activity);
     }
   }
 

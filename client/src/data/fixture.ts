@@ -1,15 +1,20 @@
 import type { CommandResult, WorldCommand } from '@world/commands';
 import { busySnapshot, limitReachedSnapshot, quietSnapshot } from '@world/fixtures';
-import type { WorldEvent, WorldSnapshot } from '@world/types';
+import type { Agent, WorldEvent, WorldSnapshot } from '@world/types';
 import type { WorldApi } from './api';
 import type { WorldStore } from './store';
 
-export type FixtureName = 'quiet' | 'busy' | 'limit';
+export type FixtureName = 'quiet' | 'busy' | 'limit' | 'rescue';
 
-export const FIXTURE_NAMES: readonly FixtureName[] = ['quiet', 'busy', 'limit'];
+export const FIXTURE_NAMES: readonly FixtureName[] = ['quiet', 'busy', 'limit', 'rescue'];
 
-/** An event to emit `at` ms after the loop starts; the timestamp is filled in on emit. */
-type Step = { at: number; event: (timestamp: number) => WorldEvent };
+/**
+ * Something to do `at` ms after the loop starts: emit an event (timestamp filled in
+ * on emit) or replace the snapshot, for agents arriving and leaving, which events cannot say.
+ */
+type Step =
+  | { at: number; event: (timestamp: number) => WorldEvent }
+  | { at: number; snapshot: WorldSnapshot };
 
 interface Fixture {
   snapshot: WorldSnapshot;
@@ -21,7 +26,58 @@ interface Fixture {
 const QUIET = 'owner/quiet-repo';
 const BUSY = 'owner/busy-repo';
 
+/** The busy factory with only the given agents beside its worker, to show who is on site. */
+function rescueSnapshot(extra: Agent[]): WorldSnapshot {
+  const factory = busySnapshot.factories[0];
+  const worker = factory.zones[0].agents.find((a) => a.role === 'worker')!;
+  return {
+    ...busySnapshot,
+    factories: [{ ...factory, zones: [{ ...factory.zones[0], agents: [worker, ...extra] }] }],
+  };
+}
+
+const rescueAgent = (role: 'rescue-senior' | 'rescue-chief', model: string, id: string): Agent => ({
+  id,
+  role,
+  model,
+  activity: 'working',
+  currentIssue: 39,
+  contextFill: 0.2,
+});
+const SENIOR = rescueAgent('rescue-senior', 'sonnet', 'rescue-senior-1');
+const CHIEF = rescueAgent('rescue-chief', 'opus', 'rescue-chief-1');
+
 const FIXTURES: Record<FixtureName, Fixture> = {
+  // A senior engineer walks out, the chief drives out, both go home; then the crew tidies a
+  // compact, a clear, and the end of the issue. Slow on purpose: the road is long.
+  rescue: {
+    snapshot: rescueSnapshot([]),
+    loopMs: 80_000,
+    script: [
+      { at: 1000, snapshot: rescueSnapshot([SENIOR]) },
+      { at: 3000, snapshot: rescueSnapshot([SENIOR, CHIEF]) },
+      { at: 16_000, snapshot: rescueSnapshot([]) },
+      {
+        at: 26_000,
+        event: (timestamp) => ({
+          kind: 'compact',
+          factory: BUSY,
+          issue: 42,
+          reason: 'context_70_percent',
+          timestamp,
+        }),
+      },
+      {
+        at: 40_000,
+        event: (timestamp) => ({ kind: 'clear', factory: BUSY, issue: 42, timestamp }),
+      },
+      { at: 44_000, snapshot: rescueSnapshot([]) },
+      {
+        at: 48_000,
+        event: (timestamp) => ({ kind: 'issue_finished', factory: BUSY, issue: 42, timestamp }),
+      },
+    ],
+  },
   quiet: {
     snapshot: quietSnapshot,
     loopMs: 12_000,
@@ -165,7 +221,10 @@ export class FixturePlayer implements WorldApi {
     const loopStart = Date.now();
     for (const step of this.fixture.script) {
       this.timers.push(
-        setTimeout(() => this.store.applyEvent(step.event(loopStart + step.at)), step.at),
+        setTimeout(() => {
+          if ('snapshot' in step) this.store.applySnapshot(step.snapshot);
+          else this.store.applyEvent(step.event(loopStart + step.at));
+        }, step.at),
       );
     }
     this.timers.push(setTimeout(() => this.runLoop(), this.fixture.loopMs));
