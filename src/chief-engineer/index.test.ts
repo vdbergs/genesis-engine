@@ -3,7 +3,7 @@
  * action, run against the real approvals policy and a recording fake world.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -78,7 +78,10 @@ beforeEach(() => {
   calls = [];
   clock = NOW;
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 describe('scenarios', () => {
   it('re-queues QA for a PR parked after an interrupted run', async () => {
@@ -164,6 +167,16 @@ describe('scenarios', () => {
     expect(calls).toEqual(['fix:12']);
   });
 
+  it('restarts an agent silent past N minutes even with no known cause', async () => {
+    const ce = build();
+    const agents = [{ id: 'w5', issue: 3, state: 'working' as const, lastActivityAt: NOW - 14 * MIN }];
+    expect(await ce.tick(snap({ agents }))).toEqual([]);
+    clock += 2 * MIN;
+    const [record] = await ce.tick(snap({ agents }));
+    expect(record).toMatchObject({ action: 'reset_reassign', outcome: 'done' });
+    expect(calls).toEqual(['reset:w5', 'reassign:w5:3']);
+  });
+
   it('puts the critical path first when nothing has merged for M minutes', async () => {
     const ce = build();
     const [record] = await ce.tick(
@@ -225,6 +238,66 @@ describe('approval policy', () => {
     clock += MIN;
     expect(await ce.tick(qa)).toEqual([]);
     expect(calls).toEqual(['requeueQa:5']);
+  });
+});
+
+describe('approval gate on fixes and branches', () => {
+  const fixPr = (over: object) =>
+    snap({
+      prs: [
+        { number: 12, branch: 'swarm/issue-12-a', qa: 'failed', small: true, findings: ['x'], fixFiles: ['src/a.ts'], ...over },
+      ],
+    });
+
+  it('consults the gate for every step of a fix, with files judged against the repo root', async () => {
+    const ce = build();
+    const seen: string[] = [];
+    const real = approvals.request.bind(approvals);
+    vi.spyOn(approvals, 'request').mockImplementation(async (action, ctx) => {
+      seen.push(JSON.stringify(action));
+      expect(ctx.requestedBy).toBe('chief-engineer');
+      return real(action, ctx);
+    });
+    await ce.tick(fixPr({}));
+    expect(calls).toEqual(['fix:12']);
+    expect(seen).toEqual([
+      JSON.stringify({ kind: 'file.edit', path: 'src/a.ts', worktree: root }),
+      JSON.stringify({ kind: 'git', op: 'commit', ref: 'swarm/issue-12-a' }),
+      JSON.stringify({ kind: 'git', op: 'push', ref: 'swarm/issue-12-a' }),
+    ]);
+  });
+
+  it('asks, and does not fix, when a file lies outside the repo root; a denial stops it', async () => {
+    const ce = build();
+    const pending = ce.tick(fixPr({ fixFiles: ['../elsewhere/x.ts'] }));
+    await waitFor(() => approvals.list({ status: 'pending' }).length === 1);
+    expect(calls).toEqual([]);
+    approvals.decide(approvals.list({ status: 'pending' })[0].id, 'deny', 'cli', 'no');
+    const [record] = await pending;
+    expect(record.outcome).toBe('denied');
+    expect(calls).toEqual([]);
+  });
+
+  it('asks before updating a branch that is not a swarm/ branch', async () => {
+    const ce = build();
+    const pending = ce.tick(
+      snap({ prs: [{ number: 6, branch: 'feature/hand-made', ci: 'failure', ciCause: 'drift' }] }),
+    );
+    await waitFor(() => approvals.list({ status: 'pending' }).length === 1);
+    expect(calls).toEqual([]);
+    approvals.decide(approvals.list({ status: 'pending' })[0].id, 'deny', 'cli');
+    expect((await pending)[0].outcome).toBe('denied');
+    expect(calls).toEqual([]);
+  });
+
+  it('asks before fixing on a non-swarm branch', async () => {
+    const ce = build();
+    const pending = ce.tick(fixPr({ branch: 'main-copy' }));
+    await waitFor(() => approvals.list({ status: 'pending' }).length === 1);
+    expect(calls).toEqual([]);
+    approvals.decide(approvals.list({ status: 'pending' })[0].id, 'deny', 'cli');
+    expect((await pending)[0].outcome).toBe('denied');
+    expect(calls).toEqual([]);
   });
 });
 

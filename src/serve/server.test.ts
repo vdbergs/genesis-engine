@@ -3,6 +3,7 @@
  */
 
 import { EventEmitter } from 'node:events';
+import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
@@ -17,10 +18,16 @@ import type { LadderConfig } from '../escalation/ladder.js';
 import { testConfig } from '../config/test-config.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../approvals/index.js';
 
-/** Get a free port for testing. */
+/** Ask the OS for a free port; a random pick can land in a Windows-reserved range (EACCES). */
 async function getRandomPort(): Promise<number> {
-  // 20000-59999: clear of privileged ports (<1024, EACCES on Linux CI) and common dev servers.
-  return 20000 + Math.floor(Math.random() * 40000);
+  return new Promise((resolvePort, reject) => {
+    const probe = createNetServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address() as AddressInfo;
+      probe.close(() => resolvePort(port));
+    });
+  });
 }
 
 describe('GenesisServer', () => {

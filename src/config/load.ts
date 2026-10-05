@@ -188,7 +188,7 @@ const chiefEngineerSchema = z.object({
   silent_agent_minutes: positiveInt('chief_engineer.silent_agent_minutes'),
   no_merge_minutes: positiveInt('chief_engineer.no_merge_minutes'),
   daily_token_cap: positiveInt('chief_engineer.daily_token_cap'),
-});
+}).strict();
 
 const approvalsSchema = z.object({
   allow: z.array(approvalRuleSchema, { error: 'approvals.allow must be an array' }),

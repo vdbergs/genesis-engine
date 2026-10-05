@@ -261,6 +261,33 @@ describe('loadConfig', () => {
   });
 });
 
+describe('chief_engineer config', () => {
+  const base = {
+    backstop_minutes: 30,
+    silent_agent_minutes: 15,
+    no_merge_minutes: 120,
+    daily_token_cap: 1000,
+  };
+  const withCe = (ce: Record<string, number>) =>
+    writeVariant((cfg) => {
+      (cfg as unknown as Record<string, unknown>).chief_engineer = ce;
+    });
+
+  it('loads the chief_engineer role and settings', () => {
+    const config = loadConfig(DEFAULT_PATH);
+    expect(config.roles.chief_engineer).toEqual({ model: 'opus', effort: 'medium' });
+    expect(config.chief_engineer).toEqual({ ...base, daily_token_cap: 400000 });
+  });
+
+  it('rejects an unknown chief_engineer key instead of ignoring the typo', () => {
+    expect(() => loadConfig(withCe({ ...base, silent_agent_minute: 5 }))).toThrowError(/silent_agent_minute/);
+  });
+
+  it('rejects a non-positive chief_engineer value', () => {
+    expect(() => loadConfig(withCe({ ...base, backstop_minutes: 0 }))).toThrowError(/backstop_minutes/);
+  });
+});
+
 describe('clampEffort', () => {
   it('passes efforts at or below the cap through', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
