@@ -34,20 +34,28 @@ export interface SlotOptions {
 
 export type SlotBuilder<T extends BuiltAsset = BuiltAsset> = (options: SlotOptions) => T;
 
-/** The HQ and factory slots also hand back their mesh: the world drives it directly. */
+/** The HQ and factory slots also hand back their mesh for the world's setters (usage, selection). */
 export interface HqAsset extends BuiltAsset {
   mesh: HQMesh;
+  update(state: unknown, timeMs: number): void;
 }
 export interface FactoryAsset extends BuiltAsset {
   mesh: FactoryMesh;
+  update(state: unknown, timeMs: number): void;
 }
 
 const painterlyHq: SlotBuilder<HqAsset> = () => {
   const mesh = new HQMesh();
+  let lastTime: number | null = null;
   return {
     object: mesh.group,
     mesh,
-    update: (_state, timeMs) => mesh.tick(timeMs / 1000),
+    // HQ eases by elapsed seconds, capped so a stalled tab does not jump.
+    update: (_state, timeMs) => {
+      const dt = lastTime === null ? 0 : Math.min((timeMs - lastTime) / 1000, 0.1);
+      lastTime = timeMs;
+      mesh.tick(dt);
+    },
     dispose: () => mesh.dispose(),
   };
 };
@@ -145,15 +153,10 @@ const greyboxLamp: SlotBuilder = () =>
     piece('prop.lamp.head', geo.sphere, M.wallCutTop, [0.5, 0.5, 0.5], [0, 3.2, 0]),
   ]);
 
-/** Pieces with no painterly version yet use the greybox shapes in both styles. */
-const painterly: Record<SlotName, SlotBuilder> = {
+/** Slots with painterly art. The rest have none yet, so painterly shows their greybox shapes. */
+const painterly: Partial<Record<SlotName, SlotBuilder>> = {
   hq: painterlyHq,
   factory: painterlyFactory,
-  figure: greyboxFigure,
-  'vehicle.go-kart': greyboxGoKart,
-  'vehicle.truck': greyboxTruck,
-  'prop.tree': greyboxTree,
-  'prop.lamp': greyboxLamp,
 };
 
 /** Slots with a greybox builder; the rest (hq, factory for now) fall back to the painterly one. */
@@ -165,9 +168,12 @@ const greybox: Partial<Record<SlotName, SlotBuilder>> = {
   'prop.lamp': greyboxLamp,
 };
 
-/** The builder for `slot` in `style`. */
+/** The builder for `slot` in `style`, falling back to the other style's builder. */
 export function getSlot(slot: SlotName, style: AssetStyle): SlotBuilder {
-  return (style === 'greybox' ? greybox[slot] : undefined) ?? painterly[slot];
+  const [own, other] = style === 'greybox' ? [greybox, painterly] : [painterly, greybox];
+  const builder = own[slot] ?? other[slot];
+  if (!builder) throw new Error(`no builder for slot ${slot}`);
+  return builder;
 }
 
 export const buildHq = (style: AssetStyle): HqAsset => getSlot('hq', style)({}) as HqAsset;

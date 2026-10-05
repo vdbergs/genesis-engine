@@ -5,7 +5,13 @@ import { DEFAULT_STYLE, getSlot, parseStyle, SLOT_NAMES, type AssetStyle } from 
 import { GREY, greyboxMaterials } from '../greybox/palette';
 
 const STYLES: AssetStyle[] = ['greybox', 'painterly'];
-const GREYBOX_SLOTS = ['figure', 'vehicle.go-kart', 'vehicle.truck', 'prop.tree', 'prop.lamp'] as const;
+const GREYBOX_SLOTS = [
+  'figure',
+  'vehicle.go-kart',
+  'vehicle.truck',
+  'prop.tree',
+  'prop.lamp',
+] as const;
 
 type Resource = THREE.BufferGeometry | THREE.Material | THREE.Texture;
 
@@ -33,6 +39,37 @@ function trackDisposed(all: Iterable<Resource>): Set<Resource> {
 function fakeCanvas(): HTMLCanvasElement {
   const ctx = new Proxy({}, { get: () => () => ({ width: 0 }), set: () => true });
   return { width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement;
+}
+
+const slotOptions = { factory: busySnapshot.factories[0], createCanvas: fakeCanvas };
+
+type Kind = 'geometry' | 'material' | 'texture';
+// three.js numbers every geometry, material and texture from a per-kind counter.
+const idOf = (r: Resource | THREE.Material): number => (r as unknown as { id: number }).id;
+const kind = (r: Resource): Kind =>
+  r instanceof THREE.BufferGeometry
+    ? 'geometry'
+    : r instanceof THREE.Material
+      ? 'material'
+      : 'texture';
+
+/** The next id three.js hands out per resource kind: a running count of everything allocated. */
+function allocations(): Record<Kind, number> {
+  return {
+    geometry: new THREE.BufferGeometry().id + 1,
+    material: idOf(new THREE.MeshBasicMaterial()) + 1,
+    texture: new THREE.Texture().id + 1,
+  };
+}
+
+/** How many of each kind were allocated since `start`, not counting the probes. */
+function allocated(start: Record<Kind, number>): Record<Kind, number> {
+  const now = allocations();
+  return {
+    geometry: now.geometry - start.geometry - 1,
+    material: now.material - start.material - 1,
+    texture: now.texture - start.texture - 1,
+  };
 }
 
 describe('asset slots', () => {
@@ -80,7 +117,10 @@ describe('asset slots', () => {
     const builds = {
       hq: () => getSlot('hq', 'painterly')({}),
       factory: () =>
-        getSlot('factory', 'painterly')({ factory: busySnapshot.factories[0], createCanvas: fakeCanvas }),
+        getSlot(
+          'factory',
+          'painterly',
+        )({ factory: busySnapshot.factories[0], createCanvas: fakeCanvas }),
     };
     for (const [name, build] of Object.entries(builds)) {
       // A second build shows what is shared module-wide; what only this build holds is its own.
@@ -91,14 +131,20 @@ describe('asset slots', () => {
       expect(owned.length, name).toBeGreaterThan(0);
       const disposed = trackDisposed(owned);
       asset.dispose();
-      expect(owned.filter((r) => !disposed.has(r)).map((r) => r.type), name).toEqual([]);
+      expect(
+        owned.filter((r) => !disposed.has(r)).map((r) => r.type),
+        name,
+      ).toEqual([]);
       reference.dispose();
     }
   });
 
   it('slot update accepts a state and a time', () => {
     const hq = getSlot('hq', 'painterly')({});
-    const factory = getSlot('factory', 'painterly')({
+    const factory = getSlot(
+      'factory',
+      'painterly',
+    )({
       factory: busySnapshot.factories[0],
       createCanvas: fakeCanvas,
     });
@@ -109,6 +155,31 @@ describe('asset slots', () => {
     }
   });
 
+  it('building and disposing a slot leaves geometry, material and texture counts where they started', () => {
+    for (const style of STYLES) {
+      for (const name of SLOT_NAMES) {
+        const label = `${style} ${name}`;
+        const start = allocations();
+        const asset = getSlot(name, style)(slotOptions);
+        const made = [...resources(asset.object)].filter((r) => idOf(r) >= start[kind(r)]);
+        const disposed = trackDisposed(made);
+        asset.dispose();
+        const live = made.filter((r) => !disposed.has(r)).length;
+        expect(live, label).toBe(0);
+        // Greybox shapes are all shared: building one allocates nothing at all.
+        if (GREYBOX_SLOTS.includes(name as (typeof GREYBOX_SLOTS)[number])) {
+          expect(allocated(start), label).toEqual({ geometry: 0, material: 0, texture: 0 });
+        } else {
+          expect(made.length, label).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+
+  it('painterly falls back to the greybox builder for slots without painterly art yet', () => {
+    for (const name of GREYBOX_SLOTS)
+      expect(getSlot(name, 'painterly')).toBe(getSlot(name, 'greybox'));
+  });
 });
 
 describe('?style=', () => {

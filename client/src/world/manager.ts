@@ -15,7 +15,7 @@ import {
   buildHq,
   DEFAULT_STYLE,
   type AssetStyle,
-  type BuiltAsset,
+  type FactoryAsset,
   type HqAsset,
 } from './assets';
 
@@ -29,15 +29,15 @@ const CLICK_SLOP = 5;
 export class WorldManager extends EventTarget {
   readonly hq: HQMesh;
   private readonly hqAsset: HqAsset;
-  private readonly factories = new Map<string, FactoryMesh>();
-  private readonly assets = new Map<string, BuiltAsset>();
+  /** One asset per building: the only place a building is held, so add and remove stay in step. */
+  private readonly factories = new Map<string, FactoryAsset>();
+  private latest = new Map<string, Factory>();
   private slots = new Map<string, number>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly plateWorld = new THREE.Vector3();
   private selected: string | null = null;
   private hovered: string | null = null;
-  private lastTime: number | null = null;
   private downAt: { x: number; y: number } | null = null;
   private readonly detach: () => void;
 
@@ -51,7 +51,7 @@ export class WorldManager extends EventTarget {
     super();
     this.hqAsset = buildHq(style);
     this.hq = this.hqAsset.mesh;
-    scene.add(this.hq.group);
+    scene.add(this.hqAsset.object);
     this.detach = this.listen();
   }
 
@@ -59,6 +59,7 @@ export class WorldManager extends EventTarget {
   sync(factories: readonly Factory[]): void {
     this.hq.setFactories(factories);
     const byId = new Map(factories.map((f) => [f.id, f]));
+    this.latest = byId;
     for (const id of [...this.factories.keys()]) {
       if (!byId.has(id)) this.remove(id);
     }
@@ -66,7 +67,7 @@ export class WorldManager extends EventTarget {
     this.slots = new Map(placements.map((p) => [p.factoryId, p.slot]));
     for (const { factoryId, position } of placements) {
       const factory = byId.get(factoryId)!;
-      const existing = this.factories.get(factoryId);
+      const existing = this.factories.get(factoryId)?.mesh;
       if (existing) {
         existing.setFactory(factory);
         existing.setHqDistance(Math.hypot(position.x, position.z));
@@ -74,7 +75,6 @@ export class WorldManager extends EventTarget {
       }
       const asset = buildFactory(this.style, factory, this.createCanvas);
       const mesh = asset.mesh;
-      this.assets.set(factoryId, asset);
       mesh.group.position.set(position.x, position.y, position.z);
       // The road to HQ is as long as the slot is far from it.
       mesh.setHqDistance(Math.hypot(position.x, position.z));
@@ -83,8 +83,8 @@ export class WorldManager extends EventTarget {
       // So it can be picked before the next render updates matrices.
       mesh.group.updateMatrixWorld(true);
       mesh.group.userData.factoryId = factoryId;
-      this.factories.set(factoryId, mesh);
-      this.scene.add(mesh.group);
+      this.factories.set(factoryId, asset);
+      this.scene.add(asset.object);
     }
   }
 
@@ -99,7 +99,7 @@ export class WorldManager extends EventTarget {
   /** A live world event: `compact` and `clear` send the cleaning crew to the zone. */
   handleEvent(event: WorldEvent): void {
     if (event.kind !== 'compact' && event.kind !== 'clear') return;
-    this.factories.get(event.factory)?.handleEvent(event);
+    this.factories.get(event.factory)?.mesh.handleEvent(event);
   }
 
   /** A `usage_alert` arrived: ring the CEO's phone. */
@@ -109,11 +109,9 @@ export class WorldManager extends EventTarget {
 
   /** Per-frame animation: Needs-you pulse, gauge needle, nameplate size. Call from the render loop. */
   update(timeMs: number): void {
-    const dt = this.lastTime === null ? 0 : Math.min((timeMs - this.lastTime) / 1000, 0.1);
-    this.lastTime = timeMs;
-    this.hq.tick(dt);
-    for (const mesh of this.factories.values()) {
-      mesh.tick(timeMs);
+    this.hqAsset.update([...this.latest.values()], timeMs);
+    for (const [id, { mesh, update }] of this.factories) {
+      update(this.latest.get(id), timeMs);
       mesh.setPlateDistance(
         this.camera.position.distanceTo(mesh.nameplate.getWorldPosition(this.plateWorld)),
       );
@@ -125,7 +123,7 @@ export class WorldManager extends EventTarget {
   }
 
   factory(id: string): FactoryMesh | undefined {
-    return this.factories.get(id);
+    return this.factories.get(id)?.mesh;
   }
 
   get selectedId(): string | null {
@@ -140,7 +138,7 @@ export class WorldManager extends EventTarget {
   factoryAt(ndc: THREE.Vector2): string | null {
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = this.raycaster.intersectObjects(
-      [...this.factories.values()].map((m) => m.group),
+      [...this.factories.values()].map((a) => a.object),
       true,
     );
     for (const hit of hits) {
@@ -154,9 +152,9 @@ export class WorldManager extends EventTarget {
 
   /** Viewport pixel position of a building's middle, or null if unknown or behind the camera. */
   screenPosition(id: string): { x: number; y: number } | null {
-    const mesh = this.factories.get(id);
-    if (!mesh) return null;
-    const p = mesh.group.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 2, 0));
+    const asset = this.factories.get(id);
+    if (!asset) return null;
+    const p = asset.object.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 2, 0));
     p.project(this.camera);
     if (p.z > 1) return null;
     const rect = this.dom.getBoundingClientRect();
@@ -185,23 +183,22 @@ export class WorldManager extends EventTarget {
   dispose(): void {
     this.detach();
     for (const id of [...this.factories.keys()]) this.remove(id);
-    this.scene.remove(this.hq.group);
+    this.scene.remove(this.hqAsset.object);
     this.hqAsset.dispose();
   }
 
   private remove(id: string): void {
-    const mesh = this.factories.get(id);
-    if (!mesh) return;
-    this.scene.remove(mesh.group);
-    this.assets.get(id)?.dispose();
-    this.assets.delete(id);
+    const asset = this.factories.get(id);
+    if (!asset) return;
+    this.scene.remove(asset.object);
+    asset.dispose();
     this.factories.delete(id);
     if (this.hovered === id) this.hover(null);
     if (this.selected === id) this.select(null);
   }
 
   private refreshHighlights(): void {
-    for (const [id, mesh] of this.factories) {
+    for (const [id, { mesh }] of this.factories) {
       mesh.setHighlight(id === this.hovered, id === this.selected);
     }
   }
