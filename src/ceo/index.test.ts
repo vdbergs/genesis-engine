@@ -107,7 +107,7 @@ describe('approveProposal', () => {
     const github = new FakeGitHub();
     const [first, second] = store.add([
       good,
-      { ...good, title: 'Second', ownerChecks: ['Looks right'], dependsOn: [0, 99], labels: ['size:small'] },
+      { ...good, title: 'Second', ownerChecks: ['Looks right'], dependsOn: [0, 7, '#99'], labels: ['size:small'] },
     ]);
     await approveProposal(store, github, second.id);
     await approveProposal(store, github, second.id);
@@ -121,6 +121,46 @@ describe('approveProposal', () => {
     expect(issue.body).toContain(`Depends on #${firstIssue}, #99`);
     expect(issue.labels).toEqual(['size:small', 'ceo:proposed']);
     expect(store.get(second.id)!.status).toBe('filed');
+  });
+
+  it('refuses a rejected proposal and fails a walk through a rejected sibling', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const github = new FakeGitHub();
+    const [first, second] = store.add([good, { ...good, title: 'Second', dependsOn: [0] }]);
+    rejectProposal(store, first.id);
+    await expect(approveProposal(store, github, first.id)).rejects.toThrow('was rejected');
+    await expect(approveProposal(store, github, second.id)).rejects.toThrow('was rejected');
+    expect(await github.listOpenIssues()).toHaveLength(0);
+    expect(store.get(second.id)!.status).toBe('proposed');
+  });
+
+  it('files once when approvals run concurrently', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const github = new FakeGitHub();
+    const [only] = store.add([good]);
+    const results = await Promise.allSettled([
+      approveProposal(store, github, only.id),
+      approveProposal(store, github, only.id),
+    ]);
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+    expect(await github.listOpenIssues()).toHaveLength(1);
+  });
+
+  it('only rejects pending proposals', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const [only] = store.add([good]);
+    await approveProposal(store, new FakeGitHub(), only.id);
+    expect(() => rejectProposal(store, only.id)).toThrow('not pending');
+    expect(store.rejectedTitles()).toEqual([]);
+  });
+
+  it('planProposals reads rejected titles from the store', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const [only] = store.add([good]);
+    rejectProposal(store, only.id);
+    const provider = new FakeProvider([createFakeResponse({ text: '[]' })]);
+    await planProposals({ provider, config: testConfig(), context, store });
+    expect(provider.requests[0].prompt).toContain(good.title);
   });
 });
 

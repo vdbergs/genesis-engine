@@ -8,7 +8,7 @@
 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { approveProposal, rejectProposal, ProposalStore, type StoredProposal } from '../ceo/index.js';
+import { approveProposal, rejectProposal, ProposalStateError, ProposalStore, type StoredProposal } from '../ceo/index.js';
 import type { GitHubClient } from '../github/types.js';
 
 export interface CeoCommandOptions {
@@ -53,6 +53,10 @@ export class CeoCommand {
           return 2;
       }
     } catch (error) {
+      if (error instanceof ProposalStateError) {
+        process.stderr.write(`ceo: ${error.message}\n`);
+        return 1;
+      }
       process.stderr.write(`ceo error: ${error instanceof Error ? error.message : String(error)}\n`);
       return 1;
     }
@@ -88,9 +92,9 @@ export class CeoCommand {
   }
 
   private reject(args: string[]): number {
+    const id = args[0] && !args[0].startsWith('--') ? args[0] : undefined;
     const reasonAt = args.indexOf('--reason');
     const reason = reasonAt >= 0 ? args.slice(reasonAt + 1).join(' ') || undefined : undefined;
-    const id = args.find((a) => !a.startsWith('--'));
     if (!id) {
       this.printUsage();
       return 2;

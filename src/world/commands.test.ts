@@ -689,7 +689,7 @@ describe('handleCommand', () => {
       if (!result.ok) {
         expect(result.error).toMatchObject({
           command: 'ceo.approve',
-          reason: 'github_unavailable',
+          reason: 'proposals_unavailable',
         });
       }
     });

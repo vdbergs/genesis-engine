@@ -153,10 +153,15 @@ export interface PlanOptions {
   provider: ModelProvider;
   config: GenesisConfig;
   context: PlanContext;
+  /** When given, its rejected titles are added to the context. */
+  store?: ProposalStore;
 }
 
 /** Ask the CEO for the next issue proposals; returns only the valid ones. */
-export async function planProposals({ provider, config, context }: PlanOptions): Promise<Proposal[]> {
+export async function planProposals({ provider, config, context: base, store }: PlanOptions): Promise<Proposal[]> {
+  const context: PlanContext = store
+    ? { ...base, rejectedTitles: [...(base.rejectedTitles ?? []), ...store.rejectedTitles()] }
+    : base;
   const role = config.roles.ceo_plan;
   const max = ceoConfig(config).max_proposals;
   const response = await provider.complete({
@@ -268,11 +273,17 @@ export function formatIssueBody(proposal: Proposal, dependsOn: number[] = []): s
   return lines.join('\n');
 }
 
+/** Thrown when a proposal is not in a state the requested action allows. */
+export class ProposalStateError extends Error {}
+
 /**
  * File a proposal as a GitHub issue and mark it filed. Idempotent: an already filed
- * proposal is returned untouched. Dependencies that are indexes into the same batch
- * resolve to that proposal's issue number (filing it first when needed); anything
- * else is taken as an existing issue number. Returns undefined for an unknown id.
+ * proposal is returned untouched. The proposal is marked `approved` before any await,
+ * so a concurrent approval fails instead of filing a duplicate; a failure puts it back
+ * to `proposed`. A rejected proposal (or a rejected or in-flight dependency) throws a
+ * ProposalStateError. Numeric dependencies are indexes into the same batch, filed first
+ * and resolved to their issue numbers; an index with no sibling is dropped. A `#N`
+ * string is an existing issue number. Returns undefined for an unknown id.
  */
 export async function approveProposal(
   store: ProposalStore,
@@ -282,34 +293,51 @@ export async function approveProposal(
 ): Promise<StoredProposal | undefined> {
   const stored = store.get(id);
   if (!stored) return undefined;
-  if (stored.status === 'filed' || seen.has(id)) return stored;
+  if (stored.status === 'filed') return stored;
+  if (stored.status === 'rejected') throw new ProposalStateError(`proposal ${id} was rejected`);
+  if (seen.has(id)) return stored;
+  if (stored.status === 'approved') throw new ProposalStateError(`proposal ${id} is already being approved`);
+  store.setStatus(id, 'approved');
   seen.add(id);
 
-  const dependsOn: number[] = [];
-  for (const dep of stored.proposal.dependsOn) {
-    const n = typeof dep === 'number' ? dep : Number(String(dep).replace(/^#/, ''));
-    if (!Number.isInteger(n)) continue;
-    const sibling =
-      stored.batch !== undefined
-        ? store.list().find((p) => p.batch === stored.batch && p.index === n && p.id !== id)
-        : undefined;
-    if (sibling) {
+  try {
+    const dependsOn: number[] = [];
+    for (const dep of stored.proposal.dependsOn) {
+      if (typeof dep === 'string' && dep.trim().startsWith('#')) {
+        const issue = Number(dep.trim().slice(1));
+        if (Number.isInteger(issue)) dependsOn.push(issue);
+        continue;
+      }
+      const index = Number(dep);
+      if (!Number.isInteger(index)) continue;
+      const sibling =
+        stored.batch !== undefined
+          ? store.list().find((p) => p.batch === stored.batch && p.index === index && p.id !== id)
+          : undefined;
+      if (!sibling) continue;
       const filed = await approveProposal(store, github, sibling.id, seen);
       if (filed?.issue !== undefined) dependsOn.push(filed.issue);
-    } else {
-      dependsOn.push(n);
     }
-  }
 
-  const issue = await github.createIssue({
-    title: stored.proposal.title,
-    body: formatIssueBody(stored.proposal, dependsOn),
-    labels: [...stored.proposal.labels, 'ceo:proposed'],
-  });
-  return store.setStatus(id, 'filed', issue.number);
+    const issue = await github.createIssue({
+      title: stored.proposal.title,
+      body: formatIssueBody(stored.proposal, dependsOn),
+      labels: [...stored.proposal.labels, 'ceo:proposed'],
+    });
+    return store.setStatus(id, 'filed', issue.number);
+  } catch (error) {
+    store.setStatus(id, 'proposed');
+    throw error;
+  }
 }
 
-/** Mark a proposal rejected; its title is not proposed again. Returns undefined for an unknown id. */
+/**
+ * Mark a pending proposal rejected; its title is not proposed again. Returns undefined
+ * for an unknown id and throws a ProposalStateError for one that is no longer pending.
+ */
 export function rejectProposal(store: ProposalStore, id: string, reason?: string): StoredProposal | undefined {
+  const stored = store.get(id);
+  if (!stored) return undefined;
+  if (stored.status !== 'proposed') throw new ProposalStateError(`proposal ${id} is ${stored.status}, not pending`);
   return store.setStatus(id, 'rejected', undefined, reason);
 }
