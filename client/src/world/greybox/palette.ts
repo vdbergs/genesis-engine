@@ -41,6 +41,14 @@ export const greyboxMaterials = {
   floorDim: flat(GREY.floorDim),
   furniture: flat(GREY.furniture),
   figure: flat(GREY.figure),
+  /** White, tinted per vertex with the greys above: merged shells draw many greys in one call. */
+  vertexGrey: new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    flatShading: true,
+    roughness: 1,
+    metalness: 0,
+  }),
   gaugeGreen: flat(STATE.gaugeGreen),
   gaugeAmber: flat(STATE.gaugeAmber),
   gaugeRed: flat(STATE.gaugeRed),
