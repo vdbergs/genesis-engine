@@ -1,0 +1,36 @@
+name: Visual PR
+
+# A PR ticked "Visual" must show its screenshot next to the reference it targets
+# (see .github/pull_request_template.md). Other PRs pass untouched.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+jobs:
+  reference-comparison:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a reference comparison on visual PRs
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if ! printf '%s' "$BODY" | grep -Eqi '^- \[x\] Visual'; then
+            echo "Not a visual PR."
+            exit 0
+          fi
+          section=$(printf '%s' "$BODY" | sed -n '/^## Reference comparison/,/^## Testing/p')
+          reference=$(printf '%s\n' "$section" | grep -E '^Reference:' | sed -E 's/^Reference:[[:space:]]*//; s/<!--.*-->//' | tr -d '[:space:]')
+          if [ -z "$reference" ]; then
+            echo "::error::Visual PRs need a 'Reference:' line naming the reference they target (or 'No reference: <why>')."
+            exit 1
+          fi
+          images=$(printf '%s\n' "$section" | grep -Eo '!\[[^]]*\]\([^)]+\)|<img [^>]*>' | wc -l)
+          if printf '%s' "$reference" | grep -Eqi '^noreference'; then
+            needed=1
+          else
+            needed=2
+          fi
+          if [ "$images" -lt "$needed" ]; then
+            echo "::error::Visual PRs need the reference image and your screenshot side by side in the 'Reference comparison' table (found $images image(s), need $needed)."
+            exit 1
+          fi

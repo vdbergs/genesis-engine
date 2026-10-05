@@ -9,6 +9,7 @@
  */
 import {
   CheckState,
+  CreateIssueOptions,
   GitHubClient,
   GitHubError,
   GitHubIssue,
@@ -128,6 +129,15 @@ export class OctokitGitHubClient implements GitHubClient {
       `/repos/${this.owner}/${this.repo}/issues/${issueOrPrNumber}/comments`,
       { body },
     );
+  }
+
+  async createIssue(options: CreateIssueOptions): Promise<GitHubIssue> {
+    const issue = await this.request<RestIssue>('POST', `/repos/${this.owner}/${this.repo}/issues`, {
+      title: options.title,
+      body: options.body ?? '',
+      labels: options.labels ?? [],
+    });
+    return this.toIssue(issue);
   }
 
   async openPullRequest(options: OpenPullRequestOptions): Promise<GitHubPullRequest> {

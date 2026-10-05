@@ -83,6 +83,9 @@ describe('pickNextIssue', () => {
       },
       mergePullRequest: async () => {},
       closeIssue: async () => {},
+      createIssue: async () => {
+        throw new Error('Not implemented');
+      },
     };
   }
 

@@ -24,6 +24,7 @@ describe('RunLoop', () => {
       getPullRequestChecks: vi.fn(),
       mergePullRequest: vi.fn(),
       closeIssue: vi.fn(),
+      createIssue: vi.fn(),
     };
 
     mockRunner = new FakeIssueRunner('success');

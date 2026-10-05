@@ -2,6 +2,7 @@ import type { WorldCommand, CommandResult } from '@world/commands';
 import { DEFAULT_SERVER, ServerApi, type WorldApi } from './api';
 import { ServerConfigApi, FixtureConfigApi, type ConfigApi } from './config-api';
 import { Connection } from './connection';
+import { FixtureReferencesApi, ServerReferencesApi, type ReferencesApi } from './references-api';
 import { FixturePlayer, isFixtureName, type FixtureName } from './fixture';
 import { WorldStore } from './store';
 
@@ -11,6 +12,7 @@ export * from './connection';
 export * from './fixture';
 export * from './config-api';
 export * from './config-diff';
+export * from './references-api';
 
 export interface WorldData {
   store: WorldStore;
@@ -18,6 +20,8 @@ export interface WorldData {
   sendCommand(command: WorldCommand): Promise<CommandResult>;
   /** The config endpoint the manager's console edits (a fake one in fixture mode). */
   config: ConfigApi;
+  /** The reference board the References panel shows (kept in memory in fixture mode). */
+  references: ReferencesApi;
   stop(): void;
 }
 
@@ -54,6 +58,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
   const fixtureParam = params.get('fixture');
 
   const fixtureConfig = new FixtureConfigApi(browserStorage());
+  const fixtureReferences = new FixtureReferencesApi();
   const playFixture = (name: FixtureName): WorldData => {
     const player = new FixturePlayer(name, store);
     player.start();
@@ -61,6 +66,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       store,
       sendCommand: (c) => player.sendCommand(c),
       config: fixtureConfig,
+      references: fixtureReferences,
       stop: () => player.stop(),
     };
   };
@@ -70,6 +76,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
   const baseUrl = resolveServer(params.get('server'));
   const server = api ?? new ServerApi({ baseUrl });
   const serverConfig = new ServerConfigApi({ baseUrl });
+  const serverReferences = new ServerReferencesApi({ baseUrl });
   let fallback: FixturePlayer | null = null;
   const connection = new Connection(server, store, {
     onInitialFailure: () => {
@@ -84,6 +91,11 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
     config: {
       getConfig: () => (fallback ? fixtureConfig : serverConfig).getConfig(),
       saveConfig: (r) => (fallback ? fixtureConfig : serverConfig).saveConfig(r),
+    },
+    references: {
+      list: () => (fallback ? fixtureReferences : serverReferences).list(),
+      add: (r) => (fallback ? fixtureReferences : serverReferences).add(r),
+      imageUrl: (ref) => (fallback ? fixtureReferences : serverReferences).imageUrl(ref),
     },
     stop: () => {
       connection.stop();

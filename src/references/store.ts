@@ -1,130 +1,97 @@
-/** Store for reference metadata and state. */
+/** Reads the reference board from the files in the references folder. The files are the only state. */
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import type { Reference } from './types.js';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Reference, ReferenceStatus } from './types.js';
 
-/** Reads and manages reference metadata. */
+/** Marker the brief stub carries until the CEO replaces it with the real brief. */
+export const BRIEF_STUB_MARKER = '<!-- brief-stub -->';
+
+const IMAGE_FILE = /^(\d+)-(.+)\.(png|jpe?g)$/i;
+
+/** Parse a filename like "04-factory-cutaway.png" into its number and name. */
+export function parseImageFileName(filename: string): { number: number; name: string } | null {
+  const match = IMAGE_FILE.exec(filename);
+  if (!match) return null;
+  return { number: Number.parseInt(match[1], 10), name: match[2] };
+}
+
+/** Derive a status from a brief's text: the stub marker means new, "**Status:** applied" means applied. */
+export function briefStatus(brief: string | null): ReferenceStatus {
+  if (brief === null) return 'new';
+  if (brief.includes(BRIEF_STUB_MARKER)) return 'new';
+  if (/^\*\*Status:\*\*\s*applied\b/im.test(brief)) return 'applied';
+  return 'briefed';
+}
+
+/** Issue numbers named on the brief's "**Issues:**" line. */
+export function briefIssues(brief: string | null): number[] {
+  const line = brief?.match(/^\*\*Issues:\*\*(.*)$/im)?.[1] ?? '';
+  const numbers = [...line.matchAll(/#(\d+)/g)].map((m) => Number.parseInt(m[1], 10));
+  return [...new Set(numbers)];
+}
+
+/** The date on the brief's "**Added:**" line, if any. */
+export function briefAdded(brief: string | null): string | null {
+  return brief?.match(/^\*\*Added:\*\*\s*(\d{4}-\d{2}-\d{2})/im)?.[1] ?? null;
+}
+
+/** Largest reference number used by any file in a folder (0 when none). */
+export function highestNumber(referencesDir: string): number {
+  if (!existsSync(referencesDir)) return 0;
+  let max = 0;
+  for (const file of readdirSync(referencesDir)) {
+    const match = /^(\d+)-/.exec(file);
+    if (match) max = Math.max(max, Number.parseInt(match[1], 10));
+  }
+  return max;
+}
+
+/** Reads references from a references folder. */
 export class ReferenceStore {
-  private referencesDir: string;
-  private stateFilePath: string;
+  private readonly referencesDir: string;
 
-  constructor(options: { referencesDir: string; stateDir: string }) {
+  constructor(options: { referencesDir: string }) {
     this.referencesDir = options.referencesDir;
-    this.stateFilePath = join(options.stateDir, 'references.json');
   }
 
-  /** Get the next reference number (zero-padded to 2 digits). */
+  /** The next free reference number, zero-padded to at least two digits. */
   getNextNumber(): string {
-    try {
-      const files = readdirSync(this.referencesDir);
-      let maxNum = 0;
-
-      for (const file of files) {
-        const match = file.match(/^(\d{2})-/);
-        if (match) {
-          const num = parseInt(match[1], 10);
-          if (num > maxNum) {
-            maxNum = num;
-          }
-        }
-      }
-
-      return String(maxNum + 1).padStart(2, '0');
-    } catch {
-      return '01';
-    }
+    return String(highestNumber(this.referencesDir) + 1).padStart(2, '0');
   }
 
-  /** Parse a filename like "04-factory-cutaway.png" into name and number. */
-  parseFileName(filename: string): { number: string; name: string } | null {
-    const match = filename.match(/^(\d{2})-(.+)\.(png|jpg|jpeg|svg)$/i);
-    if (!match) {
-      return null;
-    }
-    return { number: match[1], name: match[2] };
-  }
-
-  /** List all references found in the references directory. */
+  /** All references in the folder, by number. */
   listReferences(): Reference[] {
-    try {
-      const files = readdirSync(this.referencesDir);
-      const refs: Reference[] = [];
+    if (!existsSync(this.referencesDir)) return [];
+    const refs: Reference[] = [];
+    for (const file of readdirSync(this.referencesDir)) {
+      const parsed = parseImageFileName(file);
+      if (!parsed) continue;
 
-      for (const file of files) {
-        if (!file.endsWith('.png') && !file.endsWith('.jpg') && !file.endsWith('.jpeg')) {
-          continue;
-        }
-
-        const parsed = this.parseFileName(file);
-        if (!parsed) {
-          continue;
-        }
-
-        const mdFile = `${parsed.number}-${parsed.name}.md`;
-        const mdPath = join(this.referencesDir, mdFile);
-
-        let status: 'new' | 'briefed' | 'applied' = 'new';
-        let briefComplete = false;
-        let stylesUpdated = false;
-
-        try {
-          const mdContent = readFileSync(mdPath, 'utf8');
-          // Check if brief is completed (has content beyond the stub)
-          if (mdContent.length > 200 && mdContent.includes('## Take from it')) {
-            briefComplete = true;
-            status = 'briefed';
-          }
-          // Check if styles have been updated (this would need to track asset-list/style-guide changes)
-          if (mdContent.includes('applied') || mdContent.includes('style-guide')) {
-            stylesUpdated = true;
-            status = 'applied';
-          }
-        } catch {
-          // MD file doesn't exist yet or couldn't be read
-        }
-
-        refs.push({
-          number: parseInt(parsed.number, 10),
-          name: parsed.name,
-          status,
-          addedAt: new Date().toISOString(),
-          issueNumbers: [],
-          briefComplete,
-          stylesUpdated,
-        });
+      const briefFile = `${file.replace(/\.[^.]+$/, '')}.md`;
+      let brief: string | null = null;
+      try {
+        brief = readFileSync(join(this.referencesDir, briefFile), 'utf8');
+      } catch {
+        // No brief yet: the reference is new.
       }
 
-      return refs.sort((a, b) => a.number - b.number);
-    } catch {
-      return [];
+      refs.push({
+        number: parsed.number,
+        name: parsed.name,
+        status: briefStatus(brief),
+        addedAt:
+          briefAdded(brief) ?? statSync(join(this.referencesDir, file)).mtime.toISOString().slice(0, 10),
+        issueNumbers: briefIssues(brief),
+        imageFile: file,
+        briefFile,
+      });
     }
+    return refs.sort((a, b) => a.number - b.number);
   }
 
-  /** Get a reference by number. */
+  /** A reference by number, or null. */
   getReference(number: number): Reference | null {
-    const refs = this.listReferences();
-    return refs.find((r) => r.number === number) ?? null;
-  }
-
-  /** Save reference metadata to state. */
-  saveReference(ref: Reference): void {
-    let state: { references: Reference[] } = { references: [] };
-    try {
-      const content = readFileSync(this.stateFilePath, 'utf8');
-      state = JSON.parse(content);
-    } catch {
-      // File doesn't exist or is invalid, start fresh
-    }
-
-    const existing = state.references.findIndex((r) => r.number === ref.number);
-    if (existing >= 0) {
-      state.references[existing] = ref;
-    } else {
-      state.references.push(ref);
-    }
-
-    mkdirSync(dirname(this.stateFilePath), { recursive: true });
-    writeFileSync(this.stateFilePath, JSON.stringify(state, null, 2));
+    return this.listReferences().find((r) => r.number === number) ?? null;
   }
 }
