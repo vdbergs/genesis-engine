@@ -1,0 +1,41 @@
+/**
+ * Greybox palette: neutral light-to-mid greys plus the state colours. Shared
+ * flat `MeshStandardMaterial`s (no textures); never disposed per asset.
+ */
+import * as THREE from 'three';
+import { GE } from '../palette';
+
+export const GREY = {
+  ground: 0xdcdcdc,
+  floor: 0xc4c4c4,
+  wall: 0xb4b4b4,
+  wallCutTop: 0xd0d0d0,
+  furniture: 0x9c9c9c,
+  figure: 0xa8a8a8,
+} as const;
+
+/** The only colours allowed in greybox: status, so the mechanics stay readable. */
+export const STATE = {
+  gaugeGreen: GE.gaugeGreen,
+  gaugeAmber: GE.gaugeAmber,
+  gaugeRed: GE.gaugeRed,
+  needsYou: GE.needsYou,
+  dim: GE.dim,
+} as const;
+
+const flat = (color: number): THREE.MeshStandardMaterial =>
+  new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 1, metalness: 0 });
+
+export const greyboxMaterials = {
+  ground: flat(GREY.ground),
+  floor: flat(GREY.floor),
+  wall: flat(GREY.wall),
+  wallCutTop: flat(GREY.wallCutTop),
+  furniture: flat(GREY.furniture),
+  figure: flat(GREY.figure),
+  gaugeGreen: flat(STATE.gaugeGreen),
+  gaugeAmber: flat(STATE.gaugeAmber),
+  gaugeRed: flat(STATE.gaugeRed),
+  needsYou: flat(STATE.needsYou),
+  dim: flat(STATE.dim),
+} as const;

@@ -9,7 +9,15 @@
 import * as THREE from 'three';
 import type { Factory, Usage, WorldEvent } from '@world/types';
 import { placeFactories } from './layout';
-import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from './meshes';
+import { defaultCanvas, type FactoryMesh, type HQMesh, type CanvasFactory } from './meshes';
+import {
+  buildFactory,
+  buildHq,
+  DEFAULT_STYLE,
+  type AssetStyle,
+  type BuiltAsset,
+  type HqAsset,
+} from './assets';
 
 export interface SelectDetail {
   factoryId: string | null;
@@ -19,8 +27,10 @@ export interface SelectDetail {
 const CLICK_SLOP = 5;
 
 export class WorldManager extends EventTarget {
-  readonly hq = new HQMesh();
+  readonly hq: HQMesh;
+  private readonly hqAsset: HqAsset;
   private readonly factories = new Map<string, FactoryMesh>();
+  private readonly assets = new Map<string, BuiltAsset>();
   private slots = new Map<string, number>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -36,8 +46,11 @@ export class WorldManager extends EventTarget {
     private readonly camera: THREE.Camera,
     private readonly dom: HTMLElement,
     private readonly createCanvas: CanvasFactory = defaultCanvas,
+    private readonly style: AssetStyle = DEFAULT_STYLE,
   ) {
     super();
+    this.hqAsset = buildHq(style);
+    this.hq = this.hqAsset.mesh;
     scene.add(this.hq.group);
     this.detach = this.listen();
   }
@@ -59,7 +72,9 @@ export class WorldManager extends EventTarget {
         existing.setHqDistance(Math.hypot(position.x, position.z));
         continue;
       }
-      const mesh = new FactoryMesh(factory, this.createCanvas);
+      const asset = buildFactory(this.style, factory, this.createCanvas);
+      const mesh = asset.mesh;
+      this.assets.set(factoryId, asset);
       mesh.group.position.set(position.x, position.y, position.z);
       // The road to HQ is as long as the slot is far from it.
       mesh.setHqDistance(Math.hypot(position.x, position.z));
@@ -171,14 +186,15 @@ export class WorldManager extends EventTarget {
     this.detach();
     for (const id of [...this.factories.keys()]) this.remove(id);
     this.scene.remove(this.hq.group);
-    this.hq.dispose();
+    this.hqAsset.dispose();
   }
 
   private remove(id: string): void {
     const mesh = this.factories.get(id);
     if (!mesh) return;
     this.scene.remove(mesh.group);
-    mesh.dispose();
+    this.assets.get(id)?.dispose();
+    this.assets.delete(id);
     this.factories.delete(id);
     if (this.hovered === id) this.hover(null);
     if (this.selected === id) this.select(null);
