@@ -195,6 +195,10 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
     testOutput,
     ...extra,
   });
+  const errorResult = (cause: unknown): WorkerResult => {
+    const mapped = mapAgentError(cause);
+    return result('error', { errorCode: mapped.code, errorDetail: mapped.message });
+  };
 
   while (turns < turnLimit) {
     if (stop?.aborted) {
@@ -248,7 +252,12 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
       if (stop?.aborted) {
         return result('stopped');
       }
-      return result('error', { errorCode: mapAgentError(sessionError ?? error).code });
+      // Claude Code throws when a resumed session runs out of turns; that is the
+      // ladder's turn limit (escalate), not a provider failure.
+      if (/maximum number of turns/i.test(errorText(error))) {
+        return result('turn_limit');
+      }
+      return errorResult(sessionError ?? error);
     }
 
     turns += Math.max(1, turnIds.size);
@@ -256,7 +265,7 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
       return result('stopped');
     }
     if (!finished) {
-      return result('error', { errorCode: mapAgentError(sessionError ?? 'no result').code });
+      return errorResult(sessionError ?? 'no result');
     }
 
     const usage = resultUsage(finished);
@@ -268,7 +277,7 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
     }
     if (finished.subtype !== 'success' || finished.is_error) {
       const detail = finished.subtype === 'success' ? finished.result : finished.errors.join('; ');
-      return result('error', { errorCode: mapAgentError(sessionError ?? detail).code });
+      return errorResult(sessionError ?? detail);
     }
 
     // The model says it is done: run the tests to verify.
@@ -282,4 +291,8 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
   }
 
   return result('turn_limit');
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

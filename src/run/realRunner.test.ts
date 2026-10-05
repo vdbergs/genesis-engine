@@ -65,7 +65,7 @@ describe('RoutingProvider', () => {
 });
 
 describe('createRealIssueRunner', () => {
-  const github = {} as GitHubClient;
+  const github = { removeLabel: vi.fn(async () => {}) } as unknown as GitHubClient;
   const notifier: Notifier = { send: vi.fn(async () => {}) };
   const workspace = {} as IssueWorkspace;
 
@@ -103,6 +103,22 @@ describe('createRealIssueRunner', () => {
         workspace, provider: new FakeProvider([]), worker: vi.fn(), run,
       });
       expect(await runner.run(issue, new AbortController().signal)).toBe('failure');
+    }
+  });
+
+  it('clears in-progress labels when a run errors or stops', async () => {
+    const removeLabel = vi.fn(async () => {});
+    const gh = { removeLabel } as unknown as GitHubClient;
+    for (const outcome of ['error', 'stopped'] as const) {
+      removeLabel.mockClear();
+      const runner = createRealIssueRunner({
+        config: testConfig(), github: gh, notifier, factoryId: 'default', repoRoot: '.', shouldPause: () => false,
+        workspace, provider: new FakeProvider([]), worker: vi.fn(), run: vi.fn(async () => ({ outcome, message: outcome })),
+      });
+      await runner.run(issue, new AbortController().signal);
+      expect(removeLabel.mock.calls.map((c) => (c as unknown as [number, string])[1]).sort()).toEqual(
+        ['genesis:approved', 'genesis:review', 'genesis:working'],
+      );
     }
   });
 
