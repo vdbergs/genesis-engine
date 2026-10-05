@@ -102,7 +102,6 @@ export function mountHqPanel(
       }
       const btn = li.firstElementChild as HTMLButtonElement;
       btn.textContent = `${f.name} (${f.isOpen ? 'open' : 'closed'})`;
-      btn.setAttribute('aria-label', `Open panel for ${f.name}`);
     }
   };
   render();

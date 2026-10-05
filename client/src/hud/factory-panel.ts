@@ -1,6 +1,7 @@
 import type { WorldStore } from '../data';
 import { factoryIssues, factorySwitchCommand, type CommandSink } from './controls';
-import { el } from './dom';
+import { el, modalShell } from './dom';
+import { makeModal } from './modal';
 
 export interface FactoryPanel {
   /** `focus: false` shows the panel without taking focus (selection from the scene). */
@@ -19,11 +20,11 @@ export function mountFactoryPanel(
   sink: CommandSink,
   returnFocusTo?: HTMLElement,
 ): FactoryPanel {
-  const panel = el('section', { cls: 'ge-panel ge-factory-panel', testid: 'factory-panel' });
-  panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-labelledby', 'ge-factory-title');
-  panel.tabIndex = -1;
-  panel.hidden = true;
+  const { backdrop, dialog: panel } = modalShell(root, {
+    cls: 'ge-factory-panel',
+    testid: 'factory-panel',
+    titleId: 'ge-factory-title',
+  });
 
   const title = el('h2', { cls: 'ge-factory-title', testid: 'factory-title' });
   title.id = 'ge-factory-title';
@@ -75,10 +76,10 @@ export function mountFactoryPanel(
     section('Dock queue', dock),
   );
   panel.append(head, content);
-  root.append(panel);
+
+  const modal = makeModal(panel, backdrop, { focusDialog: true });
 
   let factoryId: string | null = null;
-  let opener: HTMLElement | null = null;
 
   function render(): void {
     const state = store.getState();
@@ -126,12 +127,6 @@ export function mountFactoryPanel(
       dock.append(el('li', { cls: 'ge-factory-empty', text: 'Dock is empty.' }));
   }
 
-  const onKey = (e: KeyboardEvent): void => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
-    e.preventDefault();
-    close();
-  };
-
   toggle.addEventListener('change', () => {
     if (!factoryId) return;
     const id = factoryId;
@@ -145,37 +140,28 @@ export function mountFactoryPanel(
       .finally(() => {
         toggle.disabled = false;
         // State changes only when the server's events come back; until then show the real one.
-        if (!panel.hidden && factoryId === id) render();
+        if (factoryId === id) render();
       });
   });
   closeBtn.addEventListener('click', () => close());
   const unsubscribe = store.subscribe('factories', () => {
-    if (!panel.hidden) render();
+    if (modal.isOpen()) render();
   });
 
   function open(id: string, options: { focus?: boolean } = {}): void {
-    if (panel.hidden) {
-      const active = document.activeElement;
-      opener =
-        active instanceof HTMLElement && active !== document.body
-          ? active
-          : (returnFocusTo ?? null);
-      document.addEventListener('keydown', onKey);
-    }
     if (factoryId !== id) error.textContent = '';
     factoryId = id;
-    panel.hidden = false;
     render();
-    if (!panel.hidden && options.focus !== false) panel.focus();
+    if (options.focus !== false) {
+      const active = document.activeElement;
+      if (!modal.isOpen() && (!active || active === document.body)) returnFocusTo?.focus();
+      modal.open();
+    }
   }
 
   function close(): void {
-    if (panel.hidden) return;
-    panel.hidden = true;
     factoryId = null;
-    document.removeEventListener('keydown', onKey);
-    if (opener?.isConnected) opener.focus();
-    opener = null;
+    modal.close();
   }
 
   return {
@@ -183,8 +169,8 @@ export function mountFactoryPanel(
     close,
     destroy() {
       unsubscribe();
-      document.removeEventListener('keydown', onKey);
-      panel.remove();
+      modal.close();
+      backdrop.remove();
     },
   };
 }
