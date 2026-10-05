@@ -6,9 +6,11 @@ import * as THREE from 'three';
 import type { Factory } from '@world/types';
 import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from '../meshes';
 import { greyboxMaterials as M } from '../greybox/palette';
+import { geo, piece, type Vec3 } from '../greybox/shapes';
+import { GreyboxHq, type HqControl } from '../greybox/hq';
 import { DEFAULT_STYLE, parseStyle, type AssetStyle } from './style';
 
-export { DEFAULT_STYLE, parseStyle, type AssetStyle };
+export { DEFAULT_STYLE, parseStyle, type AssetStyle, type HqControl };
 
 export const SLOT_NAMES = [
   'hq',
@@ -36,7 +38,7 @@ export type SlotBuilder<T extends BuiltAsset = BuiltAsset> = (options: SlotOptio
 
 /** The HQ and factory slots also hand back their mesh for the world's setters (usage, selection). */
 export interface HqAsset extends BuiltAsset {
-  mesh: HQMesh;
+  mesh: HqControl;
   update(state: unknown, timeMs: number): void;
 }
 export interface FactoryAsset extends BuiltAsset {
@@ -60,6 +62,22 @@ const painterlyHq: SlotBuilder<HqAsset> = () => {
   };
 };
 
+const greyboxHq: SlotBuilder<HqAsset> = () => {
+  const mesh = new GreyboxHq();
+  let lastTime: number | null = null;
+  return {
+    object: mesh.object,
+    mesh,
+    // Same capped easing as the painterly HQ: a stalled tab does not jump the baler.
+    update: (_state, timeMs) => {
+      const dt = lastTime === null ? 0 : Math.min((timeMs - lastTime) / 1000, 0.1);
+      lastTime = timeMs;
+      mesh.tick(dt);
+    },
+    dispose: () => mesh.dispose(),
+  };
+};
+
 const painterlyFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas }) => {
   if (!factory) throw new Error('the factory slot needs a factory');
   const mesh = new FactoryMesh(factory, createCanvas ?? defaultCanvas);
@@ -70,32 +88,6 @@ const painterlyFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas }) 
     dispose: () => mesh.dispose(),
   };
 };
-
-// Shared greybox geometry and palette materials: assets own nothing, so there is nothing to free.
-const geo = {
-  box: new THREE.BoxGeometry(1, 1, 1),
-  sphere: new THREE.SphereGeometry(0.5, 16, 12),
-  cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, 16),
-  cone: new THREE.ConeGeometry(0.5, 1, 16),
-};
-
-type Vec3 = [number, number, number];
-
-function piece(
-  name: string,
-  geometry: THREE.BufferGeometry,
-  material: THREE.Material,
-  size: Vec3,
-  position: Vec3,
-): THREE.Mesh {
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = name;
-  mesh.scale.set(...size);
-  mesh.position.set(...position);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
 
 function shapes(name: string, parts: THREE.Mesh[]): BuiltAsset {
   const object = new THREE.Group();
@@ -159,8 +151,9 @@ const painterly: Partial<Record<SlotName, SlotBuilder>> = {
   factory: painterlyFactory,
 };
 
-/** Slots with a greybox builder; the rest (hq, factory for now) fall back to the painterly one. */
+/** Slots with a greybox builder; the rest (factory for now) fall back to the painterly one. */
 const greybox: Partial<Record<SlotName, SlotBuilder>> = {
+  hq: greyboxHq,
   figure: greyboxFigure,
   'vehicle.go-kart': greyboxGoKart,
   'vehicle.truck': greyboxTruck,

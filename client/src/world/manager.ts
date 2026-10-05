@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import type { Factory, Usage, WorldEvent } from '@world/types';
 import type { VisitState } from './visits';
 import { placeFactories } from './layout';
-import { defaultCanvas, type FactoryMesh, type HQMesh, type CanvasFactory } from './meshes';
+import { defaultCanvas, type FactoryMesh, type CanvasFactory } from './meshes';
 import {
   buildFactory,
   buildHq,
@@ -18,6 +18,7 @@ import {
   type AssetStyle,
   type FactoryAsset,
   type HqAsset,
+  type HqControl,
 } from './assets';
 
 export interface SelectDetail {
@@ -28,7 +29,7 @@ export interface SelectDetail {
 const CLICK_SLOP = 5;
 
 export class WorldManager extends EventTarget {
-  readonly hq: HQMesh;
+  readonly hq: HqControl;
   private readonly hqAsset: HqAsset;
   /** One asset per building: the only place a building is held, so add and remove stay in step. */
   private readonly factories = new Map<string, FactoryAsset>();
