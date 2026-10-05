@@ -214,6 +214,11 @@ export class GenesisServer {
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/ceo/chat') {
+        await this.handleCeoChat(req, res);
+        return;
+      }
+
       // Try to serve static files if staticDir is configured
       if (req.method === 'GET' && this.serveConfig.staticDir) {
         await this.handleStaticFile(pathname, res);
@@ -642,6 +647,102 @@ export class GenesisServer {
       req.on('error', () => {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: 'Request error' }));
+        resolve();
+      });
+    });
+  }
+
+  /** Handle POST /api/ceo/chat: answer a message from the owner. */
+  private async handleCeoChat(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const origin = req.headers.origin;
+    if (!this.isAllowedOrigin(origin)) {
+      this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+
+    const { chatStore, provider } = this.deps;
+    if (!chatStore || !provider) {
+      this.sendJson(req, res, 501, { ok: false, error: 'CEO chat is not available' });
+      return;
+    }
+
+    return new Promise<void>((resolve) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
+      req.on('end', async () => {
+        try {
+          const body = Buffer.concat(chunks).toString('utf-8');
+          const parsed = JSON.parse(body) as unknown;
+
+          if (!parsed || typeof parsed !== 'object' || typeof (parsed as { message?: unknown }).message !== 'string') {
+            this.sendJson(req, res, 400, { ok: false, error: 'message is required' });
+            resolve();
+            return;
+          }
+
+          const userMessage = (parsed as { message: string }).message.trim();
+          if (!userMessage) {
+            this.sendJson(req, res, 400, { ok: false, error: 'message cannot be empty' });
+            resolve();
+            return;
+          }
+
+          const { completeChat } = await import('../ceo/chat.js');
+          const snapshot = await this.currentSnapshot();
+
+          // Open issues come from GitHub when it is configured; a failure leaves the list empty.
+          const openIssues = await (this.deps.github?.listOpenIssues() ?? Promise.resolve([])).catch(() => []);
+          const openIssueTitles = openIssues.map((i) => i.title);
+          const roadmapRoot = this.deps.references?.repoRoot ?? process.cwd();
+          let roadmap = '';
+          try {
+            roadmap = readFileSync(nodePath.join(roadmapRoot, 'docs', 'roadmap.md'), 'utf-8');
+          } catch {
+            // No roadmap file: the planner says so in its prompt.
+          }
+
+          const chatContext = {
+            snapshot: JSON.stringify(
+              {
+                factories: snapshot.factories.map((f) => ({ id: f.id, isOpen: f.isOpen, nameplate: f.nameplate })),
+                usage: snapshot.hq.usage,
+                recentEvents: snapshot.events.slice(0, 20),
+              },
+              null,
+              2,
+            ),
+            openIssueTitles,
+            mergedPrTitles: [],
+            pendingProposalTitles: snapshot.proposals?.map((p) => p.title) ?? [],
+          };
+
+          const reply = await completeChat({
+            provider,
+            config: this.deps.config,
+            store: chatStore,
+            context: chatContext,
+            userMessage,
+            proposalStore: this.deps.proposalStore,
+            planContext: {
+              roadmap,
+              openIssueTitles,
+              mergedPrTitles: chatContext.mergedPrTitles,
+              needsYou: [],
+            },
+          });
+
+          this.sendJson(req, res, 200, { ok: true, reply });
+          this.drainEventLog();
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          this.sendJson(req, res, 500, { ok: false, error: message });
+        }
+        resolve();
+      });
+      req.on('error', () => {
+        this.sendJson(req, res, 400, { ok: false, error: 'Request error' });
         resolve();
       });
     });

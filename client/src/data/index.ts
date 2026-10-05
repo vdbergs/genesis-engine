@@ -22,6 +22,8 @@ export interface WorldData {
   config: ConfigApi;
   /** The reference board the References panel shows (kept in memory in fixture mode). */
   references: ReferencesApi;
+  /** The server the page talks to; undefined in fixture mode. */
+  serverUrl?: string;
   stop(): void;
 }
 
@@ -100,6 +102,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       getConfig: () => (fallback ? fixtureConfig : serverConfig).getConfig(),
       saveConfig: (r) => (fallback ? fixtureConfig : serverConfig).saveConfig(r),
     },
+    serverUrl: baseUrl,
     references: {
       list: () => (fallback ? fixtureReferences : serverReferences).list(),
       add: (r) => (fallback ? fixtureReferences : serverReferences).add(r),

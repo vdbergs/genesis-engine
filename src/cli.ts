@@ -18,6 +18,9 @@ import { ReferencesCommand } from './commands/references.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from './approvals/index.js';
 import { CeoCommand } from './commands/ceo.js';
 import { ProposalStore } from './ceo/index.js';
+import { ChatStore } from './ceo/chat.js';
+import { RoutingProvider } from './run/realRunner.js';
+import { createClaudeBackends } from './providers/registry.js';
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -209,6 +212,8 @@ async function main(): Promise<void> {
           }),
           github,
           proposalStore: new ProposalStore({ stateDir }),
+          chatStore: new ChatStore({ stateDir }),
+          provider: new RoutingProvider(config, createClaudeBackends(config)),
           configPath: resolveConfigPath(configPath),
           references: {
             repoRoot: process.cwd(),

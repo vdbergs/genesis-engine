@@ -15,6 +15,7 @@ export function mountHqPanel(
   sink: CommandSink,
   onOpenFactory: (factoryId: string) => void,
   onOpenProposals: () => void = () => undefined,
+  onOpenCeoChat: () => void = () => undefined,
 ): HqPanel {
   const panel = el('section', { cls: 'ge-panel ge-hq-panel', testid: 'hq-panel' });
   panel.setAttribute('aria-label', 'HQ controls');
@@ -28,7 +29,9 @@ export function mountHqPanel(
   };
   renderProposals();
   const unsubscribeProposals = store.subscribe('proposals', renderProposals);
-  controls.append(openAll, closeAll, proposalsBtn);
+  const ceoChatBtn = el('button', { cls: 'ge-hq-btn', testid: 'ceo-chat-toggle', text: 'Talk to the CEO' });
+  ceoChatBtn.addEventListener('click', onOpenCeoChat);
+  controls.append(openAll, closeAll, proposalsBtn, ceoChatBtn);
   const list = el('ul', { cls: 'ge-factory-issues-list', testid: 'factory-list' });
   list.setAttribute('aria-label', 'Factories');
   // Phones only (CSS hides it elsewhere): the title becomes a tab that opens the panel.
