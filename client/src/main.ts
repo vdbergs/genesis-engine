@@ -149,12 +149,23 @@ const demoCount = demoFactoryCount(window.location.search);
 const syncFactories = (): void =>
   worldManager.sync(withDemoFactories(worldData.store.getState().factories, demoCount));
 const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().usage);
+const syncProxy = (): void => worldManager.setProxyHealthy(worldData.store.getState().proxyHealthy);
+// A new usage_alert at the head of the feed rings the CEO's phone (not on first load).
+let lastEvent = worldData.store.getState().events[0];
+const ringOnAlert = (): void => {
+  const head = worldData.store.getState().events[0];
+  if (head && head !== lastEvent && head.kind === 'usage_alert') worldManager.alert();
+  lastEvent = head;
+};
 const unsubscribeWorld = [
   worldData.store.subscribe('factories', syncFactories),
   worldData.store.subscribe('usage', syncUsage),
+  worldData.store.subscribe('hq', syncProxy),
+  worldData.store.subscribe('events', ringOnAlert),
 ];
 syncFactories();
 syncUsage();
+syncProxy();
 
 const genesis: GenesisStats = {
   frames: 0,

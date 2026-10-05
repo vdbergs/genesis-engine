@@ -10,6 +10,8 @@ import type { AlertLevel, Factory, Usage } from '@world/types';
 import { createPainterlyMaterial } from '../render/painterly-material';
 import { GE, css } from './palette';
 import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nameplate';
+import { Baler, CeoFigure } from './hq-props';
+import { balerRunning, ceoState, RING_MS, type CeoState } from './hq-state';
 import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
 import { ReviewPressMesh } from './review-press';
@@ -72,6 +74,13 @@ export class HQMesh {
   private readonly needle = new THREE.Group();
   private readonly limitMark = new THREE.Group();
   private needleTarget = gaugeAngle(0);
+  private readonly ceo = new CeoFigure();
+  private readonly baler = new Baler();
+  private usage: Usage | null = null;
+  private factories: readonly Factory[] = [];
+  private proxyHealthy = true;
+  private ringLeft = 0;
+  private clock = 0;
 
   constructor() {
     const body = box(10, 8, 10, lambert(GE.ochre));
@@ -108,20 +117,63 @@ export class HQMesh {
 
     this.needle.rotation.z = this.needleTarget;
     this.limitMark.visible = false;
+
+    // The CEO stands out front beside the door; the baler sits off the east wall.
+    this.ceo.group.position.set(-0.4, PLINTH_TOP, 6.6);
+    this.baler.group.position.set(6.4, PLINTH_TOP, 1.5);
+    this.group.add(this.ceo.group, this.baler.group);
+    this.refreshProps();
   }
 
   /** Follow usage: dial colour and limit mark change now; the needle eases in `tick`. */
   setUsage(usage: Usage | null): void {
+    this.usage = usage;
+    this.refreshProps();
     this.dialFace.color.setHex(gaugeColor(usage));
     this.needleTarget = gaugeAngle(usage?.weeklyFraction ?? 0);
     this.limitMark.visible = usage !== null;
     this.limitMark.rotation.z = gaugeAngle(usage?.currentLimit ?? 0);
   }
 
-  /** Ease the needle towards its target. */
+  /** Factories decide whether the CEO is texting. */
+  setFactories(factories: readonly Factory[]): void {
+    this.factories = factories;
+    this.refreshProps();
+  }
+
+  /** Headroom proxy health: the baler stops when it is down. */
+  setProxyHealthy(healthy: boolean): void {
+    this.proxyHealthy = healthy;
+    this.refreshProps();
+  }
+
+  /** A `usage_alert` came in: the CEO's phone rings for a few seconds. */
+  ringPhone(): void {
+    this.ringLeft = RING_MS / 1000;
+    this.refreshProps();
+  }
+
+  /** Ease the needle towards its target; animate the CEO and the baler. */
   tick(dtSeconds: number): void {
     const k = 1 - Math.exp(-dtSeconds * 6);
     this.needle.rotation.z += (this.needleTarget - this.needle.rotation.z) * k;
+    this.clock += dtSeconds;
+    this.ringLeft = Math.max(0, this.ringLeft - dtSeconds);
+    this.refreshProps();
+    this.baler.tick(dtSeconds);
+  }
+
+  private refreshProps(): void {
+    this.ceo.pose(ceoState(this.usage, this.factories, this.ringLeft > 0), this.clock);
+    this.baler.setRunning(balerRunning(this.proxyHealthy, this.usage));
+  }
+
+  get ceoState(): CeoState {
+    return this.ceo.state;
+  }
+
+  get balerRunning(): boolean {
+    return this.baler.isRunning;
   }
 
   get needleAngle(): number {

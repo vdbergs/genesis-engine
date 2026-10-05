@@ -52,6 +52,15 @@ const FIXTURES: Record<FixtureName, Fixture> = {
     loopMs: 20_000,
     script: [
       {
+        at: 1000,
+        event: (timestamp) => ({
+          kind: 'usage_alert',
+          level: 'amber',
+          message: 'Weekly usage passed 30% of the limit',
+          timestamp,
+        }),
+      },
+      {
         at: 2000,
         event: (timestamp) => ({
           kind: 'verdict',

@@ -683,3 +683,28 @@
     transform: none;
   }
 }
+
+/* Alert toast: below the resource bar; it never takes focus. */
+.ge-toast {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  max-width: min(560px, 90vw);
+  border-left: 8px solid var(--ge-gauge-amber);
+}
+.ge-toast[data-level='red'] {
+  border-left-color: var(--ge-gauge-red);
+}
+.ge-toast[hidden] {
+  display: none;
+}
+.ge-toast-close {
+  margin-left: auto;
+  font: inherit;
+  cursor: pointer;
+}

@@ -115,7 +115,56 @@ export function mountHud(root: HTMLElement, source: HudSource): () => void {
   live.setAttribute('role', 'status');
   live.setAttribute('aria-live', 'polite');
 
-  root.append(bar, feed, live);
+  // Alert toast: appears on a new `usage_alert`; text label, never colour alone.
+  // Never takes focus; reach the Dismiss button by Tab, or press Escape from the page.
+  const toast = el('div', { cls: 'ge-panel ge-toast', testid: 'alert-toast' });
+  toast.setAttribute('role', 'status');
+  toast.hidden = true;
+  const toastIcon = el('span', { cls: 'ge-toast-icon', text: '⚠' });
+  toastIcon.setAttribute('aria-hidden', 'true');
+  const toastLevel = el('strong', { testid: 'alert-toast-level' });
+  const toastText = el('span', { testid: 'alert-toast-text' });
+  const toastClose = el('button', {
+    cls: 'ge-toast-close',
+    testid: 'alert-toast-dismiss',
+    text: 'Dismiss',
+  });
+  toastClose.type = 'button';
+  toast.append(toastIcon, toastLevel, toastText, toastClose);
+
+  root.append(bar, toast, feed, live);
+
+  function dismissToast(): void {
+    toast.hidden = true;
+  }
+  toastClose.addEventListener('click', dismissToast);
+  const onEscape = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || toast.hidden || e.defaultPrevented) return;
+    // Leave Escape to dialogs and panels unless focus is on the page, the canvas or the toast.
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      target !== document.body &&
+      target.tagName !== 'CANVAS' &&
+      !toast.contains(target)
+    ) {
+      return;
+    }
+    dismissToast();
+  };
+  document.addEventListener('keydown', onEscape);
+  let seenHead = source.snapshot().events[0];
+
+  function showAlert(): void {
+    const head = snapshot.events[0];
+    const fresh = head !== seenHead;
+    seenHead = head;
+    if (!fresh || head?.kind !== 'usage_alert') return;
+    toastLevel.textContent = `${alertLabel(head.level)}:`;
+    toastText.textContent = head.message;
+    toast.dataset.level = head.level;
+    toast.hidden = false;
+  }
 
   let collapsed = false;
   feed.dataset.collapsed = 'false';
@@ -216,6 +265,7 @@ export function mountHud(root: HTMLElement, source: HudSource): () => void {
 
   function render(): void {
     snapshot = source.snapshot();
+    showAlert();
     renderBar();
     renderFeed();
     tick();
@@ -228,6 +278,8 @@ export function mountHud(root: HTMLElement, source: HudSource): () => void {
   return () => {
     clearInterval(timer);
     unsubscribe();
+    document.removeEventListener('keydown', onEscape);
+    toast.remove();
     bar.remove();
     feed.remove();
     live.remove();
