@@ -79,7 +79,7 @@ export interface AssetLoaderResult {
 /**
  * Load an asset: returns the painterly version if available, falls back to greybox.
  * Logs exactly one warning per missing asset.
- * For now, this is a synchronous version that always returns the greybox mesh since assets aren't loaded yet.
+ * Each call returns a fresh clone of the painterly asset, so one element can appear many times.
  */
 export async function loadAsset(
   elementId: string,
@@ -96,7 +96,7 @@ export async function loadAsset(
   const painterlyAsset = await getPainterlyAsset(elementId);
 
   return {
-    mesh: painterlyAsset || greyboxMesh,
+    mesh: painterlyAsset ? painterlyAsset.clone(true) : greyboxMesh,
     paletteColor: GE[entry.paletteKey] ?? GE.slate,
   };
 }

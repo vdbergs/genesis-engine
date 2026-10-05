@@ -3,7 +3,7 @@
  * When a painterly asset file exists, it replaces the greybox mesh. Missing files fall back to greybox.
  */
 
-import { ROOM_NAMES } from '../greybox/factory';
+import { GREYBOX_ELEMENT_IDS } from '../greybox/ids';
 import { GE } from '../palette';
 
 /** Palette key type: keys from the style guide's GE palette. */
@@ -89,15 +89,7 @@ export function validateManifestPaletteKeys(): void {
  * Throws an error if any required element is missing.
  */
 export function validateManifestElements(): void {
-  const requiredElements: string[] = [
-    'hq',
-    'factory',
-    ...ROOM_NAMES.map((room) => `factory.room.${room}`),
-    'prop.tree',
-    'prop.lamp',
-  ];
-
-  for (const element of requiredElements) {
+  for (const element of GREYBOX_ELEMENT_IDS) {
     if (!(element in MANIFEST)) {
       throw new Error(`Missing manifest entry for greybox element: "${element}"`);
     }

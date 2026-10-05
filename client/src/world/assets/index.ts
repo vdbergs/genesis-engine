@@ -18,6 +18,7 @@ import {
   type GreyboxVehicleParts,
 } from '../greybox/figures';
 import { GreyboxHq, type HqControl } from '../greybox/hq';
+import { LAMP_ID, TREE_ID } from '../greybox/ids';
 import { DEFAULT_STYLE, parseStyle, type AssetStyle } from './style';
 
 export { DEFAULT_STYLE, parseStyle, type AssetStyle, type HqControl };
@@ -159,13 +160,13 @@ const greyboxGoKart = vehicleSlot(buildGreyboxGoKart);
 const greyboxTruck = vehicleSlot(buildGreyboxTruck);
 
 const greyboxTree: SlotBuilder = () =>
-  shapes('prop.tree', [
+  shapes(TREE_ID, [
     piece('prop.tree.trunk', geo.cylinder, M.furniture, [0.4, 2, 0.4], [0, 1, 0]),
     piece('prop.tree.crown', geo.cone, M.wall, [2.4, 3.5, 2.4], [0, 3.75, 0]),
   ]);
 
 const greyboxLamp: SlotBuilder = () =>
-  shapes('prop.lamp', [
+  shapes(LAMP_ID, [
     piece('prop.lamp.post', geo.cylinder, M.furniture, [0.15, 3, 0.15], [0, 1.5, 0]),
     piece('prop.lamp.head', geo.box, M.wallCutTop, [0.5, 0.35, 0.5], [0, 3.2, 0]),
   ]);

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { GE } from '../palette';
 
 /** Palette key validator: must be a key from the GE palette. */
-const PaletteKeySchema = z.enum(Object.keys(GE) as [keyof typeof GE]);
+const PaletteKeySchema = z.string().refine((key) => key in GE, 'Palette key must exist in the style guide palette');
 
 /** Manifest entry schema: asset path and palette key. */
 export const ManifestEntrySchema = z.object({

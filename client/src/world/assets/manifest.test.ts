@@ -8,8 +8,10 @@ import {
 } from './manifest';
 import { validateManifestSchema } from './manifest.schema';
 import { loadAsset, loadAssetSync, resetLoader, setAssetFileLoader } from './loader';
+import { getSlot, SLOT_NAMES } from './index';
 import { GE } from '../palette';
 import { ROOM_NAMES } from '../greybox/factory';
+import { GREYBOX_ELEMENT_IDS } from '../greybox/ids';
 
 describe('asset manifest', () => {
   it('passes the schema check', () => {
@@ -32,16 +34,15 @@ describe('asset manifest', () => {
   it('has entries for every greybox element ID', () => {
     expect(() => validateManifestElements()).not.toThrow();
 
-    const requiredElements = [
-      'hq',
-      'factory',
-      ...ROOM_NAMES.map((room) => `factory.room.${room}`),
-      'prop.tree',
-      'prop.lamp',
-    ];
-
-    for (const element of requiredElements) {
+    for (const element of GREYBOX_ELEMENT_IDS) {
       expect(MANIFEST).toHaveProperty(element);
+    }
+  });
+
+  it('names every greybox slot prop in the registry', () => {
+    for (const slot of SLOT_NAMES.filter((n) => n.startsWith('prop.'))) {
+      expect(GREYBOX_ELEMENT_IDS).toContain(slot);
+      expect(getSlot(slot, 'greybox')({}).object.name).toBe(slot);
     }
   });
 
@@ -102,8 +103,10 @@ describe('asset loader', () => {
   it('returns the painterly asset when its file exists', async () => {
     const painterly = new THREE.Group();
     setAssetFileLoader(async () => painterly);
-    const result = await loadAsset('hq', new THREE.Group());
-    expect(result.mesh).toBe(painterly);
+    const first = await loadAsset('prop.tree', new THREE.Group());
+    const second = await loadAsset('prop.tree', new THREE.Group());
+    expect(first.mesh).not.toBe(second.mesh); // one instance per call, so many trees can render
+    expect(first.mesh.type).toBe(painterly.type);
   });
 
   it('returns the greybox mesh when its file is missing', async () => {
