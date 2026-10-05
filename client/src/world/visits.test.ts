@@ -1,22 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Agent, Zone } from '@world/types';
-import {
-  detailFor,
-  FAR_DISTANCE,
-  isLocalModel,
-  isVisitor,
-  makeRoute,
-  pointAt,
-  rescueWants,
-  settleLatch,
-  shownClutter,
-  summariseZone,
-  sweepTrigger,
-  visibleParts,
-  VisitTimeline,
-  zoneCompacting,
-  zoneHandoff,
-} from './visits';
+import { isVisitor, makeRoute, pointAt, visitWants, VisitTimeline, VisitTracker } from './visits';
 
 function agent(over: Partial<Agent>): Agent {
   return {
@@ -31,18 +15,20 @@ function agent(over: Partial<Agent>): Agent {
 }
 
 describe('which visitor', () => {
-  it('sends a senior engineer for rescue-senior and the chief for rescue-chief', () => {
+  it('sends a senior for rescue-senior, the chief for rescue-chief and the crew for cleaning-crew', () => {
     const zone: Zone = {
       id: 'z',
       agents: [
         agent({ id: 'w' }),
         agent({ id: 's', role: 'rescue-senior' }),
         agent({ id: 'c', role: 'rescue-chief', model: 'opus' }),
+        agent({ id: 'k', role: 'cleaning-crew' }),
       ],
     };
-    expect(rescueWants({ zones: [zone] })).toEqual([
-      { key: 'rescue:s', kind: 'senior', zoneId: 'z', agentId: 's' },
-      { key: 'rescue:c', kind: 'chief', zoneId: 'z', agentId: 'c' },
+    expect(visitWants({ zones: [zone] })).toEqual([
+      { key: 'senior:s', kind: 'senior', zoneId: 'z', agentId: 's' },
+      { key: 'chief:c', kind: 'chief', zoneId: 'z', agentId: 'c' },
+      { key: 'crew:k', kind: 'crew', zoneId: 'z', agentId: 'k' },
     ]);
   });
 
@@ -50,68 +36,6 @@ describe('which visitor', () => {
     expect(isVisitor(agent({ role: 'rescue-senior' }))).toBe(true);
     expect(isVisitor(agent({ role: 'cleaning-crew' }))).toBe(true);
     expect(isVisitor(agent({ role: 'worker' }))).toBe(false);
-  });
-
-  it('spots compacting zones and the clipboard handoff for local models only', () => {
-    const local: Zone = { id: 'z', agents: [agent({ activity: 'compacting', model: 'qwen3-coder' })] };
-    const claude: Zone = { id: 'z', agents: [agent({ activity: 'compacting', model: 'claude-sonnet' })] };
-    expect(isLocalModel('qwen3-coder')).toBe(true);
-    expect(isLocalModel('opus')).toBe(false);
-    expect(zoneCompacting(local)).toBe(true);
-    expect(zoneHandoff(local)).toBe(true);
-    expect(zoneHandoff(claude)).toBe(false);
-    expect(zoneCompacting({ id: 'z', agents: [agent({})] })).toBe(false);
-  });
-});
-
-describe('when the crew is called', () => {
-  const summary = (issue: number | null, clutter: number, compacting = false) => ({ issue, clutter, compacting });
-
-  it('calls a compact sweep when compacting starts, once', () => {
-    expect(sweepTrigger(summary(1, 5), summary(1, 5, true))).toBe('compact');
-    expect(sweepTrigger(summary(1, 5, true), summary(1, 5, true))).toBeNull();
-  });
-
-  it('calls a clear sweep when the issue ends or clutter resets', () => {
-    expect(sweepTrigger(summary(1, 5), summary(null, 0))).toBe('clear');
-    expect(sweepTrigger(summary(1, 5), summary(1, 0))).toBe('clear');
-    expect(sweepTrigger(summary(1, 2), summary(1, 4))).toBeNull();
-    expect(sweepTrigger(null, summary(null, 0))).toBeNull();
-  });
-
-  it('summarises a zone from its agents', () => {
-    const s = summariseZone({ id: 'z', agents: [agent({ contextFill: 0.9, activity: 'compacting' })] });
-    expect(s.issue).toBe(7);
-    expect(s.clutter).toBeGreaterThan(0);
-    expect(s.compacting).toBe(true);
-  });
-});
-
-describe('clutter during and after a sweep', () => {
-  it('clears pieces as the sweep progresses', () => {
-    expect(shownClutter(10, null, { base: 10, progress: 0 })).toBe(10);
-    expect(shownClutter(10, null, { base: 10, progress: 0.5 })).toBe(5);
-    expect(shownClutter(10, null, { base: 10, progress: 1 })).toBe(0);
-  });
-
-  it('keeps swept pieces gone until the zone refills, for the same issue only', () => {
-    const latch = { issue: 7, count: 10 };
-    expect(shownClutter(10, latch, null)).toBe(0);
-    expect(shownClutter(12, latch, null)).toBe(2);
-    expect(settleLatch(latch, 8, 10)).toBeNull();
-    expect(settleLatch(latch, 7, 0)).toBeNull();
-    expect(settleLatch(latch, 7, 4)).toEqual({ issue: 7, count: 4 });
-  });
-});
-
-describe('level of detail', () => {
-  it('shows pawns only in transit at Far, full figures and props at Near', () => {
-    expect(detailFor(FAR_DISTANCE + 1)).toBe('far');
-    expect(detailFor(FAR_DISTANCE - 1)).toBe('near');
-    expect(visibleParts('far', 'arriving')).toEqual({ pawn: true, figures: false, props: false });
-    expect(visibleParts('far', 'working')).toEqual({ pawn: false, figures: false, props: false });
-    expect(visibleParts('near', 'working')).toEqual({ pawn: false, figures: true, props: true });
-    expect(visibleParts('near', 'gone')).toEqual({ pawn: false, figures: false, props: false });
   });
 });
 
@@ -157,23 +81,59 @@ describe('VisitTimeline', () => {
     expect(fine.s).toBeCloseTo(coarse.s);
   });
 
-  it('stays to work for the minimum time, reporting progress', () => {
-    const t = new VisitTimeline({ length: 1, speed: () => 10, minWorkMs: 1000 });
-    t.step(200, false);
-    expect(t.phase).toBe('working');
-    t.step(500, false);
-    expect(t.progress).toBeCloseTo(0.5);
-    expect(t.phase).toBe('working');
-    t.step(600, false);
-    expect(t.phase).toBe('leaving');
-    expect(t.progress).toBe(1);
-  });
-
   it('turns back if wanted again while leaving', () => {
     const t = new VisitTimeline({ length: 10, speed: () => 5 });
     t.step(1000, false);
     expect(t.phase).toBe('leaving');
     t.step(16, true);
     expect(t.phase).toBe('arriving');
+  });
+});
+
+describe('VisitTracker', () => {
+  const route = makeRoute([
+    { x: 0, z: 0 },
+    { x: 0, z: 10 },
+    { x: 10, z: 10 },
+  ]);
+  const zoneWith = (...roles: Agent['role'][]): { zones: Zone[] } => ({
+    zones: [{ id: 'z', agents: roles.map((role, i) => agent({ id: `a${i}`, role })) }],
+  });
+  const tracker = () => new VisitTracker((id) => (id === 'z' ? route : null));
+
+  it('maps rescue and crew agents to visits, ignoring workers', () => {
+    const t = tracker();
+    t.sync(zoneWith('worker', 'rescue-senior', 'rescue-chief', 'cleaning-crew'));
+    expect(t.states().map((s) => s.kind)).toEqual(['senior', 'chief', 'crew']);
+  });
+
+  it('goes out along the route, works, comes back and ends', () => {
+    const t = tracker();
+    t.sync(zoneWith('rescue-senior'));
+    t.step(1000);
+    expect(t.states()[0]).toMatchObject({ phase: 'arriving', x: 0, z: 4.5 });
+    t.step(10000);
+    expect(t.states()[0]).toMatchObject({ phase: 'working', x: 10, z: 10 });
+    t.sync(zoneWith());
+    t.step(16);
+    expect(t.states()[0]?.phase).toBe('leaving');
+    t.step(10000);
+    expect(t.states()).toEqual([]);
+  });
+
+  it('depends on elapsed time only, and stays on the route legs', () => {
+    const coarse = tracker();
+    const fine = tracker();
+    coarse.sync(zoneWith('cleaning-crew'));
+    fine.sync(zoneWith('cleaning-crew'));
+    coarse.step(3000);
+    for (let i = 0; i < 180; i++) fine.step(1000 / 60);
+    const a = coarse.states()[0];
+    const b = fine.states()[0];
+    expect(b?.x).toBeCloseTo(a?.x ?? NaN);
+    expect(b?.z).toBeCloseTo(a?.z ?? NaN);
+    // 12 units along a (0,0) -> (0,10) -> (10,10) route: on the second leg, never the diagonal.
+    expect(a?.z).toBeCloseTo(10);
+    expect(a?.x).toBeCloseTo(2);
   });
 });

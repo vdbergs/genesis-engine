@@ -31,8 +31,7 @@ export function roadLength(distance: number): number {
 
 /**
  * Waypoints from HQ to a spot at a zone (zone-local `spot`): down the road, round the
- * building's side along the lane at its back, then onto the pad. Index `PARK_INDEX` is
- * the lane end where a go-kart parks.
+ * building's side along the lane at its back, then onto the pad.
  */
 export function visitPoints(distance: number, zoneX: number, spot: Vec2): Vec2[] {
   return [
@@ -44,8 +43,6 @@ export function visitPoints(distance: number, zoneX: number, spot: Vec2): Vec2[]
     { x: zoneX + spot.x, z: zoneOffset(0, 1).z + spot.z },
   ];
 }
-
-export const PARK_INDEX = 4;
 
 export function visitRoute(distance: number, zoneX: number, spot: Vec2): Route {
   return makeRoute(visitPoints(distance, zoneX, spot));
