@@ -26,6 +26,18 @@ node dist/cli.js --version
 
 Scripts: `build`, `typecheck`, `lint`, `test`, `format`.
 
+## Running Genesis
+
+`tools/start-genesis.ps1` checks Headroom, builds the orchestrator, runs `genesis check`, then `genesis run`.
+
+```powershell
+tools/start-genesis.ps1 -Issue 123 -Once
+tools/start-genesis.ps1 -Label genesis
+tools/start-genesis.ps1
+```
+
+It needs Headroom running (`tools/start-headroom.ps1`) and Claude Code logged in.
+
 ## Tools
 
 - [tools/start-headroom.ps1](tools/start-headroom.ps1): starts the single Headroom proxy on port 8787. Claude traffic goes to Anthropic and OpenCode traffic (Muse Spark) goes to OpenCode Zen. OpenCode reaches it through `provider.opencode.options.baseURL` in `~/.config/opencode/opencode.jsonc`.
