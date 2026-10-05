@@ -10,6 +10,7 @@ import { GE } from './palette';
 import { WorldStore } from '../data/store';
 import type { AgentFigure } from './figures';
 import { roadLength } from './roads';
+import { isVisitor } from './visits';
 import { figureSpot, pressSpot, REVIEW_PRESS_POS } from './visuals';
 
 /** A canvas stand-in for Node: records the text drawn on it. */
@@ -375,7 +376,9 @@ describe('World with the busy fixture', () => {
   it('shows working figures, reviewing figures, clutter and crates', () => {
     const { zone, press, mesh } = live();
     const agents = busy.zones[0]!.agents;
-    const workers = agents.filter((a) => a.role !== 'reviewer' && a.role !== 'critic');
+    const workers = agents.filter(
+      (a) => !isVisitor(a) && a.role !== 'reviewer' && a.role !== 'critic',
+    );
     const reviewers = agents.filter((a) => a.role === 'reviewer' || a.role === 'critic');
     expect(workers.length).toBeGreaterThan(0);
     expect(reviewers.length).toBeGreaterThan(0);

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { startWorldData } from './data';
 import type { WorldState } from './data';
+import type { WorldSnapshot } from '@world/types';
 import { FrameStats } from './frame-stats';
 import { gaugeState } from './world/hq-state';
 import { freshAlert } from './hud/alerts';
@@ -47,6 +48,12 @@ export interface GenesisStats {
   factoryScreen(id: string): { x: number; y: number } | null;
   /** Current world store state, for QA. */
   readonly world: WorldState;
+  /** Rescue and crew visitors on their way to, at or back from a zone, for QA. */
+  readonly visits: { key: string; kind: string; phase: string; factory: string }[];
+  /** Crew pawns tidying zones and the most clutter a zone shows, for QA. */
+  readonly tidying: { crew: number; clutter: number };
+  /** Replace the world with a snapshot, for QA (a fixture loop will overwrite it later). */
+  applySnapshot(snapshot: WorldSnapshot): void;
   /** What HQ currently shows, for QA. */
   readonly hq: { ceo: string; baler: boolean; gauge: string };
 }
@@ -225,6 +232,13 @@ const genesis: GenesisStats = {
   get world() {
     return worldData.store.getState();
   },
+  get visits() {
+    return worldManager.visits;
+  },
+  get tidying() {
+    return worldManager.tidying;
+  },
+  applySnapshot: (snapshot) => worldData.store.applySnapshot(snapshot),
   get hq() {
     const { hq } = worldManager;
     return {

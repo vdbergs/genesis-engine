@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import type { Factory, Usage, WorldEvent } from '@world/types';
+import type { VisitState } from './visits';
 import { placeFactories } from './layout';
 import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from './meshes';
 
@@ -103,6 +104,26 @@ export class WorldManager extends EventTarget {
         this.camera.position.distanceTo(mesh.nameplate.getWorldPosition(this.plateWorld)),
       );
     }
+  }
+
+  /** Every rescue and crew visitor in the world, for QA. */
+  get visits(): (VisitState & { factory: string })[] {
+    return [...this.factories].flatMap(([factory, mesh]) =>
+      mesh.visitStates.map((s) => ({ ...s, factory })),
+    );
+  }
+
+  /** Cleaning crew pawns tidying zones, and the most clutter any zone shows, for QA. */
+  get tidying(): { crew: number; clutter: number } {
+    let crew = 0;
+    let clutter = 0;
+    for (const mesh of this.factories.values()) {
+      for (const zone of mesh.zoneMeshes.values()) {
+        crew += zone.crewCount;
+        clutter = Math.max(clutter, zone.clutterShown);
+      }
+    }
+    return { crew, clutter };
   }
 
   get factoryIds(): string[] {
