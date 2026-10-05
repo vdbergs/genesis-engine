@@ -7,7 +7,7 @@
  * recorded, as saved nothing, and recording never throws: measuring must not break a model call.
  */
 
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export type SavingsLocation = 'cloud' | 'local';
@@ -180,10 +180,16 @@ export interface SavingsStoreOptions {
   logger?: { warn: (message: string) => void };
 }
 
-/** Append-only JSONL store of savings records. */
+/**
+ * Append-only JSONL store of savings records. The factory keeps its state as files under the
+ * state directory (it has no database layer), so the records live there too.
+ */
 export class SavingsStore {
   private readonly filePath: string;
   private readonly logger: { warn: (message: string) => void };
+  private cache: SavingsRecord[] = [];
+  /** Bytes of the file already parsed into the cache. */
+  private offset = 0;
 
   constructor(options: SavingsStoreOptions) {
     this.filePath = join(options.stateDir, options.filename ?? 'headroom-savings.jsonl');
@@ -200,30 +206,77 @@ export class SavingsStore {
     }
   }
 
-  /** Every stored record; a missing file is empty and a malformed line is skipped with a warning. */
+  /**
+   * Every stored record; a missing file is empty and a malformed line is skipped with a warning.
+   * Parsed records are cached and only bytes appended since the last read are parsed, so a read
+   * costs little however large the file has grown.
+   */
   readAll(): SavingsRecord[] {
-    let content: string;
+    let size: number;
     try {
-      content = readFileSync(this.filePath, 'utf8');
+      size = statSync(this.filePath).size;
     } catch {
+      this.cache = [];
+      this.offset = 0;
       return [];
     }
-    const records: SavingsRecord[] = [];
-    for (const line of content.split('\n')) {
-      if (line.trim() === '') continue;
+    if (size < this.offset) {
+      // The file shrank (truncated or replaced): start over.
+      this.cache = [];
+      this.offset = 0;
+    }
+    if (size > this.offset) {
+      const buffer = Buffer.alloc(size - this.offset);
+      let read = 0;
       try {
-        const r = JSON.parse(line) as SavingsRecord;
-        if (typeof r.timestamp === 'number' && typeof r.tokensBefore === 'number' && typeof r.tokensAfter === 'number') {
-          records.push(r);
-        } else {
-          throw new Error('not a savings record');
+        const fd = openSync(this.filePath, 'r');
+        try {
+          read = readSync(fd, buffer, 0, buffer.length, this.offset);
+        } finally {
+          closeSync(fd);
         }
       } catch {
-        this.logger.warn('Skipping malformed Headroom savings line');
+        return this.cache;
       }
+      const text = buffer.subarray(0, read);
+      // Only complete lines are consumed; a partial last line waits for the rest of its write.
+      const end = text.lastIndexOf(0x0a) + 1;
+      for (const line of text.subarray(0, end).toString('utf8').split('\n')) {
+        if (line.trim() === '') continue;
+        const record = parseRecord(line);
+        if (record) this.cache.push(record);
+        else this.logger.warn('Skipping malformed Headroom savings line');
+      }
+      this.offset += end;
     }
-    return records;
+    return this.cache;
   }
+}
+
+/** A stored line as a record, or undefined when any required field is missing or the wrong type. */
+function parseRecord(line: string): SavingsRecord | undefined {
+  let r: Partial<SavingsRecord> | null;
+  try {
+    r = JSON.parse(line) as Partial<SavingsRecord> | null;
+  } catch {
+    return undefined;
+  }
+  if (!r || typeof r !== 'object') return undefined;
+  const count = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  if (
+    !count(r.timestamp) ||
+    !count(r.tokensBefore) ||
+    !count(r.tokensAfter) ||
+    !count(r.tokensSaved) ||
+    typeof r.caller !== 'string' ||
+    r.caller === '' ||
+    typeof r.model !== 'string' ||
+    r.model === '' ||
+    (r.location !== 'cloud' && r.location !== 'local')
+  ) {
+    return undefined;
+  }
+  return r as SavingsRecord;
 }
 
 /** Records savings for each call into a store. */

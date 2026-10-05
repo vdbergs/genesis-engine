@@ -6,6 +6,7 @@ import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { buildRunLoop } from './run/compose.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
+import { SavingsStore } from './savings/index.js';
 import { LiveSources } from './serve/live.js';
 import { StatusLineFileSource } from './usage/readings.js';
 import { FactoryStore } from './factory/store.js';
@@ -177,6 +178,7 @@ async function main(): Promise<void> {
         {
           config,
           factoryStore: new FactoryStore({ stateDir }),
+          savings: new SavingsStore({ stateDir }),
           eventLog,
           usageState: {
             weeklyLimit: config.usage?.weekly_limit_default ?? 0.5,

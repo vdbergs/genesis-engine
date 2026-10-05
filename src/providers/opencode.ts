@@ -15,6 +15,7 @@
  */
 
 import type { CompressionConfig, ModelDefinition } from '../config/types.js';
+import { parseHeadroomHeaders, type HeadroomStats } from '../savings/index.js';
 import { clampClaudeEffort } from './types.js';
 import { assertProxyBaseUrl, createModelClient, DEFAULT_CALLER, type ModelClientSettings } from './client-factory.js';
 import {
@@ -154,6 +155,7 @@ export class OpenCodeProvider implements ModelProvider {
     };
 
     let response: OpenCodeResponse | undefined;
+    let headroom: HeadroomStats = {};
     try {
       const raw = await fetch(`${this.baseUrl}/v1/responses`, {
         method: 'POST',
@@ -206,6 +208,7 @@ export class OpenCodeProvider implements ModelProvider {
         throw new ProviderError('ProviderError', `OpenCode returned ${status}: ${text}`);
       }
 
+      headroom = parseHeadroomHeaders(raw.headers);
       response = (await raw.json()) as OpenCodeResponse;
     } catch (error) {
       if (error instanceof ProviderError) {
@@ -264,6 +267,7 @@ export class OpenCodeProvider implements ModelProvider {
         output: completionTokens,
       },
       stopReason,
+      headroom,
     };
   }
 }

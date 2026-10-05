@@ -9,6 +9,7 @@
  */
 
 import type { CompressionConfig, ModelDefinition } from '../config/types.js';
+import { parseHeadroomHeaders, type HeadroomStats } from '../savings/index.js';
 import { assertProxyBaseUrl, createModelClient, DEFAULT_CALLER, type ModelClientSettings } from './client-factory.js';
 import {
   type ModelProvider,
@@ -92,6 +93,7 @@ export class OllamaProvider implements ModelProvider {
     };
 
     let response: OllamaResponse | undefined;
+    let headroom: HeadroomStats = {};
     try {
       const raw = await fetch(`${this.baseUrl}/api/chat`, {
         method: 'POST',
@@ -112,6 +114,7 @@ export class OllamaProvider implements ModelProvider {
         );
       }
 
+      headroom = parseHeadroomHeaders(raw.headers);
       response = (await raw.json()) as OllamaResponse;
     } catch (error) {
       if (error instanceof ProviderError) {
@@ -141,6 +144,7 @@ export class OllamaProvider implements ModelProvider {
         output: completionTokens,
       },
       stopReason: 'stop',
+      headroom,
     };
   }
 }
