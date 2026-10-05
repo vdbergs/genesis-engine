@@ -139,6 +139,10 @@ ceo:
   max_pending: 8              # pending proposals cap; planning pauses when reached (default 8)
   auto_approve: false         # when true, approved proposals file immediately (default false)
 
+scheduler:
+  trigger: cubefarm           # cubefarm = external trigger (default); internal = this scheduler
+  interval_minutes: 5         # only used when trigger is 'internal'
+
 approvals:
   # allow: no prompt. ask: pause that task and ask the owner. deny: never.
   # An action no rule matches is ask. Deny beats ask beats allow. See src/approvals/policy.ts.

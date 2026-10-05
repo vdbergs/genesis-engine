@@ -18,6 +18,7 @@ import {
   type GreyboxVehicleParts,
 } from '../greybox/figures';
 import { GreyboxHq, type HqControl } from '../greybox/hq';
+import { loadAsset } from './loader';
 import { DEFAULT_STYLE, parseStyle, type AssetStyle } from './style';
 
 export { DEFAULT_STYLE, parseStyle, type AssetStyle, type HqControl };
@@ -168,12 +169,6 @@ const greyboxLamp: SlotBuilder = () =>
     piece('prop.lamp.head', geo.box, M.wallCutTop, [0.5, 0.35, 0.5], [0, 3.2, 0]),
   ]);
 
-/** Slots with painterly art. The rest have none yet, so painterly shows their greybox shapes. */
-const painterly: Partial<Record<SlotName, SlotBuilder>> = {
-  hq: painterlyHq,
-  factory: painterlyFactory,
-};
-
 /** Slots with a greybox builder; the rest fall back to the painterly one. */
 const greybox: Partial<Record<SlotName, SlotBuilder>> = {
   hq: greyboxHq,
@@ -183,6 +178,45 @@ const greybox: Partial<Record<SlotName, SlotBuilder>> = {
   'vehicle.truck': greyboxTruck,
   'prop.tree': greyboxTree,
   'prop.lamp': greyboxLamp,
+};
+
+/**
+ * A painterly slot from the asset manifest: the greybox shapes at once, swapped in place for the
+ * painterly asset if its file loads. With no file the greybox stays, so the town looks the same.
+ */
+function fromManifest(slot: SlotName, buildGreybox: SlotBuilder): SlotBuilder {
+  return (options) => {
+    const asset = buildGreybox(options);
+    const { object } = asset;
+    const pieces = [...object.children];
+    let disposed = false;
+    void loadAsset(slot, object).then(({ mesh }) => {
+      if (disposed || mesh === object) return;
+      // The greybox pieces use shared geometry and materials, and the painterly copy shares the
+      // loader's, so there is nothing to free: the swap only changes what hangs off `object`.
+      for (const p of pieces) p.removeFromParent();
+      object.add(mesh);
+    });
+    return {
+      ...asset,
+      dispose: () => {
+        disposed = true;
+        asset.dispose();
+      },
+    };
+  };
+}
+
+/**
+ * Painterly builders: hand-made art for HQ and the factory; every other slot loads its painterly
+ * asset from the manifest and shows its greybox shapes until then (or for good, with no file).
+ */
+const painterly: Partial<Record<SlotName, SlotBuilder>> = {
+  ...Object.fromEntries(
+    Object.entries(greybox).map(([slot, build]) => [slot, fromManifest(slot as SlotName, build)]),
+  ),
+  hq: painterlyHq,
+  factory: painterlyFactory,
 };
 
 /** The builder for `slot` in `style`, falling back to the other style's builder. */

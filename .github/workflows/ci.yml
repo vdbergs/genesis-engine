@@ -17,5 +17,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      # A hung run used to sit until the job was cancelled at 15 minutes, which leaves no log.
       - run: npm test
+        timeout-minutes: 8
       - run: npm run build

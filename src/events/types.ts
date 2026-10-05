@@ -142,6 +142,15 @@ export interface RunProgressEvent {
   timestamp: number;
 }
 
+/** Scheduled run start or skip: records when the internal scheduler starts or skips a run. */
+export interface RunScheduledEvent {
+  kind: 'run_scheduled';
+  factory: string;
+  action: 'start' | 'skip';
+  reason: string;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -154,4 +163,5 @@ export type Event =
   | ApprovalDecisionEvent
   | PollerAlertEvent
   | HeadroomDownEvent
-  | RunProgressEvent;
+  | RunProgressEvent
+  | RunScheduledEvent;
