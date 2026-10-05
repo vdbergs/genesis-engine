@@ -56,6 +56,27 @@ describe('ZoneMesh', () => {
   });
 });
 
+describe('ZoneMesh figures', () => {
+  it('stand at y=0 relative to the zone floor, clear of the table', () => {
+    const z = new ZoneMesh(canvas);
+    z.update({
+      id: 'a',
+      agents: [
+        agent({ id: '1', activity: 'working' }),
+        agent({ id: '2', role: 'reviewer', activity: 'reviewing' }),
+        agent({ id: '3', role: 'critic', activity: 'idle' }),
+      ],
+    });
+    z.tick(0);
+    z.tick(500);
+    for (const id of ['1', '2', '3']) {
+      const f = z.figure(id);
+      expect(f?.group.position.y).toBe(0);
+      expect(f?.group.position.z).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('DockMesh', () => {
   const item = (number: number): DockQueueItem => ({ number, title: 't', waitingMs: 0 });
 

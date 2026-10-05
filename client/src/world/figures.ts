@@ -73,6 +73,11 @@ export class AgentFigure {
   readonly rightLeg: THREE.Group;
   /** True while the figure is travelling to its spot. */
   walking = false;
+  /** Whether a clipboard is in hand. */
+  get holdingClipboard(): boolean {
+    return this.clipboard.visible;
+  }
+  private readonly clipboard = part(geo.clipboard, trim);
   private target: Vec2 | null = null;
   private lastTimeMs: number | null = null;
 
@@ -101,12 +106,6 @@ export class AgentFigure {
         this.head.add(hat);
         break;
       }
-      case 'reviewer': {
-        const board = part(geo.clipboard, trim);
-        board.position.set(0, -0.28, 0.08);
-        this.rightArm.add(board);
-        break;
-      }
       case 'critic': {
         const visor = part(geo.visor, legs);
         visor.position.set(0, 0.08, 0.14);
@@ -127,6 +126,10 @@ export class AgentFigure {
         break;
       }
     }
+    // Reviewers always carry a clipboard; anyone else picks one up to review.
+    this.clipboard.position.set(0, -0.28, 0.08);
+    this.rightArm.add(this.clipboard);
+    this.clipboard.visible = this.role === 'reviewer';
     if (this.role === 'rescue-chief') this.group.scale.setScalar(1.15);
 
     this.group.add(this.body, this.head, this.leftArm, this.rightArm, this.leftLeg, this.rightLeg);
@@ -169,6 +172,7 @@ export class AgentFigure {
     this.rightLeg.rotation.x = pose.rightLeg;
     this.head.rotation.x = pose.headX;
     this.head.rotation.z = pose.headZ;
+    this.clipboard.visible = this.role === 'reviewer' || (!this.walking && activity === 'reviewing');
     this.body.position.y = 0.73 + pose.bob;
     this.head.position.y = 1.27 + pose.bob;
   }
