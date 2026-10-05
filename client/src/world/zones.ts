@@ -85,6 +85,11 @@ const clutterMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
 const tableMat = new THREE.MeshLambertMaterial({ color: GE.ochre });
 const padMat = new THREE.MeshLambertMaterial({ color: GE.paperShadow });
 const padDimMat = new THREE.MeshLambertMaterial({ color: GE.dim });
+const CREW_SPOTS = [
+  { x: -0.9, z: 0.6 },
+  { x: 0, z: 0.9 },
+  { x: 0.7, z: 0.5 },
+];
 const CLUTTER_COLORS = { paper: GE.paper, part: GE.brass, spot: GE.ink } as const;
 
 /** Scale a shared unit box into a bench-sized mesh. */
@@ -135,6 +140,9 @@ export class ZoneMesh {
   private drawnIssue: number | null = null;
   private active = false;
   private disposed = false;
+  private tidying = false;
+  private crew: AgentFigure[] = [];
+  private readonly cart = scaledBox(tableMat, [0.5, 0.25, 0.35], [1.1, 0.2, 0.9]);
 
   constructor(createCanvas: () => HTMLCanvasElement = () => document.createElement('canvas')) {
     this.pad = scaledBox(padDimMat, [3, 0.04, 3], [0, 0.02, 0]);
@@ -177,7 +185,9 @@ export class ZoneMesh {
       figure.setSpot(figureSpot(index, agent.activity));
     }
 
-    this.clutter.count = clutterCount(zoneContextFill(zone));
+    // Any agent compacting brings the crew in; the sweep clears the clutter.
+    this.setTidying(zone.agents.some((a) => a.activity === 'compacting'));
+    this.clutter.count = this.tidying ? 0 : clutterCount(zoneContextFill(zone));
 
     this.showIssue(zoneIssue(zone));
   }
@@ -194,6 +204,39 @@ export class ZoneMesh {
 
   get isActive(): boolean {
     return this.active;
+  }
+
+  get isTidying(): boolean {
+    return this.tidying;
+  }
+
+  /** Number of cleaning crew pawns in the zone (three while tidying, else none). */
+  get crewCount(): number {
+    return this.crew.length;
+  }
+
+  /** The zone's status pill: icon and label, never colour alone; null when nothing special. */
+  get statusPill(): { label: string; icon: string; color: string } | null {
+    return this.tidying ? { label: 'Tidying up', icon: '\u{1F9F9}', color: '--ge-tidy' } : null;
+  }
+
+  /** Crew and sweeper cart arrive when tidying starts and leave when it ends. */
+  private setTidying(tidying: boolean): void {
+    if (tidying === this.tidying) return;
+    this.tidying = tidying;
+    if (tidying) {
+      this.crew = CREW_SPOTS.map((spot) => {
+        const figure = new AgentFigure('cleaning-crew');
+        figure.setSpot(spot);
+        this.group.add(figure.group);
+        return figure;
+      });
+      this.group.add(this.cart);
+    } else {
+      for (const figure of this.crew) this.group.remove(figure.group);
+      this.crew = [];
+      this.group.remove(this.cart);
+    }
   }
 
   get figureCount(): number {
@@ -233,6 +276,7 @@ export class ZoneMesh {
       const agent = this.agents.get(id);
       if (agent) figure.update(timeMs, agent.activity);
     }
+    for (const figure of this.crew) figure.update(timeMs, 'working');
   }
 
   /** Free what this zone owns; shared geometry and materials stay. */
@@ -242,6 +286,7 @@ export class ZoneMesh {
     this.clutter.dispose();
     releaseBoard(this.drawnIssue);
     for (const figure of this.figures.values()) this.group.remove(figure.group);
+    this.crew = [];
     this.figures.clear();
     this.agents.clear();
   }

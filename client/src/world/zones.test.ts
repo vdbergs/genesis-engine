@@ -184,6 +184,58 @@ describe('ZoneMesh figures', () => {
   });
 });
 
+describe('ZoneMesh tidying', () => {
+  it('clears clutter when cleaning crew arrives and shows tidying state', () => {
+    const z = makeZone();
+    z.update({
+      id: 'a',
+      agents: [agent({ id: '1', currentIssue: 5, activity: 'working', contextFill: 0.8 })],
+    });
+    expect(z.clutterShown).toBeGreaterThan(0);
+    expect(z.isTidying).toBe(false);
+
+    // Cleaning crew arrives
+    z.update({
+      id: 'a',
+      agents: [
+        agent({ id: '1', currentIssue: 5, activity: 'compacting', contextFill: 0.8 }),
+      ],
+    });
+    expect(z.clutterShown).toBe(0);
+    expect(z.isTidying).toBe(true);
+    expect(z.crewCount).toBe(3);
+    expect(z.statusPill).toEqual({ label: 'Tidying up', icon: '\u{1F9F9}', color: '--ge-tidy' });
+
+    // Cleaning crew leaves
+    z.update({
+      id: 'a',
+      agents: [agent({ id: '1', currentIssue: 5, activity: 'working', contextFill: 0.8 })],
+    });
+    expect(z.isTidying).toBe(false);
+    expect(z.crewCount).toBe(0);
+    expect(z.statusPill).toBeNull();
+  });
+
+  it('wipes whiteboard and dims zone when issue ends while tidying', () => {
+    const z = makeZone();
+    z.update({
+      id: 'a',
+      agents: [
+        agent({ id: '1', currentIssue: 5, activity: 'compacting', contextFill: 0.8 }),
+      ],
+    });
+    expect(z.isActive).toBe(true);
+    expect(z.issue).toBe(5);
+    const litBoard = z.whiteboardMaterial;
+
+    // Issue ends
+    z.update({ id: 'a', agents: [agent({})] });
+    expect(z.issue).toBeNull();
+    expect(z.isActive).toBe(false);
+    expect(z.whiteboardMaterial).not.toBe(litBoard);
+  });
+});
+
 describe('DockMesh', () => {
   const item = (number: number): DockQueueItem => ({ number, title: 't', waitingMs: 0 });
 
