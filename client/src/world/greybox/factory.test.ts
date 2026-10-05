@@ -238,15 +238,15 @@ describe('greybox factory', () => {
     asset.dispose();
   });
 
-  it('draws the static shell in four calls', () => {
+  it('draws the static shell and its signs in five calls', () => {
     const asset = build();
     const shell = part(asset.object, 'factory');
     const rooms = new Set(ROOM_NAMES.map((r) => part(asset.object, `factory.room.${r}`)));
-    expect(drawCalls(shell, rooms)).toBe(4);
+    expect(drawCalls(shell, rooms)).toBe(5);
     asset.dispose();
   });
 
-  it('keeps ten busy factories within 150 draw calls', () => {
+  it('keeps ten busy factories within 160 draw calls', () => {
     // The busy fixture padded to ten, as `?fixture=busy&factories=10` shows it: needs-you and closed looks included.
     const town = withDemoFactories(busySnapshot.factories, 10);
     const assets = town.map((f) => build(f));
@@ -258,7 +258,7 @@ describe('greybox factory', () => {
     // Everything each factory draws, nameplate, halo, ring, road, zones, dock, press and visitors
     // included; only the agent figures are left out, as they come from the figure slot.
     const calls = assets.reduce((sum, a, i) => sum + drawCalls(a.object, figures(a, town[i]!)), 0);
-    expect(calls).toBeLessThanOrEqual(150);
+    expect(calls).toBeLessThanOrEqual(160);
     for (const asset of assets) asset.dispose();
   });
 
