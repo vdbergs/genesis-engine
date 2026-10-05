@@ -1,5 +1,6 @@
 /** Element IDs of the greybox scene: the asset manifest must have an entry for each. */
-import { ROOM_NAMES } from './factory';
+
+export const ROOM_NAMES = ['assembly', 'print', 'office', 'qa', 'dock'] as const;
 
 export const HQ_ID = 'hq';
 export const FACTORY_ID = 'factory';

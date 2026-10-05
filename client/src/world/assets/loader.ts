@@ -16,16 +16,22 @@ const assetLoaders = new Map<string, Promise<THREE.Object3D | null>>();
 
 /**
  * Load a painterly asset file or return null if it doesn't exist.
- * The asset path is relative to public/assets/.
+ * The asset path is relative to ./painterly/ beside this file.
  */
 export type AssetFileLoader = (assetPath: string) => Promise<THREE.Object3D | null>;
 
+/** URLs of the painterly files present at build time, so a missing one costs no request (and no 404). */
+const painterlyUrls = import.meta.glob<string>('./painterly/**/*.{gltf,glb}', {
+  query: '?url',
+  import: 'default',
+  eager: true,
+});
+
 const defaultFileLoader: AssetFileLoader = async (assetPath) => {
+  const url = painterlyUrls[`./painterly/${assetPath}`];
+  if (!url) return null;
   try {
-    const url = `/assets/${assetPath}`;
-    const response = await fetch(url);
-    if (!response.ok) return null;
-    const gltf = await new GLTFLoader().parseAsync(await response.arrayBuffer(), url);
+    const gltf = await new GLTFLoader().loadAsync(url);
     return gltf.scene;
   } catch {
     return null;

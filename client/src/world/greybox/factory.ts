@@ -9,9 +9,10 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Agent, Factory } from '@world/types';
 import { roadStartZ } from '../roads';
 import type { Vec2 } from '../visuals';
+import { FACTORY_ID, ROOM_NAMES } from './ids';
 import { GREY, greyboxMaterials as M } from './palette';
 
-export const ROOM_NAMES = ['assembly', 'print', 'office', 'qa', 'dock'] as const;
+export { ROOM_NAMES };
 export type RoomName = (typeof ROOM_NAMES)[number];
 
 /** A person is 1.8 m and a storey is 3 m (style guide section 4a). */
@@ -286,7 +287,7 @@ function part(name: string, geometry: THREE.BufferGeometry, material: THREE.Mate
 
 export function createFactoryShell(factory: Factory): FactoryShell {
   const group = new THREE.Group();
-  group.name = 'factory';
+  group.name = FACTORY_ID;
 
   // The floors are the one piece of geometry each factory owns: their colours follow its state.
   const floorGeo = mergeGeometries(

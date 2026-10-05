@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import type { Factory, Usage } from '@world/types';
 import { balerRunning, ceoState, gaugeState, type CeoState } from '../hq-state';
+import { HQ_ID } from './ids';
 import { greyboxMaterials as M } from './palette';
 import { geo as shared, piece, type Vec3 } from './shapes';
 
@@ -119,7 +120,7 @@ export class GreyboxHq implements HqControl {
   private strokes = 0;
 
   constructor() {
-    this.group.name = 'hq';
+    this.group.name = HQ_ID;
     const hw = WIDTH / 2;
     const hd = DEPTH / 2;
 

@@ -11,7 +11,7 @@ export type PaletteKey = keyof typeof GE;
 
 /** An entry in the asset manifest. */
 export interface ManifestEntry {
-  /** Path to the painterly asset (relative to public/assets/). Example: 'hq/hq.gltf' */
+  /** Path to the painterly asset (relative to src/world/assets/painterly/). Example: 'hq/hq.gltf' */
   asset: string;
   /** Palette key to use for this element. */
   paletteKey: PaletteKey;
