@@ -20,7 +20,7 @@ compression:
   proxy: http://127.0.0.1:8787 # Headroom, started with the factory
   route: all # every provider in models:, cloud and local; no direct calls
   outputShaper:
-    enabled: true # Headroom's output shaper (HEADROOM_OUTPUT_SHAPER=1); set false to turn it off
+    enabled: false # Headroom's output shaper (HEADROOM_OUTPUT_SHAPER); off until the owner has trialled it
   on_proxy_down: restart_then_pause # restart once; if still down, pause and alert you
 
 models:
