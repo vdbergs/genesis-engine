@@ -16,6 +16,8 @@ import { ApprovalsCommand } from './commands/approvals.js';
 import { OctokitGitHubClient } from './github/octokit.js';
 import { ReferencesCommand } from './commands/references.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from './approvals/index.js';
+import { CeoCommand } from './commands/ceo.js';
+import { ProposalStore } from './ceo/index.js';
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -205,6 +207,8 @@ async function main(): Promise<void> {
             store: new ApprovalStore({ stateDir }),
             events: eventLog,
           }),
+          github,
+          proposalStore: new ProposalStore({ stateDir }),
           configPath: resolveConfigPath(configPath),
           references: {
             repoRoot: process.cwd(),
@@ -254,6 +258,19 @@ async function main(): Promise<void> {
   if (args[0] === 'ref' || args[0] === 'refs') {
     const refs = new ReferencesCommand();
     process.exitCode = await refs.execute(args.slice(1));
+    return;
+  }
+
+  if (args[0] === 'ceo') {
+    const ceo = new CeoCommand({
+      github: process.env.GITHUB_TOKEN
+        ? new OctokitGitHubClient({
+            owner: process.env.GITHUB_OWNER || 'vdbergs',
+            repo: process.env.GITHUB_REPO || 'genesis-engine',
+          })
+        : undefined,
+    });
+    process.exitCode = await ceo.execute(args.slice(1));
     return;
   }
 

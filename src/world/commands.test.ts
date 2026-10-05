@@ -11,6 +11,8 @@ import { FactoryStore } from '../factory/store.js';
 import type { UsageLimitsState } from '../usage/limits.js';
 import type { LadderConfig } from '../escalation/ladder.js';
 import { handleCommand } from './commands.js';
+import { ProposalStore } from '../ceo/index.js';
+import { FakeGitHub } from '../github/fake.js';
 
 let tempDir: string;
 
@@ -514,6 +516,245 @@ describe('handleCommand', () => {
 
       // Note: factory_open_close events are recorded but not counted in the summary;
       // we've verified they were returned from handleCommand above
+    });
+  });
+
+  describe('ceo.approve', () => {
+    it('files an issue with proposal sections and labels', async () => {
+      const eventLog = new EventLog({ stateDir: tempDir });
+      const factoryStore = new FactoryStore({ stateDir: tempDir });
+      const proposalStore = new ProposalStore({ stateDir: tempDir });
+      const github = new FakeGitHub();
+
+      const proposals = proposalStore.add([
+        {
+          title: 'Add feature X',
+          why: 'Users need it',
+          build: ['Step 1', 'Step 2'],
+          acceptance: ['Test passes'],
+          ownerChecks: ['Looks good'],
+          dependsOn: [],
+          labels: ['size:small'],
+        },
+      ]);
+      const proposalId = proposals[0].id;
+
+      const result = await handleCommand(
+        { type: 'ceo.approve', proposalId },
+        {
+          config: mockConfig,
+          factoryStore,
+          eventLog,
+          usageState: createMockUsageState(),
+          ladderConfig: mockLadderConfig,
+          github,
+          proposalStore,
+        },
+      );
+
+      expect(result.ok).toBe(true);
+      const stored = proposalStore.get(proposalId);
+      expect(stored?.status).toBe('filed');
+      expect(stored?.issue).toBeDefined();
+      expect(stored?.issue).toBeGreaterThan(0);
+
+      const issue = github.getIssue(stored!.issue!);
+      expect(issue.title).toBe('Add feature X');
+      expect(issue.body).toContain('## Why');
+      expect(issue.body).toContain('Users need it');
+      expect(issue.body).toContain('## Build');
+      expect(issue.body).toContain('Step 1');
+      expect(issue.body).toContain('Step 2');
+      expect(issue.body).toContain('## Acceptance criteria');
+      expect(issue.body).toContain('Test passes');
+      expect(issue.body).toContain('## Owner checks');
+      expect(issue.body).toContain('Looks good');
+      expect(issue.labels).toContain('size:small');
+      expect(issue.labels).toContain('ceo:proposed');
+    });
+
+    it('idempotent: approving twice files once', async () => {
+      const eventLog = new EventLog({ stateDir: tempDir });
+      const factoryStore = new FactoryStore({ stateDir: tempDir });
+      const proposalStore = new ProposalStore({ stateDir: tempDir });
+      const github = new FakeGitHub();
+
+      const proposals = proposalStore.add([
+        {
+          title: 'Add feature X',
+          why: 'Users need it',
+          build: ['Step 1'],
+          acceptance: ['Test passes'],
+          ownerChecks: [],
+          dependsOn: [],
+          labels: [],
+        },
+      ]);
+      const proposalId = proposals[0].id;
+
+      const result1 = await handleCommand(
+        { type: 'ceo.approve', proposalId },
+        {
+          config: mockConfig,
+          factoryStore,
+          eventLog,
+          usageState: createMockUsageState(),
+          ladderConfig: mockLadderConfig,
+          github,
+          proposalStore,
+        },
+      );
+
+      expect(result1.ok).toBe(true);
+      const issue1 = proposalStore.get(proposalId)?.issue;
+
+      const result2 = await handleCommand(
+        { type: 'ceo.approve', proposalId },
+        {
+          config: mockConfig,
+          factoryStore,
+          eventLog,
+          usageState: createMockUsageState(),
+          ladderConfig: mockLadderConfig,
+          github,
+          proposalStore,
+        },
+      );
+
+      expect(result2.ok).toBe(true);
+      const issue2 = proposalStore.get(proposalId)?.issue;
+      expect(issue1).toBe(issue2);
+      expect((await github.listOpenIssues()).length).toBe(1);
+    });
+
+    it('returns error when proposal not found', async () => {
+      const eventLog = new EventLog({ stateDir: tempDir });
+      const factoryStore = new FactoryStore({ stateDir: tempDir });
+      const proposalStore = new ProposalStore({ stateDir: tempDir });
+      const github = new FakeGitHub();
+
+      const result = await handleCommand(
+        { type: 'ceo.approve', proposalId: 'unknown' },
+        {
+          config: mockConfig,
+          factoryStore,
+          eventLog,
+          usageState: createMockUsageState(),
+          ladderConfig: mockLadderConfig,
+          github,
+          proposalStore,
+        },
+      );
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error).toMatchObject({
+          command: 'ceo.approve',
+          reason: 'proposal_not_found',
+        });
+      }
+    });
+
+    it('returns error when github unavailable', async () => {
+      const eventLog = new EventLog({ stateDir: tempDir });
+      const factoryStore = new FactoryStore({ stateDir: tempDir });
+      const proposalStore = new ProposalStore({ stateDir: tempDir });
+
+      const proposals = proposalStore.add([
+        {
+          title: 'Add feature X',
+          why: 'Users need it',
+          build: ['Step 1'],
+          acceptance: ['Test passes'],
+          ownerChecks: [],
+          dependsOn: [],
+          labels: [],
+        },
+      ]);
+      const proposalId = proposals[0].id;
+
+      const result = await handleCommand(
+        { type: 'ceo.approve', proposalId },
+        {
+          config: mockConfig,
+          factoryStore,
+          eventLog,
+          usageState: createMockUsageState(),
+          ladderConfig: mockLadderConfig,
+          // github and proposalStore intentionally omitted
+        },
+      );
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error).toMatchObject({
+          command: 'ceo.approve',
+          reason: 'github_unavailable',
+        });
+      }
+    });
+  });
+
+  describe('ceo.reject', () => {
+    it('marks proposal as rejected', async () => {
+      const eventLog = new EventLog({ stateDir: tempDir });
+      const factoryStore = new FactoryStore({ stateDir: tempDir });
+      const proposalStore = new ProposalStore({ stateDir: tempDir });
+
+      const proposals = proposalStore.add([
+        {
+          title: 'Add feature X',
+          why: 'Users need it',
+          build: ['Step 1'],
+          acceptance: ['Test passes'],
+          ownerChecks: [],
+          dependsOn: [],
+          labels: [],
+        },
+      ]);
+      const proposalId = proposals[0].id;
+
+      const result = await handleCommand(
+        { type: 'ceo.reject', proposalId, reason: 'Not aligned with roadmap' },
+        {
+          config: mockConfig,
+          factoryStore,
+          eventLog,
+          usageState: createMockUsageState(),
+          ladderConfig: mockLadderConfig,
+          proposalStore,
+        },
+      );
+
+      expect(result.ok).toBe(true);
+      const stored = proposalStore.get(proposalId);
+      expect(stored?.status).toBe('rejected');
+    });
+
+    it('returns error when proposal not found', async () => {
+      const eventLog = new EventLog({ stateDir: tempDir });
+      const factoryStore = new FactoryStore({ stateDir: tempDir });
+      const proposalStore = new ProposalStore({ stateDir: tempDir });
+
+      const result = await handleCommand(
+        { type: 'ceo.reject', proposalId: 'unknown' },
+        {
+          config: mockConfig,
+          factoryStore,
+          eventLog,
+          usageState: createMockUsageState(),
+          ladderConfig: mockLadderConfig,
+          proposalStore,
+        },
+      );
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error).toMatchObject({
+          command: 'ceo.reject',
+          reason: 'proposal_not_found',
+        });
+      }
     });
   });
 });

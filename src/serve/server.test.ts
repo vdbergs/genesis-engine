@@ -16,6 +16,8 @@ import { FactoryStore } from '../factory/store.js';
 import { EventLog } from '../events/index.js';
 import type { LadderConfig } from '../escalation/ladder.js';
 import { testConfig } from '../config/test-config.js';
+import { ProposalStore } from '../ceo/index.js';
+import { FakeGitHub } from '../github/fake.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../approvals/index.js';
 
 /** Ask the OS for a free port; a random pick can land in a Windows-reserved range (EACCES). */
@@ -247,6 +249,41 @@ describe('GenesisServer', () => {
         ok: false,
         error: { command: 'approval.approve', reason: 'approvals_unavailable' },
       });
+    });
+  });
+
+  describe('ceo commands', () => {
+    const post = (body: unknown) =>
+      fetch(`http://127.0.0.1:${port}/api/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:5717' },
+        body: JSON.stringify(body),
+      });
+
+    it('ceo.approve files the issue and the snapshot lists pending proposals', async () => {
+      const proposalStore = new ProposalStore({ stateDir: tempDir });
+      const github = new FakeGitHub();
+      const [stored] = proposalStore.add([
+        { title: 'Add status page', why: 'Status', build: ['a', 'b'], acceptance: ['t'], ownerChecks: [], dependsOn: [], labels: [] },
+      ]);
+      server = new GenesisServer(config, { ...deps, github, proposalStore });
+      await server.start();
+      const snap = await (await fetch(`http://127.0.0.1:${port}/api/snapshot`)).json() as { proposals: unknown[] };
+      expect(snap.proposals).toEqual([{ id: stored.id, title: 'Add status page', why: 'Status', buildCount: 2 }]);
+
+      const response = await post({ type: 'ceo.approve', proposalId: stored.id });
+      expect(response.status).toBe(200);
+      const issue = github.getIssue(proposalStore.get(stored.id)!.issue!);
+      expect(issue.title).toBe('Add status page');
+      expect(issue.labels).toContain('ceo:proposed');
+    });
+
+    it('returns an error result, not a 500, for an unknown id', async () => {
+      server = new GenesisServer(config, { ...deps, github: new FakeGitHub(), proposalStore: new ProposalStore({ stateDir: tempDir }) });
+      await server.start();
+      const response = await post({ type: 'ceo.approve', proposalId: 'nope' });
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ ok: false, error: { reason: 'proposal_not_found' } });
     });
   });
 
