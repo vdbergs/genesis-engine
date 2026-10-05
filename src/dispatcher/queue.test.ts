@@ -84,7 +84,6 @@ describe('pickNextIssue', () => {
       },
       mergePullRequest: async () => {},
       closeIssue: async () => {},
-      listOpenPullRequests: async () => [],
       getFailedCheckLog: async () => '',
       getLastMergeTime: async () => null,
       updatePullRequestBranch: async () => {},

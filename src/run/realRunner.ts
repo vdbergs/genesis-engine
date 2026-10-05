@@ -84,6 +84,12 @@ export interface RealIssueRunnerOptions {
   worker?: WorkerFn;
   /** Event log that records review and critic verdicts. */
   eventLog?: RunIssueParams['eventLog'];
+  /**
+   * Last time (epoch ms) each running issue showed progress: a worker message,
+   * a step between rounds, or a CI poll. The Chief Engineer reads it to spot
+   * stuck agents. Entries are removed when the run ends.
+   */
+  activity?: Map<number, number>;
   run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
 }
 
@@ -98,6 +104,11 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
 
   return {
     async run(issue: GitHubIssue, signal: AbortSignal): Promise<Outcome> {
+      const { activity } = options;
+      const touch = (): void => {
+        activity?.set(issue.number, Date.now());
+      };
+      touch();
       const result = await run({
         issue,
         config,
@@ -106,13 +117,17 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         worktreeManager: workspace,
         tier,
         stop: signal,
-        guard: async () => shouldPause(),
+        // Called between steps and on every CI poll, so it doubles as an activity signal.
+        guard: async () => {
+          touch();
+          return shouldPause();
+        },
         notify: (message) => notifier.send({ type: 'needs_you', factory: factoryId, issue: issue.number, summary: message }),
         testCommand: 'test',
-        worker,
+        worker: activity ? (params) => worker({ ...params, onActivity: touch }) : worker,
         factory: factoryId,
         eventLog: options.eventLog,
-      });
+      }).finally(() => activity?.delete(issue.number));
       console.log(`Issue #${issue.number}: ${result.outcome} (${result.message})`);
       if (result.outcome === 'error' || result.outcome === 'stopped') {
         for (const label of IN_PROGRESS_LABELS) {

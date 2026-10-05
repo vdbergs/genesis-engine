@@ -25,7 +25,6 @@ describe('RunLoop', () => {
       getPullRequestChecks: vi.fn(),
       mergePullRequest: vi.fn(),
       closeIssue: vi.fn(),
-      listOpenPullRequests: vi.fn(),
       getFailedCheckLog: vi.fn(),
       getLastMergeTime: vi.fn(),
       updatePullRequestBranch: vi.fn(),

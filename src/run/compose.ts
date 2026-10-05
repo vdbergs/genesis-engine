@@ -181,6 +181,8 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
 
   // Issues the Chief Engineer is fixing in a worktree; the loop leaves them alone meanwhile.
   const fixing = new Set<number>();
+  // Last progress per running issue, written by the runner and read by the Chief Engineer.
+  const activity = new Map<number, number>();
 
   // Build the RunLoop
   const runLoop = new RunLoop({
@@ -189,7 +191,16 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     runner:
       injectedRunner ??
       (useRealGitHub
-        ? createRealIssueRunner({ config, github, notifier, factoryId, repoRoot, shouldPause: isClaudePaused, eventLog })
+        ? createRealIssueRunner({
+            config,
+            github,
+            notifier,
+            factoryId,
+            repoRoot,
+            shouldPause: isClaudePaused,
+            eventLog,
+            activity,
+          })
         : new FakeIssueRunner('success')),
     canStartNewIssue,
     isClaudePaused,
@@ -239,7 +250,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     });
     chiefEngineer = createChiefEngineerSchedule({
       engineer,
-      snapshot: () => buildSnapshot({ github, inFlight: () => runLoop.inFlight() }),
+      snapshot: () => buildSnapshot({ github, inFlight: () => runLoop.inFlight(), activity }),
     });
   }
 

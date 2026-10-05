@@ -154,6 +154,8 @@ class ScriptedChecksGitHub extends FakeGitHub {
   readonly checkStates: CheckState[] = [];
   fallback: CheckState = 'success';
   checkCalls = 0;
+  /** Polls that report the PR as conflicting with main. */
+  conflictedPolls = 0;
 
   constructor(seed: FakeGitHubSeed) {
     super(seed);
@@ -169,6 +171,7 @@ class ScriptedChecksGitHub extends FakeGitHub {
       succeeded: state === 'success' ? 1 : 0,
       failed: state === 'failure' ? 1 : 0,
       pending: state === 'pending' ? 1 : 0,
+      ...(this.conflictedPolls > 0 && this.conflictedPolls-- > 0 ? { conflicted: true } : {}),
     };
   }
 }
@@ -452,6 +455,38 @@ describe('runIssue', () => {
     expect(systemPrompt(workerRequests(fixture.provider)[1])).toContain('did not finish in time');
   });
 
+  it('a conflicting PR goes straight back to the worker to merge main, not after the CI timeout', async () => {
+    const fixture = setupFixture();
+    fixture.github.checkStates.push('pending');
+    fixture.github.conflictedPolls = 1;
+    fixture.provider.enqueueMany([
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+
+    const result = await fixture.run({ checkTimeoutMs: 60_000 });
+
+    expect(result.outcome).toBe('merged');
+    expect(fixture.github.checkCalls).toBe(2);
+    expect(systemPrompt(workerRequests(fixture.provider)[1])).toContain('git merge origin/main');
+  });
+
+  it('a retried issue reuses its open PR instead of opening a second one', async () => {
+    const fixture = setupFixture();
+    const existing = await fixture.github.openPullRequest({ title: 'Earlier run', head: 'genesis/issue-1', base: 'main' });
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+
+    const result = await fixture.run();
+
+    expect(result.outcome).toBe('merged');
+    expect(result.prNumber).toBe(existing.number);
+    expect(fixture.github.getPullRequest(existing.number).merged).toBe(true);
+  });
+
   it('guard stop mid-run', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueue(workerDone());
@@ -492,6 +527,15 @@ describe('waitForChecks', () => {
     github.fallback = 'pending';
 
     await expect(waitForChecks(github, 1, { pollMs: 1, timeoutMs: 10 })).resolves.toBe('timeout');
+  });
+
+  it('returns conflict straight away when the PR conflicts with its base', async () => {
+    const github = new ScriptedChecksGitHub({ pulls: [{ title: 'PR', head: 'h', base: 'main' }] });
+    github.fallback = 'pending';
+    github.conflictedPolls = 1;
+
+    await expect(waitForChecks(github, 1, { pollMs: 1, timeoutMs: 60_000 })).resolves.toBe('conflict');
+    expect(github.checkCalls).toBe(1);
   });
 
   it('stops polling when a stop is requested', async () => {

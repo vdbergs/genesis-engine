@@ -95,6 +95,35 @@ describe('createRealIssueRunner', () => {
     expect(await params.guard!()).toBe(true);
   });
 
+  it('records activity from worker messages and pause checks, and forgets it when the run ends', async () => {
+    const activity = new Map<number, number>();
+    const seen: Array<number | undefined> = [];
+    const worker = vi.fn(async (p: { onActivity?: () => void }) => {
+      activity.clear();
+      p.onActivity?.();
+      seen.push(activity.get(issue.number));
+      return { outcome: 'done' as const, turns: 1, usage: { input: 0, output: 0 } };
+    });
+    const run = vi.fn(async (params: RunIssueParams) => {
+      seen.push(activity.get(issue.number)); // set when the run starts
+      activity.clear();
+      await params.guard!();
+      seen.push(activity.get(issue.number));
+      await params.worker!({} as never);
+      return { outcome: 'merged' as const, prNumber: 5, message: 'ok' };
+    });
+    const runner = createRealIssueRunner({
+      config: testConfig(), github, notifier, factoryId: 'default', repoRoot: '.', shouldPause: () => false,
+      workspace, provider: new FakeProvider([]), worker: worker as never, run, activity,
+    });
+
+    await runner.run(issue, new AbortController().signal);
+
+    expect(seen).toHaveLength(3);
+    expect(seen.every((at) => typeof at === 'number')).toBe(true);
+    expect(activity.has(issue.number)).toBe(false);
+  });
+
   it('reports anything but a merge as a failure', async () => {
     for (const outcome of ['needs_you', 'stopped', 'error'] as const) {
       const run = vi.fn(async () => ({ outcome, message: outcome }));

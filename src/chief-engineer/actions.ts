@@ -11,7 +11,7 @@ import type { RoleAssignment } from '../config/types.js';
 import type { WorkerFn, IssueWorkspace } from '../runner/issueRunner.js';
 import { STATE_LABELS } from '../runner/issueRunner.js';
 import { MAX_FIX_FILES, type ChiefEngineerActions, type PrState } from './index.js';
-import { issueOfPr, NEEDS_YOU_LABEL, QA_LABELS, QA_REQUESTED_LABEL } from './snapshot.js';
+import { issueOfPr, NEEDS_YOU_LABEL, QA_LABELS } from './snapshot.js';
 
 export interface ChiefEngineerActionsOptions {
   github: GitHubClient;
@@ -137,9 +137,18 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
   };
 
   return {
+    // Genesis reviews inside the issue run, so re-running review means handing the
+    // issue back to the run loop: it resumes on the issue's branch, reuses the open
+    // PR and runs the reviewer and critic again. The PR is expected here, so this
+    // skips the open-PR check a plain requeue makes.
     async requeueQa(pr) {
+      const issue = (await github.listOpenPullRequests()).find((open) => open.number === pr);
+      const target = issue === undefined ? undefined : issueOfPr(issue);
+      if (target === undefined) throw new Error(`PR #${pr} has no issue to re-review`);
+      if (isActive(target)) throw new Error(`issue #${target} is being worked by the run loop; it reviews on its own`);
+      if (reserved.has(target)) throw new Error(`issue #${target} is being fixed; not requeueing it`);
       for (const label of Object.values(QA_LABELS)) await github.removeLabel(pr, label);
-      await github.addLabels(pr, [QA_REQUESTED_LABEL]);
+      await requeue(target);
     },
 
     async updateBranch(pr) {

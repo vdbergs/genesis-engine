@@ -51,6 +51,8 @@ interface RestPull {
   state: string;
   merged: boolean;
   merged_at?: string | null;
+  /** null while GitHub is still computing it; false when the PR conflicts with its base. */
+  mergeable?: boolean | null;
   labels: Array<{ name: string } | string>;
 }
 
@@ -103,15 +105,6 @@ export class OctokitGitHubClient implements GitHubClient {
     return all
       .filter((item) => item.pull_request === undefined)
       .map((item) => this.toIssue(item));
-  }
-
-  async listOpenPullRequests(): Promise<GitHubPullRequest[]> {
-    const items = await this.request<RestPull[]>(
-      'GET',
-      `/repos/${this.owner}/${this.repo}/pulls?state=open&per_page=100`,
-    );
-    // The list endpoint omits `merged`; an open PR is not merged.
-    return items.map((item) => ({ ...this.toPull(item), merged: false }));
   }
 
   async addLabels(issueNumber: number, labels: string[]): Promise<void> {
@@ -169,6 +162,11 @@ export class OctokitGitHubClient implements GitHubClient {
       'GET',
       `/repos/${this.owner}/${this.repo}/pulls/${prNumber}`,
     );
+    const status = await this.checksForSha(pull.head.sha);
+    return pull.mergeable === false ? { ...status, conflicted: true } : status;
+  }
+
+  private async checksForSha(sha: string): Promise<PullRequestChecksStatus> {
     // Paginate check-runs (default page size is 30): a partial first page
     // must never report success while a failing run hides on a later page.
     const collected: RestCheckRun[] = [];
@@ -178,7 +176,7 @@ export class OctokitGitHubClient implements GitHubClient {
       const query = new URLSearchParams({ per_page: '100', page: String(page) });
       const payload = await this.request<{ total_count?: number; check_runs: RestCheckRun[] }>(
         'GET',
-        `/repos/${this.owner}/${this.repo}/commits/${pull.head.sha}/check-runs?${query.toString()}`,
+        `/repos/${this.owner}/${this.repo}/commits/${sha}/check-runs?${query.toString()}`,
       );
       const runs = payload.check_runs ?? [];
       if (expected === null) {
@@ -240,7 +238,8 @@ export class OctokitGitHubClient implements GitHubClient {
       all.push(...pulls);
       if (pulls.length < 100) break;
     }
-    return all.map((pull) => this.toPull(pull));
+    // The list endpoint omits `merged`; an open PR is not merged.
+    return all.map((pull) => ({ ...this.toPull(pull), merged: false }));
   }
 
   async getFailedCheckLog(prNumber: number): Promise<string> {

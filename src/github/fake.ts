@@ -166,12 +166,6 @@ export class FakeGitHub implements GitHubClient {
     issue.state = 'closed';
   }
 
-  async listOpenPullRequests(): Promise<GitHubPullRequest[]> {
-    return [...this.pulls.values()]
-      .filter((pull) => pull.state === 'open')
-      .map((pull) => ({ ...pull, labels: [...pull.labels] }));
-  }
-
   async getFailedCheckLog(prNumber: number): Promise<string> {
     this.requirePull(prNumber);
     return this.checkLogs.get(prNumber) ?? '';

@@ -1,14 +1,19 @@
 /**
  * Snapshot source for the Chief Engineer: reads GitHub (open PRs, their CI
- * state and QA verdicts, labels, last merge) and the run loop's in-flight
- * issues into the {@link Snapshot} one wake-up decides on.
+ * state, issue labels, last merge) and the run loop's in-flight issues into
+ * the {@link Snapshot} one wake-up decides on.
  *
- * QA verdicts are read from labels on the PR: `qa:failed`, `qa:interrupted`,
- * `qa:needs-human`. A PR labelled `needs-you` is already with the owner and
- * is left out.
+ * Genesis reviews inside the issue run, so a review is "interrupted" when a
+ * PR's issue still carries `genesis:review` or `genesis:approved` but no run
+ * is working it (the process restarted or crashed mid-review). The older
+ * `qa:*` labels on a PR are still honoured. PRs whose issue the run loop is
+ * working are left to the loop, and anything labelled `needs-you` (on the PR
+ * or its issue) is already with the owner.
  */
 
-import type { GitHubClient, GitHubPullRequest } from '../github/types.js';
+import { parseDependencies } from '../dispatcher/queue.js';
+import type { GitHubClient, GitHubIssue, GitHubPullRequest } from '../github/types.js';
+import { STATE_LABELS } from '../runner/issueRunner.js';
 import type { CiCause, PrState, QaState, Snapshot } from './index.js';
 
 export const NEEDS_YOU_LABEL = 'needs-you';
@@ -20,8 +25,8 @@ export const QA_LABELS: Record<Exclude<QaState, 'passed'>, string> = {
   needs_human: 'qa:needs-human',
 };
 
-/** Marker an executor of review picks up when the Chief Engineer re-queues QA. */
-export const QA_REQUESTED_LABEL = 'qa:requested';
+/** Issue labels that mean a review was under way. */
+const REVIEW_LABELS: string[] = [STATE_LABELS.review, STATE_LABELS.approved];
 
 /**
  * Classify a failed check from its log text. A merge conflict is `other`:
@@ -45,38 +50,66 @@ export function issueOfPr(pr: GitHubPullRequest): number | undefined {
   return n === undefined ? undefined : Number(n);
 }
 
-function qaOf(labels: string[]): QaState | undefined {
+function qaOf(labels: string[], issueLabels: string[]): QaState | undefined {
   if (labels.includes(QA_LABELS.needs_human)) return 'needs_human';
   if (labels.includes(QA_LABELS.interrupted)) return 'interrupted';
   if (labels.includes(QA_LABELS.failed)) return 'failed';
+  if (issueLabels.some((label) => REVIEW_LABELS.includes(label))) return 'interrupted';
   return undefined;
+}
+
+/** Open issues other open issues wait on ("Depends on #N"), most-waited-on first. */
+function criticalPathOf(issues: GitHubIssue[]): number[] {
+  const open = new Set(issues.map((issue) => issue.number));
+  const waiting = new Map<number, number>();
+  for (const issue of issues) {
+    for (const dep of parseDependencies(issue.body)) {
+      if (open.has(dep)) waiting.set(dep, (waiting.get(dep) ?? 0) + 1);
+    }
+  }
+  return [...waiting].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([issue]) => issue);
 }
 
 export interface SnapshotSourceOptions {
   github: GitHubClient;
   /** Issues the run loop is working now. */
   inFlight: () => Array<{ issue: number; startedAt: number }>;
-  now?: () => number;
+  /** Last progress (epoch ms) per running issue; falls back to the run's start. */
+  activity?: ReadonlyMap<number, number>;
 }
 
 /** Build the snapshot for one wake-up. */
 export async function buildSnapshot(options: SnapshotSourceOptions): Promise<Snapshot> {
-  const { github, inFlight } = options;
-  const now = options.now ?? Date.now;
+  const { github, inFlight, activity } = options;
+  const running = inFlight();
+  const busy = new Set(running.map((run) => run.issue));
+  const issues = await github.listOpenIssues();
+  const labelsOf = new Map(issues.map((issue) => [issue.number, issue.labels]));
+
   const prs: PrState[] = [];
   for (const pr of await github.listOpenPullRequests()) {
     if (pr.labels.includes(NEEDS_YOU_LABEL)) continue;
+    const issue = issueOfPr(pr);
+    if (issue !== undefined && busy.has(issue)) continue; // the run loop owns it
+    const issueLabels = (issue !== undefined ? labelsOf.get(issue) : undefined) ?? [];
+    if (issueLabels.includes(NEEDS_YOU_LABEL)) continue;
     const checks = await github.getPullRequestChecks(pr.number);
-    const state: PrState = { number: pr.number, branch: pr.head, issue: issueOfPr(pr), qa: qaOf(pr.labels), ci: checks.state };
-    if (checks.state === 'failure') state.ciCause = classifyCiFailure(await github.getFailedCheckLog(pr.number));
+    const state: PrState = { number: pr.number, branch: pr.head, issue, qa: qaOf(pr.labels, issueLabels), ci: checks.state };
+    if (checks.conflicted) {
+      // GitHub runs no CI on a conflicting PR; only the author can resolve it.
+      state.ci = 'failure';
+      state.ciCause = 'other';
+    } else if (checks.state === 'failure') {
+      state.ciCause = classifyCiFailure(await github.getFailedCheckLog(pr.number));
+    }
     prs.push(state);
   }
-  // No per-agent activity signal exists yet: an in-flight issue counts as active, never silent.
-  const agents = inFlight().map(({ issue }) => ({
+
+  const agents = running.map(({ issue, startedAt }) => ({
     id: `issue-${issue}`,
     issue,
     state: 'working' as const,
-    lastActivityAt: now(),
+    lastActivityAt: activity?.get(issue) ?? startedAt,
   }));
-  return { prs, agents, lastMergeAt: await github.getLastMergeTime(), criticalPath: [] };
+  return { prs, agents, lastMergeAt: await github.getLastMergeTime(), criticalPath: criticalPathOf(issues) };
 }

@@ -20,7 +20,7 @@ import { FakeProvider } from '../providers/fake.js';
 import { ChiefEngineer } from './index.js';
 import { createChiefEngineerActions, filesChangedByFix } from './actions.js';
 import { createChiefEngineerSchedule } from './schedule.js';
-import { buildSnapshot, classifyCiFailure, QA_LABELS, QA_REQUESTED_LABEL } from './snapshot.js';
+import { buildSnapshot, classifyCiFailure, QA_LABELS } from './snapshot.js';
 
 let dir: string;
 let github: FakeGitHub;
@@ -75,10 +75,19 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-async function openPr(labels: string[] = []): Promise<number> {
-  const pr = await github.openPullRequest({ title: 'Work', head: 'swarm/issue-9-a', base: 'main' });
+/** The issue the PR from {@link openPr} works on. */
+let prIssue: number;
+
+/** Open an issue and its Genesis PR (`genesis/issue-N`); labels go on the PR. */
+async function openPr(labels: string[] = [], issueLabels: string[] = []): Promise<number> {
+  prIssue = (await github.createIssue({ title: 'Issue', body: '', labels: issueLabels })).number;
+  const pr = await github.openPullRequest({ title: 'Work', head: `genesis/issue-${prIssue}`, base: 'main' });
   await github.addLabels(pr.number, labels);
   return pr.number;
+}
+
+async function issueLabels(): Promise<string[]> {
+  return (await github.listOpenIssues()).find((issue) => issue.number === prIssue)?.labels ?? [];
 }
 
 const redCi = { state: 'failure' as const, total: 1, succeeded: 0, failed: 1, pending: 0 };
@@ -113,13 +122,66 @@ describe('Chief Engineer wiring', () => {
     expect(logs[0]).toContain(records[0].reason);
   });
 
-  it('re-reviews a needs-human QA item: verdict labels cleared, review requested', async () => {
+  it('re-reviews a needs-human QA item: verdict labels cleared, issue handed back to the run loop', async () => {
     const pr = await openPr([QA_LABELS.needs_human]);
     const schedule = setup();
 
     await schedule.wake();
 
-    expect(github.getPullRequest(pr).labels).toEqual([QA_REQUESTED_LABEL]);
+    expect(github.getPullRequest(pr).labels).toEqual([]);
+    expect(await issueLabels()).toEqual([]);
+  });
+
+  it('re-reviews a PR whose review was interrupted (issue still in genesis:review, no run working it)', async () => {
+    const pr = await openPr([], ['genesis:approved']);
+    const schedule = setup();
+
+    const [record] = await schedule.wake();
+
+    expect(record).toMatchObject({ action: 'requeue_qa', outcome: 'done' });
+    expect(github.getPullRequest(pr).labels).toEqual([]);
+    expect(await issueLabels()).toEqual([]);
+  });
+
+  it('leaves PRs alone while the run loop is working their issue', async () => {
+    const pr = await openPr();
+    github.setPullRequestChecks(pr, redCi);
+    github.setFailedCheckLog(pr, 'your branch is behind main');
+
+    const snapshot = await buildSnapshot({ github, inFlight: () => [{ issue: prIssue, startedAt: 0 }] });
+
+    expect(snapshot.prs).toEqual([]);
+    expect(snapshot.agents).toEqual([{ id: `issue-${prIssue}`, issue: prIssue, state: 'working', lastActivityAt: 0 }]);
+  });
+
+  it('reads agent activity and the critical path into the snapshot', async () => {
+    const blocker = (await github.createIssue({ title: 'Base', body: '' })).number;
+    await github.createIssue({ title: 'Next', body: `Depends on #${blocker}` });
+
+    const snapshot = await buildSnapshot({
+      github,
+      inFlight: () => [{ issue: blocker, startedAt: 1_000 }],
+      activity: new Map([[blocker, 5_000]]),
+    });
+
+    expect(snapshot.agents[0].lastActivityAt).toBe(5_000);
+    expect(snapshot.criticalPath).toEqual([blocker]);
+  });
+
+  it('treats a conflicting PR as red CI to send back, not drift to update', async () => {
+    const pr = await openPr([], []);
+    github.setPullRequestChecks(pr, { state: 'pending', total: 0, succeeded: 0, failed: 0, pending: 0, conflicted: true });
+
+    const snapshot = await buildSnapshot({ github, inFlight: () => [] });
+
+    expect(snapshot.prs).toMatchObject([{ number: pr, ci: 'failure', ciCause: 'other' }]);
+  });
+
+  it('leaves a PR alone when its issue is with the owner', async () => {
+    await openPr([QA_LABELS.failed], ['needs-you']);
+    const schedule = setup();
+
+    expect(await schedule.wake()).toEqual([]);
   });
 
   it('sends a real CI failure back to the author with a comment', async () => {
@@ -154,7 +216,8 @@ describe('Chief Engineer wiring', () => {
     approvals.decide(ask.id, 'approve', 'cli');
     await waking;
 
-    expect(github.getPullRequest(pr).labels).toEqual([QA_REQUESTED_LABEL]);
+    expect(github.getPullRequest(pr).labels).toEqual([]);
+    expect(await issueLabels()).toEqual([]);
   });
 
   it('stop() does not hang on a pending approval', async () => {
