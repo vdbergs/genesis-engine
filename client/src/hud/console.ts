@@ -92,7 +92,11 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
   const launcher = el('div', { cls: 'ge-panel ge-hq-controls', testid: 'hq-controls' });
   launcher.setAttribute('role', 'group');
   launcher.setAttribute('aria-label', 'HQ controls');
-  const openBtn = el('button', { cls: 'ge-btn', testid: 'console-open', text: "Manager's console" });
+  const openBtn = el('button', {
+    cls: 'ge-btn',
+    testid: 'console-open',
+    text: "Manager's console",
+  });
   openBtn.type = 'button';
   openBtn.setAttribute('aria-keyshortcuts', 'Shift+M');
   openBtn.title = 'Shift+M';
@@ -107,7 +111,11 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
   dialog.tabIndex = -1;
 
   const head = el('header', { cls: 'ge-con-head' });
-  const title = el('h2', { cls: 'ge-con-title', testid: 'console-title', text: "Manager's console" });
+  const title = el('h2', {
+    cls: 'ge-con-title',
+    testid: 'console-title',
+    text: "Manager's console",
+  });
   title.id = 'ge-con-title';
   const closeX = el('button', { cls: 'ge-agent-close', testid: 'console-close', text: '×' });
   closeX.type = 'button';
@@ -126,7 +134,11 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
   const actions = el('div', { cls: 'ge-con-actions' });
   const status = el('p', { cls: 'ge-con-status', testid: 'console-status' });
   status.setAttribute('role', 'status');
-  const saveBtn = el('button', { cls: 'ge-btn ge-btn-primary', testid: 'console-save', text: 'Save' });
+  const saveBtn = el('button', {
+    cls: 'ge-btn ge-btn-primary',
+    testid: 'console-save',
+    text: 'Save',
+  });
   saveBtn.type = 'button';
   const cancelBtn = el('button', { cls: 'ge-btn', testid: 'console-cancel', text: 'Cancel' });
   cancelBtn.type = 'button';
@@ -173,7 +185,11 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
     return row;
   }
 
-  function modelSelect(path: Path, label: string, opts: { exclude?: (k: string) => boolean; none?: string }): HTMLElement {
+  function modelSelect(
+    path: Path,
+    label: string,
+    opts: { exclude?: (k: string) => boolean; none?: string },
+  ): HTMLElement {
     const models = payload!.config.models as Record<string, ModelDefinition>;
     const select = el('select', { cls: 'ge-con-input' });
     if (opts.none) select.append(new Option(opts.none, ''));
@@ -182,7 +198,9 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
       select.append(new Option(`${key} · ${def.id}`, key));
     }
     select.value = (getIn(draft, path) as string | undefined) ?? '';
-    select.addEventListener('change', () => edit(path, select.value === '' ? undefined : select.value));
+    select.addEventListener('change', () =>
+      edit(path, select.value === '' ? undefined : select.value),
+    );
     return field(path, label, select);
   }
 
@@ -191,7 +209,9 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
     select.append(new Option('(none)', ''));
     for (const effort of EFFORTS) select.append(new Option(effort, effort));
     select.value = (getIn(draft, path) as string | undefined) ?? '';
-    select.addEventListener('change', () => edit(path, select.value === '' ? undefined : select.value));
+    select.addEventListener('change', () =>
+      edit(path, select.value === '' ? undefined : select.value),
+    );
     return field(path, label, select);
   }
 
@@ -236,13 +256,19 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
     for (const factory of factories) {
       const path = ['factories', factory.id, 'tier'];
       const key = pathKey(path);
-      const set = el('fieldset', { cls: 'ge-con-tierset', testid: `console-factory-${factory.id}` });
+      const set = el('fieldset', {
+        cls: 'ge-con-tierset',
+        testid: `console-factory-${factory.id}`,
+      });
       set.append(el('legend', { text: factory.name }));
       const current = (getIn(draft, path) as TierName | undefined) ?? factory.tier;
       const group = el('div', { cls: 'ge-con-tiers' });
       for (const tier of TIERS) {
         const id = `ge-con-tier-${factory.id.replace(/[^\w-]/g, '_')}-${tier.id}`;
-        const label = el('label', { cls: `ge-con-tier ge-con-tier-${tier.id}`, testid: `console-tier-label-${factory.id}-${tier.id}` });
+        const label = el('label', {
+          cls: `ge-con-tier ge-con-tier-${tier.id}`,
+          testid: `console-tier-label-${factory.id}-${tier.id}`,
+        });
         label.htmlFor = id;
         const radio = el('input', { testid: `console-tier-${factory.id}-${tier.id}` });
         radio.type = 'radio';
@@ -251,7 +277,10 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
         radio.value = tier.id;
         radio.checked = tier.id === current;
         radio.dataset.path = key;
-        radio.setAttribute('aria-describedby', `${id}-hint ge-con-err-${key.replace(/[^\w-]/g, '_')}`);
+        radio.setAttribute(
+          'aria-describedby',
+          `${id}-hint ge-con-err-${key.replace(/[^\w-]/g, '_')}`,
+        );
         radio.addEventListener('change', () => {
           if (!radio.checked) return;
           // Back at what it was before (an unlisted factory is Silver) means no change.
@@ -290,12 +319,20 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
       const models = payload!.config.models as Record<string, ModelDefinition>;
       const bronze = tier.id === 'bronze';
       const exclude = bronze ? (k: string): boolean => isOpus(k, models[k]) : undefined;
-      const col = el('fieldset', { cls: `ge-con-tiercol ge-con-tier-${tier.id}`, testid: `console-tier-settings-${tier.id}` });
+      const col = el('fieldset', {
+        cls: `ge-con-tiercol ge-con-tier-${tier.id}`,
+        testid: `console-tier-settings-${tier.id}`,
+      });
       col.append(el('legend', { text: tier.label }));
       const base = ['tiers', tier.id];
       col.append(modelSelect([...base, 'critic', 'model'], 'Critic model', { exclude }));
       col.append(effortSelect([...base, 'critic', 'effort'], 'Critic effort'));
-      col.append(modelSelect([...base, 'reviewer', 'model'], 'Reviewer model', { exclude, none: '(role default)' }));
+      col.append(
+        modelSelect([...base, 'reviewer', 'model'], 'Reviewer model', {
+          exclude,
+          none: '(role default)',
+        }),
+      );
       col.append(effortSelect([...base, 'reviewer', 'effort'], 'Reviewer effort'));
       const rungSelect = el('select', { cls: 'ge-con-input' });
       // Bronze must always have a cap, so it has no "no cap" choice.
@@ -385,7 +422,11 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
       `The plan gives the factory ${Math.round(plan.weeklyLimit * 100)}% of the weekly allowance and pauses Claude work at ${Math.round(plan.fiveHourPause * 100)}% of the 5-hour window.`,
     );
     sec.append(
-      percentInput(['usage', 'weekly_limit_default'], 'Weekly limit (%)', 'Restored at every weekly reset.'),
+      percentInput(
+        ['usage', 'weekly_limit_default'],
+        'Weekly limit (%)',
+        'Restored at every weekly reset.',
+      ),
       percentInput(['usage', 'five_hour_pause'], '5-hour pause (%)', 'Claude work pauses here.'),
     );
     raiseRow = el('div', { cls: 'ge-con-raise' });
@@ -400,15 +441,21 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
     lab.prepend(raiseBox);
     raiseRow.append(lab);
     sec.append(raiseRow);
-    const options = (draft!.usage.raise_options ?? []).map((o) => `${Math.round(o * 100)}%`).join(', ');
-    sec.append(el('p', { cls: 'ge-con-hint', text: `When the limit is hit, the CEO offers: ${options}.` }));
+    const options = (draft!.usage.raise_options ?? [])
+      .map((o) => `${Math.round(o * 100)}%`)
+      .join(', ');
+    sec.append(
+      el('p', { cls: 'ge-con-hint', text: `When the limit is hit, the CEO offers: ${options}.` }),
+    );
     return sec;
   }
 
   function aboveThePlan(): boolean {
     const plan = payload!.plan;
     const usage = draft!.usage;
-    return usage.weekly_limit_default > plan.weeklyLimit || usage.five_hour_pause > plan.fiveHourPause;
+    return (
+      usage.weekly_limit_default > plan.weeklyLimit || usage.five_hour_pause > plan.fiveHourPause
+    );
   }
 
   /** The user changed a field: update the draft, clear its error, redraw the derived parts. */
@@ -443,7 +490,9 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
     const changes = diffConfig(original, draft);
     changesList.replaceChildren();
     if (changes.length === 0) {
-      changesList.append(el('li', { cls: 'ge-con-none', testid: 'console-no-changes', text: 'No changes yet.' }));
+      changesList.append(
+        el('li', { cls: 'ge-con-none', testid: 'console-no-changes', text: 'No changes yet.' }),
+      );
     }
     for (const change of changes) {
       const item = el('li', { testid: 'console-change' });
@@ -482,7 +531,11 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
     summary.hidden = list.length === 0;
     if (list.length === 0) return;
     summary.append(
-      el('strong', { text: list.some((e) => e.kind === 'guardrail') ? 'Not saved. The plan refuses:' : 'Not saved:' }),
+      el('strong', {
+        text: list.some((e) => e.kind === 'guardrail')
+          ? 'Not saved. The plan refuses:'
+          : 'Not saved:',
+      }),
     );
     const ul = el('ul');
     for (const e of list) {
@@ -501,7 +554,9 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
     changesList.replaceChildren();
     showSummary([]);
     status.textContent = '';
-    body.replaceChildren(el('p', { cls: 'ge-con-intro', testid: 'console-loading', text: 'Loading the config…' }));
+    body.replaceChildren(
+      el('p', { cls: 'ge-con-intro', testid: 'console-loading', text: 'Loading the config…' }),
+    );
     try {
       const loaded = await api.getConfig();
       if (token !== loadToken) return;
@@ -567,7 +622,9 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
   const isOpen = (): boolean => !backdrop.hidden;
 
   function trapTab(e: KeyboardEvent): void {
-    const nodes = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((n) => n.getClientRects().length > 0);
+    const nodes = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+      (n) => n.getClientRects().length > 0,
+    );
     if (nodes.length === 0) return;
     const first = nodes[0]!;
     const last = nodes[nodes.length - 1]!;

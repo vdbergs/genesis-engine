@@ -1,0 +1,100 @@
+import type { WorldStore } from '../data';
+import { bulkCommand, type CommandSink } from './controls';
+import { el, modalShell } from './dom';
+import { makeModal } from './modal';
+
+export interface HqPanel {
+  destroy(): void;
+}
+
+/** HQ controls: Open all / Close all (each behind a confirm step) and a list of factories. */
+export function mountHqPanel(
+  root: HTMLElement,
+  store: WorldStore,
+  sink: CommandSink,
+  onOpenFactory: (factoryId: string) => void,
+): HqPanel {
+  const panel = el('section', { cls: 'ge-panel ge-hq-panel', testid: 'hq-panel' });
+  panel.setAttribute('aria-label', 'HQ controls');
+  const openAll = el('button', { cls: 'ge-hq-btn', testid: 'hq-open-all', text: 'Open all' });
+  const closeAll = el('button', { cls: 'ge-hq-btn', testid: 'hq-close-all', text: 'Close all' });
+  const controls = el('div', { cls: 'ge-hqp-controls' });
+  controls.append(openAll, closeAll);
+  const list = el('ul', { cls: 'ge-factory-issues-list', testid: 'factory-list' });
+  list.setAttribute('aria-label', 'Factories');
+  panel.append(el('h2', { cls: 'ge-hq-title', text: 'HQ' }), controls, list);
+  root.append(panel);
+
+  const { backdrop, dialog } = modalShell(root, {
+    cls: 'ge-confirm-dialog',
+    testid: 'hq-confirm',
+    titleId: 'ge-confirm-title',
+    alert: true,
+  });
+  const confirmTitle = el('h3', { cls: 'ge-confirm-title', testid: 'hq-confirm-title' });
+  confirmTitle.id = 'ge-confirm-title';
+  const yes = el('button', { cls: 'ge-confirm-yes', testid: 'hq-confirm-yes', text: 'Confirm' });
+  const no = el('button', { cls: 'ge-confirm-no', testid: 'hq-confirm-no', text: 'Cancel' });
+  const buttons = el('div', { cls: 'ge-confirm-buttons' });
+  buttons.append(yes, no);
+  const body = el('div', { cls: 'ge-modal-content' });
+  body.append(confirmTitle, buttons);
+  dialog.append(body);
+
+  const modal = makeModal(dialog, backdrop);
+  let pending: boolean | null = null;
+
+  const ask = (open: boolean): void => {
+    pending = open;
+    confirmTitle.textContent = open ? 'Open all factories?' : 'Close all factories?';
+    modal.open();
+    // Focus the safe choice first.
+    no.focus();
+  };
+  openAll.addEventListener('click', () => ask(true));
+  closeAll.addEventListener('click', () => ask(false));
+  no.addEventListener('click', () => modal.close());
+  yes.addEventListener('click', () => {
+    if (pending !== null) void sink.send(bulkCommand(pending));
+    pending = null;
+    modal.close();
+  });
+
+  // Rows are kept per factory so a state change never drops the keyboard focus.
+  const rows = new Map<string, HTMLLIElement>();
+  const render = (): void => {
+    const factories = store.getState().factories;
+    const ids = new Set(factories.map((f) => f.id));
+    for (const [id, li] of rows) {
+      if (!ids.has(id)) {
+        li.remove();
+        rows.delete(id);
+      }
+    }
+    for (const f of factories) {
+      let li = rows.get(f.id);
+      if (!li) {
+        const btn = el('button', { cls: 'ge-hq-btn', testid: 'factory-list-item' });
+        btn.addEventListener('click', () => onOpenFactory(f.id));
+        li = el('li');
+        li.append(btn);
+        rows.set(f.id, li);
+        list.append(li);
+      }
+      const btn = li.firstElementChild as HTMLButtonElement;
+      btn.textContent = `${f.name} (${f.isOpen ? 'open' : 'closed'})`;
+      btn.setAttribute('aria-label', `Open panel for ${f.name}`);
+    }
+  };
+  render();
+  const unsubscribe = store.subscribe('factories', render);
+
+  return {
+    destroy() {
+      unsubscribe();
+      modal.close();
+      panel.remove();
+      backdrop.remove();
+    },
+  };
+}

@@ -5,6 +5,11 @@ import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
 import { mountAgentPanel } from './hud/agent-panel';
 import { mountConsole } from './hud/console';
+import { mountFactoryPanel } from './hud/factory-panel';
+import { mountHqPanel } from './hud/hq-panel';
+import type { CommandSink } from './hud/controls';
+import { mountLimitPrompt } from './hud/limit-prompt';
+import { mountNeedsYouPrompt } from './hud/needs-you-prompt';
 import { mountHud } from './hud/hud';
 import { fixtureSource } from './hud/source';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
@@ -185,6 +190,25 @@ import.meta.hot?.dispose(() => managerConsole.destroy());
 
 // Right-click panel: what the agents in a factory are doing, in plain words.
 const agentPanel = mountAgentPanel(hudRoot, worldData.store, canvas);
+
+// Factory panel, HQ controls and the limit / needs-you prompts send commands through the data layer.
+const sink: CommandSink = { send: (command) => worldData.sendCommand(command) };
+const factoryPanel = mountFactoryPanel(hudRoot, worldData.store, sink, canvas);
+const hqPanel = mountHqPanel(hudRoot, worldData.store, sink, (id) => {
+  worldManager.select(id);
+  factoryPanel.open(id);
+});
+const limitPrompt = mountLimitPrompt(hudRoot, worldData.store, sink);
+const needsYouPrompt = mountNeedsYouPrompt(hudRoot, worldData.store, sink, async () => {
+  const { config } = await worldData.config.getConfig();
+  return { escalation: config.escalation, tiers: config.tiers };
+});
+const onSelect = (e: Event): void => {
+  const id = (e as CustomEvent<{ factoryId: string | null }>).detail.factoryId;
+  if (id) factoryPanel.open(id, { focus: false });
+  else factoryPanel.close();
+};
+worldManager.addEventListener('select', onSelect);
 canvas.tabIndex = 0;
 canvas.setAttribute(
   'aria-label',
@@ -236,4 +260,9 @@ import.meta.hot?.dispose(() => {
   canvas.removeEventListener('contextmenu', onCanvasContextMenu);
   canvas.removeEventListener('keydown', onCanvasKeyDown);
   agentPanel.destroy();
+  worldManager.removeEventListener('select', onSelect);
+  factoryPanel.destroy();
+  hqPanel.destroy();
+  limitPrompt.destroy();
+  needsYouPrompt.destroy();
 });
