@@ -118,6 +118,21 @@ export interface PollerAlertEvent {
   timestamp: number;
 }
 
+/** A step of `genesis run` on one issue: picked, worker round, PR opened, merged, needs-you. */
+export interface RunProgressEvent {
+  kind: 'run_progress';
+  factory: string;
+  issue: number;
+  stage: 'picked' | 'worker_round' | 'pr_opened' | 'merged' | 'needs_you';
+  /** Worker round number, for `worker_round`. */
+  round?: number;
+  /** Model on the ladder rung, for `worker_round`. */
+  model?: string;
+  /** Pull request number, for `pr_opened` and `merged`. */
+  pr?: number;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -128,4 +143,5 @@ export type Event =
   | CompactionEvent
   | ApprovalRequestedEvent
   | ApprovalDecisionEvent
-  | PollerAlertEvent;
+  | PollerAlertEvent
+  | RunProgressEvent;

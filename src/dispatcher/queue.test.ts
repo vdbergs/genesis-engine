@@ -72,6 +72,7 @@ describe('pickNextIssue', () => {
           state: 'open',
         }));
       },
+      listOpenPullRequests: async () => [],
       addLabels: async () => {},
       removeLabel: async () => {},
       comment: async () => {},

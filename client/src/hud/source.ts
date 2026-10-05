@@ -1,11 +1,12 @@
 import { busySnapshot, limitReachedSnapshot, quietSnapshot } from '@world/fixtures';
 import type { WorldSnapshot } from '@world/types';
+import type { WorldState, WorldStore } from '../data/store';
 
 export type ConnectionState = 'fixture' | 'connecting' | 'live' | 'offline';
 
 /**
- * What the HUD reads. The data-layer store will implement this; until it
- * lands, `fixtureSource` is the only implementation.
+ * What the HUD reads. `storeSource` reads the live data store (the same one the
+ * world uses); `fixtureSource` is a static demo adapter.
  */
 export interface HudSource {
   connection(): ConnectionState;
@@ -27,5 +28,58 @@ export function fixtureSource(name: string | null): HudSource {
     connection: () => 'fixture',
     snapshot: () => snapshot,
     subscribe: () => () => {},
+  };
+}
+
+/** What the HUD shows before the first snapshot arrives: nothing used, no events. */
+function emptySnapshot(state: WorldState): WorldSnapshot {
+  return {
+    schemaVersion: '1.0',
+    generatedAt: state.generatedAt,
+    hq: {
+      usage: {
+        weeklyFraction: 0,
+        weeklyResetsAtMs: 0,
+        fiveHourFraction: 0,
+        fiveHourResetsAtMs: 0,
+        currentLimit: 0,
+        alertLevel: 'green',
+        awaitingCEO: false,
+        headroomTokensSavedToday: 0,
+      },
+      proxyHealthy: state.proxyHealthy,
+    },
+    factories: [],
+    events: [],
+  };
+}
+
+/** Live adapter: the HUD reads the store the 3D world reads (server data, or a fixture played into it). */
+export function storeSource(store: WorldStore): HudSource {
+  let cached: { state: WorldState; snapshot: WorldSnapshot } | null = null;
+  return {
+    connection: () => {
+      const { source, connection, ready } = store.getState();
+      if (source === 'fixture') return 'fixture';
+      if (connection === 'offline') return 'offline';
+      return connection === 'connected' && ready ? 'live' : 'connecting';
+    },
+    snapshot: () => {
+      const state = store.getState();
+      if (cached?.state === state) return cached.snapshot;
+      const snapshot: WorldSnapshot =
+        state.ready && state.usage
+          ? {
+              schemaVersion: '1.0',
+              generatedAt: state.generatedAt,
+              hq: { usage: state.usage, proxyHealthy: state.proxyHealthy },
+              factories: state.factories,
+              events: state.events,
+            }
+          : emptySnapshot(state);
+      cached = { state, snapshot };
+      return snapshot;
+    },
+    subscribe: (listener) => store.subscribe(null, () => listener()),
   };
 }

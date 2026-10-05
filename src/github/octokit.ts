@@ -100,6 +100,15 @@ export class OctokitGitHubClient implements GitHubClient {
       .map((item) => this.toIssue(item));
   }
 
+  async listOpenPullRequests(): Promise<GitHubPullRequest[]> {
+    const items = await this.request<RestPull[]>(
+      'GET',
+      `/repos/${this.owner}/${this.repo}/pulls?state=open&per_page=100`,
+    );
+    // The list endpoint omits `merged`; an open PR is not merged.
+    return items.map((item) => ({ ...this.toPull(item), merged: false }));
+  }
+
   async addLabels(issueNumber: number, labels: string[]): Promise<void> {
     await this.request('POST', `/repos/${this.owner}/${this.repo}/issues/${issueNumber}/labels`, {
       labels,

@@ -182,6 +182,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     isClaudePaused,
     maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
     issueFilter,
+    eventLog,
   });
 
   // Cleanup: stop poller, flush event log
