@@ -136,6 +136,59 @@
   color: var(--ge-ink);
 }
 
+.ge-savings {
+  background: none;
+  border: 0;
+  padding: 2px 6px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-height: 32px;
+  border-radius: 4px;
+}
+.ge-savings:hover,
+.ge-savings:focus-visible {
+  background: rgb(59 42 32 / 10%);
+}
+.ge-savings[data-state='empty'] .ge-num {
+  color: var(--ge-ink-soft);
+  font-style: italic;
+}
+.ge-modal-backdrop:has(.ge-savings-dialog) {
+  pointer-events: auto;
+}
+.ge-savings-dialog {
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  box-shadow:
+    0 3px 0 var(--ge-paper-shadow),
+    0 6px 14px rgb(59 42 32 / 25%);
+  width: min(520px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.ge-savings-dialog[hidden] {
+  display: none;
+}
+.ge-savings-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.ge-savings-table th,
+.ge-savings-table td {
+  padding: 4px 6px;
+  text-align: right;
+  border-bottom: 1px solid var(--ge-paper-shadow);
+}
+.ge-savings-table th:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 .ge-conn {
   font-size: 12px;
   font-weight: 700;

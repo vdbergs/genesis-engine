@@ -342,7 +342,9 @@ import.meta.hot?.dispose(() => {
 const hudRoot = document.getElementById('hud');
 if (!hudRoot) throw new Error('#hud missing from index.html');
 let reopenLimitPrompt = (): void => {};
-const unmountHud = mountHud(hudRoot, storeSource(worldData.store), () => reopenLimitPrompt());
+const unmountHud = mountHud(hudRoot, storeSource(worldData.store), () => reopenLimitPrompt(), {
+  fetchSavings: () => worldData.savings(),
+});
 import.meta.hot?.dispose(unmountHud);
 
 // Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).
