@@ -188,6 +188,7 @@ describe('FactoryMesh', () => {
     const shared = new Set<THREE.Object3D>();
     for (const zone of mesh.zoneMeshes.values()) zone.group.traverse((o) => shared.add(o));
     mesh.dockMesh.group.traverse((o) => shared.add(o));
+    mesh.reviewPressMesh.group.traverse((o) => shared.add(o));
     mesh.group.traverse((obj) => {
       const watch = (r: { dispose(): void }) => {
         const spy = vi.fn();
@@ -296,31 +297,54 @@ describe('WorldManager', () => {
 });
 
 describe('FactoryMesh with fixture', () => {
-  it('displays figures, clutter and crates from the busy fixture', () => {
+  it('displays working figures, clutter and crates from the busy fixture', () => {
     const mesh = new FactoryMesh(busy, fakeCanvas);
+    const workingAgentsCount = busy.zones[0]!.agents.filter(
+      (a) => a.role !== 'reviewer' && a.role !== 'critic',
+    ).length;
 
     expect(mesh.zoneMeshes.size).toBeGreaterThan(0);
-    const zoneMesh = [...mesh.zoneMeshes.values()][0];
-    expect(zoneMesh).toBeDefined();
-    expect(zoneMesh!.figureCount).toBe(busy.zones[0]!.agents.length);
-    expect(zoneMesh!.clutterShown).toBeGreaterThan(0);
+    const zoneMesh = [...mesh.zoneMeshes.values()][0]!;
+    expect(zoneMesh.figureCount).toBe(workingAgentsCount);
+    expect(zoneMesh.clutterShown).toBeGreaterThan(0);
     expect(mesh.dockMesh.crateCount).toBe(busy.dockQueue.length);
 
     mesh.dispose();
   });
 
-  it('updates figures when agent activity changes', () => {
+  it('shows reviewers and critics at the review press', () => {
     const mesh = new FactoryMesh(busy, fakeCanvas);
-    const zoneMesh = [...mesh.zoneMeshes.values()][0];
-    expect(zoneMesh).toBeDefined();
+    const reviewersAndCritics = busy.zones[0]!.agents.filter(
+      (a) => a.role === 'reviewer' || a.role === 'critic',
+    );
 
-    const allAgents = busy.zones[0]!.agents;
-    const workingAgent = allAgents.find((a) => a.activity === 'working')!;
-    const figure = zoneMesh!.figure(workingAgent.id);
+    expect(reviewersAndCritics.length).toBeGreaterThan(0);
+    expect(mesh.reviewPressMesh.figureCount).toBe(reviewersAndCritics.length);
+
+    for (const agent of reviewersAndCritics) {
+      const figure = mesh.reviewPressMesh.figure(agent.id);
+      expect(figure).toBeDefined();
+      expect(figure?.role).toBe(agent.role);
+    }
+
+    mesh.dispose();
+  });
+
+  it('walks figures to new positions when activity changes', () => {
+    const mesh = new FactoryMesh(busy, fakeCanvas);
+    const zoneMesh = [...mesh.zoneMeshes.values()][0]!;
+    const workingAgents = busy.zones[0]!.agents.filter(
+      (a) => a.role !== 'reviewer' && a.role !== 'critic' && a.activity === 'working',
+    );
+
+    expect(workingAgents.length).toBeGreaterThan(0);
+    const workingAgent = workingAgents[0]!;
+    const figure = zoneMesh.figure(workingAgent.id)!;
     expect(figure).toBeDefined();
 
-    zoneMesh!.tick(0);
-    expect(figure!.group.position.z).toBeCloseTo(0.6, 1);
+    mesh.tick(0);
+    expect(figure.group.position.z).toBeCloseTo(0.6, 1);
+    expect(figure.walking).toBe(false);
 
     const withAllIdle = {
       ...busy,
@@ -331,18 +355,22 @@ describe('FactoryMesh with fixture', () => {
     };
 
     mesh.setFactory(withAllIdle);
-    zoneMesh!.tick(0);
-    expect(figure!.group.position.z).toBeGreaterThan(0.15);
+    mesh.tick(100);
+    expect(figure.walking).toBe(true);
+    expect(figure.group.position.z).toBeLessThan(0.6);
+
+    mesh.tick(1000);
+    expect(figure.group.position.z).toBeGreaterThan(0.2);
+    expect(figure.group.position.z).toBeLessThan(0.6);
 
     mesh.dispose();
   });
 
-  it('changes clutter when context fill changes', () => {
+  it('updates clutter when context fill changes', () => {
     const mesh = new FactoryMesh(busy, fakeCanvas);
-    const zoneMesh = [...mesh.zoneMeshes.values()][0];
-    expect(zoneMesh).toBeDefined();
-
-    const clutterBefore = zoneMesh!.clutterShown;
+    const zoneMesh = [...mesh.zoneMeshes.values()][0]!;
+    const zoneMeshRef = zoneMesh;
+    const clutterBefore = zoneMesh.clutterShown;
     expect(clutterBefore).toBeGreaterThan(0);
 
     const lessBusy = {
@@ -354,14 +382,15 @@ describe('FactoryMesh with fixture', () => {
     };
 
     mesh.setFactory(lessBusy);
-    expect(zoneMesh!.clutterShown).toBeLessThan(clutterBefore);
+    expect(zoneMeshRef.clutterShown).toBeLessThan(clutterBefore);
+    expect([...mesh.zoneMeshes.values()][0]).toBe(zoneMeshRef);
 
     mesh.dispose();
   });
 
   it('updates dock crates when queue changes', () => {
     const mesh = new FactoryMesh(busy, fakeCanvas);
-    expect(mesh.dockMesh.crateCount).toBe(1);
+    expect(mesh.dockMesh.crateCount).toBe(busy.dockQueue.length);
 
     const withMoreCrates = {
       ...busy,
@@ -373,26 +402,60 @@ describe('FactoryMesh with fixture', () => {
     };
 
     mesh.setFactory(withMoreCrates);
-    expect(mesh.dockMesh.crateCount).toBe(3);
+    expect(mesh.dockMesh.crateCount).toBe(busy.dockQueue.length + 2);
 
     mesh.dispose();
   });
 
-  it('animates figures when tick is called', () => {
+  it('animates figures each frame via render loop tick', () => {
     const mesh = new FactoryMesh(busy, fakeCanvas);
-    const zoneMesh = [...mesh.zoneMeshes.values()][0];
-    expect(zoneMesh).toBeDefined();
+    const zoneMesh = [...mesh.zoneMeshes.values()][0]!;
+    const workingAgents = busy.zones[0]!.agents.filter(
+      (a) => a.role !== 'reviewer' && a.role !== 'critic',
+    );
 
-    const figure = zoneMesh!.figure(busy.zones[0]!.agents[0]!.id);
+    expect(workingAgents.length).toBeGreaterThan(0);
+    const figure = zoneMesh.figure(workingAgents[0]!.id)!;
     expect(figure).toBeDefined();
 
-    zoneMesh!.tick(0);
-    const pose0 = figure!.leftArm.rotation.x;
+    mesh.tick(0);
+    const pose0 = figure.leftArm.rotation.x;
 
-    zoneMesh!.tick(500);
-    const pose500 = figure!.leftArm.rotation.x;
+    mesh.tick(500);
+    const pose500 = figure.leftArm.rotation.x;
 
     expect(pose500).not.toBe(pose0);
+
+    mesh.dispose();
+  });
+
+  it('replays events: updates figures when activity changes', () => {
+    const mesh = new FactoryMesh(busy, fakeCanvas);
+    const reviewingAgents = busy.zones[0]!.agents.filter(
+      (a) => (a.role === 'reviewer' || a.role === 'critic') && a.activity === 'reviewing',
+    );
+
+    expect(reviewingAgents.length).toBeGreaterThan(0);
+    const reviewingAgent = reviewingAgents[0]!;
+    const figure = mesh.reviewPressMesh.figure(reviewingAgent.id)!;
+
+    mesh.tick(0);
+    expect(figure.group.position.z).toBeCloseTo(0.6, 1);
+
+    const reviewingIdle = {
+      ...busy,
+      zones: busy.zones.map((z) => ({
+        ...z,
+        agents: z.agents.map((a) =>
+          a.id === reviewingAgent.id ? { ...a, activity: 'idle' as const } : a,
+        ),
+      })),
+    };
+
+    mesh.setFactory(reviewingIdle);
+    mesh.tick(100);
+    expect(figure.walking).toBe(true);
+    expect(figure.group.position.z).toBeLessThan(0.6);
 
     mesh.dispose();
   });

@@ -102,7 +102,8 @@ export class ZoneMesh {
 
   /** Sync figures, clutter, whiteboard and dimming with the zone's own agents. */
   update(zone: Zone): void {
-    const ids = new Set(zone.agents.map((a) => a.id));
+    const workingAgents = zone.agents.filter((a) => a.role !== 'reviewer' && a.role !== 'critic');
+    const ids = new Set(workingAgents.map((a) => a.id));
     for (const [id, figure] of [...this.figures]) {
       if (ids.has(id)) continue;
       this.group.remove(figure.group);
@@ -112,7 +113,7 @@ export class ZoneMesh {
 
     let resting = 0;
     let busy = 0;
-    for (const agent of zone.agents) {
+    for (const agent of workingAgents) {
       let figure = this.figures.get(agent.id);
       if (!figure) {
         figure = new AgentFigure(agent.role);

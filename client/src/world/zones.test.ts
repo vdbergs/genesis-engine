@@ -49,9 +49,9 @@ describe('ZoneMesh', () => {
 
   it('adds and removes figures with the zone agents', () => {
     const z = new ZoneMesh(canvas);
-    z.update({ id: 'a', agents: [agent({ id: '1' }), agent({ id: '2', role: 'reviewer' })] });
+    z.update({ id: 'a', agents: [agent({ id: '1' }), agent({ id: '2' })] });
     expect(z.figureCount).toBe(2);
-    z.update({ id: 'a', agents: [agent({ id: '2', role: 'reviewer' })] });
+    z.update({ id: 'a', agents: [agent({ id: '2' })] });
     expect(z.figureCount).toBe(1);
   });
 });
@@ -63,8 +63,8 @@ describe('ZoneMesh figures', () => {
       id: 'a',
       agents: [
         agent({ id: '1', activity: 'working' }),
-        agent({ id: '2', role: 'reviewer', activity: 'reviewing' }),
-        agent({ id: '3', role: 'critic', activity: 'idle' }),
+        agent({ id: '2', activity: 'working' }),
+        agent({ id: '3', activity: 'idle' }),
       ],
     });
     z.tick(0);
