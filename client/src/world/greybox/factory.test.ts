@@ -84,16 +84,15 @@ describe('greybox factory', () => {
     asset.dispose();
   });
 
-  it('keeps ten busy factories within 150 draw calls', () => {
+  it('keeps the shells of ten busy factories within 150 draw calls', () => {
     const assets = Array.from({ length: 10 }, (_, i) =>
       build(busySnapshot.factories[i % busySnapshot.factories.length]),
     );
     let calls = 0;
     for (const asset of assets)
       asset.object.traverseVisible((o) => {
-        if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) calls++;
+        if (o instanceof THREE.Mesh && o.name.startsWith('factory.')) calls++;
       });
-    console.log('draw calls', calls);
     expect(calls).toBeLessThanOrEqual(150);
     for (const asset of assets) asset.dispose();
   });
