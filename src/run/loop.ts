@@ -15,6 +15,7 @@
 import type { GitHubIssue } from '../github/types.js';
 import { pickNextIssue } from '../dispatcher/queue.js';
 import type { GitHubClient } from '../github/types.js';
+import type { Event } from '../events/types.js';
 
 /** Label on issues waiting for the owner; the loop never picks them. */
 export const NEEDS_YOU_LABEL = 'needs-you';
@@ -63,6 +64,8 @@ export interface RunLoopOptions {
   issueFilter?: (issue: GitHubIssue) => boolean;
   /** After a failed run, an issue is not picked again for this long (ms). Default 30 minutes. */
   retryAfterFailureMs?: number;
+  /** Records `picked` to the event log so the Genesis view shows it. */
+  eventLog?: { record(event: Event): void };
   /** Clock, for tests. */
   now?: () => number;
 }
@@ -203,6 +206,13 @@ export class RunLoop {
     }
 
     console.log(`Picked issue #${nextIssue.number}: ${nextIssue.title}`);
+    this.options.eventLog?.record({
+      kind: 'run_progress',
+      factory: this.options.factoryId,
+      issue: nextIssue.number,
+      stage: 'picked',
+      timestamp: now,
+    });
 
     // Run the issue in the background.
     this.state.activeCount += 1;

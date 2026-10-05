@@ -195,6 +195,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     isClaudePaused,
     maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
     issueFilter: (issue) => !fixing.has(issue.number) && (issueFilter?.(issue) ?? true),
+    eventLog,
   });
 
   // Chief Engineer: unblocks PRs, QA, CI and agents alongside the loop (real runs only)

@@ -17,6 +17,7 @@ describe('RunLoop', () => {
   beforeEach(() => {
     mockGitHub = {
       listOpenIssues: vi.fn(async () => []),
+      listOpenPullRequests: vi.fn(async () => []),
       addLabels: vi.fn(),
       removeLabel: vi.fn(),
       comment: vi.fn(),

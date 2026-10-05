@@ -10,6 +10,10 @@ import type { AlertLevel, Factory, Usage } from '@world/types';
 import { createPainterlyMaterial } from '../render/painterly-material';
 import { GE, css } from './palette';
 import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nameplate';
+import { DockMesh } from './docks';
+import { ZoneMesh } from './zones';
+import { ReviewPressMesh } from './review-press';
+import { REVIEW_PRESS_POS, zoneOffset } from './visuals';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -230,13 +234,18 @@ export class FactoryMesh {
   private readonly plaqueCanvas: HTMLCanvasElement;
   private readonly plaqueTexture: THREE.CanvasTexture;
   private readonly haloMat: THREE.SpriteMaterial;
+  private readonly zones = new Map<string, ZoneMesh>();
+  private readonly dock: DockMesh;
+  private readonly reviewPress: ReviewPressMesh;
   private drawnKey = '';
   private pulsing = false;
   private hovered = false;
   private selected = false;
   private open = true;
+  private readonly createCanvas: CanvasFactory;
 
   constructor(factory: Factory, createCanvas: CanvasFactory = defaultCanvas) {
+    this.createCanvas = createCanvas;
     const body = box(6, 5, 6, this.wall);
     body.position.y = 2.5;
 
@@ -308,6 +317,15 @@ export class FactoryMesh {
 
     this.group.add(body, roof, trim, chimney, window, this.shutter, this.selectRing);
     this.group.add(this.halo, this.nameplate);
+
+    this.dock = new DockMesh();
+    this.dock.group.position.set(5, 0, 0);
+    this.group.add(this.dock.group);
+
+    this.reviewPress = new ReviewPressMesh();
+    this.reviewPress.group.position.set(REVIEW_PRESS_POS.x, 0, REVIEW_PRESS_POS.z);
+    this.group.add(this.reviewPress.group);
+
     this.setFactory(factory);
   }
 
@@ -324,6 +342,32 @@ export class FactoryMesh {
       this.plaqueTexture.needsUpdate = true;
       this.drawnKey = key;
     }
+
+    // Sync zones: one per factory zone, each showing its own agents' issue.
+    const zoneIds = new Set(factory.zones.map((z) => z.id));
+    for (const [id, zoneMesh] of [...this.zones]) {
+      if (zoneIds.has(id)) continue;
+      this.group.remove(zoneMesh.group);
+      zoneMesh.dispose();
+      this.zones.delete(id);
+    }
+    factory.zones.forEach((zone, index) => {
+      let zoneMesh = this.zones.get(zone.id);
+      if (!zoneMesh) {
+        zoneMesh = new ZoneMesh(this.createCanvas);
+        this.zones.set(zone.id, zoneMesh);
+        this.group.add(zoneMesh.group);
+      }
+      zoneMesh.update(zone);
+      const at = zoneOffset(index, factory.zones.length);
+      zoneMesh.group.position.set(at.x, 0, at.z);
+    });
+
+    // Sync dock
+    this.dock.update(factory.dockQueue);
+
+    // Sync review press
+    this.reviewPress.update(factory);
   }
 
   private setOpen(open: boolean): void {
@@ -362,12 +406,32 @@ export class FactoryMesh {
     return { hovered: this.hovered, selected: this.selected, level: this.wall.emissiveIntensity };
   }
 
+  /** Zone meshes by zone id. */
+  get zoneMeshes(): ReadonlyMap<string, ZoneMesh> {
+    return this.zones;
+  }
+
+  get dockMesh(): DockMesh {
+    return this.dock;
+  }
+
+  get reviewPressMesh(): ReviewPressMesh {
+    return this.reviewPress;
+  }
+
   /** Animate the Needs-you halo: 1 Hz pulse between needs-you red and its glow colour. */
   tick(timeMs: number): void {
-    if (!this.pulsing) return;
-    const p = needsYouPulse(timeMs);
-    this.haloMat.color.setHex(GE.needsYou).lerp(GLOW, p);
-    this.haloMat.opacity = 0.55 + 0.45 * p;
+    if (this.pulsing) {
+      const p = needsYouPulse(timeMs);
+      this.haloMat.color.setHex(GE.needsYou).lerp(GLOW, p);
+      this.haloMat.opacity = 0.55 + 0.45 * p;
+    }
+    // Animate zones
+    for (const zone of this.zones.values()) {
+      zone.tick(timeMs);
+    }
+    // Animate review press
+    this.reviewPress.tick(timeMs);
   }
 
   /** Size the nameplate for its distance from the camera. */
@@ -382,6 +446,16 @@ export class FactoryMesh {
   }
 
   dispose(): void {
+    // Zones, dock, and reviewPress own their buffers and share the rest; keep them out of disposeObject.
+    for (const zone of this.zones.values()) {
+      this.group.remove(zone.group);
+      zone.dispose();
+    }
+    this.zones.clear();
+    this.group.remove(this.dock.group);
+    this.dock.dispose();
+    this.group.remove(this.reviewPress.group);
+    this.reviewPress.dispose();
     disposeObject(this.group);
   }
 }

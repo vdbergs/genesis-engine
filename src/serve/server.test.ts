@@ -415,6 +415,48 @@ describe('GenesisServer', () => {
     ws.close();
   });
 
+  it('streams each logged event once: genesis run events, repeats and command results alike', async () => {
+    server = new GenesisServer(config, { ...deps, eventPollMs: 50 });
+    await server.start();
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/events`, {
+      headers: { Origin: 'http://127.0.0.1:5717' },
+    });
+    const events: Array<{ kind: string; text?: string }> = [];
+    ws.on('message', (data) => {
+      const message = JSON.parse(String(data)) as { type: string; event?: { kind: string; text?: string } };
+      if (message.type === 'event' && message.event) events.push(message.event);
+    });
+    await new Promise<void>((resolve) => ws.once('message', () => resolve()));
+
+    // Another process (`genesis run`) appends to the same log; an identical repeat is still news.
+    const other = new EventLog({ stateDir: tempDir });
+    const round = { kind: 'run_progress', factory: 'alpha', issue: 3, stage: 'worker_round', round: 1, timestamp: Date.now() } as const;
+    other.record(round);
+    other.record(round);
+    const response = await fetch(`http://127.0.0.1:${port}/api/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:5717' },
+      body: JSON.stringify({ type: 'factory.close', factoryId: 'alpha' }),
+    });
+    expect(response.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(events.map((e) => e.kind)).toEqual(['summary', 'summary', 'factory_closed']);
+    ws.close();
+  });
+
+  it('serves the snapshot with unknown usage when the usage source throws', async () => {
+    server = new GenesisServer(config, {
+      ...deps,
+      usageReadings: { read: async () => { throw new Error('disk gone'); } },
+    });
+    await server.start();
+    const response = await fetch(`http://127.0.0.1:${port}/api/snapshot`);
+    expect(response.status).toBe(200);
+    const snapshot = (await response.json()) as { hq: { usage: { weeklyFraction: number } } };
+    expect(snapshot.hq.usage.weeklyFraction).toBe(0);
+  });
+
   it('stops cleanly while WebSocket clients are still connected', async () => {
     await server.start();
     const ws = new WebSocket(`ws://127.0.0.1:${port}/api/events`, {

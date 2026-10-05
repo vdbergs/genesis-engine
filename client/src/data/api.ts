@@ -48,7 +48,7 @@ export function parseEventMessage(data: unknown): WorldEvent | null {
   return null;
 }
 
-/** Typed client for `genesis serve`: GET /snapshot, POST /command, WebSocket /events. */
+/** Typed client for `genesis serve`: GET /api/snapshot, POST /api/commands, WebSocket /api/events. */
 export class ServerApi implements WorldApi {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
@@ -61,14 +61,14 @@ export class ServerApi implements WorldApi {
   }
 
   async getSnapshot(): Promise<WorldSnapshot> {
-    const res = await this.fetchImpl(`${this.baseUrl}/snapshot`);
+    const res = await this.fetchImpl(`${this.baseUrl}/api/snapshot`);
     if (!res.ok) throw new Error(`snapshot failed: HTTP ${res.status}`);
     return (await res.json()) as WorldSnapshot;
   }
 
   /** Resolves with the server's typed result; rejects only if the server cannot be reached. */
   async sendCommand(command: WorldCommand): Promise<CommandResult> {
-    const res = await this.fetchImpl(`${this.baseUrl}/command`, {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/commands`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(command),
@@ -78,7 +78,7 @@ export class ServerApi implements WorldApi {
   }
 
   connectEvents(handlers: EventHandlers): () => void {
-    const socket = this.socketFactory(this.baseUrl.replace(/^http/, 'ws') + '/events');
+    const socket = this.socketFactory(this.baseUrl.replace(/^http/, 'ws') + '/api/events');
     let closed = false;
     socket.onopen = () => handlers.onOpen?.();
     socket.onmessage = (msg) => {

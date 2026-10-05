@@ -111,6 +111,9 @@ export interface GitHubClient {
   /** List open issues, optionally filtered to issues carrying every label. */
   listOpenIssues(labels?: string[]): Promise<GitHubIssue[]>;
 
+  /** List open pull requests. */
+  listOpenPullRequests(): Promise<GitHubPullRequest[]>;
+
   /** Create an issue and return it. */
   createIssue(options: CreateIssueOptions): Promise<GitHubIssue>;
 

@@ -373,9 +373,15 @@ describe('runIssue', () => {
 
     await fixture.run({ eventLog: { record: (event) => void events.push(event) } });
 
-    expect(events.map((event) => event.kind === 'review_verdict' && [event.role, event.verdict])).toEqual([
+    const verdicts = events.flatMap((event) => (event.kind === 'review_verdict' ? [[event.role, event.verdict]] : []));
+    expect(verdicts).toEqual([
       ['reviewer', 'approve'],
       ['critic', 'approve'],
+    ]);
+    expect(events.flatMap((e) => (e.kind === 'run_progress' ? [e.stage] : []))).toEqual([
+      'worker_round',
+      'pr_opened',
+      'merged',
     ]);
     expect(fixture.github.getComments(2)).toEqual([]);
   });

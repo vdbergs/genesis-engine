@@ -201,6 +201,14 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     });
   };
 
+  /** Record a progress step (worker round, PR opened, merged, needs-you) to the event log. */
+  const recordProgress = (
+    stage: 'worker_round' | 'pr_opened' | 'merged' | 'needs_you',
+    extra: { round?: number; model?: string; pr?: number } = {},
+  ): void => {
+    eventLog?.record({ kind: 'run_progress', factory, issue: issue.number, stage, ...extra, timestamp: Date.now() });
+  };
+
   /** Post a rejection comment on the PR if it exists. */
   const postRejectionComment = async (reason: string, notes: string[]): Promise<void> => {
     if (!prNumber) return;
@@ -228,10 +236,12 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       if (assignment.kind === 'needs_you') {
         await clearStateLabels(github, issue.number);
         await handleNeedsYou(issue, escalationHistory, github, notify);
+        recordProgress('needs_you');
         return { outcome: 'needs_you', prNumber, message: `Issue #${issue.number} escalated to needs_you` };
       }
 
       await setStateLabel(github, issue.number, STATE_LABELS.working);
+      recordProgress('worker_round', { round, model: assignment.model });
 
       const workerResult = await worker({
         issue,
@@ -290,6 +300,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
           base: baseBranch,
         });
         prNumber = pr.number;
+        recordProgress('pr_opened', { pr: prNumber });
       }
 
       await setStateLabel(github, issue.number, STATE_LABELS.review);
@@ -338,6 +349,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       // closing it again can fail (422). The merge is what counts.
       await github.closeIssue(issue.number).catch(() => undefined);
       await setStateLabel(github, issue.number, STATE_LABELS.merged);
+      recordProgress('merged', { pr: prNumber });
 
       return { outcome: 'merged', prNumber, message: `Issue #${issue.number} merged as PR #${prNumber}` };
     }

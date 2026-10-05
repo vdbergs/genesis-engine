@@ -73,6 +73,12 @@ export class FakeGitHub implements GitHubClient {
     return result;
   }
 
+  async listOpenPullRequests(): Promise<GitHubPullRequest[]> {
+    return [...this.pulls.values()]
+      .filter((pull) => pull.state === 'open')
+      .map((pull) => ({ ...pull, labels: [...pull.labels] }));
+  }
+
   async addLabels(issueNumber: number, labels: string[]): Promise<void> {
     const target = this.findTarget(issueNumber);
     for (const label of labels) {
