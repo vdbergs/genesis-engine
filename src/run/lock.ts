@@ -55,6 +55,15 @@ function readLock(path: string): RunLockInfo | undefined {
   return undefined;
 }
 
+/** The live run holding the lock in `stateDir`, if any. A stale or unreadable lock is not active. */
+export function findActiveRun(
+  stateDir: string,
+  isAlive: (pid: number) => boolean = defaultIsAlive,
+): RunLockInfo | undefined {
+  const holder = readLock(join(stateDir, RUN_LOCK_FILE));
+  return holder && isAlive(holder.pid) ? holder : undefined;
+}
+
 /**
  * Publishes `body` at `path` only if nothing is there. The content goes to a private temp file
  * first and is hard-linked into place, so a reader never sees a half-written lock.

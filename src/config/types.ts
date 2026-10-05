@@ -271,6 +271,8 @@ export interface GenesisConfig {
   ceo?: CeoConfig;
   /** Plan review before coding (see src/roles/plan.ts). Off when absent. */
   plan_review?: PlanReviewConfig;
+  /** Internal scheduler settings; defaults to cubefarm trigger when absent. */
+  scheduler?: SchedulerConfig;
 }
 
 /** Plan review: the worker's model writes a plan; `roles.plan_reviewer` approves it before coding. */
@@ -278,4 +280,12 @@ export interface PlanReviewConfig {
   enabled: boolean;
   /** Plans written and reviewed before the worker goes ahead anyway with the notes. */
   max_rounds: number;
+}
+
+/** Internal scheduler for starting genesis runs on a schedule. */
+export interface SchedulerConfig {
+  /** Which service triggers runs: 'cubefarm' (external) or 'internal' (this scheduler). */
+  trigger: 'cubefarm' | 'internal';
+  /** Interval in minutes to start a new run (only used when trigger is 'internal'). */
+  interval_minutes?: number;
 }
