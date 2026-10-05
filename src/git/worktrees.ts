@@ -327,6 +327,14 @@ export class WorktreeManager {
     const remoteBranch = `${this.remote}/${branch}`;
 
     if (await this.refExists(`refs/heads/${branch}`)) {
+      // A local branch left by an earlier run may be behind the pushed one (a later
+      // run pushed more): fast-forward it first, or the next push is rejected.
+      if (
+        (await this.refExists(`refs/remotes/${remoteBranch}`)) &&
+        (await this.tryExec(['merge-base', '--is-ancestor', branch, remoteBranch], this.repoRoot)) !== null
+      ) {
+        await this.tryExec(['branch', '-f', branch, remoteBranch], this.repoRoot);
+      }
       await this.exec(['worktree', 'add', target, branch], this.repoRoot);
     } else if (await this.refExists(`refs/remotes/${remoteBranch}`)) {
       await this.exec(['worktree', 'add', target, '-b', branch, remoteBranch], this.repoRoot);
@@ -380,7 +388,19 @@ export class WorktreeManager {
     const branch = branchForIssue(issueNumber);
     const target = this.worktreePath(issueNumber);
     await this.requireRegistered(target);
-    await this.exec(['push', '-u', this.remote, branch], target);
+    if ((await this.tryExec(['push', '-u', this.remote, branch], target)) === null) {
+      // Usually the remote branch moved on (an earlier run, or a branch update from
+      // main): bring its commits in and push once more. A conflict stops here.
+      await this.exec(['fetch', this.remote, branch], target);
+      if ((await this.tryExec(['merge', '--no-edit', `${this.remote}/${branch}`], target)) === null) {
+        await this.tryExec(['merge', '--abort'], target);
+        throw new WorktreeError(
+          'GitFailed',
+          `git push ${branch} was rejected and merging ${this.remote}/${branch} conflicts; resolve it in "${target}".`,
+        );
+      }
+      await this.exec(['push', '-u', this.remote, branch], target);
+    }
     return { branch, remote: this.remote };
   }
 

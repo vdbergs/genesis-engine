@@ -386,6 +386,45 @@ describe('handleCommand', () => {
     });
   });
 
+  describe('needsYou on GitHub', () => {
+    it('retry hands the issue back: needs-you removed, the chosen rung labelled, a comment left', async () => {
+      const github = new FakeGitHub({ issues: [{ title: 'Stuck', labels: ['needs-you', 'genesis:parked'] }] });
+      const result = await handleCommand(
+        { type: 'needsYou.retry', issueNumber: 1, rungIndex: 1, tier: 'silver' },
+        {
+          config: mockConfig,
+          factoryStore: new FactoryStore({ stateDir: tempDir }),
+          eventLog: new EventLog({ stateDir: tempDir }),
+          usageState: createMockUsageState(),
+          ladderConfig: mockLadderConfig,
+          github,
+        },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(github.getIssue(1).labels).toEqual(['genesis:rung-1']);
+      expect(github.getComments(1)[0]).toContain('retry from rung 1');
+    });
+
+    it('dismiss parks the issue: it keeps needs-you and gets genesis:parked', async () => {
+      const github = new FakeGitHub({ issues: [{ title: 'Stuck', labels: ['needs-you'] }] });
+      const result = await handleCommand(
+        { type: 'needsYou.dismiss', issueNumber: 1 },
+        {
+          config: mockConfig,
+          factoryStore: new FactoryStore({ stateDir: tempDir }),
+          eventLog: new EventLog({ stateDir: tempDir }),
+          usageState: createMockUsageState(),
+          ladderConfig: mockLadderConfig,
+          github,
+        },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(github.getIssue(1).labels).toEqual(['needs-you', 'genesis:parked']);
+    });
+  });
+
   describe('needsYou.retry', () => {
     it('allows retry at valid rung for tier', async () => {
       const eventLog = new EventLog({ stateDir: tempDir });

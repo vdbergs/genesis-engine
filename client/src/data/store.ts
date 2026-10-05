@@ -20,6 +20,8 @@ export interface WorldState {
   proposals: ProposalSummary[];
   /** Newest first, capped at MAX_EVENTS. */
   events: WorldEvent[];
+  /** Issue titles by number (from the server); empty in fixtures without them. */
+  issueTitles: Record<string, string>;
 }
 
 /** Slices a subscriber can listen to; a listener fires only when its slice changes. */
@@ -38,6 +40,7 @@ export function initialState(): WorldState {
     factories: [],
     proposals: [],
     events: [],
+    issueTitles: {},
   };
 }
 
@@ -191,6 +194,7 @@ export class WorldStore {
       factories: snapshot.factories,
       proposals: snapshot.proposals ?? [],
       events: snapshot.events.slice(0, MAX_EVENTS),
+      issueTitles: snapshot.issueTitles ?? this.state.issueTitles,
     });
   }
 

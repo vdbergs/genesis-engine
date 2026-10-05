@@ -1,155 +1,168 @@
-/**
- * CEO chat panel: bottom sheet on mobile, modal on desktop.
- * Shows message history, input field, and handles sending messages.
- */
-
+import type { CeoChatApi, CeoChatMessage } from '../data';
 import { el, modalShell } from './dom';
 import { makeModal } from './modal';
 
 export interface CeoChatPanel {
   open(): void;
   close(): void;
+  isOpen(): boolean;
   destroy(): void;
 }
 
-export interface CeoChatOptions {
-  baseUrl?: string;
-  fetch?: typeof fetch;
+/**
+ * How much of the layout viewport the on-screen keyboard covers: the part below the
+ * visual viewport. Zero without a keyboard (or without visualViewport).
+ */
+export function keyboardInset(
+  layoutHeight: number,
+  visual: { height: number; offsetTop: number } | null | undefined,
+): number {
+  if (!visual) return 0;
+  return Math.max(0, Math.round(layoutHeight - visual.height - visual.offsetTop));
 }
 
-/** Message displayed in the chat. */
-interface DisplayMessage {
-  role: 'user' | 'assistant';
-  content: string;
-  error?: boolean;
-}
-
-export function mountCeoChatPanel(root: HTMLElement, options: CeoChatOptions = {}): CeoChatPanel {
-  const baseUrl = (options.baseUrl || 'http://127.0.0.1:8790').replace(/\/+$/, '');
-  const fetchImpl = options.fetch ?? ((...args) => fetch(...args));
-
+/**
+ * "Talk to the CEO": the conversation, an input and Send. The owner's message shows at
+ * once, then the CEO's reply; a failure shows inline under the message. A modal card on
+ * desktop, a bottom sheet on the phone that rides above the on-screen keyboard.
+ */
+export function mountCeoChatPanel(root: HTMLElement, api: CeoChatApi): CeoChatPanel {
   const { backdrop, dialog } = modalShell(root, {
     cls: 'ge-ceo-chat-dialog',
     testid: 'ceo-chat-panel',
     titleId: 'ge-ceo-chat-title',
   });
-
-  // Header
   const head = el('div', { cls: 'ge-ceo-chat-head' });
   const title = el('h3', { cls: 'ge-confirm-title', text: 'Talk to the CEO' });
   title.id = 'ge-ceo-chat-title';
   const closeBtn = el('button', { cls: 'ge-hq-btn', testid: 'ceo-chat-close', text: 'Close' });
   head.append(title, closeBtn);
 
-  // Messages area
-  const messagesArea = el('div', { cls: 'ge-ceo-chat-messages', testid: 'ceo-chat-messages' });
-  messagesArea.setAttribute('role', 'log');
-  messagesArea.setAttribute('aria-live', 'polite');
+  const log = el('div', { cls: 'ge-ceo-chat-messages', testid: 'ceo-chat-messages' });
+  log.setAttribute('role', 'log');
+  log.setAttribute('aria-live', 'polite');
+  const empty = el('p', {
+    cls: 'ge-con-hint ge-ceo-chat-empty',
+    testid: 'ceo-chat-empty',
+    text: 'Ask what is going on, or ask the CEO to plan something ("plan the Ollama routing work").',
+  });
+  log.append(empty);
 
-  // Input area
-  const inputArea = el('div', { cls: 'ge-ceo-chat-input-area' });
-  const input = el('input', { cls: 'ge-ceo-chat-input', testid: 'ceo-chat-input' });
+  const form = el('form', { cls: 'ge-ceo-chat-form', testid: 'ceo-chat-form' });
+  const input = el('input', { cls: 'ge-ceo-chat-input', testid: 'ceo-chat-input', label: 'Message to the CEO' });
   input.type = 'text';
-  input.placeholder = 'Ask a question or request planning...';
-  input.setAttribute('aria-label', 'Message to CEO');
+  input.placeholder = 'Message the CEO';
+  input.autocomplete = 'off';
+  input.enterKeyHint = 'send';
   const sendBtn = el('button', { cls: 'ge-ceo-chat-send', testid: 'ceo-chat-send', text: 'Send' });
+  sendBtn.type = 'submit';
+  form.append(input, sendBtn);
+  dialog.append(head, log, form);
 
-  inputArea.append(input, sendBtn);
+  const modal = makeModal(dialog, backdrop, { onEscape: () => close() });
+  closeBtn.addEventListener('click', () => close());
 
-  // Body
-  const body = el('div', { cls: 'ge-ceo-chat-body' });
-  body.append(messagesArea, inputArea);
-  dialog.append(head, body);
+  const scrollToEnd = (): void => {
+    log.scrollTop = log.scrollHeight;
+  };
 
-  const modal = makeModal(dialog, backdrop);
-  closeBtn.addEventListener('click', () => modal.close());
+  const addMessage = (role: CeoChatMessage['role'], content: string): HTMLElement => {
+    empty.hidden = true;
+    const item = el('div', { cls: `ge-ceo-chat-message ge-ceo-chat-${role}`, testid: `ceo-chat-${role}` });
+    item.append(el('p', { cls: 'ge-ceo-chat-text', text: content }));
+    log.append(item);
+    scrollToEnd();
+    return item;
+  };
 
-  // Message history and state
-  const messages: DisplayMessage[] = [];
+  const addError = (text: string): void => {
+    const error = el('p', { cls: 'ge-confirm-error ge-ceo-chat-error', testid: 'ceo-chat-error', text });
+    error.setAttribute('role', 'alert');
+    log.append(error);
+    scrollToEnd();
+  };
+
+  // The stored conversation loads once, the first time the panel opens.
+  let historyLoaded = false;
+  const loadHistory = (): void => {
+    if (historyLoaded) return;
+    historyLoaded = true;
+    api
+      .history()
+      .then((messages) => {
+        const first = log.querySelector('.ge-ceo-chat-message, .ge-ceo-chat-error');
+        for (const m of messages) {
+          const item = addMessage(m.role, m.content);
+          // Older messages go above anything sent while the history was loading.
+          if (first) log.insertBefore(item, first);
+        }
+        scrollToEnd();
+      })
+      .catch(() => {
+        historyLoaded = false; // try again next time
+      });
+  };
+
   let sending = false;
-
-  const renderMessages = (): void => {
-    messagesArea.innerHTML = '';
-    for (const msg of messages) {
-      const msgEl = el('div', { cls: `ge-ceo-chat-message ge-ceo-chat-${msg.role}` });
-      const content = el('p', { cls: 'ge-ceo-chat-text', text: msg.content });
-      if (msg.error) {
-        msgEl.setAttribute('role', 'alert');
-        msgEl.classList.add('ge-ceo-chat-error');
-      }
-      msgEl.append(content);
-      messagesArea.append(msgEl);
-    }
-    // Scroll to bottom
-    messagesArea.scrollTop = messagesArea.scrollHeight;
+  const setSending = (value: boolean): void => {
+    sending = value;
+    sendBtn.disabled = value;
+    sendBtn.textContent = value ? 'Sending…' : 'Send';
+    dialog.setAttribute('aria-busy', String(value));
   };
 
   const send = async (): Promise<void> => {
-    if (sending) return;
     const message = input.value.trim();
-    if (!message) return;
-
-    sending = true;
+    if (sending || !message) return;
+    setSending(true);
     input.value = '';
-    sendBtn.disabled = true;
-
-    // Add user message
-    messages.push({ role: 'user', content: message });
-    renderMessages();
-
+    addMessage('user', message);
     try {
-      const res = await fetchImpl(`${baseUrl}/api/ceo/chat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ message }),
-      });
-
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({ error: 'Request failed' }));
-        const errorMsg = (body as { error?: string }).error || `HTTP ${res.status}`;
-        messages.push({ role: 'assistant', content: errorMsg, error: true });
-      } else {
-        const body = (await res.json()) as { ok?: boolean; reply?: string; error?: string };
-        if (body.ok && body.reply) {
-          messages.push({ role: 'assistant', content: body.reply });
-        } else {
-          messages.push({ role: 'assistant', content: body.error || 'No response', error: true });
-        }
-      }
+      const outcome = await api.send(message);
+      if (outcome.ok) addMessage('assistant', outcome.reply);
+      else addError(outcome.error);
     } catch (error) {
-      messages.push({
-        role: 'assistant',
-        content: error instanceof Error ? error.message : 'Connection error',
-        error: true,
-      });
+      addError(`Could not reach the server: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setSending(false);
+      if (modal.isOpen()) input.focus();
     }
-
-    renderMessages();
-    // Focus back on input
-    input.focus();
-    sending = false;
-    sendBtn.disabled = false;
   };
 
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      send().catch((err) => console.error('Chat send error:', err));
-    }
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void send();
   });
 
-  sendBtn.addEventListener('click', () => {
-    send().catch((err) => console.error('Chat send error:', err));
-  });
+  // Phones: iOS overlays the keyboard on the page, so lift the sheet by the part it covers.
+  const viewport = typeof window !== 'undefined' ? window.visualViewport : null;
+  const fitKeyboard = (): void => {
+    const inset = keyboardInset(window.innerHeight, viewport);
+    backdrop.style.setProperty('--ge-keyboard-inset', `${inset}px`);
+  };
+
+  function open(): void {
+    modal.open();
+    loadHistory();
+    fitKeyboard();
+    viewport?.addEventListener('resize', fitKeyboard);
+    viewport?.addEventListener('scroll', fitKeyboard);
+    input.focus();
+    scrollToEnd();
+  }
+
+  function close(): void {
+    viewport?.removeEventListener('resize', fitKeyboard);
+    viewport?.removeEventListener('scroll', fitKeyboard);
+    modal.close();
+  }
 
   return {
-    open: () => {
-      modal.open();
-      input.focus();
-    },
-    close: () => modal.close(),
+    open,
+    close,
+    isOpen: () => modal.isOpen(),
     destroy() {
-      modal.close();
+      close();
       backdrop.remove();
     },
   };

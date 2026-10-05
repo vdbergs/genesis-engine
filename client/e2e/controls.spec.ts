@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 test('open a factory panel from the list, toggle Close and confirm Close all, keyboard only', async ({
   page,
 }) => {
-  await page.goto('/?fixture=busy');
+  await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.factories > 0);
 
   const item = page.getByTestId('factory-list-item').first();
@@ -47,7 +47,7 @@ test('open a factory panel from the list, toggle Close and confirm Close all, ke
 test('the limit prompt offers raise options and applies one from the keyboard', async ({
   page,
 }) => {
-  await page.goto('/?fixture=limit');
+  await page.goto('/?style=painterly&fixture=limit');
   const prompt = page.getByTestId('limit-prompt');
   await expect(prompt).toBeVisible();
   await expect(page.getByTestId('limit-keep-closed')).toBeVisible();
@@ -55,5 +55,22 @@ test('the limit prompt offers raise options and applies one from the keyboard', 
   await page.screenshot({ path: 'test-results/limit-prompt.png' });
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
+  await expect(prompt).toBeHidden();
+});
+
+test('the needs-you prompt answers to a real mouse click', async ({ page }) => {
+  await page.goto('/?style=painterly&fixture=busy');
+  const prompt = page.getByTestId('needsyou-prompt');
+  // The busy fixture escalates issue #39 to needs-you after 17 s.
+  await expect(prompt).toBeVisible({ timeout: 30_000 });
+  const rung = prompt.locator('.ge-needsyou-rung').first();
+  const box = await rung.boundingBox();
+  // A real click at the button's centre: it must land on the button, not the world behind it.
+  const hit = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest('.ge-needsyou-rung') !== null,
+    { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 },
+  );
+  expect(hit).toBe(true);
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
   await expect(prompt).toBeHidden();
 });

@@ -171,6 +171,7 @@ export class AgentSummariser implements TerminalSummariser {
   ): Promise<AgentSummary> {
     try {
       const response = await this.options.provider.complete({
+        caller: 'summariser',
         model: this.options.role.model,
         ...(this.options.role.effort ? { effort: this.options.role.effort } : {}),
         messages: [

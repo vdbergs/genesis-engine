@@ -117,6 +117,10 @@ chief_engineer:
 
 ceo:
   max_proposals: 5            # the most issue proposals one planning pass keeps
+  min_queue: 3                # plan when the queue (open + pending) has fewer issues (default 3)
+  plan_minutes: 60            # at most once per this many minutes, prevents spam (default 60)
+  max_pending: 8              # pending proposals cap; planning pauses when reached (default 8)
+  auto_approve: false         # when true, approved proposals file immediately (default false)
 
 approvals:
   # allow: no prompt. ask: pause that task and ask the owner. deny: never.

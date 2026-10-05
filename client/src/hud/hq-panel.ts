@@ -29,7 +29,7 @@ export function mountHqPanel(
   };
   renderProposals();
   const unsubscribeProposals = store.subscribe('proposals', renderProposals);
-  const ceoChatBtn = el('button', { cls: 'ge-hq-btn', testid: 'ceo-chat-toggle', text: 'Talk to the CEO' });
+  const ceoChatBtn = el('button', { cls: 'ge-hq-btn', testid: 'hq-ceo-chat', text: 'Talk to the CEO' });
   ceoChatBtn.addEventListener('click', onOpenCeoChat);
   controls.append(openAll, closeAll, proposalsBtn, ceoChatBtn);
   const list = el('ul', { cls: 'ge-factory-issues-list', testid: 'factory-list' });

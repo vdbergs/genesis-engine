@@ -310,6 +310,11 @@ describe('guardToolUse', () => {
     ['Bash', { command: 'npm test' }],
     ['Bash', { command: 'git add -A && git commit -m "x"' }],
     ['Bash', { command: 'node script.js > /dev/null' }],
+    ['Bash', { command: 'git fetch origin main && git merge origin/main' }],
+    ['Bash', { command: 'git checkout origin/genesis/issue-99 -- client/src/world' }],
+    ['Bash', { command: 'git checkout -- src/a.ts' }],
+    ['Bash', { command: 'git status && git log --oneline -3' }],
+    ['Bash', { command: 'git branch --show-current' }],
   ])('allows %s %j', (tool, input) => {
     expect(guardToolUse(worktree, tool, input).behavior).toBe('allow');
   });
@@ -325,6 +330,14 @@ describe('guardToolUse', () => {
     ['Bash', { command: 'npm test && git push' }],
     ['Bash', { command: 'curl https://example.com' }],
     ['Bash', { command: 'gh pr create' }],
+    ['Bash', { command: 'git checkout genesis/issue-161' }],
+    ['Bash', { command: 'git checkout -b other' }],
+    ['Bash', { command: 'npm test; git switch main' }],
+    ['Bash', { command: 'git stash' }],
+    ['Bash', { command: 'git reset --hard origin/main' }],
+    ['Bash', { command: 'git worktree add x' }],
+    ['Bash', { command: 'git branch -D genesis/issue-1' }],
+    ['Bash', { command: 'git clean -fd' }],
     ['WebFetch', { url: 'https://example.com' }],
     ['Task', {}],
   ])('denies %s %j', (tool, input) => {

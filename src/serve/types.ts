@@ -17,6 +17,7 @@ import type { LiveData } from './live.js';
 import type { ProposalStore } from '../ceo/index.js';
 import type { ChatStore } from '../ceo/chat.js';
 import type { ModelProvider } from '../providers/types.js';
+import type { SavingsStore } from '../savings/index.js';
 
 /** Server configuration. */
 export interface ServeConfig {
@@ -63,6 +64,8 @@ export interface ServeDependencies {
     /** e.g. https://github.com/owner/repo; lets the panel link the issues a reference produced. */
     repoUrl?: string;
   };
+  /** Headroom savings records; without it GET /api/headroom/savings reports zeros. */
+  savings?: Pick<SavingsStore, 'readAll'>;
   /** Config file the manager's console edits; without it PUT /api/config answers 501. */
   configPath?: string;
   /** Called after a save with the new config and the sections the server applied live. */

@@ -101,6 +101,8 @@ export interface Factory {
   zones: Zone[];
   /** Pull requests waiting for review. */
   dockQueue: DockQueueItem[];
+  /** Open issues waiting on the owner (labelled needs-you, not parked). */
+  needsYou?: number[];
 }
 
 /** Pending CEO proposal summary for display. */
@@ -195,6 +197,8 @@ export interface WorldSnapshot {
   factories: Factory[];
   /** Pending proposals waiting for CEO approval. */
   proposals?: ProposalSummary[];
+  /** Issue titles by issue number, so the view can say what an issue is about. */
+  issueTitles?: Record<string, string>;
   /** Recent events (newest first). */
   events: WorldEvent[];
 }

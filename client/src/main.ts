@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { startWorldData } from './data';
 import type { WorldState } from './data';
+import type { WorldSnapshot } from '@world/types';
 import { FrameStats } from './frame-stats';
 import { gaugeState } from './world/hq-state';
 import { freshAlert } from './hud/alerts';
@@ -29,6 +30,8 @@ import {
 import { createTestScene, disposeTestScene } from './render/test-scene';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
 import { WorldManager } from './world/manager';
+import { parseStyle } from './world/assets';
+import { greyboxMaterials } from './world/greybox/palette';
 
 /** Frame and scene stats read by QA's Playwright checks. */
 export interface GenesisStats {
@@ -48,6 +51,12 @@ export interface GenesisStats {
   factoryScreen(id: string): { x: number; y: number } | null;
   /** Current world store state, for QA. */
   readonly world: WorldState;
+  /** Rescue and crew visitors on their way to, at or back from a zone, for QA. */
+  readonly visits: { key: string; kind: string; phase: string; factory: string }[];
+  /** Crew pawns tidying zones and the most clutter a zone shows, for QA. */
+  readonly tidying: { crew: number; clutter: number };
+  /** Replace the world with a snapshot, for QA (a fixture loop will overwrite it later). */
+  applySnapshot(snapshot: WorldSnapshot): void;
   /** What HQ currently shows, for QA. */
   readonly hq: { ceo: string; baler: boolean; gauge: string };
 }
@@ -74,6 +83,9 @@ if (!canvas) throw new Error('world canvas missing from index.html');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 // Phones and small screens get the light preset: no shadows, no outlines or grain, DPR capped at 2.
 const renderOptions = parseRenderOptions(window.location.search);
+// `?style=greybox|painterly`: greybox turns off outlines, grain and grade and flattens the ground.
+const style = parseStyle(window.location.search);
+const greybox = style === 'greybox';
 const devicePreset = presetFor({
   touch: window.matchMedia('(pointer: coarse)').matches,
   width: window.innerWidth,
@@ -119,7 +131,7 @@ scene.add(sun);
 
 const ground = new THREE.Mesh(
   new THREE.CircleGeometry(GROUND_RADIUS, 64),
-  createPainterlyMaterial(GROUND),
+  greybox ? greyboxMaterials.ground : createPainterlyMaterial(GROUND),
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
@@ -128,7 +140,7 @@ scene.add(ground);
 // Low plinth marking where HQ will stand; gives the orbit a reference point.
 const hqPad = new THREE.Mesh(
   new THREE.CylinderGeometry(8, 8.6, 0.8, 48),
-  createPainterlyMaterial(PAD),
+  greybox ? greyboxMaterials.floor : createPainterlyMaterial(PAD),
 );
 hqPad.position.y = 0.4;
 hqPad.castShadow = true;
@@ -153,7 +165,7 @@ const qualityMonitor = new QualityMonitor(startQuality);
 const applyQuality = (): void => {
   genesis.quality = qualityMonitor.quality;
   effects.configure(
-    renderOptions.fxEnabled
+    renderOptions.fxEnabled && !greybox
       ? effectsFor(qualityMonitor.quality, renderOptions.toggles)
       : { outlines: false, grain: false, grade: false },
   );
@@ -165,16 +177,52 @@ if (renderOptions.testScene) {
   scene.add(testScene);
 }
 
-window.addEventListener('resize', resize);
+// Until the owner moves the camera, a resize or rotation re-frames the town for the new aspect.
+let cameraTouched = false;
+controls.addEventListener('start', () => {
+  cameraTouched = true;
+});
+window.addEventListener('resize', () => {
+  resize();
+  if (framed && !cameraTouched) frameTown();
+});
 
 const frameStats = new FrameStats();
 const worldData = startWorldData(window.location.search);
 
 // HQ and the factory buildings follow the store; `?factories=N` pads the town for perf checks.
-const worldManager = new WorldManager(scene, camera, canvas);
+const worldManager = new WorldManager(scene, camera, canvas, undefined, style);
 const demoCount = demoFactoryCount(window.location.search);
-const syncFactories = (): void =>
+// The camera looks from the south-east, HQ centred, from far enough that every factory fits.
+const HOME_DIRECTION = new THREE.Vector3(1, 0.8, 1).normalize();
+const HOME_MARGIN = 1.15;
+const HOME_ELEVATION = Math.asin(HOME_DIRECTION.y);
+function frameTown(): void {
+  const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+  const halfFovX = Math.atan(Math.tan(halfFov) * camera.aspect);
+  const radius = worldManager.townRadius * HOME_MARGIN;
+  // Sideways the ground circle spans its full width; seen from above at an angle it is
+  // squashed vertically, and its near edge (closer to the camera) sets the height.
+  const across = radius / Math.sin(halfFovX);
+  const down = radius * Math.cos(HOME_ELEVATION) + (radius * Math.sin(HOME_ELEVATION)) / Math.tan(halfFov);
+  const fitted = Math.max(across, down, 60);
+  // A big town must still fit: let the owner zoom out a bit past the framing, and see that far.
+  controls.maxDistance = Math.max(180, fitted * 1.5);
+  camera.far = Math.max(1000, controls.maxDistance * 2);
+  camera.updateProjectionMatrix();
+  controls.target.set(0, 0, 0);
+  camera.position.copy(HOME_DIRECTION).multiplyScalar(fitted);
+  controls.update();
+}
+// Frame once, when the first factories arrive; after that the owner's camera is theirs.
+let framed = false;
+const syncFactories = (): void => {
   worldManager.sync(withDemoFactories(worldData.store.getState().factories, demoCount));
+  if (!framed && worldManager.factoryIds.length > 0) {
+    framed = true;
+    frameTown();
+  }
+};
 const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().usage);
 const syncProxy = (): void => worldManager.setProxyHealthy(worldData.store.getState().proxyHealthy);
 // A usage_alert that arrives live rings the CEO's phone; alerts in a snapshot are history.
@@ -226,6 +274,13 @@ const genesis: GenesisStats = {
   get world() {
     return worldData.store.getState();
   },
+  get visits() {
+    return worldManager.visits;
+  },
+  get tidying() {
+    return worldManager.tidying;
+  },
+  applySnapshot: (snapshot) => worldData.store.applySnapshot(snapshot),
   get hq() {
     const { hq } = worldManager;
     return {
@@ -237,6 +292,8 @@ const genesis: GenesisStats = {
 };
 window.__genesis = genesis;
 resize();
+// The first framing ran before the canvas had its real aspect ratio.
+if (framed) frameTown();
 applyQuality();
 
 function frame(now: number): void {
@@ -275,7 +332,9 @@ import.meta.hot?.dispose(() => {
   if (testScene) disposeTestScene(testScene);
   for (const mesh of [ground, hqPad]) {
     mesh.geometry.dispose();
-    mesh.material.dispose();
+    if (mesh.material !== greyboxMaterials.ground && mesh.material !== greyboxMaterials.floor) {
+      mesh.material.dispose();
+    }
   }
   renderer.dispose();
 });
@@ -284,7 +343,9 @@ import.meta.hot?.dispose(() => {
 const hudRoot = document.getElementById('hud');
 if (!hudRoot) throw new Error('#hud missing from index.html');
 let reopenLimitPrompt = (): void => {};
-const unmountHud = mountHud(hudRoot, storeSource(worldData.store), () => reopenLimitPrompt());
+const unmountHud = mountHud(hudRoot, storeSource(worldData.store), () => reopenLimitPrompt(), {
+  fetchSavings: () => worldData.savings(),
+});
 import.meta.hot?.dispose(unmountHud);
 
 // Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).
@@ -311,7 +372,7 @@ const sink: CommandSink = {
 };
 const factoryPanel = mountFactoryPanel(hudRoot, worldData.store, sink, canvas);
 const proposalsPanel = mountProposalsPanel(hudRoot, worldData.store, sink);
-const ceoChatPanel = mountCeoChatPanel(hudRoot, { baseUrl: worldData.serverUrl });
+const ceoChatPanel = mountCeoChatPanel(hudRoot, worldData.ceoChat);
 const hqPanel = mountHqPanel(
   hudRoot,
   worldData.store,
@@ -420,7 +481,18 @@ canvas.addEventListener('pointerup', cancelPress);
 canvas.addEventListener('pointercancel', cancelPress);
 canvas.addEventListener('contextmenu', onCanvasContextMenu);
 canvas.addEventListener('keydown', onCanvasKeyDown);
+// `Home` re-centres the camera on HQ with the whole town in view.
+const onHomeKey = (e: KeyboardEvent): void => {
+  if (e.key !== 'Home') return;
+  const target = e.target;
+  if (target instanceof HTMLElement && target.closest('input, textarea, select')) return;
+  e.preventDefault();
+  cameraTouched = false;
+  frameTown();
+};
+window.addEventListener('keydown', onHomeKey);
 import.meta.hot?.dispose(() => {
+  window.removeEventListener('keydown', onHomeKey);
   cancelPress();
   canvas.removeEventListener('pointerdown', onCanvasPointerDown);
   canvas.removeEventListener('pointerdown', onTouchPointerDown);

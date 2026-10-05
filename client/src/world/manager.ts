@@ -8,8 +8,21 @@
 
 import * as THREE from 'three';
 import type { Factory, Usage, WorldEvent } from '@world/types';
-import { placeFactories } from './layout';
-import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from './meshes';
+import type { VisitState } from './visits';
+import { placeFactories, type FactoryPlacement } from './layout';
+import { planTown, townRadius, type TownProp } from './town';
+import { defaultCanvas, type FactoryMesh, type CanvasFactory } from './meshes';
+import {
+  buildFactory,
+  buildHq,
+  DEFAULT_STYLE,
+  getSlot,
+  type AssetStyle,
+  type BuiltAsset,
+  type FactoryAsset,
+  type HqAsset,
+  type HqControl,
+} from './assets';
 
 export interface SelectDetail {
   factoryId: string | null;
@@ -19,15 +32,19 @@ export interface SelectDetail {
 const CLICK_SLOP = 5;
 
 export class WorldManager extends EventTarget {
-  readonly hq = new HQMesh();
-  private readonly factories = new Map<string, FactoryMesh>();
+  readonly hq: HqControl;
+  private readonly hqAsset: HqAsset;
+  /** One asset per building: the only place a building is held, so add and remove stay in step. */
+  private readonly factories = new Map<string, FactoryAsset>();
+  private props: BuiltAsset[] = [];
+  private propsKey = '';
+  private latest = new Map<string, Factory>();
   private slots = new Map<string, number>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly plateWorld = new THREE.Vector3();
   private selected: string | null = null;
   private hovered: string | null = null;
-  private lastTime: number | null = null;
   private downAt: { x: number; y: number } | null = null;
   private readonly detach: () => void;
 
@@ -36,9 +53,12 @@ export class WorldManager extends EventTarget {
     private readonly camera: THREE.Camera,
     private readonly dom: HTMLElement,
     private readonly createCanvas: CanvasFactory = defaultCanvas,
+    private readonly style: AssetStyle = DEFAULT_STYLE,
   ) {
     super();
-    scene.add(this.hq.group);
+    this.hqAsset = buildHq(style);
+    this.hq = this.hqAsset.mesh;
+    scene.add(this.hqAsset.object);
     this.detach = this.listen();
   }
 
@@ -46,20 +66,23 @@ export class WorldManager extends EventTarget {
   sync(factories: readonly Factory[]): void {
     this.hq.setFactories(factories);
     const byId = new Map(factories.map((f) => [f.id, f]));
+    this.latest = byId;
     for (const id of [...this.factories.keys()]) {
       if (!byId.has(id)) this.remove(id);
     }
     const placements = placeFactories([...byId.keys()], this.slots);
     this.slots = new Map(placements.map((p) => [p.factoryId, p.slot]));
+    this.rebuildProps(placements);
     for (const { factoryId, position } of placements) {
       const factory = byId.get(factoryId)!;
-      const existing = this.factories.get(factoryId);
+      const existing = this.factories.get(factoryId)?.mesh;
       if (existing) {
         existing.setFactory(factory);
         existing.setHqDistance(Math.hypot(position.x, position.z));
         continue;
       }
-      const mesh = new FactoryMesh(factory, this.createCanvas);
+      const asset = buildFactory(this.style, factory, this.createCanvas);
+      const mesh = asset.mesh;
       mesh.group.position.set(position.x, position.y, position.z);
       // The road to HQ is as long as the slot is far from it.
       mesh.setHqDistance(Math.hypot(position.x, position.z));
@@ -68,8 +91,8 @@ export class WorldManager extends EventTarget {
       // So it can be picked before the next render updates matrices.
       mesh.group.updateMatrixWorld(true);
       mesh.group.userData.factoryId = factoryId;
-      this.factories.set(factoryId, mesh);
-      this.scene.add(mesh.group);
+      this.factories.set(factoryId, asset);
+      this.scene.add(asset.object);
     }
   }
 
@@ -84,7 +107,7 @@ export class WorldManager extends EventTarget {
   /** A live world event: `compact` and `clear` send the cleaning crew to the zone. */
   handleEvent(event: WorldEvent): void {
     if (event.kind !== 'compact' && event.kind !== 'clear') return;
-    this.factories.get(event.factory)?.handleEvent(event);
+    this.factories.get(event.factory)?.mesh.handleEvent(event);
   }
 
   /** A `usage_alert` arrived: ring the CEO's phone. */
@@ -94,15 +117,33 @@ export class WorldManager extends EventTarget {
 
   /** Per-frame animation: Needs-you pulse, gauge needle, nameplate size. Call from the render loop. */
   update(timeMs: number): void {
-    const dt = this.lastTime === null ? 0 : Math.min((timeMs - this.lastTime) / 1000, 0.1);
-    this.lastTime = timeMs;
-    this.hq.tick(dt);
-    for (const mesh of this.factories.values()) {
-      mesh.tick(timeMs);
+    this.hqAsset.update([...this.latest.values()], timeMs);
+    for (const [id, { mesh, update }] of this.factories) {
+      update(this.latest.get(id), timeMs);
       mesh.setPlateDistance(
         this.camera.position.distanceTo(mesh.nameplate.getWorldPosition(this.plateWorld)),
       );
     }
+  }
+
+  /** Every rescue and crew visitor in the world, for QA. */
+  get visits(): (VisitState & { factory: string })[] {
+    return [...this.factories].flatMap(([factory, { mesh }]) =>
+      mesh.visitStates.map((s) => ({ ...s, factory })),
+    );
+  }
+
+  /** Cleaning crew pawns tidying zones, and the most clutter any zone shows, for QA. */
+  get tidying(): { crew: number; clutter: number } {
+    let crew = 0;
+    let clutter = 0;
+    for (const { mesh } of this.factories.values()) {
+      for (const zone of mesh.zoneMeshes.values()) {
+        crew += zone.crewCount;
+        clutter = Math.max(clutter, zone.clutterShown);
+      }
+    }
+    return { crew, clutter };
   }
 
   get factoryIds(): string[] {
@@ -110,7 +151,7 @@ export class WorldManager extends EventTarget {
   }
 
   factory(id: string): FactoryMesh | undefined {
-    return this.factories.get(id);
+    return this.factories.get(id)?.mesh;
   }
 
   get selectedId(): string | null {
@@ -125,7 +166,7 @@ export class WorldManager extends EventTarget {
   factoryAt(ndc: THREE.Vector2): string | null {
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = this.raycaster.intersectObjects(
-      [...this.factories.values()].map((m) => m.group),
+      [...this.factories.values()].map((a) => a.object),
       true,
     );
     for (const hit of hits) {
@@ -139,9 +180,9 @@ export class WorldManager extends EventTarget {
 
   /** Viewport pixel position of a building's middle, or null if unknown or behind the camera. */
   screenPosition(id: string): { x: number; y: number } | null {
-    const mesh = this.factories.get(id);
-    if (!mesh) return null;
-    const p = mesh.group.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 2, 0));
+    const asset = this.factories.get(id);
+    if (!asset) return null;
+    const p = asset.object.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 2, 0));
     p.project(this.camera);
     if (p.z > 1) return null;
     const rect = this.dom.getBoundingClientRect();
@@ -167,25 +208,63 @@ export class WorldManager extends EventTarget {
     this.dom.style.cursor = next ? 'pointer' : '';
   }
 
+  /** Greybox street furniture: lamps along the roads and trees round the town, rebuilt when a slot changes. */
+  private rebuildProps(placements: readonly FactoryPlacement[]): void {
+    if (this.style !== 'greybox') return;
+    const key = placements
+      .map((p) => `${p.factoryId}:${p.slot}`)
+      .sort()
+      .join('|');
+    if (key === this.propsKey) return;
+    this.propsKey = key;
+    for (const asset of this.props) {
+      this.scene.remove(asset.object);
+      asset.dispose();
+    }
+    this.props = [];
+    const plan = planTown(placements);
+    const build = (slot: 'prop.tree' | 'prop.lamp', items: readonly TownProp[]): void => {
+      for (const item of items) {
+        const asset = getSlot(slot, this.style)({});
+        asset.object.name = `${slot}.${item.name}`;
+        asset.object.position.set(item.x, 0, item.z);
+        this.scene.add(asset.object);
+        this.props.push(asset);
+      }
+    };
+    build('prop.lamp', plan.lamps);
+    build('prop.tree', plan.trees);
+  }
+
+  /** Radius of the circle round HQ that holds every factory, for camera framing. */
+  get townRadius(): number {
+    return townRadius(placeFactories([...this.factories.keys()], this.slots));
+  }
+
   dispose(): void {
     this.detach();
+    for (const asset of this.props) {
+      this.scene.remove(asset.object);
+      asset.dispose();
+    }
+    this.props = [];
     for (const id of [...this.factories.keys()]) this.remove(id);
-    this.scene.remove(this.hq.group);
-    this.hq.dispose();
+    this.scene.remove(this.hqAsset.object);
+    this.hqAsset.dispose();
   }
 
   private remove(id: string): void {
-    const mesh = this.factories.get(id);
-    if (!mesh) return;
-    this.scene.remove(mesh.group);
-    mesh.dispose();
+    const asset = this.factories.get(id);
+    if (!asset) return;
+    this.scene.remove(asset.object);
+    asset.dispose();
     this.factories.delete(id);
     if (this.hovered === id) this.hover(null);
     if (this.selected === id) this.select(null);
   }
 
   private refreshHighlights(): void {
-    for (const [id, mesh] of this.factories) {
+    for (const [id, { mesh }] of this.factories) {
       mesh.setHighlight(id === this.hovered, id === this.selected);
     }
   }

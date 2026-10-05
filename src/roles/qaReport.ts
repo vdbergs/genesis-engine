@@ -54,6 +54,7 @@ export async function formatQaReport(
 ): Promise<string> {
   const modelRequest = {
     model: roleConfig.model,
+    caller: 'qa-report',
     messages: [
       {
         role: 'system' as const,

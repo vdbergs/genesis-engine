@@ -10,6 +10,7 @@ import { GE } from './palette';
 import { WorldStore } from '../data/store';
 import type { AgentFigure } from './figures';
 import { roadLength } from './roads';
+import { isVisitor } from './visits';
 import { figureSpot, pressSpot, REVIEW_PRESS_POS } from './visuals';
 
 /** A canvas stand-in for Node: records the text drawn on it. */
@@ -286,6 +287,28 @@ describe('WorldManager', () => {
     expect(scene.children).not.toContain(two.group);
   });
 
+  it('animates HQ and buildings through their slots', () => {
+    const { world } = setup();
+    world.sync([factory('a/one')]);
+    const hqTick = vi.spyOn(world.hq, 'tick');
+    const buildingTick = vi.spyOn(world.factory('a/one')!, 'tick');
+    world.update(1000);
+    world.update(1050);
+    expect(hqTick.mock.calls).toEqual([[0], [0.05]]);
+    expect(buildingTick.mock.calls).toEqual([[1000], [1050]]);
+  });
+
+  it('disposes HQ and every building on dispose', () => {
+    const { scene, world } = setup();
+    world.sync([factory('a/one'), factory('a/two')]);
+    const meshes = [world.hq, world.factory('a/one')!, world.factory('a/two')!];
+    const spies = meshes.map((m) => vi.spyOn(m, 'dispose'));
+    world.dispose();
+    for (const spy of spies) expect(spy).toHaveBeenCalledOnce();
+    for (const m of meshes) expect(scene.children).not.toContain(m.group);
+    expect(world.factoryIds).toEqual([]);
+  });
+
   it('keeps buildings in place when another factory is added', () => {
     const { world } = setup();
     world.sync([factory('a/one'), factory('a/two')]);
@@ -375,7 +398,9 @@ describe('World with the busy fixture', () => {
   it('shows working figures, reviewing figures, clutter and crates', () => {
     const { zone, press, mesh } = live();
     const agents = busy.zones[0]!.agents;
-    const workers = agents.filter((a) => a.role !== 'reviewer' && a.role !== 'critic');
+    const workers = agents.filter(
+      (a) => !isVisitor(a) && a.role !== 'reviewer' && a.role !== 'critic',
+    );
     const reviewers = agents.filter((a) => a.role === 'reviewer' || a.role === 'critic');
     expect(workers.length).toBeGreaterThan(0);
     expect(reviewers.length).toBeGreaterThan(0);

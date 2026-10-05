@@ -120,10 +120,10 @@ describe('RunLoop', () => {
       // Wait for the first to finish
       await new Promise((resolve) => setTimeout(resolve, 100));
 
-      // Third tick: issue is no longer in flight, so it could be picked again
-      // but the queue still has only one issue
+      // Third tick: the issue finished (merged); GitHub may still list it as open
+      // for a moment, but the loop never picks a merged issue again
       await loop.tickOnce();
-      expect(callCount).toBe(2);
+      expect(callCount).toBe(1);
     });
 
     it('overlapping ticks never run past the concurrency cap', async () => {

@@ -89,6 +89,48 @@ describe('live snapshot', () => {
     expect(snapshot.events.map((e) => e.kind)).toEqual(['verdict', 'summary', 'issue_started']);
   });
 
+  it('reports issue titles and keeps them after an issue closes', async () => {
+    const github = new FakeGitHub({ issues: [{ title: 'Greybox: HQ' }, { title: 'Greybox: factory' }] });
+    let now = NOW;
+    const source = new LiveSources({ factoryId: FACTORY, github, now: () => now });
+    expect((await source.read()).issueTitles).toEqual({ '1': 'Greybox: HQ', '2': 'Greybox: factory' });
+
+    await github.closeIssue(1);
+    now += 60_000; // past the cache window
+    expect((await source.read()).issueTitles).toEqual({ '1': 'Greybox: HQ', '2': 'Greybox: factory' });
+  });
+
+  it('marks the factory needs-you from labelled issues, skips parked ones, and maps legacy default events', async () => {
+    const github = new FakeGitHub({
+      issues: [
+        { title: 'Stuck', labels: ['needs-you'] },
+        { title: 'Parked', labels: ['needs-you', 'genesis:parked'] },
+        { title: 'Fine' },
+      ],
+    });
+    const live = await new LiveSources({ factoryId: FACTORY, github, now: () => NOW }).read();
+    expect(live.needsYouIssues).toEqual({ [FACTORY]: [1] });
+
+    const snapshot = buildSnapshot({
+      raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
+      factoryStore: { factories: {} },
+      usageLimits,
+      factoryIds: [FACTORY],
+      escalation: [],
+      queuedIssues: [],
+      activeIssues: [],
+      needsYouIssues: live.needsYouIssues,
+      eventLog: [{ kind: 'run_progress', factory: 'default', issue: 1, stage: 'needs_you', timestamp: NOW }],
+      factoryTiers: {},
+      headroomTokensSavedToday: 0,
+      proxyHealthy: true,
+      nowMs: NOW,
+    });
+
+    expect(snapshot.factories[0]).toMatchObject({ nameplate: 'needs-you', needsYou: [1] });
+    expect(snapshot.events[0]).toMatchObject({ kind: 'needs_you', factory: FACTORY, issue: 1 });
+  });
+
   it('shows an unknown usage reading as empty meters, not made-up numbers', () => {
     const snapshot = buildSnapshot({
       raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],

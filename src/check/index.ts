@@ -86,7 +86,7 @@ export async function fetchClaudeAccount(config: GenesisConfig): Promise<Account
   const session = query({
     prompt: noMessages,
     options: {
-      env: buildAgentEnv(config.compression.proxy, 'subscription'),
+      env: buildAgentEnv(config.compression.proxy, 'subscription', process.env, 'check'),
       settingSources: [],
       persistSession: false,
       tools: [],

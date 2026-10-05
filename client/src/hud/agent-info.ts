@@ -1,3 +1,4 @@
+import { issueRef } from './format';
 import type { Agent, AgentActivity, Factory, VisibleRole } from '@world/types';
 
 export const NO_SUMMARY = 'No summary available';
@@ -41,6 +42,6 @@ export function summaryText(agent: Agent): string {
   return agent.summary?.text.trim() || NO_SUMMARY;
 }
 
-export function issueLabel(agent: Agent): string {
-  return agent.currentIssue === null ? 'No issue' : `Issue #${agent.currentIssue}`;
+export function issueLabel(agent: Agent, titles?: Readonly<Record<string, string>>): string {
+  return agent.currentIssue === null ? 'No issue' : `Issue ${issueRef(agent.currentIssue, titles)}`;
 }

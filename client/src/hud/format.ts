@@ -120,21 +120,32 @@ export function eventFactory(event: WorldEvent, names?: ReadonlyMap<string, stri
   return 'factory' in event ? factoryName(event.factory, names) : 'HQ';
 }
 
+/** Longest issue title shown inline before it is cut with an ellipsis. */
+const TITLE_MAX = 60;
+
+/** `#165 Greybox: factory as a roofless cutaway…`, or `#165` when the title is unknown. */
+export function issueRef(issue: number, titles?: Readonly<Record<string, string>>): string {
+  const title = titles?.[String(issue)]?.trim();
+  if (!title) return `#${issue}`;
+  return `#${issue} ${title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX - 1).trimEnd()}…` : title}`;
+}
+
 /** Readable sentence for an event, without the factory name or time. */
-export function formatEventText(event: WorldEvent): string {
+export function formatEventText(event: WorldEvent, titles?: Readonly<Record<string, string>>): string {
+  const ref = (issue: number): string => issueRef(issue, titles);
   switch (event.kind) {
     case 'issue_started':
-      return `Started issue #${event.issue}`;
+      return `Started issue ${ref(event.issue)}`;
     case 'issue_finished':
-      return `Finished issue #${event.issue}`;
+      return `Finished issue ${ref(event.issue)}`;
     case 'escalation':
-      return `Issue #${event.issue} moved up to rung ${event.rung}: ${event.reason}`;
+      return `Issue ${ref(event.issue)} moved up to rung ${event.rung}: ${event.reason}`;
     case 'verdict':
-      return `${event.role} ${event.pass ? 'passed' : 'rejected'} issue #${event.issue}`;
+      return `${event.role} ${event.pass ? 'passed' : 'rejected'} issue ${ref(event.issue)}`;
     case 'compact':
-      return `Compacted context on issue #${event.issue}: ${event.reason}`;
+      return `Compacted context on issue ${ref(event.issue)}: ${event.reason}`;
     case 'clear':
-      return `Cleared context on issue #${event.issue}`;
+      return `Cleared context on issue ${ref(event.issue)}`;
     case 'usage_alert':
       return event.message;
     case 'limit_reached':
@@ -144,9 +155,9 @@ export function formatEventText(event: WorldEvent): string {
     case 'factory_closed':
       return `Factory closed: ${event.reason}`;
     case 'summary':
-      return `${event.agentId}: ${event.text}`;
+      return `${event.agentId}: ${event.text.replace(/issue #(\d+)/, (_m, n: string) => `issue ${ref(Number(n))}`)}`;
     case 'needs_you':
-      return `Issue #${event.issue} needs you`;
+      return `Issue ${ref(event.issue)} needs you`;
     case 'proxy_down':
       return `Headroom proxy down: ${event.message}`;
   }

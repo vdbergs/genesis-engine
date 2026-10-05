@@ -14,7 +14,13 @@ import type { CeoConfig, GenesisConfig } from '../config/types.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { GitHubClient } from '../github/types.js';
 
-export const DEFAULT_CEO_CONFIG: CeoConfig = { max_proposals: 5 };
+export const DEFAULT_CEO_CONFIG: CeoConfig = {
+  max_proposals: 5,
+  min_queue: 3,
+  plan_minutes: 60,
+  max_pending: 8,
+  auto_approve: false,
+};
 
 /** The most build bullets a proposal may carry. */
 export const MAX_BUILD_BULLETS = 6;
@@ -35,6 +41,10 @@ export interface PlanContext {
   needsYou: string[];
   /** Titles the owner rejected; the CEO must not propose them again. */
   rejectedTitles?: string[];
+  /** Titles already proposed and waiting for the owner (or being filed); not proposed again. */
+  pendingTitles?: string[];
+  /** What the owner asked the CEO to plan (from the chat); the proposals focus on it. */
+  request?: string;
 }
 
 export interface Proposal {
@@ -52,7 +62,7 @@ export const HOUSE_RULES = [
   `Keep each issue small: at most ${MAX_BUILD_BULLETS} build bullets.`,
   'Write acceptance criteria an agent can check with tests.',
   'Anything visual, or performance judged by eye, goes under ownerChecks, not acceptance.',
-  'Do not duplicate an open issue.',
+  'Do not duplicate an open issue or a proposal already waiting for the owner, even with different wording.',
 ];
 
 const VISUAL = /screenshot|\bfps\b|frame ?rate|\blooks?\b|\bfeels?\b/i;
@@ -62,9 +72,13 @@ function list(items: string[]): string {
 }
 
 export function buildPrompt(context: PlanContext, max: number): string {
+  const request = context.request?.trim();
   return [
     `You are the CEO of a software factory. Propose up to ${max} next issues.`,
     '',
+    ...(request
+      ? ['## The owner asked you to plan this (focus the proposals on it)', request, '']
+      : []),
     'House rules:',
     list(HOUSE_RULES),
     '',
@@ -83,6 +97,9 @@ export function buildPrompt(context: PlanContext, max: number): string {
     '',
     '## Needs you',
     list(context.needsYou),
+    '',
+    '## Already proposed, waiting for the owner (do not propose these again)',
+    list(context.pendingTitles ?? []),
     '',
     '## Rejected by the owner (never propose these again)',
     list(context.rejectedTitles ?? []),
@@ -136,14 +153,45 @@ function parseArray(text: string): unknown[] {
   return [];
 }
 
-/** Validate raw model output against the house rules and the open issues. */
-export function validateProposals(text: string, openIssueTitles: string[], max: number): Proposal[] {
-  const open = new Set(openIssueTitles.map((t) => t.trim().toLowerCase()));
+const TITLE_STOPWORDS = new Set(['a', 'an', 'the', 'and', 'or', 'to', 'of', 'for', 'in', 'on', 'it', 'its', 'as', 'with', 'so', 'is', 'are', 'be', 'by', 'from', 'that', 'this']);
+
+/** The meaningful words of a title, lower-cased, without punctuation or filler words. */
+function titleWords(title: string): Set<string> {
+  return new Set(
+    title
+      .toLowerCase()
+      .split(/[^a-z0-9#]+/)
+      .filter((w) => w.length > 0 && !TITLE_STOPWORDS.has(w)),
+  );
+}
+
+/**
+ * Two titles name the same work when they share most of their words (Jaccard
+ * at least 0.6): "Headroom: every model call goes through the proxy" and
+ * "Headroom: guarantee every model call goes through the proxy" match.
+ */
+export function similarTitles(a: string, b: string): boolean {
+  const x = titleWords(a);
+  const y = titleWords(b);
+  if (x.size === 0 || y.size === 0) return false;
+  let shared = 0;
+  for (const w of x) if (y.has(w)) shared++;
+  return shared / (x.size + y.size - shared) >= 0.6;
+}
+
+/**
+ * Validate raw model output against the house rules. `takenTitles` are titles
+ * already covered (open issues, proposals waiting for the owner, rejected ones);
+ * a proposal that matches one of them, or an earlier one in the same reply, is dropped.
+ */
+export function validateProposals(text: string, takenTitles: string[], max: number): Proposal[] {
+  const taken = [...takenTitles];
   const out: Proposal[] = [];
   for (const raw of parseArray(text)) {
     const proposal = normalise(raw);
-    if (!proposal || open.has(proposal.title.toLowerCase())) continue;
+    if (!proposal || taken.some((t) => similarTitles(t, proposal.title))) continue;
     out.push(proposal);
+    taken.push(proposal.title);
     if (out.length >= max) break;
   }
   return out;
@@ -160,16 +208,25 @@ export interface PlanOptions {
 /** Ask the CEO for the next issue proposals; returns only the valid ones. */
 export async function planProposals({ provider, config, context: base, store }: PlanOptions): Promise<Proposal[]> {
   const context: PlanContext = store
-    ? { ...base, rejectedTitles: [...(base.rejectedTitles ?? []), ...store.rejectedTitles()] }
+    ? {
+        ...base,
+        rejectedTitles: [...(base.rejectedTitles ?? []), ...store.rejectedTitles()],
+        pendingTitles: [...(base.pendingTitles ?? []), ...store.pendingTitles()],
+      }
     : base;
   const role = config.roles.ceo_plan;
   const max = ceoConfig(config).max_proposals;
   const response = await provider.complete({
+    caller: 'ceo',
     model: role.model,
     effort: role.effort ?? 'medium',
     prompt: buildPrompt(context, max),
   });
-  return validateProposals(response.text, [...context.openIssueTitles, ...(context.rejectedTitles ?? [])], max);
+  return validateProposals(
+    response.text,
+    [...context.openIssueTitles, ...(context.pendingTitles ?? []), ...(context.rejectedTitles ?? [])],
+    max,
+  );
 }
 
 export type ProposalStatus = 'proposed' | 'approved' | 'rejected' | 'filed';
@@ -227,6 +284,13 @@ export class ProposalStore {
     );
     this.save([...this.list(), ...added]);
     return added;
+  }
+
+  /** Titles of proposals waiting for the owner or being filed, for the planner's context. */
+  pendingTitles(): string[] {
+    return this.list()
+      .filter((p) => p.status === 'proposed' || p.status === 'approved')
+      .map((p) => p.proposal.title);
   }
 
   /** Titles of rejected proposals, for the planner's context. */
@@ -340,4 +404,47 @@ export function rejectProposal(store: ProposalStore, id: string, reason?: string
   if (!stored) return undefined;
   if (stored.status !== 'proposed') throw new ProposalStateError(`proposal ${id} is ${stored.status}, not pending`);
   return store.setStatus(id, 'rejected', undefined, reason);
+}
+
+/** Queue info for the CEO scheduler. */
+export interface QueueInfo {
+  /** Open, unblocked, non-needs-you issue count. */
+  availableCount: number;
+  /** Pending proposals count. */
+  pendingProposalCount: number;
+}
+
+/** Auto-planning decision and its reason. */
+export interface PlanDecision {
+  shouldPlan: boolean;
+  reason: string;
+}
+
+/**
+ * Decides whether to plan now based on queue size, pending proposals,
+ * pause state, and timing. Returns a decision and reason.
+ */
+export function shouldPlanNow(
+  queue: QueueInfo,
+  config: CeoConfig,
+  isPaused: boolean,
+  timeSinceLastPlan: number | null,
+): PlanDecision {
+  if (isPaused) return { shouldPlan: false, reason: 'Claude work paused by usage limits' };
+  const maxPending = config.max_pending ?? DEFAULT_CEO_CONFIG.max_pending!;
+  if (queue.pendingProposalCount >= maxPending) {
+    return { shouldPlan: false, reason: `pending proposals at cap (${queue.pendingProposalCount}/${maxPending})` };
+  }
+  if (timeSinceLastPlan !== null && timeSinceLastPlan < (config.plan_minutes ?? DEFAULT_CEO_CONFIG.plan_minutes!) * 60_000) {
+    const minutesRemaining = Math.ceil(
+      ((config.plan_minutes ?? DEFAULT_CEO_CONFIG.plan_minutes!) * 60_000 - timeSinceLastPlan) / 60_000,
+    );
+    return { shouldPlan: false, reason: `planned ${minutesRemaining} minute${minutesRemaining !== 1 ? 's' : ''} ago, waiting` };
+  }
+  const minQueue = config.min_queue ?? DEFAULT_CEO_CONFIG.min_queue!;
+  const totalQueueSize = queue.availableCount + queue.pendingProposalCount;
+  if (totalQueueSize >= minQueue) {
+    return { shouldPlan: false, reason: `queue has ${totalQueueSize} issues (${queue.availableCount} available + ${queue.pendingProposalCount} pending), waiting for fewer than ${minQueue}` };
+  }
+  return { shouldPlan: true, reason: `queue at ${totalQueueSize}, planning` };
 }

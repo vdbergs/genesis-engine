@@ -12,9 +12,11 @@
  */
 import { createClaudeProvider } from './claude.js';
 import { createClaudeAgentProvider } from './claude-agent.js';
+import { createModelClient } from './client-factory.js';
 import type { ClaudeAuth, CompressionConfig } from '../config/types.js';
 import { OllamaProvider } from './ollama.js';
 import { OpenCodeProvider } from './opencode.js';
+import type { SavingsLocation, SavingsRecorder } from '../savings/index.js';
 import {
   clampClaudeEffort,
   type ModelProvider,
@@ -73,6 +75,29 @@ export class ClaudeEffortProvider implements ModelProvider {
   }
 }
 
+/**
+ * Decorator that records one savings record per completed call: the caller from the request, the
+ * model key, and Headroom's stats when the adapter read them from the response.
+ */
+export class SavingsRecordingProvider implements ModelProvider {
+  constructor(
+    private readonly inner: ModelProvider,
+    private readonly recorder: SavingsRecorder,
+    private readonly location: SavingsLocation,
+  ) {}
+
+  async complete(request: ModelRequest): Promise<ModelResponse> {
+    const response = await this.inner.complete(request);
+    this.recorder.record({
+      caller: request.caller,
+      model: request.model,
+      location: this.location,
+      stats: response.headroom,
+    });
+    return response;
+  }
+}
+
 /** Placeholder for adapter slots later issues will fill; never touches the network. */
 class UnimplementedAdapter implements ModelProvider {
   constructor(
@@ -92,6 +117,8 @@ class UnimplementedAdapter implements ModelProvider {
 export interface CreateProviderOptions {
   /** Compression config for Ollama and other local providers (optional for testing). */
   compression?: CompressionConfig;
+  /** When set, every call through the returned provider is recorded for Headroom savings. */
+  savings?: SavingsRecorder;
 }
 
 /**
@@ -105,10 +132,15 @@ export interface CreateProviderOptions {
  * @throws Error if `compression.proxy` is not set in the config.
  */
 export function createClaudeBackends(config: RegistryConfig): ProviderBackends {
-  const proxyUrl = config.compression?.proxy;
-  if (!proxyUrl) {
+  if (!config.compression?.proxy) {
     throw new Error('compression.proxy must be set to create Claude backends');
   }
+  const proxyUrl = createModelClient('claude', {
+    route: 'all',
+    output_shaper: false,
+    on_proxy_down: 'restart_then_pause',
+    ...config.compression,
+  }).baseUrl;
 
   const backends: ProviderBackends = {};
   const claudeModels: Record<string, { id: string }> = {};
@@ -179,6 +211,10 @@ export function createProvider(
     }
   }
 
+  if (options.savings) {
+    const local = entry.provider === 'ollama' || entry.provider === 'local-systemone';
+    backend = new SavingsRecordingProvider(backend, options.savings, local ? 'local' : 'cloud');
+  }
   if (isClaudeKind(entry.provider)) {
     return new ClaudeEffortProvider(backend);
   }

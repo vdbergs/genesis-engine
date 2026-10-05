@@ -136,6 +136,59 @@
   color: var(--ge-ink);
 }
 
+.ge-savings {
+  background: none;
+  border: 0;
+  padding: 2px 6px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-height: 32px;
+  border-radius: 4px;
+}
+.ge-savings:hover,
+.ge-savings:focus-visible {
+  background: rgb(59 42 32 / 10%);
+}
+.ge-savings[data-state='empty'] .ge-num {
+  color: var(--ge-ink-soft);
+  font-style: italic;
+}
+.ge-modal-backdrop:has(.ge-savings-dialog) {
+  pointer-events: auto;
+}
+.ge-savings-dialog {
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  box-shadow:
+    0 3px 0 var(--ge-paper-shadow),
+    0 6px 14px rgb(59 42 32 / 25%);
+  width: min(520px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.ge-savings-dialog[hidden] {
+  display: none;
+}
+.ge-savings-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.ge-savings-table th,
+.ge-savings-table td {
+  padding: 4px 6px;
+  text-align: right;
+  border-bottom: 1px solid var(--ge-paper-shadow);
+}
+.ge-savings-table th:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 .ge-conn {
   font-size: 12px;
   font-weight: 700;
@@ -872,6 +925,16 @@
 .ge-modal {
   position: relative;
   z-index: 1000;
+  /* The HUD overlay lets clicks through to the world; a pop-up must take them. */
+  pointer-events: auto;
+  /* Every pop-up is a paper card, so it reads over the 3D scene. */
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  box-shadow:
+    0 3px 0 var(--ge-paper-shadow),
+    0 6px 14px rgb(59 42 32 / 25%);
+  color: var(--ge-ink);
 }
 .ge-modal-content {
   padding: 16px;
@@ -974,6 +1037,15 @@
 /* Needs-you prompt */
 .ge-needsyou-dialog {
   max-width: 500px;
+}
+.ge-needsyou-done {
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  border-left: 4px solid var(--ge-gauge-green);
+  font-size: 13px;
+}
+.ge-needsyou-done:empty {
+  display: none;
 }
 .ge-needsyou-title {
   margin: 0 0 4px;
@@ -1449,93 +1521,82 @@
   }
 }
 
-/* CEO Chat Panel */
+/* CEO chat: a card on desktop, a bottom sheet on the phone. */
 .ge-ceo-chat-dialog {
   display: flex;
   flex-direction: column;
-  width: min(600px, 100%);
-  max-height: 70vh;
-  box-sizing: border-box;
+  width: min(560px, 100%);
+  height: min(600px, 100%);
+  padding: 12px 16px;
+  gap: 8px;
 }
-
+.ge-ceo-chat-dialog[hidden] {
+  display: none;
+}
 .ge-ceo-chat-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--ge-paper-shadow);
+  gap: 8px;
 }
-
-.ge-ceo-chat-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
+.ge-ceo-chat-head .ge-confirm-title {
+  margin: 0;
 }
-
 .ge-ceo-chat-messages {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 14px;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 4px 0;
 }
-
+.ge-ceo-chat-empty[hidden] {
+  display: none;
+}
 .ge-ceo-chat-message {
-  display: flex;
-  padding: 8px 12px;
+  max-width: 85%;
+  padding: 6px 10px;
+  border: 2px solid var(--ge-ink);
   border-radius: 6px;
-  max-width: 90%;
-  word-wrap: break-word;
+  overflow-wrap: anywhere;
 }
-
 .ge-ceo-chat-user {
   align-self: flex-end;
   background: var(--ge-brass);
-  color: var(--ge-ink);
-  border: 1px solid var(--ge-ink);
 }
-
 .ge-ceo-chat-assistant {
   align-self: flex-start;
   background: var(--ge-paper-shadow);
-  color: var(--ge-ink);
-  border: 1px solid var(--ge-ink);
 }
-
-.ge-ceo-chat-error {
-  background: var(--ge-gauge-red);
-  color: var(--ge-paper);
-}
-
 .ge-ceo-chat-text {
   margin: 0;
   font-size: 14px;
   line-height: 1.4;
+  white-space: pre-wrap;
 }
-
-.ge-ceo-chat-input-area {
+.ge-ceo-chat-messages .ge-ceo-chat-error {
+  align-self: flex-start;
+  margin: 0;
+  color: var(--ge-gauge-red);
+  font-weight: 700;
+}
+.ge-ceo-chat-form {
   display: flex;
-  gap: 6px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--ge-paper-shadow);
-  flex-wrap: nowrap;
+  gap: 8px;
+  margin: 0;
 }
-
 .ge-ceo-chat-input {
   flex: 1 1 auto;
+  min-width: 0;
   font: inherit;
   color: var(--ge-ink);
   background: var(--ge-paper);
   border: 2px solid var(--ge-ink);
   border-radius: 4px;
   padding: 6px 8px;
-  min-width: 0;
 }
-
 .ge-ceo-chat-send {
   flex: 0 0 auto;
   font: inherit;
@@ -1544,41 +1605,39 @@
   background: var(--ge-slate);
   border: 2px solid var(--ge-ink);
   border-radius: 4px;
-  padding: 4px 12px;
+  padding: 4px 14px;
   cursor: pointer;
   white-space: nowrap;
 }
-
-.ge-ceo-chat-send:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
-
-.ge-ceo-chat-send:active:not(:disabled) {
-  filter: brightness(0.85);
-  transform: none;
-}
-
 .ge-ceo-chat-send:disabled {
   color: var(--ge-ink-soft);
   background: var(--ge-paper-shadow);
-  cursor: not-allowed;
+  cursor: progress;
 }
 
-/* Phones: the CEO chat is a bottom sheet. */
+/* Phones: a bottom sheet, lifted above the on-screen keyboard (--ge-keyboard-inset, set by the panel). */
 @media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
   .ge-modal-backdrop:has(.ge-ceo-chat-dialog) {
     align-items: flex-end;
-    padding: 0;
+    padding: 0 0 var(--ge-keyboard-inset, 0px);
+    overflow: hidden;
   }
   .ge-ceo-chat-dialog {
     width: 100%;
-    max-height: 70vh;
+    height: auto;
+    min-height: min(50vh, 100%);
+    max-height: min(75vh, 100%);
     border-radius: 14px 14px 0 0;
-    padding-bottom: var(--ge-safe-bottom);
+    padding-bottom: calc(12px + var(--ge-safe-bottom));
   }
+  .ge-ceo-chat-dialog .ge-hq-btn,
   .ge-ceo-chat-input,
   .ge-ceo-chat-send {
     min-height: 44px;
     box-sizing: border-box;
+  }
+  /* 16px stops iOS zooming the page when the input takes focus. */
+  .ge-ceo-chat-input {
+    font-size: 16px;
   }
 }

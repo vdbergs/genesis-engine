@@ -95,6 +95,9 @@ export interface IssueRunnerResult {
 }
 
 /** Issue state labels the runner moves through. */
+/** `genesis:rung-<n>` on an issue: the owner asked to retry it from rung n. */
+export const RETRY_RUNG_LABEL_PREFIX = 'genesis:rung-';
+
 export const STATE_LABELS = {
   working: 'genesis:working',
   review: 'genesis:review',
@@ -160,6 +163,14 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     { small: classification.size === 'small', risky: classification.risky },
     ladderConfig,
   );
+  // The owner chose a rung for a retry (needs-you prompt): start there, once.
+  const chosen = issue.labels
+    .map((label) => (label.startsWith(RETRY_RUNG_LABEL_PREFIX) ? Number(label.slice(RETRY_RUNG_LABEL_PREFIX.length)) : NaN))
+    .find((n) => Number.isInteger(n) && n >= 0 && n < config.escalation.length && config.escalation[n] !== 'needs_you');
+  if (chosen !== undefined) {
+    ladderState = { ...ladderState, rungIndex: chosen, roundsUsed: 0 };
+    await github.removeLabel(issue.number, `${RETRY_RUNG_LABEL_PREFIX}${chosen}`).catch(() => undefined);
+  }
   const escalationHistory: EscalationHistory = { attempts: [] };
 
   let worktree: CreatedWorktree;

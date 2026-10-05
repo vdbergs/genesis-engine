@@ -32,9 +32,48 @@ import {
   REFERENCES_REPO_PATH,
 } from '../references/index.js';
 import { spawnGitRunner } from '../git/worktrees.js';
+import { savingsReport } from '../savings/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
+import { answerChat, MAX_CHAT_MESSAGE_LENGTH, type ChatContext } from '../ceo/chat.js';
+import type { PlanContext } from '../ceo/index.js';
 
 type PathImpl = Pick<typeof nodePath, 'resolve' | 'join' | 'sep'>;
+
+/** The CEO chat's view of the world: the snapshot boiled down, recent events, issues, proposals. */
+export function chatContext(
+  snapshot: ReturnType<typeof buildSnapshot>,
+  openIssueTitles: string[],
+  pendingProposalTitles: string[],
+): ChatContext {
+  const usage = snapshot.hq.usage;
+  const titles = snapshot.issueTitles ?? {};
+  const issue = (n: number): string => (titles[String(n)] ? `#${n} (${titles[String(n)]})` : `#${n}`);
+  const pct = (f: number): string => `${Math.round(f * 100)}%`;
+  const lines = [
+    `Usage: weekly ${pct(usage.weeklyFraction)} of a ${pct(usage.currentLimit)} limit, 5-hour window ${pct(usage.fiveHourFraction)}, alert ${usage.alertLevel}${usage.awaitingCEO ? ', paused waiting for the owner' : ''}.`,
+    `Headroom proxy ${snapshot.hq.proxyHealthy ? 'healthy' : 'DOWN'}.`,
+    ...snapshot.factories.map((f) => {
+      const agents = f.zones.flatMap((z) => z.agents);
+      const parts = [
+        `Factory ${f.id}: ${f.isOpen ? 'open' : 'closed'}, ${f.nameplate}`,
+        `${agents.length} agent${agents.length === 1 ? '' : 's'} working`,
+        f.dockQueue.length ? `PRs waiting: ${f.dockQueue.map((p) => `#${p.number} ${p.title}`).join('; ')}` : 'no PRs waiting',
+        f.needsYou?.length ? `needs you: ${f.needsYou.map(issue).join(', ')}` : '',
+      ];
+      return parts.filter(Boolean).join(', ') + '.';
+    }),
+  ];
+  return {
+    snapshot: lines.join('\n'),
+    recentEvents: snapshot.events.slice(0, 20).map((e) => {
+      const { kind, timestamp, ...rest } = e;
+      return `${new Date(timestamp).toISOString()} ${kind} ${JSON.stringify(rest)}`;
+    }),
+    openIssueTitles,
+    pendingProposalTitles,
+  };
+}
+
 
 /** Today's UTC date (YYYY-MM-DD), the day `EventLog.getAll` reads. */
 function todayUtc(): string {
@@ -199,6 +238,12 @@ export class GenesisServer {
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/headroom/savings') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(savingsReport(this.deps.savings?.readAll() ?? [])));
+        return;
+      }
+
       if (pathname === '/api/config' && ['GET', 'PUT', 'OPTIONS'].includes(req.method ?? '')) {
         await this.handleConfig(req, res);
         return;
@@ -214,7 +259,7 @@ export class GenesisServer {
         return;
       }
 
-      if (req.method === 'POST' && pathname === '/api/ceo/chat') {
+      if (pathname === '/api/ceo/chat' && ['GET', 'POST', 'OPTIONS'].includes(req.method ?? '')) {
         await this.handleCeoChat(req, res);
         return;
       }
@@ -255,6 +300,8 @@ export class GenesisServer {
       queuedIssues: [],
       activeIssues: live?.activeIssues ?? [],
       openPulls: live?.openPulls,
+      needsYouIssues: live?.needsYouIssues,
+      issueTitles: live?.issueTitles,
       eventLog: this.deps.eventLog.getAll(),
       factoryTiers,
       headroomTokensSavedToday: live?.headroomTokensSavedToday ?? 0,
@@ -652,100 +699,130 @@ export class GenesisServer {
     });
   }
 
-  /** Handle POST /api/ceo/chat: answer a message from the owner. */
+  /**
+   * CEO chat: GET /api/ceo/chat returns the stored conversation; POST /api/ceo/chat {message}
+   * answers with `roles.ceo_chat` (a planning request files proposals through the planner).
+   * Same origin rules as the other write endpoints: a loopback Host (the LAN gateway presents
+   * one) and a loopback Origin, which a POST must send.
+   */
   private async handleCeoChat(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const origin = req.headers.origin;
-    if (!this.isAllowedOrigin(origin)) {
+    if (
+      !this.isAllowedHost(req.headers.host) ||
+      (origin !== undefined && !this.isAllowedOrigin(origin)) ||
+      (req.method === 'POST' && origin === undefined)
+    ) {
       this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': origin ?? '',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Max-Age': '600',
+        Vary: 'Origin',
+      });
+      res.end();
       return;
     }
 
     const { chatStore, provider } = this.deps;
     if (!chatStore || !provider) {
-      this.sendJson(req, res, 501, { ok: false, error: 'CEO chat is not available' });
+      this.sendJson(req, res, 501, { ok: false, error: 'CEO chat is not available on this server' });
       return;
     }
 
-    return new Promise<void>((resolve) => {
-      const chunks: Buffer[] = [];
-      req.on('data', (chunk: Buffer) => {
-        chunks.push(chunk);
+    if (req.method === 'GET') {
+      this.sendJson(req, res, 200, { ok: true, messages: chatStore.list() });
+      return;
+    }
+
+    // A message is at most MAX_CHAT_MESSAGE_LENGTH characters; allow for UTF-8 and the JSON around it.
+    const maxBody = MAX_CHAT_MESSAGE_LENGTH * 4 + 1024;
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > maxBody) {
+        this.sendJson(req, res, 413, { ok: false, error: 'Request body too large' });
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    }
+
+    let body: { message?: unknown };
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+    } catch {
+      this.sendJson(req, res, 400, { ok: false, error: 'Invalid JSON' });
+      return;
+    }
+    const message = typeof body === 'object' && body !== null && typeof body.message === 'string' ? body.message.trim() : '';
+    if (!message) {
+      this.sendJson(req, res, 400, { ok: false, error: 'message is required' });
+      return;
+    }
+    if (message.length > MAX_CHAT_MESSAGE_LENGTH) {
+      this.sendJson(req, res, 400, { ok: false, error: `message is longer than ${MAX_CHAT_MESSAGE_LENGTH} characters` });
+      return;
+    }
+
+    try {
+      const answer = await chatStore.exclusive(async () => {
+        const snapshot = await this.currentSnapshot();
+        const openIssues = await this.openIssueTitles(snapshot);
+        return answerChat({
+          provider,
+          config: this.deps.config,
+          store: chatStore,
+          context: chatContext(snapshot, openIssues, this.deps.proposalStore?.pendingTitles() ?? []),
+          message,
+          proposals: this.deps.proposalStore,
+          planContext: () => this.planContext(snapshot, openIssues),
+        });
       });
-      req.on('end', async () => {
-        try {
-          const body = Buffer.concat(chunks).toString('utf-8');
-          const parsed = JSON.parse(body) as unknown;
+      this.sendJson(req, res, 200, { ok: true, reply: answer.reply, proposals: answer.proposals, messages: answer.messages });
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      this.sendJson(req, res, 502, { ok: false, error: `The CEO could not answer: ${text}` });
+    }
+  }
 
-          if (!parsed || typeof parsed !== 'object' || typeof (parsed as { message?: unknown }).message !== 'string') {
-            this.sendJson(req, res, 400, { ok: false, error: 'message is required' });
-            resolve();
-            return;
-          }
+  /** Open issue titles from GitHub; without it (or when it fails), the titles the snapshot knows. */
+  private async openIssueTitles(snapshot: ReturnType<typeof buildSnapshot>): Promise<string[]> {
+    const fallback = Object.values(snapshot.issueTitles ?? {});
+    if (!this.deps.github) return fallback;
+    try {
+      return (await this.deps.github.listOpenIssues()).map((issue) => issue.title);
+    } catch {
+      return fallback;
+    }
+  }
 
-          const userMessage = (parsed as { message: string }).message.trim();
-          if (!userMessage) {
-            this.sendJson(req, res, 400, { ok: false, error: 'message cannot be empty' });
-            resolve();
-            return;
-          }
-
-          const { completeChat } = await import('../ceo/chat.js');
-          const snapshot = await this.currentSnapshot();
-
-          // Open issues come from GitHub when it is configured; a failure leaves the list empty.
-          const openIssues = await (this.deps.github?.listOpenIssues() ?? Promise.resolve([])).catch(() => []);
-          const openIssueTitles = openIssues.map((i) => i.title);
-          const roadmapRoot = this.deps.references?.repoRoot ?? process.cwd();
-          let roadmap = '';
-          try {
-            roadmap = readFileSync(nodePath.join(roadmapRoot, 'docs', 'roadmap.md'), 'utf-8');
-          } catch {
-            // No roadmap file: the planner says so in its prompt.
-          }
-
-          const chatContext = {
-            snapshot: JSON.stringify(
-              {
-                factories: snapshot.factories.map((f) => ({ id: f.id, isOpen: f.isOpen, nameplate: f.nameplate })),
-                usage: snapshot.hq.usage,
-                recentEvents: snapshot.events.slice(0, 20),
-              },
-              null,
-              2,
-            ),
-            openIssueTitles,
-            mergedPrTitles: [],
-            pendingProposalTitles: snapshot.proposals?.map((p) => p.title) ?? [],
-          };
-
-          const reply = await completeChat({
-            provider,
-            config: this.deps.config,
-            store: chatStore,
-            context: chatContext,
-            userMessage,
-            proposalStore: this.deps.proposalStore,
-            planContext: {
-              roadmap,
-              openIssueTitles,
-              mergedPrTitles: chatContext.mergedPrTitles,
-              needsYou: [],
-            },
-          });
-
-          this.sendJson(req, res, 200, { ok: true, reply });
-          this.drainEventLog();
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          this.sendJson(req, res, 500, { ok: false, error: message });
-        }
-        resolve();
-      });
-      req.on('error', () => {
-        this.sendJson(req, res, 400, { ok: false, error: 'Request error' });
-        resolve();
-      });
-    });
+  /** What the planner reads for a chat planning request: the same inputs as the scheduled planner. */
+  private async planContext(snapshot: ReturnType<typeof buildSnapshot>, openIssueTitles: string[]): Promise<PlanContext> {
+    const repoRoot = this.deps.references?.repoRoot ?? process.cwd();
+    let roadmap = '';
+    try {
+      roadmap = readFileSync(nodePath.join(repoRoot, 'docs', 'roadmap.md'), 'utf-8');
+    } catch {
+      // No roadmap: the planner's prompt says "(empty)".
+    }
+    let mergedPrTitles: string[] = [];
+    try {
+      const log = await spawnGitRunner(['log', '-n', '20', '--format=%s'], { cwd: repoRoot });
+      if (log.exitCode === 0) mergedPrTitles = log.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+    } catch {
+      // Not a git checkout: no recent work in the context.
+    }
+    const titles = snapshot.issueTitles ?? {};
+    const needsYou = snapshot.factories
+      .flatMap((f) => f.needsYou ?? [])
+      .map((n) => (titles[String(n)] ? `#${n}: ${titles[String(n)]}` : `#${n}`));
+    return { roadmap, openIssueTitles, mergedPrTitles, needsYou };
   }
 
   /** Handle WebSocket connection. */

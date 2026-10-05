@@ -124,6 +124,22 @@ describe('createRealIssueRunner', () => {
     expect(activity.has(issue.number)).toBe(false);
   });
 
+  it('warns when the main checkout has left main after an issue', async () => {
+    const send = vi.fn(async () => {});
+    const run = vi.fn(async () => ({ outcome: 'merged' as const, prNumber: 5, message: 'ok' }));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const runner = createRealIssueRunner({
+      config: testConfig(), github, notifier: { send }, factoryId: 'default', repoRoot: '.', shouldPause: () => false,
+      workspace, provider: new FakeProvider([]), worker: vi.fn(), run, mainBranch: async () => 'genesis/issue-161',
+    });
+
+    await runner.run(issue, new AbortController().signal);
+
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining('genesis/issue-161'));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'needs_you' }));
+    errors.mockRestore();
+  });
+
   it('reports anything but a merge as a failure', async () => {
     for (const outcome of ['needs_you', 'stopped', 'error'] as const) {
       const run = vi.fn(async () => ({ outcome, message: outcome }));

@@ -1,3 +1,4 @@
+import { issueRef } from './format';
 import type { WorldStore } from '../data';
 import { factoryIssues, factorySwitchCommand, type CommandSink } from './controls';
 import { el } from './dom';
@@ -109,7 +110,7 @@ export function mountFactoryPanel(
         el('li', {
           cls: 'ge-factory-issue-item',
           testid: 'factory-issue',
-          text: `#${r.issue} · ${rung} · ${r.agent}`,
+          text: `${issueRef(r.issue, state.issueTitles)} · ${rung} · ${r.agent}`,
         }),
       );
     }

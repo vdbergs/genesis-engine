@@ -85,6 +85,10 @@ export interface SnapshotDeps {
   factoryIds?: string[];
   /** Open pull requests per factory id. */
   openPulls?: Record<string, Array<{ number: number; title: string }>>;
+  /** Issues waiting on the owner per factory id (labelled needs-you, not parked). */
+  needsYouIssues?: Record<string, number[]>;
+  /** Issue titles by number. */
+  issueTitles?: Record<string, string>;
   /** Event log records. */
   eventLog: Event[];
   /** Factory tier assignments (id -> tier). */
@@ -236,12 +240,18 @@ function mapRoleToVisible(role: string): VisibleRole {
 }
 
 /** Compute the nameplate state for a factory. */
-function computeNameplate(factoryOpen: boolean, closedReason: string | null): NameplateState {
+function computeNameplate(factoryOpen: boolean, closedReason: string | null, needsYou: number): NameplateState {
   if (!factoryOpen) {
     return closedReason === 'weekly-limit' ? 'paused-awaiting-CEO' : 'paused-awaiting-CEO';
   }
-  return 'normal';
+  return needsYou > 0 ? 'needs-you' : 'normal';
 }
+
+/**
+ * Before `genesis run` and `genesis serve` agreed on factory ids, the run logged its
+ * events under 'default'. With a single factory those events belong to it.
+ */
+export const LEGACY_FACTORY_ID = 'default';
 
 /** Build the world snapshot from dependencies. */
 export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
@@ -278,7 +288,8 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
     const tier = deps.factoryTiers[record.id] ?? 'silver';
     const isOpen = record.isOpen;
     const closedReason = record.reason ?? null;
-    const nameplate = computeNameplate(isOpen, closedReason);
+    const needsYou = deps.needsYouIssues?.[record.id];
+    const nameplate = computeNameplate(isOpen, closedReason, needsYou?.length ?? 0);
 
     // One main zone: the worker takes the in-flight issue, the reviewer it once it is in review.
     const inFlight = deps.activeIssues.find((a) => a.factory === record.id);
@@ -325,17 +336,23 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
       nameplate,
       zones,
       dockQueue,
+      ...(needsYou ? { needsYou } : {}),
     };
   });
 
   // Map event log to world events.
+  const onlyFactory = factories.length === 1 ? factories[0].id : undefined;
   const events: WorldEvent[] = deps.eventLog
     .map((e) => mapEventToWorldEvent(e))
     .filter((e) => e !== null)
+    .map((e) =>
+      onlyFactory && 'factory' in e && e.factory === LEGACY_FACTORY_ID ? { ...e, factory: onlyFactory } : e,
+    )
     .reverse(); // Newest first.
 
   return {
     schemaVersion: '1.0',
+    ...(deps.issueTitles ? { issueTitles: deps.issueTitles } : {}),
     generatedAt: nowMs,
     hq: {
       usage,

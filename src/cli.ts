@@ -6,6 +6,7 @@ import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { buildRunLoop } from './run/compose.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
+import { SavingsRecorder, SavingsStore } from './savings/index.js';
 import { LiveSources } from './serve/live.js';
 import { StatusLineFileSource } from './usage/readings.js';
 import { FactoryStore } from './factory/store.js';
@@ -21,6 +22,18 @@ import { ProposalStore } from './ceo/index.js';
 import { ChatStore } from './ceo/chat.js';
 import { RoutingProvider } from './run/realRunner.js';
 import { createClaudeBackends } from './providers/registry.js';
+import type { ModelProvider } from './providers/types.js';
+
+/** A provider built on its first call (a failure to build surfaces on that call, not at startup). */
+function lazyProvider(build: () => ModelProvider): ModelProvider {
+  let provider: ModelProvider | undefined;
+  return {
+    complete: (request) => {
+      provider ??= build();
+      return provider.complete(request);
+    },
+  };
+}
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -89,9 +102,10 @@ async function main(): Promise<void> {
       const config = loadConfig(configPath);
       const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
 
-      const { runLoop, poller, chiefEngineer, cleanup } = await buildRunLoop({
+      const { runLoop, poller, chiefEngineer, ceo, cleanup } = await buildRunLoop({
         config,
-        factoryId: 'default',
+        // The same id `genesis serve` shows, so the view matches the run's events.
+        factoryId: `${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,
         stateDir,
         useRealGitHub: !fakeGitHub,
         issueFilter: (issue) =>
@@ -124,6 +138,7 @@ async function main(): Promise<void> {
         });
 
         chiefEngineer?.start();
+        ceo?.start();
         // Check for new work every 10 s: issues take minutes, and each check calls GitHub.
         await runLoop.start(10_000);
       }
@@ -173,11 +188,13 @@ async function main(): Promise<void> {
         console.warn(`GITHUB_TOKEN is not set: ${factoryId} shows no in-flight issue or open PRs.`);
       }
 
+      const savings = new SavingsStore({ stateDir });
       const server = new GenesisServer(
         { port, staticDir },
         {
           config,
           factoryStore: new FactoryStore({ stateDir }),
+          savings,
           eventLog,
           usageState: {
             weeklyLimit: config.usage?.weekly_limit_default ?? 0.5,
@@ -213,7 +230,8 @@ async function main(): Promise<void> {
           github,
           proposalStore: new ProposalStore({ stateDir }),
           chatStore: new ChatStore({ stateDir }),
-          provider: new RoutingProvider(config, createClaudeBackends(config)),
+          // Built on the first chat message, so a server without Headroom settings still starts.
+          provider: lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings))),
           configPath: resolveConfigPath(configPath),
           references: {
             repoRoot: process.cwd(),

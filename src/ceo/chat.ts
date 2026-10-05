@@ -1,22 +1,27 @@
 /**
- * CEO chat: the owner asks the CEO questions or requests planning.
+ * CEO chat: the owner asks the CEO what is going on, or asks it to plan something.
  *
- * `ChatStore` persists the conversation to `.state/ceo/chat.json` (last 50 messages).
- * `completeChat` answers a message using context from the snapshot, recent issues, and proposals.
- * When the owner asks for work to be planned, the CEO calls the planner and replies with
- * the new proposals' titles.
+ * `ChatStore` keeps the conversation in `.state/ceo/chat.json` (the last 50 messages).
+ * `answerChat` asks `roles.ceo_chat` with the factory's state as context. The model itself
+ * decides whether the owner wants work planned: it then answers with a `PLAN:` line, and the
+ * CEO runs the real planner (`planProposals`, with its dedupe) with the owner's request added
+ * to the planner's context, and replies with the new proposals' titles.
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { GenesisConfig } from '../config/types.js';
 import type { ModelProvider } from '../providers/types.js';
-import type { PlanContext, ProposalStore } from './index.js';
+import { planProposals, type PlanContext, type ProposalStore } from './index.js';
+
+/** The most messages the chat file keeps. */
+export const MAX_CHAT_MESSAGES = 50;
+
+/** The longest message the owner may send. */
+export const MAX_CHAT_MESSAGE_LENGTH = 4000;
 
 export interface ChatMessage {
-  /** 'user' or 'assistant'. */
   role: 'user' | 'assistant';
-  /** The message content. */
   content: string;
   /** Epoch ms. */
   timestamp: number;
@@ -25,30 +30,32 @@ export interface ChatMessage {
 export interface ChatStoreOptions {
   /** The state directory; the file is `<stateDir>/ceo/chat.json`. */
   stateDir: string;
-  /** Maximum number of messages to keep. */
+  /** Messages kept; defaults to MAX_CHAT_MESSAGES. */
   maxMessages?: number;
+}
+
+function isChatMessage(value: unknown): value is ChatMessage {
+  if (typeof value !== 'object' || value === null) return false;
+  const m = value as Record<string, unknown>;
+  return (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && typeof m.timestamp === 'number';
 }
 
 /** Chat history persisted to `.state/ceo/chat.json`; reads go to disk, writes are atomic. */
 export class ChatStore {
   private readonly filePath: string;
   private readonly maxMessages: number;
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(options: ChatStoreOptions) {
     this.filePath = join(options.stateDir, 'ceo', 'chat.json');
-    this.maxMessages = options.maxMessages ?? 50;
+    this.maxMessages = options.maxMessages ?? MAX_CHAT_MESSAGES;
   }
 
+  /** The stored messages, oldest first; a missing or malformed file reads as empty. */
   list(): ChatMessage[] {
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.filePath, 'utf8'));
-      if (Array.isArray(parsed)) {
-        const messages = parsed as ChatMessage[];
-        // Validate all messages have required fields
-        if (messages.every((m) => typeof m.role === 'string' && typeof m.content === 'string' && typeof m.timestamp === 'number')) {
-          return messages;
-        }
-      }
+      if (Array.isArray(parsed)) return parsed.filter(isChatMessage);
       console.warn(`Chat file ${this.filePath} is malformed, treating it as empty`);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -58,132 +65,138 @@ export class ChatStore {
     return [];
   }
 
-  add(message: Omit<ChatMessage, 'timestamp'>, now: number = Date.now()): ChatMessage {
-    const all = this.list();
-    const full: ChatMessage = { ...message, timestamp: now };
-    all.push(full);
-    // Keep only the last maxMessages
-    const trimmed = all.slice(-this.maxMessages);
-    this.save(trimmed);
-    return full;
-  }
-
-  private save(messages: ChatMessage[]): void {
+  /** Add messages at the end, keeping only the newest `maxMessages`. */
+  append(messages: ChatMessage[]): void {
+    const all = [...this.list(), ...messages].slice(-this.maxMessages);
     mkdirSync(dirname(this.filePath), { recursive: true });
     const tmp = `${this.filePath}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(messages, null, 2));
+    writeFileSync(tmp, JSON.stringify(all, null, 2));
     renameSync(tmp, this.filePath);
+  }
+
+  /** Run chat turns one at a time, so overlapping requests see each other's messages. */
+  exclusive<T>(turn: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(turn, turn);
+    this.queue = result.catch(() => undefined);
+    return result;
   }
 }
 
+/** What the CEO knows when it answers; the server builds it. */
 export interface ChatContext {
-  /** Text of the snapshot (system state). */
+  /** The world snapshot, as text: factories, usage, needs-you. */
   snapshot: string;
-  /** Titles of open issues. */
+  /** Recent events, newest first, one per line. */
+  recentEvents: string[];
   openIssueTitles: string[];
-  /** Titles of the last 20 merged PRs. */
-  mergedPrTitles: string[];
-  /** Current pending proposals' titles. */
+  /** Proposals waiting for the owner. */
   pendingProposalTitles: string[];
 }
 
-function buildChatPrompt(context: ChatContext, history: ChatMessage[], userMessage: string): string {
-  // Build the system message with context
-  const systemParts = [
-    'You are the CEO of a software factory. Answer questions about what is going on, or plan new work when asked.',
-    'Keep answers concise and conversational. Avoid lists unless asked for details.',
-    '',
-    '## Factory status (snapshot)',
-    context.snapshot,
-    '',
-    '## Open issues',
-    context.openIssueTitles.length ? context.openIssueTitles.map((t) => `- ${t}`).join('\n') : '(none)',
-    '',
-    '## Recent PRs',
-    context.mergedPrTitles.length ? context.mergedPrTitles.map((t) => `- ${t}`).join('\n') : '(none)',
-    '',
-    '## Pending proposals',
-    context.pendingProposalTitles.length ? context.pendingProposalTitles.map((t) => `- ${t}`).join('\n') : '(none)',
-  ].join('\n');
+/** The model starts its answer with this when the owner asked for work to be planned. */
+export const PLAN_PREFIX = 'PLAN:';
 
-  // The owner's message is already stored, so it is the last entry in history.
-  const past = history.slice(0, -1).map((m) => `${m.role === 'user' ? 'Owner' : 'CEO'}: ${m.content}`);
-  const conversation = past.length ? ['## Conversation so far', ...past, ''] : [];
-  return [systemParts, '', ...conversation, `Owner: ${userMessage}`].join('\n');
+function list(items: string[]): string {
+  return items.length ? items.map((i) => `- ${i}`).join('\n') : '(none)';
 }
 
-export interface CompleteChatOptions {
+export function buildChatPrompt(context: ChatContext, history: ChatMessage[], message: string): string {
+  const past = history.map((m) => `${m.role === 'user' ? 'Owner' : 'CEO'}: ${m.content}`);
+  return [
+    'You are the CEO of Genesis Engine, an AI software factory. The owner is talking to you.',
+    'Answer questions about what is going on from the state below, briefly and plainly. Say so when the state does not tell you.',
+    `If, and only if, the owner asks you to plan, propose or file new work, do not answer: reply with one line "${PLAN_PREFIX} <what to plan, in the owner's words>".`,
+    'Questions about existing work, progress or what comes next are questions, not planning requests.',
+    '',
+    '## Factory state (snapshot)',
+    context.snapshot,
+    '',
+    '## Recent events (newest first)',
+    list(context.recentEvents),
+    '',
+    '## Open issues',
+    list(context.openIssueTitles),
+    '',
+    '## Proposals waiting for the owner',
+    list(context.pendingProposalTitles),
+    '',
+    ...(past.length ? ['## Conversation so far', ...past, ''] : []),
+    `Owner: ${message}`,
+  ].join('\n');
+}
+
+/** The owner's planning request when the reply is a `PLAN:` line, else null. */
+export function planningRequest(reply: string): string | null {
+  const match = /^\s*PLAN:\s*([\s\S]*)$/i.exec(reply);
+  if (!match) return null;
+  return match[1].trim().split('\n')[0]!.trim();
+}
+
+export interface AnswerChatOptions {
   provider: ModelProvider;
   config: GenesisConfig;
   store: ChatStore;
   context: ChatContext;
-  userMessage: string;
-  /** When given, a planning request calls the planner and returns the new proposal titles. */
-  proposalStore?: ProposalStore;
-  planContext?: PlanContext;
+  message: string;
+  /** Where new proposals go; without it a planning request is answered with an explanation. */
+  proposals?: ProposalStore;
+  /** The planner's context (roadmap, issues, recent work); built only for a planning request. */
+  planContext?: () => Promise<PlanContext>;
+  now?: () => number;
 }
 
-/** Answer a user message, store both in history, and handle planning requests if applicable. */
-export async function completeChat(options: CompleteChatOptions): Promise<string> {
-  const { provider, config, store, context, userMessage, proposalStore, planContext } = options;
+export interface ChatAnswer {
+  reply: string;
+  /** Titles of proposals this turn created (empty unless it was a planning request). */
+  proposals: string[];
+  /** The two messages stored: the owner's and the CEO's. */
+  messages: ChatMessage[];
+}
 
-  // Store the user message
-  store.add({ role: 'user', content: userMessage });
+/**
+ * Answer one owner message and store both messages. A model failure throws and stores
+ * nothing, so the history never holds a question without its answer.
+ */
+export async function answerChat(options: AnswerChatOptions): Promise<ChatAnswer> {
+  const { provider, config, store, context, message, proposals, planContext } = options;
+  const now = options.now ?? Date.now;
+  const asked = now();
+  const role = config.roles.ceo_chat;
+  const response = await provider.complete({
+    caller: 'ceo',
+    model: role.model,
+    effort: role.effort ?? 'low',
+    prompt: buildChatPrompt(context, store.list(), message),
+  });
 
-  // Check if this looks like a planning request
-  const isPlanningRequest = /\bplan\b|\bwork\b|\bnext\b|\bpick\b|\bswitch\b|\bchoose\b|\bfocus\b/i.test(userMessage);
-
-  let reply: string;
-
-  if (isPlanningRequest && proposalStore && planContext) {
-    // Call the planner with the user request in the context
-    const role = config.roles.ceo_plan;
-    const planPrompt = [
-      `The owner asked to plan: "${userMessage}"`,
-      '',
-      'Propose up to 5 next issues based on the roadmap, open issues, recent work and this request.',
-      'Reply with strict JSON only: an array of proposal objects.',
-      '',
-      '## Roadmap',
-      planContext.roadmap.trim() || '(none)',
-      '',
-      '## Open issues',
-      planContext.openIssueTitles.map((t) => `- ${t}`).join('\n'),
-      '',
-      '## Recently merged PRs',
-      planContext.mergedPrTitles.map((t) => `- ${t}`).join('\n'),
-    ].join('\n');
-
-    const planResponse = await provider.complete({
-      model: role.model,
-      effort: role.effort ?? 'medium',
-      prompt: planPrompt,
-    });
-
-    // Parse proposals from the response and add them
-    const { validateProposals } = await import('./index.js');
-    const proposals = validateProposals(planResponse.text, planContext.openIssueTitles, 5);
-    const added = proposalStore.add(proposals);
-    const proposalTitles = added.map((p) => p.proposal.title);
-
-    // Build a response about the proposals
-    reply =
-      proposalTitles.length > 0
-        ? `I've planned ${proposalTitles.length} issue${proposalTitles.length === 1 ? '' : 's'}: ${proposalTitles.join(', ')}. Check the proposals panel to approve them.`
-        : 'I analyzed the request but could not propose any new issues right now. The backlog might already cover it.';
-  } else {
-    // Regular chat: ask the CEO
-    const role = config.roles.ceo_chat;
-    const response = await provider.complete({
-      model: role.model,
-      effort: role.effort ?? 'low',
-      prompt: buildChatPrompt(context, store.list(), userMessage),
-    });
-    reply = response.text;
+  let reply = response.text.trim();
+  let titles: string[] = [];
+  const request = planningRequest(reply);
+  if (request !== null) {
+    if (!proposals || !planContext) {
+      reply = 'I cannot plan from here: this server has no proposal store.';
+    } else {
+      const base = await planContext();
+      const planned = await planProposals({
+        provider,
+        config,
+        context: { ...base, request: request || message },
+        store: proposals,
+      });
+      titles = planned.length ? proposals.add(planned).map((p) => p.proposal.title) : [];
+      reply = titles.length
+        ? `I proposed ${titles.length} issue${titles.length === 1 ? '' : 's'} for "${request || message}":\n${titles
+            .map((t) => `- ${t}`)
+            .join('\n')}\nThey are in the proposals panel, waiting for you.`
+        : `I planned "${request || message}" but nothing new came out of it: the open issues and pending proposals already cover it.`;
+    }
   }
+  if (!reply) reply = '(no answer)';
 
-  // Store the assistant reply
-  store.add({ role: 'assistant', content: reply });
-
-  return reply;
+  const messages: ChatMessage[] = [
+    { role: 'user', content: message, timestamp: asked },
+    { role: 'assistant', content: reply, timestamp: now() },
+  ];
+  store.append(messages);
+  return { reply, proposals: titles, messages };
 }

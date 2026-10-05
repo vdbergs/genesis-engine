@@ -8,6 +8,8 @@
  * model provider directly.
  */
 
+import type { HeadroomStats } from '../savings/index.js';
+
 /** One chat message in a provider request. */
 export interface ProviderMessage {
   role: 'system' | 'user' | 'assistant';
@@ -54,6 +56,8 @@ export interface ModelRequest {
   effort?: string;
   tools?: ToolDefinition[];
   signal?: AbortSignal;
+  /** Who is calling (ceo, engineer, reviewer...); sent as x-genesis-caller so the proxy can attribute traffic. */
+  caller?: string;
 }
 
 /** Response returned by a model provider. */
@@ -62,6 +66,8 @@ export interface ModelResponse {
   toolCalls: ToolCall[];
   usage: TokenUsage;
   stopReason: StopReason;
+  /** Headroom's per-request compression stats, when the adapter could read them from the response. */
+  headroom?: HeadroomStats;
 }
 
 /** Typed error codes for provider failures. */
