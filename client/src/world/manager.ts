@@ -246,8 +246,11 @@ export class WorldManager extends EventTarget {
       mesh.position.copy(greybox.position);
       mesh.name = greybox.name;
       this.scene.remove(greybox);
+      asset.dispose();
       this.scene.add(mesh);
       asset.object = mesh;
+      // The painterly clone shares the loader's cached geometry and materials, so it owns nothing to free.
+      asset.dispose = () => {};
     });
   }
 
