@@ -23,60 +23,57 @@ function agent(over: Partial<Agent>): Agent {
 }
 
 describe('clutterCount', () => {
-  it('is zero up to 30% and starts building from there', () => {
+  it('gives exact counts at 0%, 30%, 50%, 70% and 100%', () => {
     expect(clutterCount(0)).toBe(0);
     expect(clutterCount(0.3)).toBe(0);
-    expect(clutterCount(0.32)).toBeLessThanOrEqual(1);
-    expect(clutterCount(0.4)).toBeGreaterThan(0);
-  });
-
-  it('grows monotonically and is full at 70%', () => {
-    let last = 0;
-    for (let f = 0.3; f <= 0.7; f += 0.01) {
-      const n = clutterCount(f);
-      expect(n).toBeGreaterThanOrEqual(last);
-      last = n;
-    }
+    expect(clutterCount(0.5)).toBe(MAX_CLUTTER / 2);
     expect(clutterCount(0.7)).toBe(MAX_CLUTTER);
     expect(clutterCount(1)).toBe(MAX_CLUTTER);
   });
 
-  it('returns specific counts at key context fill levels', () => {
-    expect(clutterCount(0.0)).toBe(0);
-    expect(clutterCount(0.3)).toBe(0);
-    expect(clutterCount(0.5)).toBeGreaterThan(0);
-    expect(clutterCount(0.5)).toBeLessThan(MAX_CLUTTER);
-    expect(clutterCount(0.7)).toBe(MAX_CLUTTER);
-    expect(clutterCount(1.0)).toBe(MAX_CLUTTER);
+  it('rises gradually: no jump from 0 to a handful', () => {
+    expect(clutterCount(0.31)).toBeLessThanOrEqual(1);
+    const step = 0.4 / (MAX_CLUTTER * 4);
+    let last = 0;
+    for (let i = 0; i <= MAX_CLUTTER * 4; i++) {
+      const n = clutterCount(0.3 + i * step);
+      expect(n).toBeGreaterThanOrEqual(last);
+      expect(n - last).toBeLessThanOrEqual(1);
+      last = n;
+    }
+    expect(last).toBe(MAX_CLUTTER);
   });
 
-  it('gives the same count for the same fill on multiple calls', () => {
-    const fills = [0, 0.25, 0.3, 0.5, 0.7, 1];
-    for (const fill of fills) {
-      expect(clutterCount(fill)).toBe(clutterCount(fill));
-    }
+  it('passes through every count from 0 to full', () => {
+    const seen = new Set<number>();
+    for (let f = 0.3; f <= 0.7001; f += 0.001) seen.add(clutterCount(f));
+    expect(seen.size).toBe(MAX_CLUTTER + 1);
   });
 
-  it('keeps the first n pieces when going from n to n+1 pieces', () => {
-    const fill1 = 0.35;
-    const fill2 = 0.55;
-    const count1 = clutterCount(fill1);
-    const count2 = clutterCount(fill2);
-    expect(count2).toBeGreaterThan(count1);
-
-    const slots1 = Array.from({ length: count1 }, (_, i) => clutterSlot(i));
-    const slots2 = Array.from({ length: count2 }, (_, i) => clutterSlot(i));
-
-    for (let i = 0; i < count1; i++) {
-      expect(slots2[i]).toEqual(slots1[i]);
-    }
+  it('clamps out-of-range fills', () => {
+    expect(clutterCount(-1)).toBe(0);
+    expect(clutterCount(5)).toBe(MAX_CLUTTER);
   });
 });
 
 describe('clutterSlot', () => {
-  it('is deterministic per index', () => {
-    expect(clutterSlot(5)).toEqual(clutterSlot(5));
+  it('gives the same positions on every build', () => {
+    const build = () => Array.from({ length: MAX_CLUTTER }, (_, i) => clutterSlot(i));
+    expect(build()).toEqual(build());
     expect(clutterSlot(5)).not.toEqual(clutterSlot(6));
+  });
+
+  it('keeps the first n pieces when going from n to n+1', () => {
+    const layout = (n: number) => Array.from({ length: n }, (_, i) => clutterSlot(i));
+    for (let n = 0; n < MAX_CLUTTER; n++) {
+      expect(layout(n + 1).slice(0, n)).toEqual(layout(n));
+    }
+  });
+
+  it('does not depend on call order', () => {
+    const forward = Array.from({ length: MAX_CLUTTER }, (_, i) => clutterSlot(i));
+    const backward = Array.from({ length: MAX_CLUTTER }, (_, i) => clutterSlot(MAX_CLUTTER - 1 - i)).reverse();
+    expect(backward).toEqual(forward);
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Agent, DockQueueItem, Zone } from '@world/types';
+import * as THREE from 'three';
 import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
 import { MAX_CRATES } from './visuals';
@@ -45,6 +46,16 @@ describe('ZoneMesh', () => {
     expect(z.clutterShown).toBeGreaterThan(mid);
     at(0);
     expect(z.clutterShown).toBe(0);
+  });
+
+  it('draws clutter as one InstancedMesh sharing geometry and material across zones', () => {
+    const clutterOf = (z: ZoneMesh) =>
+      z.group.children.find((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh)!;
+    const a = clutterOf(new ZoneMesh(canvas));
+    const b = clutterOf(new ZoneMesh(canvas));
+    expect(a).toBeDefined();
+    expect(a.geometry).toBe(b.geometry);
+    expect(a.material).toBe(b.material);
   });
 
   it('adds and removes figures with the zone agents', () => {
