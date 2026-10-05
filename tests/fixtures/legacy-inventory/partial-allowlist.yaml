@@ -1,0 +1,9 @@
+- file: app.txt
+  match: from 'cubefarm'
+  reason: fixture import
+- file: run.sh
+  match: npx cubefarm start
+  reason: fixture cli call
+- file: settings.yaml
+  match: "cubefarm:"
+  reason: fixture config key

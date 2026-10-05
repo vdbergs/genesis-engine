@@ -1,0 +1,6 @@
+- file: notes.txt
+  match: Retired later
+  reason: fixture prose
+- file: env.sample
+  match: CUBEFARM_PORT
+  reason: fixture env var

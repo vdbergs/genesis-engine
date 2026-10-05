@@ -19,6 +19,7 @@
     "test": "vitest run && npm test -w client",
     "test:e2e": "npm run test:e2e -w client",
     "format": "prettier --write .",
+    "inventory:legacy": "tsc -p tsconfig.build.json && node dist/legacy-inventory/cli.js",
     "smoke:claude": "node tools/smoke-claude.mjs"
   },
   "devDependencies": {
