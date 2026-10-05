@@ -49,10 +49,38 @@ describe('ZoneMesh', () => {
 
   it('adds and removes figures with the zone agents', () => {
     const z = new ZoneMesh(canvas);
-    z.update({ id: 'a', agents: [agent({ id: '1' }), agent({ id: '2', role: 'reviewer' })] });
+    z.update({ id: 'a', agents: [agent({ id: '1' }), agent({ id: '2' })] });
     expect(z.figureCount).toBe(2);
-    z.update({ id: 'a', agents: [agent({ id: '2', role: 'reviewer' })] });
+    z.update({ id: 'a', agents: [agent({ id: '2' })] });
     expect(z.figureCount).toBe(1);
+  });
+
+  it('leaves reviewers and critics to the review press', () => {
+    const z = new ZoneMesh(canvas);
+    z.update({
+      id: 'a',
+      agents: [
+        agent({ id: '1' }),
+        agent({ id: '2', role: 'reviewer', activity: 'reviewing' }),
+        agent({ id: '3', role: 'critic' }),
+      ],
+    });
+    expect(z.figureCount).toBe(1);
+    expect(z.figure('1')).toBeDefined();
+    expect(z.figure('2')).toBeUndefined();
+    expect(z.figure('3')).toBeUndefined();
+  });
+
+  it('still lights its whiteboard and clutter from a reviewer working its issue', () => {
+    const z = new ZoneMesh(canvas);
+    z.update({
+      id: 'a',
+      agents: [agent({ role: 'reviewer', activity: 'reviewing', currentIssue: 7, contextFill: 0.9 })],
+    });
+    expect(z.figureCount).toBe(0);
+    expect(z.isActive).toBe(true);
+    expect(z.issue).toBe(7);
+    expect(z.clutterShown).toBeGreaterThan(0);
   });
 });
 
@@ -63,8 +91,8 @@ describe('ZoneMesh figures', () => {
       id: 'a',
       agents: [
         agent({ id: '1', activity: 'working' }),
-        agent({ id: '2', role: 'reviewer', activity: 'reviewing' }),
-        agent({ id: '3', role: 'critic', activity: 'idle' }),
+        agent({ id: '2', activity: 'working' }),
+        agent({ id: '3', activity: 'idle' }),
       ],
     });
     z.tick(0);

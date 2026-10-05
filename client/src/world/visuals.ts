@@ -139,6 +139,23 @@ export function figureSpot(index: number, activity: AgentActivity): Vec2 {
   return { x: -0.9 + index * 0.6, z: 0.6 };
 }
 
+/** Where the review press stands in a factory (factory-local); clear of the zones and the dock. */
+export const REVIEW_PRESS_POS: Vec2 = { x: -5, z: 0 };
+
+/** Reviewers stand this many abreast along the 2-wide press, and rest this many deep beside it. */
+const PRESS_ROW = 4;
+/** Rows past this reuse the first spots, so a crowd stays at the press. */
+const PRESS_ROWS = 3;
+
+/** Where a reviewer or critic stands, relative to the review press: at its front to review, to the side to rest. */
+export function pressSpot(index: number, activity: AgentActivity): Vec2 {
+  const slot = index % (PRESS_ROW * PRESS_ROWS);
+  const along = slot % PRESS_ROW;
+  const row = Math.floor(slot / PRESS_ROW);
+  if (activity === 'idle') return { x: 1.5 + row * 0.5, z: -0.6 + along * 0.45 };
+  return { x: -0.9 + along * 0.6, z: 0.9 + row * 0.5 };
+}
+
 /** Crates stack at most this high, then a new stack starts. */
 export const CRATE_STACK = 3;
 const CRATE_COLUMNS = 3;

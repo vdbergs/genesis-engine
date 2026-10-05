@@ -7,6 +7,9 @@ import { FactoryMesh, gaugeAngle, HIGHLIGHT, HQMesh, plateScale } from './meshes
 import { nameplateLook, needsYouPulse } from './nameplate';
 import { demoFactoryCount, withDemoFactories } from './demo';
 import { GE } from './palette';
+import { WorldStore } from '../data/store';
+import type { AgentFigure } from './figures';
+import { figureSpot, pressSpot, REVIEW_PRESS_POS } from './visuals';
 
 /** A canvas stand-in for Node: records the text drawn on it. */
 function fakeCanvas(): HTMLCanvasElement {
@@ -183,11 +186,13 @@ describe('FactoryMesh', () => {
   it('disposes every geometry, material and texture it made', () => {
     const mesh = new FactoryMesh(busy, fakeCanvas);
     const spies: ReturnType<typeof vi.fn>[] = [];
-    // Zone and dock meshes share geometry and materials across factories, so only their
-    // own sprites (whiteboard material and texture) are watched here.
+    // Zone, dock and review press meshes (figures included) share geometry and materials
+    // across factories, so only their own sprites (whiteboard material and texture) are
+    // watched here; the next test checks the shared ones survive.
     const shared = new Set<THREE.Object3D>();
     for (const zone of mesh.zoneMeshes.values()) zone.group.traverse((o) => shared.add(o));
     mesh.dockMesh.group.traverse((o) => shared.add(o));
+    mesh.reviewPressMesh.group.traverse((o) => shared.add(o));
     mesh.group.traverse((obj) => {
       const watch = (r: { dispose(): void }) => {
         const spy = vi.fn();
@@ -206,6 +211,33 @@ describe('FactoryMesh', () => {
     expect(spies.length).toBeGreaterThan(10);
     mesh.dispose();
     for (const spy of spies) expect(spy).toHaveBeenCalled();
+  });
+
+  it('detaches review press figures on dispose and leaves their shared resources alone', () => {
+    const mesh = new FactoryMesh(busy, fakeCanvas);
+    const press = mesh.reviewPressMesh;
+    expect(press.figureCount).toBeGreaterThan(0);
+    const figures = busy.zones
+      .flatMap((z) => z.agents)
+      .map((a) => press.figure(a.id))
+      .filter((f) => f !== undefined);
+    const spies: ReturnType<typeof vi.fn>[] = [];
+    const originals: [{ dispose(): void }, () => void][] = [];
+    press.group.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      for (const r of [obj.geometry, obj.material as THREE.Material]) {
+        const spy = vi.fn();
+        originals.push([r, r.dispose]);
+        r.dispose = spy;
+        spies.push(spy);
+      }
+    });
+    mesh.dispose();
+    for (const [r, dispose] of originals) r.dispose = dispose;
+    expect(press.figureCount).toBe(0);
+    expect(press.group.parent).toBeNull();
+    for (const f of figures) expect(f.group.parent).toBeNull();
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 });
 
@@ -292,6 +324,176 @@ describe('WorldManager', () => {
     world.dispose();
     expect(world.factoryIds).toEqual([]);
     expect(scene.children).toEqual([]);
+  });
+});
+
+describe('World with the busy fixture', () => {
+  const BUSY = busy.id;
+
+  /** A world fed by a store, the way main.ts wires them: every factories change syncs the world. */
+  function live() {
+    const { world } = setup();
+    const store = new WorldStore();
+    store.applySnapshot(busySnapshot);
+    const sync = () => world.sync(store.getState().factories);
+    store.subscribe('factories', sync);
+    sync();
+    const mesh = () => world.factory(BUSY)!;
+    const zone = () => [...mesh().zoneMeshes.values()][0]!;
+    const press = () => mesh().reviewPressMesh;
+    /** A figure's position in the factory's own frame. */
+    const local = (figure: AgentFigure): THREE.Vector3 => {
+      mesh().group.updateMatrixWorld(true);
+      return mesh().group.worldToLocal(figure.group.getWorldPosition(new THREE.Vector3()));
+    };
+    return { world, store, mesh, zone, press, local };
+  }
+
+  const reviewer = busy.zones[0]!.agents.find((a) => a.role === 'reviewer')!;
+  const worker = busy.zones[0]!.agents.find((a) => a.role === 'worker')!;
+
+  it('shows working figures, reviewing figures, clutter and crates', () => {
+    const { zone, press, mesh } = live();
+    const agents = busy.zones[0]!.agents;
+    const workers = agents.filter((a) => a.role !== 'reviewer' && a.role !== 'critic');
+    const reviewers = agents.filter((a) => a.role === 'reviewer' || a.role === 'critic');
+    expect(workers.length).toBeGreaterThan(0);
+    expect(reviewers.length).toBeGreaterThan(0);
+    expect(zone().figureCount).toBe(workers.length);
+    expect(press().figureCount).toBe(reviewers.length);
+    expect(zone().clutterShown).toBeGreaterThan(0);
+    expect(mesh().dockMesh.crateCount).toBe(busy.dockQueue.length);
+    expect(mesh().dockMesh.crateCount).toBeGreaterThan(0);
+  });
+
+  it('stands reviewers at the review press, not in the worker zone', () => {
+    const { zone, press, local } = live();
+    expect(zone().figure(reviewer.id)).toBeUndefined();
+    const figure = press().figure(reviewer.id)!;
+    const at = local(figure);
+    expect(Math.hypot(at.x - REVIEW_PRESS_POS.x, at.z - REVIEW_PRESS_POS.z)).toBeLessThan(2.5);
+    const zoneAt = local(zone().figure(worker.id)!);
+    expect(Math.hypot(at.x - zoneAt.x, at.z - zoneAt.z)).toBeGreaterThan(3);
+  });
+
+  it('keeps the review press clear of the zones and the dock', () => {
+    const { mesh } = live();
+    const press = new THREE.Vector3(REVIEW_PRESS_POS.x, 0, REVIEW_PRESS_POS.z);
+    for (const zone of mesh().zoneMeshes.values()) {
+      expect(press.distanceTo(zone.group.position)).toBeGreaterThan(5);
+    }
+    expect(press.distanceTo(mesh().dockMesh.group.position)).toBeGreaterThan(5);
+  });
+
+  it('ticks every factory from the world update', () => {
+    const { world, mesh } = live();
+    const tick = vi.spyOn(mesh(), 'tick');
+    world.update(1234);
+    expect(tick).toHaveBeenCalledWith(1234);
+  });
+
+  it('animates figures when the world updates', () => {
+    const { world, zone } = live();
+    const figure = zone().figure(worker.id)!;
+    world.update(0);
+    const pose0 = figure.leftArm.rotation.x;
+    world.update(500);
+    expect(figure.leftArm.rotation.x).not.toBe(pose0);
+  });
+
+  it('replays issue_finished: the worker walks to its rest spot, then stands still', () => {
+    const { world, store, zone, press } = live();
+    world.update(0);
+    const figure = zone().figure(worker.id)!;
+    const start = figure.group.position.clone();
+    const clutter = zone().clutterShown;
+    const reviewerAt = press().figure(reviewer.id)!.group.position.clone();
+    expect(figure.walking).toBe(false);
+
+    store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 42, timestamp: 1 });
+    expect(zone().figure(worker.id)).toBe(figure);
+    expect(zone().clutterShown).toBeLessThan(clutter);
+
+    world.update(100);
+    expect(figure.walking).toBe(true);
+    for (let t = 200; t <= 4000; t += 100) world.update(t);
+
+    const rest = figureSpot(0, 'idle');
+    expect(figure.walking).toBe(false);
+    expect(figure.group.position.x).toBeCloseTo(rest.x, 1);
+    expect(figure.group.position.z).toBeCloseTo(rest.z, 1);
+    expect(figure.group.position.distanceTo(start)).toBeGreaterThan(1);
+
+    const settled = figure.group.position.clone();
+    world.update(4100);
+    expect(figure.group.position.equals(settled)).toBe(true);
+    // Unrelated figures stay where they were.
+    expect(press().figure(reviewer.id)!.group.position.equals(reviewerAt)).toBe(true);
+  });
+
+  it('replays issue_started: an idle worker picks up the issue and walks to the bench', () => {
+    const { world, store, zone } = live();
+    store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 42, timestamp: 1 });
+    for (let t = 0; t <= 4000; t += 100) world.update(t);
+    const figure = zone().figure(worker.id)!;
+    const resting = figure.group.position.clone();
+
+    store.applyEvent({ kind: 'issue_started', factory: BUSY, issue: 43, timestamp: 2 });
+    world.update(4100);
+    world.update(4200);
+    expect(figure.walking).toBe(true);
+    for (let t = 4300; t <= 8000; t += 100) world.update(t);
+    const bench = figureSpot(0, 'working');
+    expect(figure.walking).toBe(false);
+    expect(figure.group.position.x).toBeCloseTo(bench.x, 1);
+    expect(figure.group.position.z).toBeCloseTo(bench.z, 1);
+    expect(figure.group.position.distanceTo(resting)).toBeGreaterThan(1);
+  });
+
+  it('replays events into the same meshes without rebuilding them', () => {
+    const { store, mesh, zone, press } = live();
+    const [m, z, p] = [mesh(), zone(), press()];
+    const before = z.clutterShown;
+    store.applyEvent({ kind: 'compact', factory: BUSY, issue: 42, reason: 'x', timestamp: 1 });
+    store.applyEvent({ kind: 'clear', factory: BUSY, issue: 42, timestamp: 2 });
+    expect([mesh(), zone(), press()]).toEqual([m, z, p]);
+    expect(zone().clutterShown).toBeLessThan(before);
+  });
+
+  it('shows new dock crates from a snapshot with a longer queue', () => {
+    const { store, mesh } = live();
+    const longer: Factory = {
+      ...busy,
+      dockQueue: [...busy.dockQueue, { number: 44, title: 'Another', waitingMs: 1000 }],
+    };
+    store.applySnapshot({ ...busySnapshot, factories: [longer] });
+    expect(mesh().dockMesh.crateCount).toBe(busy.dockQueue.length + 1);
+  });
+
+  it('walks a reviewer to its rest spot at the press when it goes idle', () => {
+    const { world, store, press } = live();
+    world.update(0);
+    const figure = press().figure(reviewer.id)!;
+    const start = figure.group.position.clone();
+    // Reviewers are not driven by issue events; replay a fresh snapshot with the reviewer idle.
+    const idle: Factory = {
+      ...busy,
+      zones: busy.zones.map((z) => ({
+        ...z,
+        agents: z.agents.map((a) =>
+          a.id === reviewer.id ? { ...a, activity: 'idle' as const } : a,
+        ),
+      })),
+    };
+    store.applySnapshot({ ...busySnapshot, factories: [idle] });
+    world.update(100);
+    world.update(200);
+    expect(figure.walking).toBe(true);
+    for (let t = 300; t <= 5000; t += 100) world.update(t);
+    const rest = pressSpot(0, 'idle');
+    expect(figure.group.position.x).toBeCloseTo(rest.x, 1);
+    expect(figure.group.position.z).toBeCloseTo(rest.z, 1);
+    expect(figure.group.position.distanceTo(start)).toBeGreaterThan(1);
   });
 });
 

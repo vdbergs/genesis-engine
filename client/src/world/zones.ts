@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import type { Agent, Zone } from '@world/types';
 import { AgentFigure } from './figures';
 import { GE, css } from './palette';
+import { atPress } from './review-press';
 import {
   clutterCount,
   clutterSlot,
@@ -102,7 +103,10 @@ export class ZoneMesh {
 
   /** Sync figures, clutter, whiteboard and dimming with the zone's own agents. */
   update(zone: Zone): void {
-    const ids = new Set(zone.agents.map((a) => a.id));
+    // Reviewers and critics stand at the review press, but still count towards the
+    // zone's clutter, whiteboard and dimming below, which read the whole zone.
+    const workingAgents = zone.agents.filter((a) => !atPress(a));
+    const ids = new Set(workingAgents.map((a) => a.id));
     for (const [id, figure] of [...this.figures]) {
       if (ids.has(id)) continue;
       this.group.remove(figure.group);
@@ -112,7 +116,7 @@ export class ZoneMesh {
 
     let resting = 0;
     let busy = 0;
-    for (const agent of zone.agents) {
+    for (const agent of workingAgents) {
       let figure = this.figures.get(agent.id);
       if (!figure) {
         figure = new AgentFigure(agent.role);

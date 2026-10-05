@@ -12,7 +12,8 @@ import { GE, css } from './palette';
 import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nameplate';
 import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
-import { zoneOffset } from './visuals';
+import { ReviewPressMesh } from './review-press';
+import { REVIEW_PRESS_POS, zoneOffset } from './visuals';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
 export type CanvasFactory = () => HTMLCanvasElement;
@@ -235,6 +236,7 @@ export class FactoryMesh {
   private readonly haloMat: THREE.SpriteMaterial;
   private readonly zones = new Map<string, ZoneMesh>();
   private readonly dock: DockMesh;
+  private readonly reviewPress: ReviewPressMesh;
   private drawnKey = '';
   private pulsing = false;
   private hovered = false;
@@ -320,6 +322,10 @@ export class FactoryMesh {
     this.dock.group.position.set(5, 0, 0);
     this.group.add(this.dock.group);
 
+    this.reviewPress = new ReviewPressMesh();
+    this.reviewPress.group.position.set(REVIEW_PRESS_POS.x, 0, REVIEW_PRESS_POS.z);
+    this.group.add(this.reviewPress.group);
+
     this.setFactory(factory);
   }
 
@@ -359,6 +365,9 @@ export class FactoryMesh {
 
     // Sync dock
     this.dock.update(factory.dockQueue);
+
+    // Sync review press
+    this.reviewPress.update(factory);
   }
 
   private setOpen(open: boolean): void {
@@ -406,6 +415,10 @@ export class FactoryMesh {
     return this.dock;
   }
 
+  get reviewPressMesh(): ReviewPressMesh {
+    return this.reviewPress;
+  }
+
   /** Animate the Needs-you halo: 1 Hz pulse between needs-you red and its glow colour. */
   tick(timeMs: number): void {
     if (this.pulsing) {
@@ -417,6 +430,8 @@ export class FactoryMesh {
     for (const zone of this.zones.values()) {
       zone.tick(timeMs);
     }
+    // Animate review press
+    this.reviewPress.tick(timeMs);
   }
 
   /** Size the nameplate for its distance from the camera. */
@@ -431,7 +446,7 @@ export class FactoryMesh {
   }
 
   dispose(): void {
-    // Zones and dock own their buffers and share the rest; keep them out of disposeObject.
+    // Zones, dock, and reviewPress own their buffers and share the rest; keep them out of disposeObject.
     for (const zone of this.zones.values()) {
       this.group.remove(zone.group);
       zone.dispose();
@@ -439,6 +454,8 @@ export class FactoryMesh {
     this.zones.clear();
     this.group.remove(this.dock.group);
     this.dock.dispose();
+    this.group.remove(this.reviewPress.group);
+    this.reviewPress.dispose();
     disposeObject(this.group);
   }
 }
