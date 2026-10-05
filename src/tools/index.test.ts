@@ -35,7 +35,7 @@ function makeFixture(): TestFixture {
   const worktreeRoot = mkdtempSync(path.join(tmpdir(), 'genesis-tools-'));
   const config: ToolsConfig = {
     command_timeout_ms: 5000,
-    allowed_commands: ['test', 'lint', 'typecheck', 'build', 'cat', 'node'],
+    allowed_commands: ['test', 'lint', 'typecheck', 'build', 'echo', 'cat', 'node'],
     max_output_bytes: 10000,
   };
   const fixture = { worktreeRoot, config };
@@ -286,7 +286,7 @@ describe('run_command', () => {
   });
 
   it('runs an allow-listed command', () => {
-    // Use 'node' which should be available on all platforms
+    // Use 'node': 'echo' is a shell builtin on Windows, not an executable
     const result = handleRunCommand({ command: 'node', args: ['--version'] }, fixture.worktreeRoot, fixture.config);
     expect(result).toMatch(/v\d+\.\d+\.\d+/);
   });

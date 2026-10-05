@@ -27,7 +27,7 @@ function makeFixture(): TestFixture {
   const worktreeRoot = mkdtempSync(path.join(tmpdir(), 'genesis-worker-'));
   const config: ToolsConfig = {
     command_timeout_ms: 5000,
-    allowed_commands: ['test', 'lint', 'typecheck', 'build'],
+    allowed_commands: ['test', 'lint', 'typecheck', 'build', 'echo'],
     max_output_bytes: 100000,
   };
   const fixture = { worktreeRoot, config };
@@ -63,7 +63,7 @@ describe('runWorker', () => {
     const fixture = makeFixture();
     const issue = createTestIssue();
 
-    // Create a minimal package.json with a test script that passes
+    // 'test' runs the npm script; 'echo' is not an executable on Windows
     writeFileSync(
       path.join(fixture.worktreeRoot, 'package.json'),
       JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }),
