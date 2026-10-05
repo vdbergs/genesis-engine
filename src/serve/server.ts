@@ -32,6 +32,7 @@ import {
   REFERENCES_REPO_PATH,
 } from '../references/index.js';
 import { spawnGitRunner } from '../git/worktrees.js';
+import { savingsReport } from '../savings/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
 
 type PathImpl = Pick<typeof nodePath, 'resolve' | 'join' | 'sep'>;
@@ -196,6 +197,12 @@ export class GenesisServer {
       if (req.method === 'GET' && pathname === '/api/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, version: this.deps.version }));
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/headroom/savings') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(savingsReport(this.deps.savings?.readAll() ?? [])));
         return;
       }
 

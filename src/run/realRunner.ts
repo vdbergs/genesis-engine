@@ -15,6 +15,7 @@ import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
 import type { Notifier } from '../notify/index.js';
 import { WorktreeManager } from '../git/worktrees.js';
+import type { SavingsRecorder } from '../savings/index.js';
 import { createClaudeBackends, createProvider, type ProviderBackends } from '../providers/registry.js';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
 import { runAgentWorker } from '../roles/agentWorker.js';
@@ -32,12 +33,16 @@ export class RoutingProvider implements ModelProvider {
   constructor(
     private readonly config: GenesisConfig,
     private readonly backends: ProviderBackends,
+    private readonly savings?: SavingsRecorder,
   ) {}
 
   complete(request: ModelRequest): Promise<ModelResponse> {
     let provider = this.byKey.get(request.model);
     if (provider === undefined) {
-      provider = createProvider(request.model, this.config, this.backends, { compression: this.config.compression });
+      provider = createProvider(request.model, this.config, this.backends, {
+        compression: this.config.compression,
+        savings: this.savings,
+      });
       this.byKey.set(request.model, provider);
     }
     return provider.complete(request);
@@ -82,6 +87,8 @@ export interface RealIssueRunnerOptions {
   /** Overrides for tests. */
   workspace?: IssueWorkspace;
   provider?: ModelProvider;
+  /** Records Headroom savings for each model call, when `provider` is not given. */
+  savings?: SavingsRecorder;
   worker?: WorkerFn;
   /** Event log that records review and critic verdicts. */
   eventLog?: RunIssueParams['eventLog'];
@@ -112,7 +119,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
   const { config, github, notifier, factoryId, repoRoot, shouldPause, tier = 'silver' } = options;
   const workspace =
     options.workspace ?? new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees') });
-  const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config));
+  const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config), options.savings);
   const worker = options.worker ?? chooseWorker(config);
   const run = options.run ?? runIssue;
 

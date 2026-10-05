@@ -16,6 +16,7 @@ import { FactoryStore } from '../factory/store.js';
 import { UsagePoller } from '../usage/poller.js';
 import { StatusLineFileSource } from '../usage/readings.js';
 import { EventLog } from '../events/index.js';
+import { SavingsRecorder, SavingsStore } from '../savings/index.js';
 import { ConsoleNotifier, type Notifier } from '../notify/index.js';
 import { RunLoop, type CanStartNewIssueFn, type IsClaudePausedFn, FakeIssueRunner, type IssueRunner } from './loop.js';
 import { chooseWorker, createRealIssueRunner, RoutingProvider } from './realRunner.js';
@@ -195,6 +196,9 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     handlePollerEvent(event, eventLog, notifier, factoryId, claudePauseState);
   });
 
+  // Every model call is recorded here; `genesis serve` reads the same file for /api/headroom/savings.
+  const savings = new SavingsRecorder(new SavingsStore({ stateDir }));
+
   // Predicates for the RunLoop
   const canStartNewIssue: CanStartNewIssueFn = (id: string) => factoryStore.canStartNewIssue(id);
   const isClaudePaused: IsClaudePausedFn = () =>
@@ -221,6 +225,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             shouldPause: isClaudePaused,
             eventLog,
             activity,
+            savings,
           })
         : new FakeIssueRunner('success')),
     canStartNewIssue,
@@ -234,7 +239,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   let chiefEngineer: ChiefEngineerSchedule | undefined;
   let ceo: CeoSchedule | undefined;
   if (useRealGitHub) {
-    const provider = new RoutingProvider(config, createClaudeBackends(config));
+    const provider = new RoutingProvider(config, createClaudeBackends(config), savings);
     const role = config.roles.chief_engineer;
     const engineer = new ChiefEngineer({
       factory: factoryId,
