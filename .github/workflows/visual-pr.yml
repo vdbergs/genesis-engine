@@ -10,26 +10,34 @@ jobs:
   reference-comparison:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Require a reference comparison on visual PRs
         env:
           BODY: ${{ github.event.pull_request.body }}
         run: |
-          if ! printf '%s' "$BODY" | grep -Eqi '^- \[x\] Visual'; then
+          # Template placeholders live in <!-- --> comments (possibly multi-line); drop them so they never count.
+          body=$(printf '%s' "$BODY" | tr -d '\015' | perl -0pe 's/<!--.*?-->//gs')
+          if ! printf '%s\n' "$body" | grep -Eqi '^- \[x\] Visual'; then
             echo "Not a visual PR."
             exit 0
           fi
-          section=$(printf '%s' "$BODY" | sed -n '/^## Reference comparison/,/^## Testing/p')
-          reference=$(printf '%s\n' "$section" | grep -E '^Reference:' | sed -E 's/^Reference:[[:space:]]*//; s/<!--.*-->//' | tr -d '[:space:]')
-          if [ -z "$reference" ]; then
+          section=$(printf '%s\n' "$body" | sed -n '/^## Reference comparison/,/^## Testing/p')
+          reference=$(printf '%s\n' "$section" | grep -E '^Reference:' | head -n 1 | sed -E 's/^Reference:[[:space:]]*//')
+          if [ -z "$(printf '%s' "$reference" | tr -d '[:space:]')" ]; then
             echo "::error::Visual PRs need a 'Reference:' line naming the reference they target (or 'No reference: <why>')."
             exit 1
           fi
-          images=$(printf '%s\n' "$section" | grep -Eo '!\[[^]]*\]\([^)]+\)|<img [^>]*>' | wc -l)
-          if printf '%s' "$reference" | grep -Eqi '^noreference'; then
+          if printf '%s' "$reference" | grep -Eqi '^no reference'; then
             needed=1
           else
             needed=2
+            name=$(printf '%s' "$reference" | grep -Eo '[0-9]{2,}-[A-Za-z0-9_-]+' | head -n 1)
+            if [ -z "$name" ] || ! ls "docs/visual/references/$name".* >/dev/null 2>&1; then
+              echo "::error::The 'Reference:' line must name an image in docs/visual/references (e.g. 01-factory-cutaway); got '$reference'."
+              exit 1
+            fi
           fi
+          images=$(printf '%s\n' "$section" | grep -Eo '!\[[^]]*\]\([^)]+\)|<img [^>]*>' | wc -l)
           if [ "$images" -lt "$needed" ]; then
             echo "::error::Visual PRs need the reference image and your screenshot side by side in the 'Reference comparison' table (found $images image(s), need $needed)."
             exit 1

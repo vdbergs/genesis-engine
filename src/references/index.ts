@@ -110,21 +110,24 @@ export function readImageFile(imagePath: string): ReferenceImage {
 /**
  * Add a reference to a references folder: `NN-name.<ext>` plus a brief stub that carries the note.
  * The number is claimed with an exclusive lock file and the files are written exclusively, so
- * concurrent adds never take the same number and nothing is overwritten.
+ * concurrent adds never take the same number and nothing is overwritten. `claimedNumbers` are
+ * numbers taken elsewhere (unmerged reference branches); the new number is above all of them.
  */
 export function addReferenceFiles(
   image: ReferenceImage,
-  options: { note?: string; referencesDir: string },
+  options: { note?: string; referencesDir: string; claimedNumbers?: Iterable<number> },
 ): AddReferenceResult {
   const ext = validateImage(image.filename, image.data);
   const name = referenceName(image.filename);
   const note = cleanNote(options.note);
   mkdirSync(options.referencesDir, { recursive: true });
+  const claimed = [...(options.claimedNumbers ?? [])];
+  const highest = (): number => Math.max(highestNumber(options.referencesDir), ...claimed);
 
   // `skip` steps past numbers whose lock is held (a concurrent add, or a stale lock from a crash).
   let skip = 0;
   for (let attempt = 0; attempt < 50; attempt += 1) {
-    const number = padReferenceNumber(highestNumber(options.referencesDir) + 1 + skip);
+    const number = padReferenceNumber(highest() + 1 + skip);
     const lock = join(options.referencesDir, `.claim-${number}`);
     try {
       writeFileSync(lock, '', { flag: 'wx' });
@@ -137,7 +140,7 @@ export function addReferenceFiles(
     }
     try {
       // Re-check under the lock: another add may have finished between the scan and the claim.
-      if (highestNumber(options.referencesDir) >= Number(number)) continue;
+      if (highest() >= Number(number)) continue;
       const imageFile = `${number}-${name}${ext}`;
       const briefFile = `${number}-${name}.md`;
       writeFileSync(join(options.referencesDir, imageFile), image.data, { flag: 'wx' });
@@ -191,14 +194,46 @@ async function git(runner: GitRunner, cwd: string, args: string[]): Promise<stri
   return result.stdout;
 }
 
+/** Branches that add references are named `genesis/reference-NN-name`; NN is the number they claim. */
+const REFERENCE_BRANCH_PREFIX = 'genesis/reference-';
+
+/** Reference branches on the remote and the numbers they claim, so unmerged adds are not reused. */
+async function remoteReferenceBranches(
+  run: (cwd: string, args: string[]) => Promise<string>,
+  repoRoot: string,
+  remote: string,
+): Promise<{ number: number; branch: string }[]> {
+  const out = await run(repoRoot, ['ls-remote', '--heads', remote, `${REFERENCE_BRANCH_PREFIX}*`]);
+  const branches: { number: number; branch: string }[] = [];
+  for (const line of out.split('\n')) {
+    const branch = line.split('\t')[1]?.trim().replace(/^refs\/heads\//, '');
+    const match = branch?.match(/^genesis\/reference-(\d+)-/);
+    if (branch && match) branches.push({ number: Number(match[1]), branch });
+  }
+  return branches;
+}
+
+/** Adds through a PR run one at a time in this process, so concurrent requests don't race for a number. */
+let prQueue: Promise<unknown> = Promise.resolve();
+
+/** How often a number is re-picked after another process claimed it at the same time. */
+const MAX_NUMBER_ATTEMPTS = 5;
+
+/** How often filing the CEO follow-up issue is tried once the PR is open. */
+const ISSUE_ATTEMPTS = 3;
+
 /**
  * Add a reference through a pull request, then file the CEO follow-up issue.
  *
  * The work happens in a throwaway worktree cut from `<remote>/<baseBranch>`, so the caller's
  * checkout, branch and uncommitted work are never touched. A failed fetch, commit or push aborts
  * before any PR is opened; the worktree and local branch are always removed.
+ *
+ * The number is above both the references on the base branch and those claimed by open
+ * `genesis/reference-*` branches. If another process pushes a branch with the same number at the
+ * same time, the one whose branch name sorts later deletes its branch and picks the next number.
  */
-export async function addReferenceWithPR(
+export function addReferenceWithPR(
   image: ReferenceImage,
   options: {
     note?: string;
@@ -209,6 +244,15 @@ export async function addReferenceWithPR(
     remote?: string;
   },
 ): Promise<AddReferencePrResult> {
+  const result = prQueue.then(() => addReferenceWithPRNow(image, options));
+  prQueue = result.catch(() => undefined);
+  return result;
+}
+
+async function addReferenceWithPRNow(
+  image: ReferenceImage,
+  options: Parameters<typeof addReferenceWithPR>[1],
+): Promise<AddReferencePrResult> {
   validateImage(image.filename, image.data); // fail before touching git
   const baseBranch = options.baseBranch ?? 'main';
   const remote = options.remote ?? 'origin';
@@ -216,6 +260,80 @@ export async function addReferenceWithPR(
 
   await run(options.repoRoot, ['fetch', remote, baseBranch]);
 
+  let pushed: { added: AddReferenceResult; branch: string } | undefined;
+  for (let attempt = 0; attempt < MAX_NUMBER_ATTEMPTS && !pushed; attempt += 1) {
+    pushed = await pushReferenceBranch(image, options, run, baseBranch, remote);
+  }
+  if (!pushed) throw new Error('Could not claim a reference number on the remote; try again');
+  const { added, branch } = pushed;
+  const nn = padReferenceNumber(added.number);
+  const title = `Reference ${nn}: ${added.name}`;
+
+  const note = cleanNote(options.note);
+  const pr = await options.github.openPullRequest({
+    title,
+    head: branch,
+    base: baseBranch,
+    body: [
+      `Adds reference ${nn} to the reference board.`,
+      '',
+      `- Image: \`${REFERENCES_REPO_PATH}/${added.imagePath}\``,
+      `- Brief stub: \`${REFERENCES_REPO_PATH}/${added.briefPath}\``,
+      ...(note ? ['', `**Owner's note:** ${note}`] : []),
+      '',
+      'The CEO follow-up (brief, style guide, asset list, asset issues) is filed as its own issue.',
+    ].join('\n'),
+  });
+
+  // The PR is already open: retry the issue rather than leave the reference without a CEO follow-up,
+  // and if it still fails, name the PR so the owner doesn't re-add the reference.
+  let issue: Awaited<ReturnType<GitHubClient['createIssue']>> | undefined;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < ISSUE_ATTEMPTS && !issue; attempt += 1) {
+    try {
+      issue = await options.github.createIssue(
+        buildReferenceFollowUp({
+          number: added.number,
+          name: added.name,
+          imageFile: added.imagePath,
+          briefFile: added.briefPath,
+          note,
+          prNumber: pr.number,
+          branch,
+        }),
+      );
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (!issue) {
+    const reason = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new Error(
+      `Reference ${nn}: ${added.name} was opened as PR #${pr.number}, but filing the CEO follow-up issue failed (${reason}). ` +
+        `Do not add the reference again; file the follow-up for PR #${pr.number} by hand.`,
+    );
+  }
+  return {
+    ...added,
+    prNumber: pr.number,
+    issueNumber: issue.number,
+    branch,
+    message: `Reference ${nn}: ${added.name} → PR #${pr.number}, follow-up issue #${issue.number} (branch ${branch}).`,
+  };
+}
+
+/**
+ * Commit the reference on a new branch in a throwaway worktree and push it. Returns undefined
+ * (after deleting the pushed branch) when another branch claimed the same number meanwhile.
+ */
+async function pushReferenceBranch(
+  image: ReferenceImage,
+  options: Parameters<typeof addReferenceWithPR>[1],
+  run: (cwd: string, args: string[]) => Promise<string>,
+  baseBranch: string,
+  remote: string,
+): Promise<{ added: AddReferenceResult; branch: string } | undefined> {
+  const claimed = await remoteReferenceBranches(run, options.repoRoot, remote);
   const workDir = mkdtempSync(join(tmpdir(), 'genesis-ref-'));
   let branch: string | undefined;
   try {
@@ -224,49 +342,25 @@ export async function addReferenceWithPR(
     const added = addReferenceFiles(image, {
       note: options.note,
       referencesDir: join(workDir, ...REFERENCES_REPO_PATH.split('/')),
+      claimedNumbers: claimed.map((c) => c.number),
     });
     const nn = padReferenceNumber(added.number);
-    branch = `genesis/reference-${nn}-${added.name}`;
-    const title = `Reference ${nn}: ${added.name}`;
+    branch = `${REFERENCE_BRANCH_PREFIX}${nn}-${added.name}`;
 
     await run(workDir, ['checkout', '-b', branch]);
     await run(workDir, ['add', '--', REFERENCES_REPO_PATH]);
-    await run(workDir, ['commit', '-m', `${title}\n\nAdds the reference image and a brief stub.`]);
+    await run(workDir, ['commit', '-m', `Reference ${nn}: ${added.name}\n\nAdds the reference image and a brief stub.`]);
     await run(workDir, ['push', '-u', remote, branch]);
 
-    const note = cleanNote(options.note);
-    const pr = await options.github.openPullRequest({
-      title,
-      head: branch,
-      base: baseBranch,
-      body: [
-        `Adds reference ${nn} to the reference board.`,
-        '',
-        `- Image: \`${REFERENCES_REPO_PATH}/${added.imagePath}\``,
-        `- Brief stub: \`${REFERENCES_REPO_PATH}/${added.briefPath}\``,
-        ...(note ? ['', `**Owner's note:** ${note}`] : []),
-        '',
-        'The CEO follow-up (brief, style guide, asset list, asset issues) is filed as its own issue.',
-      ].join('\n'),
-    });
-    const issue = await options.github.createIssue(
-      buildReferenceFollowUp({
-        number: added.number,
-        name: added.name,
-        imageFile: added.imagePath,
-        briefFile: added.briefPath,
-        note,
-        prNumber: pr.number,
-        branch,
-      }),
+    const ours = branch;
+    const rivals = (await remoteReferenceBranches(run, options.repoRoot, remote)).filter(
+      (c) => c.number === added.number && c.branch !== ours,
     );
-    return {
-      ...added,
-      prNumber: pr.number,
-      issueNumber: issue.number,
-      branch,
-      message: `Reference ${nn}: ${added.name} → PR #${pr.number}, follow-up issue #${issue.number} (branch ${branch}).`,
-    };
+    if (rivals.some((c) => c.branch < ours)) {
+      await run(options.repoRoot, ['push', remote, '--delete', ours]);
+      return undefined;
+    }
+    return { added, branch };
   } finally {
     await options.gitRunner(['worktree', 'remove', '--force', workDir], { cwd: options.repoRoot }).catch(() => undefined);
     rmSync(workDir, { recursive: true, force: true });

@@ -20,13 +20,13 @@
 ## Reference comparison (required when "Visual" is ticked)
 
 A visual PR must show its screenshot **next to the reference it targets**, so the owner can compare at a glance.
-The "Visual PR" check fails a visual PR that has no reference number, no screenshot and no reference image below.
+The "Visual PR" check fails a visual PR whose Reference line does not name an image in `docs/visual/references`, or that lacks the reference image and the screenshot below.
 
 Reference: <!-- e.g. 01-factory-cutaway (docs/visual/references/01-factory-cutaway.png) -->
 
 | Reference | This PR |
 | --- | --- |
-| <!-- paste or link the reference image, e.g. ![ref](docs/visual/references/NN-name.png) --> | <!-- paste the screenshot, e.g. ![shot](docs/visual/screenshots/NN-name.png) --> |
+| <!-- paste or link the reference image from docs/visual/references/NN-name.png --> | <!-- paste the screenshot, or link one from docs/visual/screenshots/ --> |
 
 <!-- No reference targeted? Write "No reference: <why>" on the Reference line instead and still add your screenshot. -->
 

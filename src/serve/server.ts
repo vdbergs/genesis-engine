@@ -384,7 +384,13 @@ export class GenesisServer {
 
     if (req.method === 'GET') {
       // Only files the store lists, so no path can escape the folder.
-      const file = decodeURIComponent(pathname.slice('/api/references/'.length));
+      let file: string;
+      try {
+        file = decodeURIComponent(pathname.slice('/api/references/'.length));
+      } catch {
+        this.sendJson(req, res, 404, { ok: false, error: 'Not found' });
+        return;
+      }
       const known = new ReferenceStore({ referencesDir }).listReferences().find((r) => r.imageFile === file);
       if (!known) {
         this.sendJson(req, res, 404, { ok: false, error: 'Not found' });

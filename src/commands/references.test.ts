@@ -48,7 +48,7 @@ describe('ReferencesCommand', () => {
     expect(await command.execute(['add', join(dir, 'pic.png'), '--note', 'moody'])).toBe(0);
 
     const verbs = calls.map((c) => c[0]);
-    expect(verbs).toEqual(['fetch', 'worktree', 'checkout', 'add', 'commit', 'push', 'worktree', 'branch']);
+    expect(verbs).toEqual(['fetch', 'ls-remote', 'worktree', 'checkout', 'add', 'commit', 'push', 'ls-remote', 'worktree', 'branch']);
     expect(out).toMatch(/PR #\d+/);
     const issues = await github.listOpenIssues();
     expect(issues).toHaveLength(1);

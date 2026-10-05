@@ -93,6 +93,7 @@ describe('/api/references', () => {
     expect(img.headers.get('content-type')).toBe('image/png');
     expect((await fetch(`${base()}/..%2F..%2Fsecret.png`)).status).toBe(404);
     expect((await fetch(`${base()}/02-missing.png`)).status).toBe(404);
+    expect((await fetch(`${base()}/%E0%A4%A.png`)).status).toBe(404);
   });
 
   it('adds a reference through a PR and files the CEO issue', async () => {
