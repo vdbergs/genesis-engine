@@ -71,6 +71,8 @@ export interface CompressionConfig {
   route: CompressionRoute;
   /** Turn on after the Phase 0 trial if it passes. */
   output_shaper: boolean;
+  /** The same switch under its documented name; the loader sets both. */
+  outputShaper?: { enabled: boolean };
   /** Restart once; if still down, pause and alert. */
   on_proxy_down: OnProxyDown;
 }

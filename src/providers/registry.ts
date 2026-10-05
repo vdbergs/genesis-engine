@@ -16,7 +16,7 @@ import { createModelClient } from './client-factory.js';
 import type { ClaudeAuth, CompressionConfig } from '../config/types.js';
 import { OllamaProvider } from './ollama.js';
 import { OpenCodeProvider } from './opencode.js';
-import type { SavingsLocation, SavingsRecorder } from '../savings/index.js';
+import { shapedFromTransforms, type SavingsLocation, type SavingsRecorder } from '../savings/index.js';
 import {
   clampClaudeEffort,
   type ModelProvider,
@@ -76,6 +76,20 @@ export class ClaudeEffortProvider implements ModelProvider {
 }
 
 /**
+ * The output shaper's repo-side step. The shaper itself runs in the Headroom proxy (switched on by
+ * `HEADROOM_OUTPUT_SHAPER`); this step reads whether it shaped a call, and may throw.
+ */
+export interface OutputShaperStep {
+  shaped(response: ModelResponse): boolean | undefined;
+  logger: { warn: (message: string) => void };
+}
+
+/** Default step: the shaper label in the transforms the adapter read from the response headers. */
+export function headerShaperStep(logger: { warn: (message: string) => void } = console): OutputShaperStep {
+  return { shaped: (response) => shapedFromTransforms(response.headroom?.transforms), logger };
+}
+
+/**
  * Decorator that records one savings record per completed call: the caller from the request, the
  * model key, and Headroom's stats when the adapter read them from the response.
  */
@@ -84,15 +98,29 @@ export class SavingsRecordingProvider implements ModelProvider {
     private readonly inner: ModelProvider,
     private readonly recorder: SavingsRecorder,
     private readonly location: SavingsLocation,
+    private readonly shaper: OutputShaperStep | undefined = undefined,
   ) {}
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
     const response = await this.inner.complete(request);
+    let shaped: boolean | undefined;
+    if (this.shaper) {
+      // A failure here must never touch the response: it comes back as the upstream sent it.
+      try {
+        shaped = this.shaper.shaped(response);
+      } catch (error) {
+        shaped = false;
+        this.shaper.logger.warn(
+          `Output shaper failed for model "${request.model}"; returning the raw response: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     this.recorder.record({
       caller: request.caller,
       model: request.model,
       location: this.location,
       stats: response.headroom,
+      shaped,
     });
     return response;
   }
@@ -119,6 +147,8 @@ export interface CreateProviderOptions {
   compression?: CompressionConfig;
   /** When set, every call through the returned provider is recorded for Headroom savings. */
   savings?: SavingsRecorder;
+  /** Replaces the default shaper step when `compression.output_shaper` is on (tests inject one). */
+  shaperStep?: OutputShaperStep;
 }
 
 /**
@@ -213,7 +243,8 @@ export function createProvider(
 
   if (options.savings) {
     const local = entry.provider === 'ollama' || entry.provider === 'local-systemone';
-    backend = new SavingsRecordingProvider(backend, options.savings, local ? 'local' : 'cloud');
+    const shaper = options.compression?.output_shaper ? (options.shaperStep ?? headerShaperStep()) : undefined;
+    backend = new SavingsRecordingProvider(backend, options.savings, local ? 'local' : 'cloud', shaper);
   }
   if (isClaudeKind(entry.provider)) {
     return new ClaudeEffortProvider(backend);

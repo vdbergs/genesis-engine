@@ -6,7 +6,6 @@
 
 import * as THREE from 'three';
 import { GE } from './palette';
-import { ROAD_ID } from './greybox/ids';
 import { greyboxMaterials } from './greybox/palette';
 import type { FigureStyle } from './figures';
 import { makeRoute, type Route } from './visits';
@@ -74,7 +73,7 @@ export class RoadMesh {
   constructor(length: number, style: FigureStyle = 'painterly') {
     const mats = style === 'greybox' ? greyboxMats : painterlyMats;
     this.strip = new THREE.Mesh(stripGeo, mats.strip);
-    this.strip.name = ROAD_ID;
+    this.strip.name = 'road.strip';
     this.dashMat = mats.dash;
     this.strip.receiveShadow = true;
     this.group.add(this.strip);

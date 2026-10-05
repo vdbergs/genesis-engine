@@ -17,7 +17,6 @@ import {
   buildHq,
   DEFAULT_STYLE,
   getSlot,
-  loadAsset,
   type AssetStyle,
   type BuiltAsset,
   type FactoryAsset,
@@ -231,27 +230,10 @@ export class WorldManager extends EventTarget {
         asset.object.position.set(item.x, 0, item.z);
         this.scene.add(asset.object);
         this.props.push(asset);
-        this.upgradeProp(slot, asset);
       }
     };
     build('prop.lamp', plan.lamps);
     build('prop.tree', plan.trees);
-  }
-
-  /** Swaps a prop's greybox for its painterly asset once loaded; the greybox stays when none exists. */
-  private upgradeProp(slot: 'prop.tree' | 'prop.lamp', asset: BuiltAsset): void {
-    const greybox = asset.object;
-    void loadAsset(slot, greybox).then(({ mesh }) => {
-      if (mesh === greybox || !this.props.includes(asset)) return;
-      mesh.position.copy(greybox.position);
-      mesh.name = greybox.name;
-      this.scene.remove(greybox);
-      asset.dispose();
-      this.scene.add(mesh);
-      asset.object = mesh;
-      // The painterly clone shares the loader's cached geometry and materials, so it owns nothing to free.
-      asset.dispose = () => {};
-    });
   }
 
   /** Radius of the circle round HQ that holds every factory, for camera framing. */

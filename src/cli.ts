@@ -2,10 +2,11 @@
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { headroomLaunchArgs } from './providers/headroom.js';
+import { headroomLaunchArgs, headroomLaunchEnv } from './providers/headroom.js';
 import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { buildRunLoop } from './run/compose.js';
+import { acquireRunLockOrReport, installRunLock } from './run/lock.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
 import { SavingsRecorder, SavingsStore } from './savings/index.js';
 import { LiveSources } from './serve/live.js';
@@ -83,6 +84,20 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (args[0] === 'headroom-env') {
+    // KEY=VALUE lines for tools/headroom-service.ps1 (HEADROOM_OUTPUT_SHAPER=0 or 1).
+    const at = args.indexOf('--config');
+    try {
+      const config = loadConfig(at >= 0 ? args[at + 1] : undefined);
+      const lines = Object.entries(headroomLaunchEnv(config.compression)).map(([k, v]) => `${k}=${v}\n`);
+      process.stdout.write(lines.join(''));
+    } catch (error) {
+      process.stderr.write(`${error instanceof ConfigError ? error.message : String((error as Error)?.message || error)}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   if (args[0] === 'run') {
     let configPath: string | undefined;
     let once = false;
@@ -112,9 +127,18 @@ async function main(): Promise<void> {
       }
     }
 
+    const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+    const lock = acquireRunLockOrReport(
+      { stateDir },
+      { stderr: process.stderr, setExitCode: (code) => (process.exitCode = code) },
+    );
+    if (!lock) return;
+    // Cleanup exists only once the loop is built; a signal before then still releases and exits.
+    let cleanupRun: (() => Promise<void>) | undefined;
+    installRunLock(lock, { cleanup: () => cleanupRun?.() });
+
     try {
       const config = loadConfig(configPath);
-      const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
 
       const { runLoop, poller, chiefEngineer, ceo, cleanup } = await buildRunLoop({
         config,
@@ -127,24 +151,16 @@ async function main(): Promise<void> {
           (onlyLabel === undefined || issue.labels.includes(onlyLabel)),
       });
 
+      cleanupRun = cleanup;
+
       if (once) {
         // For --once, pick one issue, let it run to the end, then clean up.
         await runLoop.tickOnce();
         await runLoop.waitForIdle();
         await cleanup();
+        lock.release();
         process.exitCode = 0;
       } else {
-        // Full run mode with graceful shutdown
-        const signals = ['SIGINT', 'SIGTERM'] as const;
-        signals.forEach((sig) => {
-          process.on(sig, async () => {
-            console.log(`\nReceived ${sig}, shutting down...`);
-            await cleanup();
-            process.exitCode = 0;
-            process.exit(0);
-          });
-        });
-
         // Start poller and loop
         poller.start().catch((error: unknown) => {
           console.error('Poller error:', error);
@@ -159,6 +175,7 @@ async function main(): Promise<void> {
     } catch (error) {
       const message =
         error instanceof ConfigError ? error.message : String((error as Error)?.message || error);
+      lock.release();
       process.stderr.write(`config error: ${message}\n`);
       process.exitCode = 1;
       return;

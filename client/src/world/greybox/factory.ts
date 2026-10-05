@@ -1,18 +1,19 @@
 /**
  * Greybox factory shell: a roofless cutaway with five rooms. Factory-local, the
  * front (road side) is +z and the footprint is 16 m by 8 m. The static shell is
- * one vertex-coloured mesh and the five floors another, so a factory costs four
- * draw calls (shell, floors, chimney, roller door) however many rooms it has.
+ * one vertex-coloured mesh and the five floors another, so a factory costs five
+ * draw calls (shell, floors, chimney, roller door, signs) however many rooms it has.
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Agent, Factory } from '@world/types';
 import { roadStartZ } from '../roads';
 import type { Vec2 } from '../visuals';
-import { FACTORY_ID, ROOM_NAMES } from './ids';
+import { roomSignState, type SignState } from '../sign-state';
 import { GREY, greyboxMaterials as M } from './palette';
+import { createSignBoard } from './sign';
 
-export { ROOM_NAMES };
+export const ROOM_NAMES = ['assembly', 'print', 'office', 'qa', 'dock'] as const;
 export type RoomName = (typeof ROOM_NAMES)[number];
 
 /** A person is 1.8 m and a storey is 3 m (style guide section 4a). */
@@ -255,7 +256,9 @@ export interface FactoryShell {
   readonly group: THREE.Group;
   /** A room's anchor, named `factory.room.<name>`: zones, clutter, docks and the nameplate attach here. */
   room(name: RoomName): THREE.Group;
-  /** Follow the factory: room floors, and the roller door. */
+  /** A room's status sign, named `sign.<name>`. */
+  sign(name: RoomName): SignState | null;
+  /** Follow the factory: room floors, signs, and the roller door. */
   setFactory(factory: Factory): void;
   dispose(): void;
 }
@@ -287,7 +290,7 @@ function part(name: string, geometry: THREE.BufferGeometry, material: THREE.Mate
 
 export function createFactoryShell(factory: Factory): FactoryShell {
   const group = new THREE.Group();
-  group.name = FACTORY_ID;
+  group.name = 'factory';
 
   // The floors are the one piece of geometry each factory owns: their colours follow its state.
   const floorGeo = mergeGeometries(
@@ -306,6 +309,18 @@ export function createFactoryShell(factory: Factory): FactoryShell {
     rooms[name] = room;
   }
 
+  // One status sign per room, at the room's back edge where the default camera reads it. The room
+  // holds an empty slot (`sign.<name>`); all five plates are drawn as one mesh, in factory-local space.
+  const spots = ROOM_NAMES.map((name) => {
+    const r = ROOMS[name];
+    const slot = new THREE.Group();
+    slot.name = `sign.${name}`;
+    slot.position.set(0, 1.8, (r.z0 - r.z1) / 2 + 0.3);
+    rooms[name].add(slot);
+    return rooms[name].position.clone().add(slot.position);
+  });
+  const signs = createSignBoard('factory.signs', spots);
+
   const chimney = part('factory.chimney', chimneyGeo, M.furniture);
   chimney.position.set(7, 0, -3.2);
 
@@ -319,6 +334,7 @@ export function createFactoryShell(factory: Factory): FactoryShell {
     chimney,
     door,
     ...Object.values(rooms),
+    signs.object,
   );
 
   const setFactory = (f: Factory): void => {
@@ -330,6 +346,7 @@ export function createFactoryShell(factory: Factory): FactoryShell {
         floorColors.setXYZ(v, color.r, color.g, color.b);
     });
     floorColors.needsUpdate = true;
+    ROOM_NAMES.forEach((name, i) => signs.set(i, roomSignState(f, name)));
     door.scale.y = f.isOpen ? 0.2 : DOOR_HEIGHT;
     door.position.y = f.isOpen ? DOOR_HEIGHT - 0.2 : 0;
   };
@@ -338,10 +355,12 @@ export function createFactoryShell(factory: Factory): FactoryShell {
   return {
     group,
     room: (name) => rooms[name],
+    sign: (name) => signs.state(ROOM_NAMES.indexOf(name)),
     setFactory,
     // The floors are ours; the rest is shared module-wide, materials are the shared palette.
     dispose: () => {
       floorGeo.dispose();
+      signs.dispose();
       group.removeFromParent();
     },
   };

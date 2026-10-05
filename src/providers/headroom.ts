@@ -152,6 +152,14 @@ export function headroomLaunchArgs(compression: CompressionConfig): string[] {
   return ['proxy', '--port', String(proxyPort(compression))];
 }
 
+/**
+ * Environment the service launcher sets for `headroom`: the output shaper is switched on by env var.
+ * Always set explicitly, so a value left in the service's environment cannot turn it on.
+ */
+export function headroomLaunchEnv(compression: CompressionConfig): Record<string, string> {
+  return { HEADROOM_OUTPUT_SHAPER: compression.output_shaper ? '1' : '0' };
+}
+
 /** Injectable restart command: re-runs the proxy start script, for example. */
 export type RestartFn = () => Promise<void>;
 

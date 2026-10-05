@@ -1,30 +1,17 @@
 /**
- * Zod schema for asset manifest validation.
- * Used to validate the manifest structure and types at build time.
+ * The asset manifest's schema check, run by the unit tests (manifest.test.ts) so CI runs it on
+ * every change. Kept apart from the manifest so zod stays out of the client bundle.
  */
-
 import { z } from 'zod';
 import { GE } from '../palette';
 
-/** Palette key validator: must be a key from the GE palette. */
-const PaletteKeySchema = z.string().refine((key) => key in GE, 'Palette key must exist in the style guide palette');
-
-/** Manifest entry schema: asset path and palette key. */
-export const ManifestEntrySchema = z.object({
-  asset: z.string().min(1, 'Asset path must not be empty'),
-  paletteKey: PaletteKeySchema,
-});
-
-/** Complete manifest schema: a record of element IDs to manifest entries. */
-export const ManifestSchema = z.record(z.string(), ManifestEntrySchema);
-
-/** Type inferred from the schema. */
-export type ManifestType = z.infer<typeof ManifestSchema>;
-
-/**
- * Validate a manifest object against the schema.
- * Throws a ZodError if the manifest is invalid.
- */
-export function validateManifestSchema(manifest: unknown): ManifestType {
-  return ManifestSchema.parse(manifest);
-}
+/** The manifest's shape: relative glTF paths and palette keys that exist in the style guide. */
+export const ManifestSchema = z.record(
+  z.string().min(1),
+  z.strictObject({
+    asset: z
+      .string()
+      .regex(/^[\w-]+(\/[\w-]+)*\.(gltf|glb)$/, 'a relative .gltf or .glb path under painterly/'),
+    paletteKey: z.string().refine((key) => Object.hasOwn(GE, key), 'not a style-guide palette key'),
+  }),
+);

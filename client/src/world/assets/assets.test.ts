@@ -170,9 +170,7 @@ describe('asset slots', () => {
         const live = made.filter((r) => !disposed.has(r)).length;
         expect(live, label).toBe(0);
         // Greybox shapes are all shared: building one allocates nothing at all.
-        const isGreybox =
-          GREYBOX_SLOTS.includes(name as (typeof GREYBOX_SLOTS)[number]) ||
-          (name === 'hq' && style === 'greybox');
+        const isGreybox = GREYBOX_SLOTS.includes(name as (typeof GREYBOX_SLOTS)[number]);
         if (isGreybox) {
           expect(allocated(start), label).toEqual({ geometry: 0, material: 0, texture: 0 });
         } else {
@@ -182,9 +180,15 @@ describe('asset slots', () => {
     }
   });
 
-  it('painterly falls back to the greybox builder for slots without painterly art yet', () => {
-    for (const name of GREYBOX_SLOTS)
-      expect(getSlot(name, 'painterly')).toBe(getSlot(name, 'greybox'));
+  it('painterly shows the greybox shapes for slots without painterly art yet', () => {
+    for (const name of GREYBOX_SLOTS) {
+      const names = (style: AssetStyle): string[] => {
+        const found: string[] = [];
+        getSlot(name, style)({}).object.traverse((o) => found.push(o.name));
+        return found;
+      };
+      expect(names('painterly'), name).toEqual(names('greybox'));
+    }
   });
 });
 

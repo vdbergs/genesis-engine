@@ -1,105 +1,36 @@
 /**
- * Asset manifest: maps greybox element IDs to painterly asset paths and style-guide palette keys.
- * When a painterly asset file exists, it replaces the greybox mesh. Missing files fall back to greybox.
+ * Asset manifest: the painterly asset and style-guide palette key for each greybox element.
+ * The slots (./index.ts) load these through ./loader.ts and keep their greybox shapes while a
+ * file is missing, so painterly art can replace the greybox one piece at a time.
  */
+import type { RoomName } from '../greybox/factory';
+import type { GE } from '../palette';
+import type { SlotName } from './index';
 
-import { GREYBOX_ELEMENT_IDS } from '../greybox/ids';
-import { GE } from '../palette';
-
-/** Palette key type: keys from the style guide's GE palette. */
 export type PaletteKey = keyof typeof GE;
 
-/** An entry in the asset manifest. */
+/** A greybox element: every slot, plus the pieces built inside others (factory rooms, road). */
+export type ElementId = SlotName | `factory.room.${RoomName}` | 'road.strip';
+
 export interface ManifestEntry {
-  /** Path to the painterly asset (relative to src/world/assets/painterly/). Example: 'hq/hq.gltf' */
+  /** The asset file, relative to ./painterly/ beside this file, e.g. 'props/tree.glb'. */
   asset: string;
-  /** Palette key to use for this element. */
+  /** Its colour in the style guide's palette (docs/visual/style-guide.md section 2). */
   paletteKey: PaletteKey;
 }
 
-/** Asset manifest: maps greybox element IDs to painterly assets and palette keys. */
-export const MANIFEST: Record<string, ManifestEntry> = {
-  // HQ building
-  hq: {
-    asset: 'hq/hq.gltf',
-    paletteKey: 'ink',
-  },
-
-  // Factory building
-  factory: {
-    asset: 'factory/factory.gltf',
-    paletteKey: 'slate',
-  },
-
-  // Factory rooms (individual room assets can override the main factory)
-  'factory.room.assembly': {
-    asset: 'factory/rooms/assembly.gltf',
-    paletteKey: 'paper',
-  },
-  'factory.room.print': {
-    asset: 'factory/rooms/print.gltf',
-    paletteKey: 'terracotta',
-  },
-  'factory.room.office': {
-    asset: 'factory/rooms/office.gltf',
-    paletteKey: 'ochre',
-  },
-  'factory.room.qa': {
-    asset: 'factory/rooms/qa.gltf',
-    paletteKey: 'brass',
-  },
-  'factory.room.dock': {
-    asset: 'factory/rooms/dock.gltf',
-    paletteKey: 'teal',
-  },
-
-  // Props
-  'prop.tree': {
-    asset: 'props/tree.gltf',
-    paletteKey: 'moss',
-  },
-  'prop.lamp': {
-    asset: 'props/lamp.gltf',
-    paletteKey: 'slate',
-  },
-
-  // Roads (optional)
-  'road.strip': {
-    asset: 'roads/strip.gltf',
-    paletteKey: 'slate',
-  },
+export const MANIFEST: Record<ElementId, ManifestEntry> = {
+  hq: { asset: 'hq/hq.glb', paletteKey: 'terracotta' },
+  factory: { asset: 'factory/factory.glb', paletteKey: 'slate' },
+  'factory.room.assembly': { asset: 'factory/rooms/assembly.glb', paletteKey: 'ochre' },
+  'factory.room.print': { asset: 'factory/rooms/print.glb', paletteKey: 'paper' },
+  'factory.room.office': { asset: 'factory/rooms/office.glb', paletteKey: 'paperShadow' },
+  'factory.room.qa': { asset: 'factory/rooms/qa.glb', paletteKey: 'brass' },
+  'factory.room.dock': { asset: 'factory/rooms/dock.glb', paletteKey: 'teal' },
+  figure: { asset: 'figures/figure.glb', paletteKey: 'ochre' },
+  'vehicle.go-kart': { asset: 'vehicles/go-kart.glb', paletteKey: 'terracotta' },
+  'vehicle.truck': { asset: 'vehicles/truck.glb', paletteKey: 'teal' },
+  'prop.tree': { asset: 'props/tree.glb', paletteKey: 'moss' },
+  'prop.lamp': { asset: 'props/lamp.glb', paletteKey: 'slate' },
+  'road.strip': { asset: 'roads/strip.glb', paletteKey: 'slate' },
 };
-
-/**
- * Validate that every palette key in the manifest exists in the style guide.
- * Throws an error if any palette key is not found.
- */
-export function validateManifestPaletteKeys(): void {
-  const validKeys = Object.keys(GE);
-  for (const [id, entry] of Object.entries(MANIFEST)) {
-    if (!validKeys.includes(entry.paletteKey)) {
-      throw new Error(`Invalid palette key "${entry.paletteKey}" in manifest entry for "${id}"`);
-    }
-  }
-}
-
-/**
- * Validate that every greybox element ID in the scene has a manifest entry.
- * This checks against known greybox element groups.
- * Throws an error if any required element is missing.
- */
-export function validateManifestElements(): void {
-  for (const element of GREYBOX_ELEMENT_IDS) {
-    if (!(element in MANIFEST)) {
-      throw new Error(`Missing manifest entry for greybox element: "${element}"`);
-    }
-  }
-}
-
-/**
- * Validate the entire manifest: check palette keys and required elements.
- */
-export function validateManifest(): void {
-  validateManifestPaletteKeys();
-  validateManifestElements();
-}

@@ -62,6 +62,25 @@ describe('loadConfig', () => {
     expect(config.context.compact_at).toBe(0.7);
   });
 
+  it('turns the output shaper on in the default config', () => {
+    const config = loadConfig(DEFAULT_PATH);
+    expect(config.compression.outputShaper?.enabled).toBe(true);
+    expect(config.compression.output_shaper).toBe(true);
+  });
+
+  it('keeps the output shaper off when neither key is given, and honours the old key', () => {
+    const compressionOf = (cfg: unknown) => (cfg as { compression: Record<string, unknown> }).compression;
+    const off = writeVariant((cfg) => {
+      delete compressionOf(cfg).outputShaper;
+    });
+    expect(loadConfig(off).compression.outputShaper?.enabled).toBe(false);
+    const legacy = writeVariant((cfg) => {
+      delete compressionOf(cfg).outputShaper;
+      compressionOf(cfg).output_shaper = true;
+    });
+    expect(loadConfig(legacy).compression.outputShaper?.enabled).toBe(true);
+  });
+
   it('resolves the default path with no argument', () => {
     const config = loadConfig();
     expect(config.roles.worker.model).toBe('haiku');
