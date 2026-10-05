@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import type { Agent, DockQueueItem, Zone } from '@world/types';
 import { DockMesh } from './docks';
@@ -7,6 +7,18 @@ import { MAX_CRATES } from './visuals';
 
 function canvas(): HTMLCanvasElement {
   return { width: 0, height: 0, getContext: () => null } as unknown as HTMLCanvasElement;
+}
+
+// Whiteboards are cached across zones, so every zone made here is disposed after its test.
+const made: ZoneMesh[] = [];
+afterEach(() => {
+  for (const z of made.splice(0)) z.dispose();
+});
+
+function makeZone(): ZoneMesh {
+  const z = new ZoneMesh(canvas);
+  made.push(z);
+  return z;
 }
 
 function agent(over: Partial<Agent>): Agent {
@@ -23,7 +35,7 @@ function agent(over: Partial<Agent>): Agent {
 
 describe('ZoneMesh', () => {
   it('is dimmed with no issue and lit with one, from its own agents', () => {
-    const z = new ZoneMesh(canvas);
+    const z = makeZone();
     const busy: Zone = { id: 'a', agents: [agent({ currentIssue: 9, activity: 'working' })] };
     z.update(busy);
     expect(z.isActive).toBe(true);
@@ -34,7 +46,7 @@ describe('ZoneMesh', () => {
   });
 
   it('dims the pad and whiteboard by colour when there is no issue', () => {
-    const z = new ZoneMesh(canvas);
+    const z = makeZone();
     z.update({ id: 'a', agents: [agent({ currentIssue: 9, activity: 'working' })] });
     const litPad = z.padMaterial as THREE.MeshLambertMaterial;
     const litBoard = z.whiteboardMaterial;
@@ -45,8 +57,8 @@ describe('ZoneMesh', () => {
   });
 
   it('keeps each zone on its own issue', () => {
-    const a = new ZoneMesh(canvas);
-    const b = new ZoneMesh(canvas);
+    const a = makeZone();
+    const b = makeZone();
     a.update({ id: 'a', agents: [agent({ currentIssue: 1, activity: 'working' })] });
     b.update({ id: 'b', agents: [agent({})] });
     expect([a.issue, b.issue]).toEqual([1, null]);
@@ -57,8 +69,8 @@ describe('ZoneMesh', () => {
   });
 
   it('shares one whiteboard texture between zones on the same issue and frees it with the last', () => {
-    const a = new ZoneMesh(canvas);
-    const b = new ZoneMesh(canvas);
+    const a = makeZone();
+    const b = makeZone();
     const work = { id: 'a', agents: [agent({ currentIssue: 5, activity: 'working' as const })] };
     a.update(work);
     b.update(work);
@@ -72,18 +84,25 @@ describe('ZoneMesh', () => {
   });
 
   it('detaches figures and ignores updates after dispose', () => {
-    const z = new ZoneMesh(canvas);
+    const z = makeZone();
     z.update({ id: 'a', agents: [agent({ id: '1', currentIssue: 3 })] });
     const figure = z.figure('1')!;
     z.dispose();
     expect(z.figureCount).toBe(0);
     expect(figure.group.parent).toBeNull();
-    z.update({ id: 'a', agents: [agent({ id: '1', currentIssue: 4 })] });
+    z.update({
+      id: 'a',
+      agents: [agent({ id: '1', currentIssue: 4, contextFill: 1 }), agent({ id: '2' })],
+    });
+    expect(z.figureCount).toBe(0);
+    expect(figure.group.parent).toBeNull();
+    expect(z.clutterShown).toBe(0);
+    expect(z.issue).toBe(3);
     z.dispose();
   });
 
   it('shows clutter by context fill without rearranging pieces', () => {
-    const z = new ZoneMesh(canvas);
+    const z = makeZone();
     const at = (fill: number) =>
       z.update({ id: 'a', agents: [agent({ currentIssue: 1, activity: 'working', contextFill: fill })] });
     at(0.2);
@@ -98,7 +117,7 @@ describe('ZoneMesh', () => {
   });
 
   it('adds and removes figures with the zone agents', () => {
-    const z = new ZoneMesh(canvas);
+    const z = makeZone();
     z.update({ id: 'a', agents: [agent({ id: '1' }), agent({ id: '2' })] });
     expect(z.figureCount).toBe(2);
     z.update({ id: 'a', agents: [agent({ id: '2' })] });
@@ -106,7 +125,7 @@ describe('ZoneMesh', () => {
   });
 
   it('leaves reviewers and critics to the review press', () => {
-    const z = new ZoneMesh(canvas);
+    const z = makeZone();
     z.update({
       id: 'a',
       agents: [
@@ -122,7 +141,7 @@ describe('ZoneMesh', () => {
   });
 
   it('still lights its whiteboard and clutter from a reviewer working its issue', () => {
-    const z = new ZoneMesh(canvas);
+    const z = makeZone();
     z.update({
       id: 'a',
       agents: [agent({ role: 'reviewer', activity: 'reviewing', currentIssue: 7, contextFill: 0.9 })],
@@ -136,7 +155,7 @@ describe('ZoneMesh', () => {
 
 describe('ZoneMesh figures', () => {
   it('stand at y=0 relative to the zone floor, clear of the table', () => {
-    const z = new ZoneMesh(canvas);
+    const z = makeZone();
     z.update({
       id: 'a',
       agents: [

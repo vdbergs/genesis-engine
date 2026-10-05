@@ -31,7 +31,9 @@ interface Board {
 
 // Whiteboards are shared between zones: one texture and material per issue number
 // (null is the blank board), freed when the last zone showing it lets go. Canvases
-// are bounded by distinct issues in play, not by zone count.
+// are bounded by distinct issues in play, not by zone count. The cache is module-level
+// and keyed by issue only, so the first zone's `createCanvas` wins for a given board;
+// a zone that is never disposed keeps its board alive, so dispose the zones you create.
 const boards = new Map<number | null, Board>();
 
 function acquireBoard(issue: number | null, createCanvas: () => HTMLCanvasElement): Board {
@@ -135,7 +137,7 @@ export class ZoneMesh {
   private disposed = false;
 
   constructor(createCanvas: () => HTMLCanvasElement = () => document.createElement('canvas')) {
-    this.pad = scaledBox(padMat, [3, 0.04, 3], [0, 0.02, 0]);
+    this.pad = scaledBox(padDimMat, [3, 0.04, 3], [0, 0.02, 0]);
     this.pad.castShadow = false;
     const table = scaledBox(tableMat, [1.4, 0.5, 0.7], [0, 0.29, -0.45]);
 
@@ -149,6 +151,7 @@ export class ZoneMesh {
 
   /** Sync figures, clutter, whiteboard and dimming with the zone's own agents. */
   update(zone: Zone): void {
+    if (this.disposed) return;
     // Reviewers and critics stand at the review press, but still count towards the
     // zone's clutter, whiteboard and dimming below, which read the whole zone.
     const workingAgents = zone.agents.filter((a) => !atPress(a));
