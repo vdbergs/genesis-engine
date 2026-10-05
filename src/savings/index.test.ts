@@ -87,8 +87,10 @@ describe('SavingsStore', () => {
     const warnings: string[] = [];
     const store = new SavingsStore({ stateDir: dir, logger: { warn: (m) => warnings.push(m) } });
     expect(store.readAll()).toEqual([]);
-    const { tokensSaved: _s, ...noSaved } = good;
-    const { caller: _c, ...noCaller } = good;
+    const noSaved: Partial<typeof good> = { ...good };
+    delete noSaved.tokensSaved;
+    const noCaller: Partial<typeof good> = { ...good };
+    delete noCaller.caller;
     writeFileSync(join(dir, 'headroom-savings.jsonl'), [good, noSaved, noCaller].map((r) => JSON.stringify(r)).join('\n') + '\n');
     expect(store.readAll()).toEqual([good]);
     expect(warnings).toHaveLength(2);
