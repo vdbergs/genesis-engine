@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CeoChatApi, CeoChatMessage, CeoChatOutcome } from '../data';
-import { keyboardInset, mountCeoChatPanel, type CeoChatPanel } from './ceo-chat-panel';
+import { keyboardInset, mountCeoChatPanel, plainText, type CeoChatPanel } from './ceo-chat-panel';
 
 /** A promise the test settles by hand, to see the panel between send and reply. */
 function deferred<T>(): { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void } {
@@ -133,6 +133,15 @@ describe('mountCeoChatPanel', () => {
     panel.open();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(panel.isOpen()).toBe(false);
+  });
+});
+
+describe('plainText', () => {
+  it('turns markdown that slips through into readable text', () => {
+    expect(plainText('**Three PRs are waiting:**\n- #203 (Headroom)\n* #193\n## Next\nUse `npm run verify`.')).toBe(
+      'Three PRs are waiting:\n• #203 (Headroom)\n• #193\nNext\nUse npm run verify.',
+    );
+    expect(plainText('Plain text stays as it is.')).toBe('Plain text stays as it is.');
   });
 });
 

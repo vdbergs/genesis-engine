@@ -233,6 +233,7 @@ describe('answerChat', () => {
 describe('buildChatPrompt', () => {
   it('tells the model how to signal a planning request and ends with the message', () => {
     const prompt = buildChatPrompt(context, [], 'How is it going?');
+    expect(prompt).toContain('plain text only');
     expect(prompt).toContain('PLAN:');
     expect(prompt.endsWith('Owner: How is it going?')).toBe(true);
     expect(prompt).not.toContain('Conversation so far');

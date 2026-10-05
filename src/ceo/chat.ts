@@ -105,6 +105,8 @@ export function buildChatPrompt(context: ChatContext, history: ChatMessage[], me
   return [
     'You are the CEO of Genesis Engine, an AI software factory. The owner is talking to you.',
     'Answer questions about what is going on from the state below, briefly and plainly. Say so when the state does not tell you.',
+    'Write plain text only: the chat shows text as it is, so no markdown (no **bold**, no # headings, no - or * bullets, no tables). '
+      + 'Use short sentences; put each item on its own line, starting with the issue number and its title.',
     `If, and only if, the owner asks you to plan, propose or file new work, do not answer: reply with one line "${PLAN_PREFIX} <what to plan, in the owner's words>".`,
     'Questions about existing work, progress or what comes next are questions, not planning requests.',
     '',
