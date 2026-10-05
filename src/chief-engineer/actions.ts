@@ -10,7 +10,7 @@ import type { ModelProvider } from '../providers/types.js';
 import type { RoleAssignment } from '../config/types.js';
 import type { WorkerFn, IssueWorkspace } from '../runner/issueRunner.js';
 import { STATE_LABELS } from '../runner/issueRunner.js';
-import { MAX_FIX_FILES, type ChiefEngineerActions } from './index.js';
+import { MAX_FIX_FILES, type ChiefEngineerActions, type PrState } from './index.js';
 import { NEEDS_YOU_LABEL, QA_LABELS, QA_REQUESTED_LABEL } from './snapshot.js';
 
 export interface ChiefEngineerActionsOptions {
@@ -26,6 +26,14 @@ export interface ChiefEngineerActionsOptions {
   testCommand?: string;
   /** True when the run loop is working this issue; the fix then stands aside. */
   isActive?: (issue: number) => boolean;
+  /**
+   * Issues a fix is working now. The run loop's issue filter skips them; the
+   * fix checks `isActive` and reserves with no await between, so the loop and
+   * the fix cannot both take an issue.
+   */
+  reserved?: Set<number>;
+  /** Where advisory lines go; defaults to the console like the rest of `genesis run`. */
+  log?: (line: string) => void;
 }
 
 /** Labels that mean Genesis is working an issue; clearing them requeues it. */
@@ -40,20 +48,70 @@ function diffByFile(diff: string): Map<string, string> {
   return files;
 }
 
-/** Files the fix changed: those whose diff against the base is new or differs from before it. */
+/**
+ * Files the fix changed: those whose diff against the base differs before and
+ * after. Both sides count, so a file the fix reverts to the base (gone from the
+ * after diff) is still a changed file.
+ */
 export function filesChangedByFix(before: string, after: string): number {
   const old = diffByFile(before);
+  const now = diffByFile(after);
   let changed = 0;
-  for (const [header, chunk] of diffByFile(after)) if (old.get(header) !== chunk) changed++;
+  for (const header of new Set([...old.keys(), ...now.keys()])) if (old.get(header) !== now.get(header)) changed++;
   return changed;
 }
 
 export function createChiefEngineerActions(options: ChiefEngineerActionsOptions): ChiefEngineerActions {
-  const { github, notifier, factoryId, workspace, worker, provider, role, testCommand, isActive } = options;
+  const {
+    github,
+    notifier,
+    factoryId,
+    workspace,
+    worker,
+    provider,
+    role,
+    testCommand,
+    isActive,
+    reserved = new Set<number>(),
+    log = console.log,
+  } = options;
 
   const requeue = async (issue: number | undefined): Promise<void> => {
     if (issue === undefined) throw new Error('no issue to requeue');
+    // removeLabel resolves when the label is absent (a 404 on an existing issue), so this clears whatever is there.
     for (const label of GENESIS_LABELS) await github.removeLabel(issue, label);
+  };
+
+  const fixInWorktree = async (pr: PrState, issue: number, instructions: string): Promise<void> => {
+    // Throws when the worktree exists, before the try, so we never remove one we did not create.
+    // Git is the last guard: `worktree add` refuses a branch already checked out elsewhere.
+    const worktree = await workspace.create(issue);
+    try {
+      const before = await workspace.diff(issue);
+      const fixIssue: GitHubIssue = {
+        number: issue,
+        title: `Fix PR #${pr.number}`,
+        body: instructions,
+        labels: [],
+        state: 'open',
+      };
+      const result = await worker({
+        issue: fixIssue,
+        worktree: worktree.path,
+        provider,
+        roleConfig: role,
+        rejectionNotes: [instructions],
+        testCommand,
+      });
+      if (result.outcome !== 'done') throw new Error(`fix worker ended ${result.outcome}`);
+      const { committed } = await workspace.commitAll(issue, `Chief Engineer: fix PR #${pr.number}`);
+      if (!committed) throw new Error('fix worker changed nothing; nothing pushed');
+      const files = filesChangedByFix(before, await workspace.diff(issue));
+      if (files > MAX_FIX_FILES) throw new Error(`fix touched ${files} files, more than ${MAX_FIX_FILES}; not pushed`);
+      await workspace.push(issue);
+    } finally {
+      await workspace.remove(issue, { force: true }).catch(() => undefined);
+    }
   };
 
   return {
@@ -74,35 +132,18 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
         throw new Error(`PR #${pr.number} is on ${pr.branch}, not genesis/issue-${issue}; cannot fix it in place`);
       }
       if (isActive?.(issue)) throw new Error(`issue #${issue} is being worked by the run loop; not touching its worktree`);
-      // Throws when the worktree exists, before the try, so we never remove one we did not create.
-      const worktree = await workspace.create(issue);
+      if (reserved.has(issue)) throw new Error(`issue #${issue} is already being fixed`);
+      reserved.add(issue);
       try {
-        const before = await workspace.diff(issue);
-        const fixIssue: GitHubIssue = {
-          number: issue,
-          title: `Fix PR #${pr.number}`,
-          body: instructions,
-          labels: [],
-          state: 'open',
-        };
-        const result = await worker({
-          issue: fixIssue,
-          worktree: worktree.path,
-          provider,
-          roleConfig: role,
-          rejectionNotes: [instructions],
-          testCommand,
-        });
-        if (result.outcome !== 'done') throw new Error(`fix worker ended ${result.outcome}`);
-        await workspace.commitAll(issue, `Chief Engineer: fix PR #${pr.number}`);
-        const files = filesChangedByFix(before, await workspace.diff(issue));
-        if (files > MAX_FIX_FILES) throw new Error(`fix touched ${files} files, more than ${MAX_FIX_FILES}; not pushed`);
-        await workspace.push(issue);
+        await fixInWorktree(pr, issue, instructions);
       } finally {
-        await workspace.remove(issue, { force: true }).catch(() => undefined);
+        reserved.delete(issue);
       }
     },
 
+    // The send-back is the PR comment with the findings, as #113 asks: the author
+    // (the worker's next round, or a person) reads it there. No labels change, so
+    // the PR stays in review rather than being requeued from scratch.
     async sendBack(pr, instructions) {
       await github.comment(pr, `**Chief Engineer:** sending this back to the author.\n\n${instructions}`);
     },
@@ -119,7 +160,7 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
 
     async prioritise(issues) {
       // Advisory only: the queue has no priority field yet, so this just records the order for the owner.
-      console.log(`Chief Engineer: critical path ${issues.map((n) => `#${n}`).join(', ')}`);
+      log(`Chief Engineer: critical path ${issues.map((n) => `#${n}`).join(', ')}`);
     },
 
     async needsYou(message, target) {

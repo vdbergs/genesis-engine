@@ -178,6 +178,12 @@ export class RunLoop {
     if (!nextIssue) {
       return; // Nothing to do.
     }
+    // Filter again: picking awaited GitHub, and the filter may have changed meanwhile
+    // (the Chief Engineer reserves an issue it is fixing). Checked and marked active
+    // with no await between, so the two cannot both take the issue.
+    if (this.state.activeIssueNumbers.has(nextIssue.number) || !filter(nextIssue)) {
+      return;
+    }
 
     console.log(`Picked issue #${nextIssue.number}: ${nextIssue.title}`);
 

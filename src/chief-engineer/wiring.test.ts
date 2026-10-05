@@ -226,6 +226,57 @@ describe('fix guard and schedule', () => {
     expect(filesChangedByFix(before, after)).toBe(2);
   });
 
+  it('counts a file the fix reverted to the base', () => {
+    const before = chunk('a.ts', '+1') + chunk('b.ts', '+2');
+    expect(filesChangedByFix(before, chunk('a.ts', '+1'))).toBe(1);
+  });
+
+  function fixActions(changes: { committed: boolean }, reserved = new Set<number>()) {
+    const steps: string[] = [];
+    const actions = createChiefEngineerActions({
+      github,
+      notifier,
+      factoryId: 'f',
+      workspace: {
+        create: async (issue) => {
+          steps.push(`create:${reserved.has(issue)}`);
+          return { issueNumber: issue, branch: `genesis/issue-${issue}`, path: '/wt' };
+        },
+        commitAll: async () => ({ ...changes, commit: changes.committed ? 'abc' : null }),
+        push: async () => void steps.push('push'),
+        diff: async () => '',
+        remove: async () => void steps.push('remove'),
+      },
+      worker: async () => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 } }),
+      provider: new FakeProvider(),
+      role: { model: 'opus' },
+      reserved,
+    });
+    const pr = { number: 5, branch: 'genesis/issue-9', issue: 9 } as never;
+    return { actions, pr, steps };
+  }
+
+  it('reports a fix that changed nothing instead of pushing', async () => {
+    const { actions, pr, steps } = fixActions({ committed: false });
+    await expect(actions.fix(pr, 'x')).rejects.toThrow(/changed nothing/);
+    expect(steps).not.toContain('push');
+    expect(steps).toContain('remove');
+  });
+
+  it('reserves the issue against the run loop while fixing, then releases it', async () => {
+    const reserved = new Set<number>();
+    const { actions, pr, steps } = fixActions({ committed: true }, reserved);
+    await actions.fix(pr, 'x');
+    expect(steps).toEqual(['create:true', 'push', 'remove']);
+    expect(reserved.size).toBe(0);
+  });
+
+  it('refuses a fix for an issue already reserved', async () => {
+    const { actions, pr, steps } = fixActions({ committed: true }, new Set([9]));
+    await expect(actions.fix(pr, 'x')).rejects.toThrow(/already being fixed/);
+    expect(steps).toEqual([]);
+  });
+
   it('refuses to fix a PR whose branch is not the issue branch', async () => {
     const actions = createChiefEngineerActions({
       github,

@@ -179,6 +179,9 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   const isClaudePaused: IsClaudePausedFn = () =>
     claudePauseState.pausedByFiveHour || claudePauseState.pausedByWeekly;
 
+  // Issues the Chief Engineer is fixing in a worktree; the loop leaves them alone meanwhile.
+  const fixing = new Set<number>();
+
   // Build the RunLoop
   const runLoop = new RunLoop({
     factoryId,
@@ -191,7 +194,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     canStartNewIssue,
     isClaudePaused,
     maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
-    issueFilter,
+    issueFilter: (issue) => !fixing.has(issue.number) && (issueFilter?.(issue) ?? true),
   });
 
   // Chief Engineer: unblocks PRs, QA, CI and agents alongside the loop (real runs only)
@@ -226,6 +229,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
         role,
         testCommand: 'test',
         isActive: (issue) => runLoop.inFlight().some((run) => run.issue === issue),
+        reserved: fixing,
       }),
       provider,
       role,
