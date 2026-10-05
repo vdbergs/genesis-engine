@@ -155,8 +155,27 @@ export type ProcessRunner = (command: string, args: readonly string[]) => Promis
  * proxy has started: the script runs `headroom proxy` in the foreground, so
  * a runner that waits for process exit would never resolve.
  */
-export function makeStartHeadroomRestart(runner: ProcessRunner): RestartFn {
-  return () => runner('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tools/start-headroom.ps1']);
+export function makeStartHeadroomRestart(
+  runner: ProcessRunner,
+  compression: Pick<CompressionConfig, 'output_shaper'> = { output_shaper: true },
+): RestartFn {
+  return () =>
+    runner('powershell.exe', [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      'tools/start-headroom.ps1',
+      ...headroomStartArgs(compression),
+    ]);
+}
+
+/** Switch `tools/start-headroom.ps1` takes to turn the output shaper on. */
+export const OUTPUT_SHAPER_ARG = '-OutputShaper';
+
+/** Startup args for the Headroom start script: the shaper switch only when it is on. */
+export function headroomStartArgs(compression: Pick<CompressionConfig, 'output_shaper'>): string[] {
+  return compression.output_shaper ? [OUTPUT_SHAPER_ARG] : [];
 }
 
 /** Guard lifecycle: `ready` serves traffic, `paused` stops and waits for a human. */

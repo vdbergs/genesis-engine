@@ -236,7 +236,7 @@ const configSchema = z.object({
       .string({ error: 'compression.proxy must be a string' })
       .min(1, 'compression.proxy must not be empty'),
     route: z.literal('all', { error: 'compression.route must be "all"' }),
-    output_shaper: z.boolean({ error: 'compression.output_shaper must be a boolean' }),
+    output_shaper: z.boolean({ error: 'compression.output_shaper must be a boolean' }).default(true),
     on_proxy_down: z.literal('restart_then_pause', {
       error: 'compression.on_proxy_down must be "restart_then_pause"',
     }),
