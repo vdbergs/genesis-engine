@@ -251,7 +251,9 @@ describe('injectable git runner (offline, no shell strings)', () => {
     const fake = new FakeGitRunner([
       createGitResult(), // fetch (best-effort)
       createGitResult(), // rev-parse remote ref: origin/main exists
-      createGitResult({ exitCode: 1, stderr: 'unknown revision' }), // branch ref missing
+      createGitResult(), // fetch of the issue branch (best-effort)
+      createGitResult({ exitCode: 1, stderr: 'unknown revision' }), // local branch ref missing
+      createGitResult({ exitCode: 1, stderr: 'unknown revision' }), // remote branch ref missing
       createGitResult(), // worktree add
     ]);
     const manager = new WorktreeManager({

@@ -50,15 +50,22 @@ interface RestPull {
   base: { ref: string };
   state: string;
   merged: boolean;
+  merged_at?: string | null;
+  /** null while GitHub is still computing it; false when the PR conflicts with its base. */
+  mergeable?: boolean | null;
   labels: Array<{ name: string } | string>;
 }
 
 interface RestCheckRun {
+  id?: number;
   status: string;
   conclusion: string | null;
 }
 
 const API_VERSION = '2022-11-28';
+
+/** Pages of closed PRs read when looking for the last merge. */
+const MERGE_LOOKUP_PAGES = 5;
 
 export class OctokitGitHubClient implements GitHubClient {
   private readonly owner: string;
@@ -98,15 +105,6 @@ export class OctokitGitHubClient implements GitHubClient {
     return all
       .filter((item) => item.pull_request === undefined)
       .map((item) => this.toIssue(item));
-  }
-
-  async listOpenPullRequests(): Promise<GitHubPullRequest[]> {
-    const items = await this.request<RestPull[]>(
-      'GET',
-      `/repos/${this.owner}/${this.repo}/pulls?state=open&per_page=100`,
-    );
-    // The list endpoint omits `merged`; an open PR is not merged.
-    return items.map((item) => ({ ...this.toPull(item), merged: false }));
   }
 
   async addLabels(issueNumber: number, labels: string[]): Promise<void> {
@@ -164,6 +162,11 @@ export class OctokitGitHubClient implements GitHubClient {
       'GET',
       `/repos/${this.owner}/${this.repo}/pulls/${prNumber}`,
     );
+    const status = await this.checksForSha(pull.head.sha);
+    return pull.mergeable === false ? { ...status, conflicted: true } : status;
+  }
+
+  private async checksForSha(sha: string): Promise<PullRequestChecksStatus> {
     // Paginate check-runs (default page size is 30): a partial first page
     // must never report success while a failing run hides on a later page.
     const collected: RestCheckRun[] = [];
@@ -173,7 +176,7 @@ export class OctokitGitHubClient implements GitHubClient {
       const query = new URLSearchParams({ per_page: '100', page: String(page) });
       const payload = await this.request<{ total_count?: number; check_runs: RestCheckRun[] }>(
         'GET',
-        `/repos/${this.owner}/${this.repo}/commits/${pull.head.sha}/check-runs?${query.toString()}`,
+        `/repos/${this.owner}/${this.repo}/commits/${sha}/check-runs?${query.toString()}`,
       );
       const runs = payload.check_runs ?? [];
       if (expected === null) {
@@ -223,6 +226,83 @@ export class OctokitGitHubClient implements GitHubClient {
     await this.request('PATCH', `/repos/${this.owner}/${this.repo}/issues/${issueNumber}`, {
       state: 'closed',
     });
+  }
+
+  async listOpenPullRequests(): Promise<GitHubPullRequest[]> {
+    const all: RestPull[] = [];
+    for (let page = 1; ; page++) {
+      const pulls = await this.request<RestPull[]>(
+        'GET',
+        `/repos/${this.owner}/${this.repo}/pulls?state=open&per_page=100&page=${page}`,
+      );
+      all.push(...pulls);
+      if (pulls.length < 100) break;
+    }
+    // The list endpoint omits `merged`; an open PR is not merged.
+    return all.map((pull) => ({ ...this.toPull(pull), merged: false }));
+  }
+
+  async getFailedCheckLog(prNumber: number): Promise<string> {
+    const pull = await this.request<RestPull>(
+      'GET',
+      `/repos/${this.owner}/${this.repo}/pulls/${prNumber}`,
+    );
+    const payload = await this.request<{ check_runs: RestCheckRun[] }>(
+      'GET',
+      `/repos/${this.owner}/${this.repo}/commits/${pull.head.sha}/check-runs?per_page=100`,
+    );
+    const failed = payload.check_runs.find(
+      (run) =>
+        run.status === 'completed' &&
+        run.conclusion !== null &&
+        !['success', 'skipped', 'neutral'].includes(run.conclusion),
+    );
+    if (failed?.id === undefined) return '';
+    try {
+      // The job log endpoint answers with a redirect to the log text.
+      return await this.requestText(`/repos/${this.owner}/${this.repo}/actions/jobs/${failed.id}/logs`);
+    } catch (error) {
+      if (error instanceof GitHubNotFoundError) return '';
+      throw error;
+    }
+  }
+
+  async getLastMergeTime(): Promise<number | null> {
+    // Closed PRs come most recently updated first; page on until one was merged,
+    // so a run of closed-unmerged PRs does not read as "nothing merged".
+    for (let page = 1; page <= MERGE_LOOKUP_PAGES; page++) {
+      const pulls = await this.request<RestPull[]>(
+        'GET',
+        `/repos/${this.owner}/${this.repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`,
+      );
+      const times = pulls.flatMap((pull) => (pull.merged_at ? [Date.parse(pull.merged_at)] : []));
+      if (times.length > 0) return Math.max(...times);
+      if (pulls.length < 100) break;
+    }
+    return null;
+  }
+
+  async updatePullRequestBranch(prNumber: number): Promise<void> {
+    await this.request('PUT', `/repos/${this.owner}/${this.repo}/pulls/${prNumber}/update-branch`, {});
+  }
+
+  private async requestText(path: string): Promise<string> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${this.token}`,
+          'X-GitHub-Api-Version': API_VERSION,
+          'User-Agent': 'genesis-engine',
+        },
+      });
+    } catch (error) {
+      throw new GitHubError(this.sanitize(`GET ${path} failed: ${messageOf(error)}`), 0);
+    }
+    if (response.ok) return response.text();
+    throw await this.toTypedError('GET', path, response);
   }
 
   private toIssue(item: RestIssue): GitHubIssue {

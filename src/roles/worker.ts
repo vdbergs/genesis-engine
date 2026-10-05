@@ -27,6 +27,8 @@ export interface RunWorkerParams {
   toolsConfig?: ToolsConfig;
   turnLimit?: number;
   testCommand?: string;
+  /** Called on every turn or message, so a watcher can tell a working agent from a stuck one. */
+  onActivity?: () => void;
 }
 
 /** Outcome of a worker run. */
@@ -98,6 +100,7 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
     }
 
     turns++;
+    params.onActivity?.();
 
     // Call provider with tools
     let response;

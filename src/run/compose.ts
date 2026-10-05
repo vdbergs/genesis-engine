@@ -14,7 +14,15 @@ import { StatusLineFileSource } from '../usage/readings.js';
 import { EventLog } from '../events/index.js';
 import { ConsoleNotifier, type Notifier } from '../notify/index.js';
 import { RunLoop, type CanStartNewIssueFn, type IsClaudePausedFn, FakeIssueRunner, type IssueRunner } from './loop.js';
-import { createRealIssueRunner } from './realRunner.js';
+import { chooseWorker, createRealIssueRunner, RoutingProvider } from './realRunner.js';
+import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../approvals/index.js';
+import { TokenLedger } from '../caps/token-ledger.js';
+import { WorktreeManager } from '../git/worktrees.js';
+import { createClaudeBackends } from '../providers/registry.js';
+import { ChiefEngineer, chiefEngineerConfig } from '../chief-engineer/index.js';
+import { createChiefEngineerActions } from '../chief-engineer/actions.js';
+import { createChiefEngineerSchedule, type ChiefEngineerSchedule } from '../chief-engineer/schedule.js';
+import { buildSnapshot } from '../chief-engineer/snapshot.js';
 import type { GitHubIssue } from '../github/types.js';
 import type { PollerEvent } from '../usage/poller.js';
 
@@ -45,6 +53,8 @@ export interface BuildRunLoopResult {
   eventLog: EventLog;
   notifier: Notifier;
   factoryStore: FactoryStore;
+  /** The Chief Engineer's schedule; start it with the loop. Absent on fake GitHub. */
+  chiefEngineer?: ChiefEngineerSchedule;
   cleanup: () => Promise<void>;
 }
 
@@ -169,6 +179,11 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   const isClaudePaused: IsClaudePausedFn = () =>
     claudePauseState.pausedByFiveHour || claudePauseState.pausedByWeekly;
 
+  // Issues the Chief Engineer is fixing in a worktree; the loop leaves them alone meanwhile.
+  const fixing = new Set<number>();
+  // Last progress per running issue, written by the runner and read by the Chief Engineer.
+  const activity = new Map<number, number>();
+
   // Build the RunLoop
   const runLoop = new RunLoop({
     factoryId,
@@ -176,18 +191,73 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     runner:
       injectedRunner ??
       (useRealGitHub
-        ? createRealIssueRunner({ config, github, notifier, factoryId, repoRoot, shouldPause: isClaudePaused, eventLog })
+        ? createRealIssueRunner({
+            config,
+            github,
+            notifier,
+            factoryId,
+            repoRoot,
+            shouldPause: isClaudePaused,
+            eventLog,
+            activity,
+          })
         : new FakeIssueRunner('success')),
     canStartNewIssue,
     isClaudePaused,
     maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
-    issueFilter,
+    issueFilter: (issue) => !fixing.has(issue.number) && (issueFilter?.(issue) ?? true),
     eventLog,
   });
+
+  // Chief Engineer: unblocks PRs, QA, CI and agents alongside the loop (real runs only)
+  let chiefEngineer: ChiefEngineerSchedule | undefined;
+  if (useRealGitHub) {
+    const provider = new RoutingProvider(config, createClaudeBackends(config));
+    const role = config.roles.chief_engineer;
+    const engineer = new ChiefEngineer({
+      factory: factoryId,
+      repoRoot,
+      gate: new Approvals({
+        policy: new ApprovalPolicy(config.approvals ?? DEFAULT_APPROVALS, config.tools.allowed_commands),
+        store: new ApprovalStore({ stateDir }),
+        events: eventLog,
+        onRequested: (request) =>
+          notifier.send({
+            type: 'approval_needed',
+            factory: factoryId,
+            requestId: request.id,
+            requestedBy: request.requestedBy,
+            summary: request.summary,
+            why: request.why,
+          }),
+      }),
+      actions: createChiefEngineerActions({
+        github,
+        notifier,
+        factoryId,
+        workspace: new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees') }),
+        worker: chooseWorker(config),
+        provider,
+        role,
+        testCommand: 'test',
+        isActive: (issue) => runLoop.inFlight().some((run) => run.issue === issue),
+        reserved: fixing,
+      }),
+      provider,
+      role,
+      ledger: new TokenLedger(),
+      config: chiefEngineerConfig(config),
+    });
+    chiefEngineer = createChiefEngineerSchedule({
+      engineer,
+      snapshot: () => buildSnapshot({ github, inFlight: () => runLoop.inFlight(), activity }),
+    });
+  }
 
   // Cleanup: stop poller, flush event log
   const cleanup = async () => {
     poller.stop();
+    await chiefEngineer?.stop();
     await runLoop.stop();
     // Event log writes synchronously, so no explicit flush needed
   };
@@ -198,6 +268,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     eventLog,
     notifier,
     factoryStore,
+    chiefEngineer,
     cleanup,
   };
 }

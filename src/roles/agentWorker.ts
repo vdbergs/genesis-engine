@@ -49,6 +49,8 @@ export interface RunAgentWorkerParams {
   toolsConfig?: ToolsConfig;
   turnLimit?: number;
   testCommand?: string;
+  /** Called on every session message, so a watcher can tell a working agent from a stuck one. */
+  onActivity?: () => void;
   /** Agent SDK `query`, injected for testing. */
   query?: AgentQuery;
   /** Base environment for the session; defaults to `process.env`. */
@@ -233,6 +235,7 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
 
     try {
       for await (const message of runQuery({ prompt, options })) {
+        params.onActivity?.();
         sessionError ??= agentMessageError(message);
         sessionId = ('session_id' in message ? message.session_id : undefined) ?? sessionId;
         if (message.type === 'assistant' && !turnIds.has(message.message.id)) {

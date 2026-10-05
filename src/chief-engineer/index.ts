@@ -124,13 +124,13 @@ export interface ChiefEngineerActions {
   resetAgent(agentId: string): Promise<void>;
   reassign(agentId: string, issue: number | undefined, note: string): Promise<void>;
   prioritise(issues: number[]): Promise<void>;
-  /** A Needs-you item: asks and true blockers only. */
-  needsYou(message: string): Promise<void>;
+  /** A Needs-you item: asks and true blockers only. `target` is the PR or issue to label. */
+  needsYou(message: string, target?: number): Promise<void>;
 }
 
 /** The slice of the approvals service the Chief Engineer needs. */
 export interface ApprovalGate {
-  request(action: ApprovalAction, ctx: RequestContext): Promise<GateOutcome>;
+  request(action: ApprovalAction, ctx: RequestContext, options?: { signal?: AbortSignal }): Promise<GateOutcome>;
 }
 
 export interface ChiefEngineerOptions {
@@ -393,7 +393,7 @@ export class ChiefEngineer {
   }
 
   /** Wake if an event fired or the backstop is due; returns the decisions taken. */
-  async tick(snapshot: Snapshot): Promise<DecisionRecord[]> {
+  async tick(snapshot: Snapshot, options: { signal?: AbortSignal } = {}): Promise<DecisionRecord[]> {
     const now = this.now();
     const items = detectBlocked(snapshot, this.config, now);
     const present = new Set(items.map(itemKey));
@@ -419,7 +419,10 @@ export class ChiefEngineer {
 
     const decisions = await this.decide(fresh);
     const records: DecisionRecord[] = [];
-    for (const decision of decisions) records.push(await this.execute(decision));
+    for (const decision of decisions) {
+      if (options.signal?.aborted) break;
+      records.push(await this.execute(decision, options.signal));
+    }
     return records;
   }
 
@@ -489,7 +492,7 @@ export class ChiefEngineer {
     ].join('\n');
   }
 
-  private async execute(decision: Decision): Promise<DecisionRecord> {
+  private async execute(decision: Decision, signal?: AbortSignal): Promise<DecisionRecord> {
     const key = itemKey(decision.item);
     const refusalKey = `${key}|${decision.action}`;
     const finish = (outcome: DecisionOutcome, detail?: string): DecisionRecord => {
@@ -511,12 +514,24 @@ export class ChiefEngineer {
     const item = decision.item;
     const issue = 'pr' in item ? item.pr.issue : 'agent' in item ? item.agent.issue : undefined;
     for (const action of gatesFor(decision, this.o.repoRoot)) {
-      const outcome = await this.o.gate.request(action, {
-        factory: this.o.factory,
-        issue,
-        requestedBy: 'chief-engineer',
-        why: `${describeItem(item)}: ${decision.reason}`,
-      });
+      let outcome: GateOutcome;
+      try {
+        outcome = await this.o.gate.request(
+          action,
+          {
+            factory: this.o.factory,
+            issue,
+            requestedBy: 'chief-engineer',
+            why: `${describeItem(item)}: ${decision.reason}`,
+          },
+          { signal },
+        );
+      } catch (error) {
+        if (!signal?.aborted) throw error;
+        // Shutting down while an ask waits: the request stays pending, nothing was decided or refused.
+        this.handled.delete(key);
+        return finish('skipped', 'stopped while waiting for approval');
+      }
       if (!outcome.allowed) {
         this.refused.add(refusalKey);
         return finish('denied', outcome.feedback);
@@ -553,7 +568,7 @@ export class ChiefEngineer {
       case 'prioritise':
         return actions.prioritise(item.kind === 'no_merge' ? item.criticalPath : []);
       case 'escalate':
-        return actions.needsYou(`Chief Engineer: ${describeItem(item)}. ${decision.reason}`);
+        return actions.needsYou(`Chief Engineer: ${describeItem(item)}. ${decision.reason}`, pr?.number ?? agent?.issue);
     }
   }
 }

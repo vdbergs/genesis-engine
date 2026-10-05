@@ -76,6 +76,8 @@ interface RunState {
   controller: AbortController;
   activeCount: number;
   activeIssueNumbers: Set<number>;
+  /** Epoch ms each in-flight issue started. */
+  activeStartedAt: Map<number, number>;
   /** Issue number -> epoch ms before which it is not picked again (after a failure). */
   coolingDown: Map<number, number>;
 }
@@ -98,6 +100,7 @@ export class RunLoop {
       controller: new AbortController(),
       activeCount: 0,
       activeIssueNumbers: new Set(),
+      activeStartedAt: new Map(),
       coolingDown: new Map(),
     };
   }
@@ -128,6 +131,11 @@ export class RunLoop {
     while (this.state.activeCount > 0) {
       await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
+  }
+
+  /** Issues running now, with when each started (epoch ms). */
+  inFlight(): Array<{ issue: number; startedAt: number }> {
+    return [...this.state.activeStartedAt].map(([issue, startedAt]) => ({ issue, startedAt }));
   }
 
   /** Stop polling and gracefully shut down. */
@@ -190,6 +198,12 @@ export class RunLoop {
     if (!nextIssue) {
       return; // Nothing to do.
     }
+    // Filter again: picking awaited GitHub, and the filter may have changed meanwhile
+    // (the Chief Engineer reserves an issue it is fixing). Checked and marked active
+    // with no await between, so the two cannot both take the issue.
+    if (this.state.activeIssueNumbers.has(nextIssue.number) || !filter(nextIssue)) {
+      return;
+    }
 
     console.log(`Picked issue #${nextIssue.number}: ${nextIssue.title}`);
     this.options.eventLog?.record({
@@ -203,6 +217,7 @@ export class RunLoop {
     // Run the issue in the background.
     this.state.activeCount += 1;
     this.state.activeIssueNumbers.add(nextIssue.number);
+    this.state.activeStartedAt.set(nextIssue.number, Date.now());
     this.runIssueInBackground(nextIssue).catch((error) => {
       console.error(`Error running issue #${nextIssue.number}:`, error);
     });
@@ -223,6 +238,7 @@ export class RunLoop {
     } finally {
       this.state.activeCount -= 1;
       this.state.activeIssueNumbers.delete(issue.number);
+      this.state.activeStartedAt.delete(issue.number);
     }
   }
 

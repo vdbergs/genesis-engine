@@ -132,6 +132,12 @@ approvals:
     - { kind: git, match: "commit swarm/*" }
     - { kind: git, match: "push swarm/*" }
     - { kind: git, match: "update-from-main swarm/*" }
+    # Genesis's own issue branches (swarm/* is the seed factory's).
+    - { kind: command, match: "git push origin genesis/*" }
+    - { kind: command, match: "git push -u origin genesis/*" }
+    - { kind: git, match: "commit genesis/*" }
+    - { kind: git, match: "push genesis/*" }
+    - { kind: git, match: "update-from-main genesis/*" }
     - { kind: pr, match: "open" }
     - { kind: pr, match: "requeue-qa" }
     - { kind: agent, match: "reset" }

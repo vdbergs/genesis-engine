@@ -36,6 +36,11 @@ export interface PullRequestChecksStatus {
   succeeded: number;
   failed: number;
   pending: number;
+  /**
+   * The PR conflicts with its base. GitHub runs no pull_request CI on a
+   * conflicting PR, so its checks would stay pending forever.
+   */
+  conflicted?: boolean;
 }
 
 /** Merge strategies accepted by the GitHub merge endpoint. */
@@ -137,4 +142,13 @@ export interface GitHubClient {
 
   /** Close an open issue. */
   closeIssue(issueNumber: number): Promise<void>;
+
+  /** Log text of the first failed check on a pull request, or '' when there is none. */
+  getFailedCheckLog(prNumber: number): Promise<string>;
+
+  /** Epoch ms of the most recent merged pull request, or null when none has merged. */
+  getLastMergeTime(): Promise<number | null>;
+
+  /** Merge the base branch into a pull request's branch. */
+  updatePullRequestBranch(prNumber: number): Promise<void>;
 }

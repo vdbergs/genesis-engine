@@ -272,7 +272,8 @@ export class WorktreeManager {
    * freshest default-branch ref (the remote tracking ref when it exists,
    * else the local default branch), checked out under the worktrees folder.
    * Reuses the branch when it already exists (e.g. after a prior cleanup,
-   * which keeps the branch).
+   * which keeps the branch); a branch that exists only on the remote is
+   * checked out from there.
    */
   async create(issueNumber: number): Promise<CreatedWorktree> {
     assertValidIssueNumber(issueNumber);
@@ -313,8 +314,14 @@ export class WorktreeManager {
       await this.exec(['rev-parse', '--verify', startPoint], this.repoRoot);
     }
 
+    // A branch already pushed (a PR's head) is the work to continue, not a fresh branch from main.
+    await this.tryExec(['fetch', this.remote, branch], this.repoRoot);
+    const remoteBranch = `${this.remote}/${branch}`;
+
     if (await this.refExists(`refs/heads/${branch}`)) {
       await this.exec(['worktree', 'add', target, branch], this.repoRoot);
+    } else if (await this.refExists(`refs/remotes/${remoteBranch}`)) {
+      await this.exec(['worktree', 'add', target, '-b', branch, remoteBranch], this.repoRoot);
     } else {
       await this.exec(['worktree', 'add', target, '-b', branch, startPoint], this.repoRoot);
     }

@@ -293,6 +293,11 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       await worktreeManager.push(issue.number);
       if (prNumber === undefined) {
+        // A retried issue (after a restart, needs-you or a requeue) keeps its open PR.
+        const existing = (await github.listOpenPullRequests()).find((pr) => pr.head === worktree.branch);
+        prNumber = existing?.number;
+      }
+      if (prNumber === undefined) {
         const pr = await github.openPullRequest({
           title: issue.title,
           body: `Fixes #${issue.number}\n\nAutomated by Genesis Engine`,
@@ -334,6 +339,17 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} stopped while waiting for checks` };
       }
       if (checks !== 'success') {
+        if (checks === 'conflict') {
+          rejectRound(
+            assignment.model,
+            `PR #${prNumber} conflicts with ${baseBranch}`,
+            [
+              `PR #${prNumber} has merge conflicts with ${baseBranch}, so CI cannot run. Run \`git fetch origin ${baseBranch} && git merge origin/${baseBranch}\`, resolve the conflicts keeping both sides' intent, then run the tests.`,
+            ],
+            workerResult.turns,
+          );
+          continue;
+        }
         const reason = checks === 'failure' ? 'CI checks failed' : 'CI checks did not finish in time';
         rejectRound(
           assignment.model,
@@ -365,7 +381,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 }
 
 /** Final state of a checks wait. `timeout` never counts as a pass. */
-export type ChecksResult = 'success' | 'failure' | 'timeout' | 'stopped';
+export type ChecksResult = 'success' | 'failure' | 'conflict' | 'timeout' | 'stopped';
 
 /**
  * Poll a PR's combined checks until they succeed, fail, time out, or a stop
@@ -384,6 +400,9 @@ export async function waitForChecks(
     }
     if (checks.state === 'failure') {
       return 'failure';
+    }
+    if (checks.conflicted) {
+      return 'conflict';
     }
     if (Date.now() >= deadline) {
       return 'timeout';
