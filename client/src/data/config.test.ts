@@ -59,7 +59,9 @@ describe('FixtureConfigApi', () => {
   it('saves a valid change and keeps it across a reload', async () => {
     const storage = memoryStorage();
     const api = new FixtureConfigApi(storage);
-    const saved = await api.saveConfig({ changes: { factories: { 'owner/busy-repo': { tier: 'gold' } } } });
+    const saved = await api.saveConfig({
+      changes: { factories: { 'owner/busy-repo': { tier: 'gold' } } },
+    });
     expect(saved).toMatchObject({ ok: true, applied: ['factories'], restartRequired: [] });
 
     const reloaded = await new FixtureConfigApi(storage).getConfig();
@@ -89,13 +91,18 @@ describe('FixtureConfigApi', () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.errors.map((e) => e.path).sort()).toEqual(['roles.worker.model', 'usage.five_hour_pause']);
+    expect(result.errors.map((e) => e.path).sort()).toEqual([
+      'roles.worker.model',
+      'usage.five_hour_pause',
+    ]);
   });
 
   it('starts from the fixture when storage holds garbage', async () => {
     const storage = memoryStorage();
     storage.setItem('genesis.fixture-config', '{nope');
-    expect((await new FixtureConfigApi(storage).getConfig()).config.roles.worker.model).toBe('haiku');
+    expect((await new FixtureConfigApi(storage).getConfig()).config.roles.worker.model).toBe(
+      'haiku',
+    );
   });
 });
 
@@ -123,7 +130,9 @@ describe('ServerConfigApi', () => {
     const api = new ServerConfigApi({ fetch: fetchImpl });
     const result = await api.saveConfig({ changes: { roles: { worker: { effort: 'high' } } } });
     expect(init?.method).toBe('PUT');
-    expect(JSON.parse(init!.body as string)).toEqual({ changes: { roles: { worker: { effort: 'high' } } } });
+    expect(JSON.parse(init!.body as string)).toEqual({
+      changes: { roles: { worker: { effort: 'high' } } },
+    });
     expect(result).toEqual({ ok: false, errors });
   });
 
@@ -133,6 +142,8 @@ describe('ServerConfigApi', () => {
       ok: false,
       errors: [{ path: '', message: 'Origin not allowed', kind: 'validation' }],
     });
-    await expect(new ServerConfigApi({ fetch: respond(500, {}) }).getConfig()).rejects.toThrow('HTTP 500');
+    await expect(new ServerConfigApi({ fetch: respond(500, {}) }).getConfig()).rejects.toThrow(
+      'HTTP 500',
+    );
   });
 });

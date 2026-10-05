@@ -52,7 +52,11 @@ export class ServerConfigApi implements ConfigApi {
       return {
         ok: false,
         errors: [
-          { path: '', message: body?.error ?? `save failed: HTTP ${res.status}`, kind: 'validation' },
+          {
+            path: '',
+            message: body?.error ?? `save failed: HTTP ${res.status}`,
+            kind: 'validation',
+          },
         ],
       };
     }
@@ -134,7 +138,11 @@ export class FixtureConfigApi implements ConfigApi {
 
     const models = Object.keys((candidate as unknown as GenesisConfig).models);
     const checkModel = (path: string, value: unknown): void => {
-      if (typeof value === 'string' && !models.includes(value) && !errors.some((e) => e.path === path))
+      if (
+        typeof value === 'string' &&
+        !models.includes(value) &&
+        !errors.some((e) => e.path === path)
+      )
         errors.push({
           path,
           message: `unknown model "${value}" (expected one of: ${[...models].sort().join(', ')})`,
