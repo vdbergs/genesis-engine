@@ -25,6 +25,8 @@ import { createChiefEngineerSchedule, type ChiefEngineerSchedule } from '../chie
 import { buildSnapshot } from '../chief-engineer/snapshot.js';
 import type { GitHubIssue } from '../github/types.js';
 import type { PollerEvent } from '../usage/poller.js';
+import { ProposalStore } from '../ceo/index.js';
+import { createCeoSchedule, type CeoSchedule } from '../ceo/schedule.js';
 
 export interface BuildRunLoopOptions {
   config: GenesisConfig;
@@ -55,6 +57,8 @@ export interface BuildRunLoopResult {
   factoryStore: FactoryStore;
   /** The Chief Engineer's schedule; start it with the loop. Absent on fake GitHub. */
   chiefEngineer?: ChiefEngineerSchedule;
+  /** The CEO's schedule; start it with the loop. Absent on fake GitHub. */
+  ceo?: CeoSchedule;
   cleanup: () => Promise<void>;
 }
 
@@ -211,6 +215,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
 
   // Chief Engineer: unblocks PRs, QA, CI and agents alongside the loop (real runs only)
   let chiefEngineer: ChiefEngineerSchedule | undefined;
+  let ceo: CeoSchedule | undefined;
   if (useRealGitHub) {
     const provider = new RoutingProvider(config, createClaudeBackends(config));
     const role = config.roles.chief_engineer;
@@ -252,12 +257,54 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
       engineer,
       snapshot: () => buildSnapshot({ github, inFlight: () => runLoop.inFlight(), activity }),
     });
+
+    // CEO: plans automatically when the queue runs low (real runs only)
+    const proposalStore = new ProposalStore({ stateDir });
+    const ceoProvider = new RoutingProvider(config, createClaudeBackends(config));
+    ceo = createCeoSchedule({
+      getState: async () => {
+        const allIssues = await github.listOpenIssues();
+        const needsYouIssues = allIssues.filter((issue) =>
+          issue.labels.some((label) => label.name === 'needs:you'),
+        );
+        const blockedIssues = allIssues.filter((issue) =>
+          issue.labels.some((label) => label.name.startsWith('blocked:')),
+        );
+        const availableIssues = allIssues.filter(
+          (issue) =>
+            !needsYouIssues.some((ny) => ny.number === issue.number) &&
+            !blockedIssues.some((blocked) => blocked.number === issue.number),
+        );
+        const pendingProposals = proposalStore.list().filter((p) => p.status === 'proposed');
+        return {
+          queue: {
+            availableCount: availableIssues.length,
+            pendingProposalCount: pendingProposals.length,
+          },
+          context: {
+            roadmap: '', // TODO: load from docs/roadmap.md when available
+            openIssueTitles: availableIssues.map((issue) => issue.title),
+            mergedPrTitles: [], // TODO: get recent merged PRs when available
+            needsYou: needsYouIssues.map((issue) => `#${issue.number}: ${issue.title}`),
+          },
+        };
+      },
+      provider: ceoProvider,
+      config,
+      github,
+      store: proposalStore,
+      notifier,
+      factoryId,
+      isPaused: isClaudePaused,
+      log: console.log,
+    });
   }
 
   // Cleanup: stop poller, flush event log
   const cleanup = async () => {
     poller.stop();
     await chiefEngineer?.stop();
+    await ceo?.stop();
     await runLoop.stop();
     // Event log writes synchronously, so no explicit flush needed
   };
@@ -269,6 +316,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     notifier,
     factoryStore,
     chiefEngineer,
+    ceo,
     cleanup,
   };
 }

@@ -5,7 +5,16 @@ import { join } from 'node:path';
 import { testConfig } from '../config/test-config.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import { FakeGitHub } from '../github/fake.js';
-import { ProposalStore, approveProposal, rejectProposal, planProposals, type PlanContext } from './index.js';
+import {
+  ProposalStore,
+  approveProposal,
+  rejectProposal,
+  planProposals,
+  shouldPlanNow,
+  type PlanContext,
+  type QueueInfo,
+} from './index.js';
+import { createCeoSchedule } from './schedule.js';
 
 const context: PlanContext = {
   roadmap: 'ROADMAP: ship the visual factory',
@@ -183,5 +192,259 @@ describe('rejected titles', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('shouldPlanNow', () => {
+  const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 2 };
+
+  it('plans when the queue is low', () => {
+    const decision = shouldPlanNow(queue, testConfig().ceo!, false, null);
+    expect(decision.shouldPlan).toBe(true);
+  });
+
+  it('does not plan when the queue is full', () => {
+    const fullQueue: QueueInfo = { availableCount: 5, pendingProposalCount: 0 };
+    const decision = shouldPlanNow(fullQueue, testConfig().ceo!, false, null);
+    expect(decision.shouldPlan).toBe(false);
+  });
+
+  it('does not plan when Claude is paused', () => {
+    const decision = shouldPlanNow(queue, testConfig().ceo!, true, null);
+    expect(decision.shouldPlan).toBe(false);
+  });
+
+  it('does not plan within plan_minutes of the last run', () => {
+    const planMinutes = 60;
+    const msAgo = planMinutes * 60_000 - 1000; // 59m 59s ago
+    const decision = shouldPlanNow(queue, testConfig().ceo!, false, msAgo);
+    expect(decision.shouldPlan).toBe(false);
+  });
+
+  it('plans after plan_minutes have elapsed', () => {
+    const planMinutes = 60;
+    const msAgo = planMinutes * 60_000 + 1000; // 60m 1s ago
+    const decision = shouldPlanNow(queue, testConfig().ceo!, false, msAgo);
+    expect(decision.shouldPlan).toBe(true);
+  });
+
+  it('does not plan when pending proposals reach max_pending', () => {
+    const fullQueue: QueueInfo = { availableCount: 1, pendingProposalCount: 8 };
+    const decision = shouldPlanNow(fullQueue, testConfig().ceo!, false, null);
+    expect(decision.shouldPlan).toBe(false);
+  });
+});
+
+describe('CeoSchedule', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'ceo-schedule-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('plans when the queue is low and logs the reason', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const github = new FakeGitHub();
+    const logs: string[] = [];
+    const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 0 };
+    const state = { queue, context };
+    const config = testConfig();
+    const provider = new FakeProvider([createFakeResponse({ text: JSON.stringify([good]) })]);
+    const notifier = { send: vi.fn() };
+
+    const schedule = createCeoSchedule({
+      getState: async () => state,
+      provider,
+      config,
+      github,
+      store,
+      notifier,
+      factoryId: 'test',
+      isPaused: () => false,
+      log: (line) => logs.push(line),
+    });
+
+    await schedule.wake();
+    expect(logs).toContainEqual(expect.stringContaining('queue at 1'));
+    expect(store.list().length).toBe(1);
+  });
+
+  it('does not plan when the queue is full', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const github = new FakeGitHub();
+    const logs: string[] = [];
+    const queue: QueueInfo = { availableCount: 5, pendingProposalCount: 0 };
+    const state = { queue, context };
+    const config = testConfig();
+    const provider = new FakeProvider([]);
+    const notifier = { send: vi.fn() };
+
+    const schedule = createCeoSchedule({
+      getState: async () => state,
+      provider,
+      config,
+      github,
+      store,
+      notifier,
+      factoryId: 'test',
+      isPaused: () => false,
+      log: (_line) => {},
+    });
+
+    await schedule.wake();
+    expect(provider.requests.length).toBe(0);
+  });
+
+  it('does not plan when paused', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const github = new FakeGitHub();
+    const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 0 };
+    const state = { queue, context };
+    const config = testConfig();
+    const provider = new FakeProvider([]);
+    const notifier = { send: vi.fn() };
+
+    const schedule = createCeoSchedule({
+      getState: async () => state,
+      provider,
+      config,
+      github,
+      store,
+      notifier,
+      factoryId: 'test',
+      isPaused: () => true,
+      log: (_line) => {},
+    });
+
+    await schedule.wake();
+    expect(provider.requests.length).toBe(0);
+  });
+
+  it('respects plan_minutes between runs', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const github = new FakeGitHub();
+    const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 0 };
+    const state = { queue, context };
+    const config = testConfig();
+    const provider = new FakeProvider([
+      createFakeResponse({ text: JSON.stringify([good]) }),
+      createFakeResponse({ text: JSON.stringify([{ ...good, title: 'Second' }]) }),
+    ]);
+    const notifier = { send: vi.fn() };
+    let now = 1000000;
+
+    const schedule = createCeoSchedule({
+      getState: async () => state,
+      provider,
+      config,
+      github,
+      store,
+      notifier,
+      factoryId: 'test',
+      isPaused: () => false,
+      log: (_line) => {},
+      now: () => now,
+    });
+
+    await schedule.wake();
+    expect(provider.requests.length).toBe(1);
+
+    // Try again less than plan_minutes later
+    now += 30 * 60_000;
+    await schedule.wake();
+    expect(provider.requests.length).toBe(1); // No new request
+
+    // Try again after plan_minutes
+    now += 31 * 60_000;
+    await schedule.wake();
+    expect(provider.requests.length).toBe(2); // Now it plans
+  });
+
+  it('does not plan when pending proposals reach max_pending', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const github = new FakeGitHub();
+    const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 8 };
+    const state = { queue, context };
+    const config = testConfig();
+    const provider = new FakeProvider([]);
+    const notifier = { send: vi.fn() };
+
+    const schedule = createCeoSchedule({
+      getState: async () => state,
+      provider,
+      config,
+      github,
+      store,
+      notifier,
+      factoryId: 'test',
+      isPaused: () => false,
+      log: (_line) => {},
+    });
+
+    await schedule.wake();
+    expect(provider.requests.length).toBe(0);
+  });
+
+  it('auto-approves when enabled', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const github = new FakeGitHub();
+    const logs: string[] = [];
+    const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 0 };
+    const state = { queue, context };
+    const config = testConfig({ ceo: { ...testConfig().ceo, auto_approve: true } });
+    const provider = new FakeProvider([createFakeResponse({ text: JSON.stringify([good]) })]);
+    const notifier = { send: vi.fn() };
+
+    const schedule = createCeoSchedule({
+      getState: async () => state,
+      provider,
+      config,
+      github,
+      store,
+      notifier,
+      factoryId: 'test',
+      isPaused: () => false,
+      log: (line) => logs.push(line),
+    });
+
+    await schedule.wake();
+    expect(store.list().some((p) => p.status === 'filed')).toBe(true);
+    expect(logs).toContainEqual(expect.stringContaining('auto-approved'));
+  });
+
+  it('can be stopped', async () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const github = new FakeGitHub();
+    let wakeCount = 0;
+    const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 0 };
+    const state = { queue, context };
+    const config = testConfig();
+    const provider = new FakeProvider([
+      createFakeResponse({ text: JSON.stringify([good]) }),
+      createFakeResponse({ text: JSON.stringify([{ ...good, title: 'Second' }]) }),
+    ]);
+    const notifier = { send: vi.fn() };
+
+    const schedule = createCeoSchedule({
+      getState: async () => {
+        wakeCount++;
+        return state;
+      },
+      provider,
+      config,
+      github,
+      store,
+      notifier,
+      factoryId: 'test',
+      isPaused: () => false,
+      log: (_line) => {},
+      pollMs: 50,
+    });
+
+    schedule.start();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await schedule.stop();
+
+    expect(wakeCount).toBeGreaterThan(0);
   });
 });

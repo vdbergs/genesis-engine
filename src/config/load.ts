@@ -192,6 +192,10 @@ const chiefEngineerSchema = z.object({
 
 const ceoSchema = z.object({
   max_proposals: positiveInt('ceo.max_proposals'),
+  min_queue: positiveInt('ceo.min_queue').optional(),
+  plan_minutes: positiveInt('ceo.plan_minutes').optional(),
+  max_pending: positiveInt('ceo.max_pending').optional(),
+  auto_approve: z.boolean({ error: 'ceo.auto_approve must be a boolean' }).optional(),
 }).strict();
 
 const approvalsSchema = z.object({
