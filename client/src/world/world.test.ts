@@ -183,13 +183,18 @@ describe('FactoryMesh', () => {
   it('disposes every geometry, material and texture it made', () => {
     const mesh = new FactoryMesh(busy, fakeCanvas);
     const spies: ReturnType<typeof vi.fn>[] = [];
+    // Zone and dock meshes share geometry and materials across factories, so only their
+    // own sprites (whiteboard material and texture) are watched here.
+    const shared = new Set<THREE.Object3D>();
+    for (const zone of mesh.zoneMeshes.values()) zone.group.traverse((o) => shared.add(o));
+    mesh.dockMesh.group.traverse((o) => shared.add(o));
     mesh.group.traverse((obj) => {
       const watch = (r: { dispose(): void }) => {
         const spy = vi.fn();
         r.dispose = spy;
         spies.push(spy);
       };
-      if (obj instanceof THREE.Mesh) {
+      if (obj instanceof THREE.Mesh && !shared.has(obj)) {
         watch(obj.geometry);
         watch(obj.material as THREE.Material);
       }
