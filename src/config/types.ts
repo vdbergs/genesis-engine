@@ -189,6 +189,12 @@ export interface ApprovalsConfig {
   deny: ApprovalRuleConfig[];
 }
 
+/** CEO planner settings. */
+export interface CeoConfig {
+  /** The most issue proposals one planning pass may keep. */
+  max_proposals: number;
+}
+
 /** When the Chief Engineer wakes and how much Claude usage it may spend per day. */
 export interface ChiefEngineerConfig {
   /** Wake at least this often even when no event fired. */
@@ -234,4 +240,6 @@ export interface GenesisConfig {
   approvals?: ApprovalsConfig;
   /** Chief Engineer wake-up and usage settings; built-in defaults apply when absent. */
   chief_engineer?: ChiefEngineerConfig;
+  /** CEO planner settings; built-in defaults apply when absent. */
+  ceo?: CeoConfig;
 }
