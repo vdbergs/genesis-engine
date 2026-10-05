@@ -23,12 +23,15 @@ export const QA_LABELS: Record<Exclude<QaState, 'passed'>, string> = {
 /** Marker an executor of review picks up when the Chief Engineer re-queues QA. */
 export const QA_REQUESTED_LABEL = 'qa:requested';
 
-/** Classify a failed check from its log text. */
+/**
+ * Classify a failed check from its log text. A merge conflict is `other`:
+ * GitHub's update-branch refuses it, so it goes back to the author instead.
+ */
 export function classifyCiFailure(log: string): CiCause {
   if (/ERR_PNPM_OUTDATED_LOCKFILE|can only install (packages )?when (your )?package\.json and package-lock\.json|package-lock\.json.{0,40}(not|out of) in sync|lock ?file.{0,40}(out of date|outdated|not up to date)|yarn\.lock needs to be updated/is.test(log)) {
     return 'stale_lockfile';
   }
-  if (/(branch|head).{0,40}(behind|out of date)|not up to date with (the )?(base|main)|merge conflict|snapshot.{0,40}(obsolete|mismatch)|drift/i.test(log)) {
+  if (/(branch|head).{0,40}(behind|out of date)|not up to date with (the )?(base|main)|snapshot.{0,40}(obsolete|mismatch)|\bdrift detected\b/i.test(log)) {
     return 'drift';
   }
   return 'other';

@@ -61,6 +61,9 @@ interface RestCheckRun {
 
 const API_VERSION = '2022-11-28';
 
+/** Pages of closed PRs read when looking for the last merge. */
+const MERGE_LOOKUP_PAGES = 5;
+
 export class OctokitGitHubClient implements GitHubClient {
   private readonly owner: string;
   private readonly repo: string;
@@ -209,11 +212,16 @@ export class OctokitGitHubClient implements GitHubClient {
   }
 
   async listOpenPullRequests(): Promise<GitHubPullRequest[]> {
-    const pulls = await this.request<RestPull[]>(
-      'GET',
-      `/repos/${this.owner}/${this.repo}/pulls?state=open&per_page=100`,
-    );
-    return pulls.map((pull) => this.toPull(pull));
+    const all: RestPull[] = [];
+    for (let page = 1; ; page++) {
+      const pulls = await this.request<RestPull[]>(
+        'GET',
+        `/repos/${this.owner}/${this.repo}/pulls?state=open&per_page=100&page=${page}`,
+      );
+      all.push(...pulls);
+      if (pulls.length < 100) break;
+    }
+    return all.map((pull) => this.toPull(pull));
   }
 
   async getFailedCheckLog(prNumber: number): Promise<string> {
@@ -242,12 +250,18 @@ export class OctokitGitHubClient implements GitHubClient {
   }
 
   async getLastMergeTime(): Promise<number | null> {
-    const pulls = await this.request<RestPull[]>(
-      'GET',
-      `/repos/${this.owner}/${this.repo}/pulls?state=closed&sort=updated&direction=desc&per_page=30`,
-    );
-    const times = pulls.flatMap((pull) => (pull.merged_at ? [Date.parse(pull.merged_at)] : []));
-    return times.length > 0 ? Math.max(...times) : null;
+    // Closed PRs come most recently updated first; page on until one was merged,
+    // so a run of closed-unmerged PRs does not read as "nothing merged".
+    for (let page = 1; page <= MERGE_LOOKUP_PAGES; page++) {
+      const pulls = await this.request<RestPull[]>(
+        'GET',
+        `/repos/${this.owner}/${this.repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`,
+      );
+      const times = pulls.flatMap((pull) => (pull.merged_at ? [Date.parse(pull.merged_at)] : []));
+      if (times.length > 0) return Math.max(...times);
+      if (pulls.length < 100) break;
+    }
+    return null;
   }
 
   async updatePullRequestBranch(prNumber: number): Promise<void> {

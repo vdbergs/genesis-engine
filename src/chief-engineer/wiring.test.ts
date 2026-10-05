@@ -88,7 +88,8 @@ describe('classifyCiFailure', () => {
     ['npm ci can only install when package.json and package-lock.json are in sync', 'stale_lockfile'],
     ['ERR_PNPM_OUTDATED_LOCKFILE Cannot install with frozen-lockfile', 'stale_lockfile'],
     ['error: your branch is behind main (out of date)', 'drift'],
-    ['CONFLICT: merge conflict in src/a.ts', 'drift'],
+    ['CONFLICT: merge conflict in src/a.ts', 'other'],
+    ['✓ detects drift in the config (12ms)', 'other'],
     ['AssertionError: expected 1 to be 2', 'other'],
     ['', 'other'],
   ])('%s -> %s', (log, cause) => {
@@ -154,6 +155,20 @@ describe('Chief Engineer wiring', () => {
     await waking;
 
     expect(github.getPullRequest(pr).labels).toEqual([QA_REQUESTED_LABEL]);
+  });
+
+  it('stop() does not hang on a pending approval', async () => {
+    const pr = await openPr([QA_LABELS.interrupted]);
+    const schedule = setup({ allow: [], ask: [{ kind: 'pr', match: 'requeue-qa' }], deny: [] });
+
+    const waking = schedule.wake();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(approvals.list({ status: 'pending' })).toHaveLength(1);
+
+    await schedule.stop();
+    expect(await waking).toMatchObject([{ outcome: 'skipped' }]);
+    expect(github.getPullRequest(pr).labels).toEqual([QA_LABELS.interrupted]);
+    expect(approvals.list({ status: 'pending' })).toHaveLength(1);
   });
 
   it('never retries a denied action', async () => {
