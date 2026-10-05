@@ -24,6 +24,14 @@ import {
   type ConfigSaveRequest,
 } from '../config/index.js';
 import type { FactoryTier } from '../world/types.js';
+import {
+  addReferenceWithPR,
+  MAX_IMAGE_BYTES,
+  MAX_NOTE_LENGTH,
+  ReferenceStore,
+  REFERENCES_REPO_PATH,
+} from '../references/index.js';
+import { spawnGitRunner } from '../git/worktrees.js';
 
 type PathImpl = Pick<typeof nodePath, 'resolve' | 'join' | 'sep'>;
 
@@ -180,6 +188,11 @@ export class GenesisServer {
         return;
       }
 
+      if (pathname === '/api/references' || pathname.startsWith('/api/references/')) {
+        await this.handleReferences(req, res, pathname);
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/commands') {
         await this.handleCommand(req, res);
         return;
@@ -326,6 +339,130 @@ export class GenesisServer {
       applied: result.applied,
       restartRequired: result.restartRequired,
     });
+  }
+
+  /**
+   * Reference board: GET /api/references lists, GET /api/references/<file> serves an image,
+   * POST /api/references {filename, data (base64), note?} adds one through a PR.
+   */
+  private async handleReferences(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
+    const origin = req.headers.origin;
+    if (!this.isAllowedHost(req.headers.host) || (origin !== undefined && !this.isAllowedOrigin(origin))) {
+      this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+    const refs = this.deps.references;
+    if (!refs) {
+      this.sendJson(req, res, 501, { ok: false, error: 'This server was started without a repo for references' });
+      return;
+    }
+    const referencesDir = nodePath.join(refs.repoRoot, ...REFERENCES_REPO_PATH.split('/'));
+
+    if (req.method === 'OPTIONS') {
+      if (!origin) {
+        this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+        return;
+      }
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Max-Age': '600',
+        Vary: 'Origin',
+      });
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/references') {
+      this.sendJson(req, res, 200, {
+        references: new ReferenceStore({ referencesDir }).listReferences(),
+        ...(refs.repoUrl ? { repoUrl: refs.repoUrl } : {}),
+      });
+      return;
+    }
+
+    if (req.method === 'GET') {
+      // Only files the store lists, so no path can escape the folder.
+      let file: string;
+      try {
+        file = decodeURIComponent(pathname.slice('/api/references/'.length));
+      } catch {
+        this.sendJson(req, res, 404, { ok: false, error: 'Not found' });
+        return;
+      }
+      const known = new ReferenceStore({ referencesDir }).listReferences().find((r) => r.imageFile === file);
+      if (!known) {
+        this.sendJson(req, res, 404, { ok: false, error: 'Not found' });
+        return;
+      }
+      const headers: Record<string, string> = {
+        'Content-Type': /\.png$/i.test(file) ? 'image/png' : 'image/jpeg',
+      };
+      if (origin) headers['Access-Control-Allow-Origin'] = origin;
+      res.writeHead(200, headers);
+      res.end(readFileSync(nodePath.join(referencesDir, file)));
+      return;
+    }
+
+    if (req.method !== 'POST' || pathname !== '/api/references') {
+      this.sendJson(req, res, 405, { ok: false, error: 'Method not allowed' });
+      return;
+    }
+    if (!origin) {
+      this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+    if (!refs.github) {
+      this.sendJson(req, res, 501, { ok: false, error: 'Adding references needs GitHub access (set GITHUB_TOKEN)' });
+      return;
+    }
+
+    // Base64 inflates by a third; allow for the JSON around it.
+    const maxBody = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + MAX_NOTE_LENGTH * 4 + 1024;
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > maxBody) {
+        this.sendJson(req, res, 413, { ok: false, error: 'Request body too large' });
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    }
+
+    let body: { filename?: unknown; data?: unknown; note?: unknown };
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+    } catch {
+      this.sendJson(req, res, 400, { ok: false, error: 'Invalid JSON' });
+      return;
+    }
+    if (typeof body !== 'object' || body === null || typeof body.filename !== 'string' || typeof body.data !== 'string') {
+      this.sendJson(req, res, 400, { ok: false, error: 'filename and data (base64) are required' });
+      return;
+    }
+    if (body.note !== undefined && typeof body.note !== 'string') {
+      this.sendJson(req, res, 400, { ok: false, error: 'note must be a string' });
+      return;
+    }
+
+    try {
+      const result = await addReferenceWithPR(
+        { filename: body.filename, data: Buffer.from(body.data, 'base64') },
+        {
+          note: body.note,
+          repoRoot: refs.repoRoot,
+          github: refs.github,
+          gitRunner: refs.gitRunner ?? spawnGitRunner,
+          baseBranch: refs.baseBranch,
+        },
+      );
+      this.sendJson(req, res, 200, { ok: true, ...result });
+    } catch (error) {
+      this.sendJson(req, res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   /** Swap in a saved config. Sections outside HOT_RELOAD_SECTIONS are reported, not applied. */

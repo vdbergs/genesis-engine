@@ -5,6 +5,7 @@ import type { WorldState } from './data';
 import { FrameStats } from './frame-stats';
 import { mountAgentPanel } from './hud/agent-panel';
 import { mountConsole } from './hud/console';
+import { mountReferencesPanel } from './hud/references-panel';
 import { mountHud } from './hud/hud';
 import { fixtureSource } from './hud/source';
 import { Effects } from './render/effects';
@@ -222,6 +223,10 @@ import.meta.hot?.dispose(unmountHud);
 // Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).
 const managerConsole = mountConsole(hudRoot, { api: worldData.config, store: worldData.store });
 import.meta.hot?.dispose(() => managerConsole.destroy());
+
+// Reference board: upload an image plus a note; the CEO turns it into a brief and issues.
+const referencesPanel = mountReferencesPanel(hudRoot, worldData.references);
+import.meta.hot?.dispose(() => referencesPanel.destroy());
 
 // Right-click panel: what the agents in a factory are doing, in plain words.
 const agentPanel = mountAgentPanel(hudRoot, worldData.store, canvas);

@@ -11,6 +11,8 @@ import { EventLog } from './events/index.js';
 import { FactoryCommand } from './commands/factory.js';
 import { EventsCommand } from './commands/events.js';
 import { ApprovalsCommand } from './commands/approvals.js';
+import { OctokitGitHubClient } from './github/octokit.js';
+import { ReferencesCommand } from './commands/references.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from './approvals/index.js';
 
 function getVersion(): string {
@@ -182,6 +184,17 @@ async function main(): Promise<void> {
             events: eventLog,
           }),
           configPath: resolveConfigPath(configPath),
+          references: {
+            repoRoot: process.cwd(),
+            repoUrl: `https://github.com/${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,
+            // Adding a reference opens a PR, which needs a token; listing works without one.
+            github: process.env.GITHUB_TOKEN
+              ? new OctokitGitHubClient({
+                  owner: process.env.GITHUB_OWNER || 'vdbergs',
+                  repo: process.env.GITHUB_REPO || 'genesis-engine',
+                })
+              : undefined,
+          },
         },
       );
 
@@ -213,6 +226,12 @@ async function main(): Promise<void> {
   if (args[0] === 'approvals') {
     const approvals = new ApprovalsCommand();
     process.exitCode = await approvals.execute(args.slice(1));
+    return;
+  }
+
+  if (args[0] === 'ref' || args[0] === 'refs') {
+    const refs = new ReferencesCommand();
+    process.exitCode = await refs.execute(args.slice(1));
     return;
   }
 
