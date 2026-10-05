@@ -1,3 +1,4 @@
+import { issueRef } from './format';
 import type { WorldStore } from '../data';
 import type { EscalationConfig, TiersConfig } from '@config/types';
 import {
@@ -122,7 +123,7 @@ export function mountNeedsYouPrompt(
       clearError();
       done.textContent = lastDone;
       lastDone = '';
-      title.textContent = `#${item.issue} needs you (${item.factory.name})`;
+      title.textContent = `${issueRef(item.issue, store.getState().issueTitles)} needs you (${item.factory.name})`;
       summary.textContent = item.summary;
       rungs.replaceChildren();
       for (const rung of retryRungs(item.factory.tier, escalation, tiers)) {
@@ -145,7 +146,7 @@ export function mountNeedsYouPrompt(
     } catch (err) {
       if (mine !== token) return;
       current = item.issue;
-      title.textContent = `#${item.issue} needs you (${item.factory.name})`;
+      title.textContent = `${issueRef(item.issue, store.getState().issueTitles)} needs you (${item.factory.name})`;
       summary.textContent = item.summary;
       showError(err instanceof Error ? err.message : String(err));
       rungs.replaceChildren();

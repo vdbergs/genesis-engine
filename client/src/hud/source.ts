@@ -77,6 +77,7 @@ export function storeSource(store: WorldStore): HudSource {
               hq: { usage: state.usage, proxyHealthy: state.proxyHealthy },
               factories: state.factories,
               events: state.events,
+              issueTitles: state.issueTitles,
             }
           : emptySnapshot(state);
       cached = { state, snapshot };

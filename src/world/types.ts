@@ -197,6 +197,8 @@ export interface WorldSnapshot {
   factories: Factory[];
   /** Pending proposals waiting for CEO approval. */
   proposals?: ProposalSummary[];
+  /** Issue titles by issue number, so the view can say what an issue is about. */
+  issueTitles?: Record<string, string>;
   /** Recent events (newest first). */
   events: WorldEvent[];
 }

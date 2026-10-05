@@ -89,6 +89,17 @@ describe('live snapshot', () => {
     expect(snapshot.events.map((e) => e.kind)).toEqual(['verdict', 'summary', 'issue_started']);
   });
 
+  it('reports issue titles and keeps them after an issue closes', async () => {
+    const github = new FakeGitHub({ issues: [{ title: 'Greybox: HQ' }, { title: 'Greybox: factory' }] });
+    let now = NOW;
+    const source = new LiveSources({ factoryId: FACTORY, github, now: () => now });
+    expect((await source.read()).issueTitles).toEqual({ '1': 'Greybox: HQ', '2': 'Greybox: factory' });
+
+    await github.closeIssue(1);
+    now += 60_000; // past the cache window
+    expect((await source.read()).issueTitles).toEqual({ '1': 'Greybox: HQ', '2': 'Greybox: factory' });
+  });
+
   it('marks the factory needs-you from labelled issues, skips parked ones, and maps legacy default events', async () => {
     const github = new FakeGitHub({
       issues: [

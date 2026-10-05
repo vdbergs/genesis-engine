@@ -101,7 +101,7 @@ export function mountAgentPanel(
     title.textContent = `${agent.id} · ${factory.name}`;
     role.textContent = roleLabel(agent.role);
     model.textContent = agent.model;
-    issue.textContent = issueLabel(agent);
+    issue.textContent = issueLabel(agent, store.getState().issueTitles);
     activity.textContent = activityLabel(agent.activity);
     summary.textContent = summaryText(agent);
     updatedAt = agent.summary?.updatedAt ?? null;

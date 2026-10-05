@@ -87,6 +87,8 @@ export interface SnapshotDeps {
   openPulls?: Record<string, Array<{ number: number; title: string }>>;
   /** Issues waiting on the owner per factory id (labelled needs-you, not parked). */
   needsYouIssues?: Record<string, number[]>;
+  /** Issue titles by number. */
+  issueTitles?: Record<string, string>;
   /** Event log records. */
   eventLog: Event[];
   /** Factory tier assignments (id -> tier). */
@@ -350,6 +352,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
 
   return {
     schemaVersion: '1.0',
+    ...(deps.issueTitles ? { issueTitles: deps.issueTitles } : {}),
     generatedAt: nowMs,
     hq: {
       usage,

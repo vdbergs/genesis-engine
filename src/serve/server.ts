@@ -258,6 +258,7 @@ export class GenesisServer {
       activeIssues: live?.activeIssues ?? [],
       openPulls: live?.openPulls,
       needsYouIssues: live?.needsYouIssues,
+      issueTitles: live?.issueTitles,
       eventLog: this.deps.eventLog.getAll(),
       factoryTiers,
       headroomTokensSavedToday: live?.headroomTokensSavedToday ?? 0,

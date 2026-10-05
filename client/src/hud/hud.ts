@@ -212,7 +212,7 @@ export function mountHud(root: HTMLElement, source: HudSource, onBadge?: () => v
       item.dataset.kind = event.kind;
       const icon = el('span', { cls: 'ge-feed-icon', text: eventIcon(event) });
       icon.setAttribute('aria-hidden', 'true');
-      const text = el('span', { cls: 'ge-feed-text', text: formatEventText(event) });
+      const text = el('span', { cls: 'ge-feed-text', text: formatEventText(event, snapshot.issueTitles) });
       const meta = el('span', { cls: 'ge-feed-meta' });
       const time = el('time', { testid: 'event-feed-time' });
       time.dateTime = new Date(event.timestamp).toISOString();
