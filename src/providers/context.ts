@@ -173,6 +173,7 @@ Write a concise handoff note for the next session (JSON format with these exact 
 Return ONLY the JSON object, no other text.`;
 
   const response = await modelProvider.complete({
+    caller: 'context',
     model: modelKey,
     messages: [{ role: 'user', content: prompt }],
   });

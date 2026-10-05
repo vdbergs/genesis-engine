@@ -9,6 +9,7 @@
 
 import Anthropic, { APIConnectionError, APIError, RateLimitError } from '@anthropic-ai/sdk';
 import type { Message, Tool } from '@anthropic-ai/sdk/resources/messages.mjs';
+import { callerHeaders } from './client-factory.js';
 import type { ModelProvider, ModelRequest, ModelResponse, StopReason, ToolCall } from './types.js';
 import { clampClaudeEffort, ProviderError } from './types.js';
 
@@ -89,7 +90,7 @@ export class ClaudeProvider implements ModelProvider {
         messages: messages as Parameters<typeof this.client.messages.create>[0]['messages'],
         ...(tools && { tools }),
         ...(!isHaiku && { output_config: { effort: clampClaudeEffort(request.effort) } }),
-      });
+      }, { headers: callerHeaders(request.caller) });
 
       return this.mapResponse(response);
     } catch (error) {

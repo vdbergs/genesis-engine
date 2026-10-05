@@ -12,6 +12,7 @@
  */
 import { createClaudeProvider } from './claude.js';
 import { createClaudeAgentProvider } from './claude-agent.js';
+import { createModelClient } from './client-factory.js';
 import type { ClaudeAuth, CompressionConfig } from '../config/types.js';
 import { OllamaProvider } from './ollama.js';
 import { OpenCodeProvider } from './opencode.js';
@@ -105,10 +106,15 @@ export interface CreateProviderOptions {
  * @throws Error if `compression.proxy` is not set in the config.
  */
 export function createClaudeBackends(config: RegistryConfig): ProviderBackends {
-  const proxyUrl = config.compression?.proxy;
-  if (!proxyUrl) {
+  if (!config.compression?.proxy) {
     throw new Error('compression.proxy must be set to create Claude backends');
   }
+  const proxyUrl = createModelClient('claude', {
+    route: 'all',
+    output_shaper: false,
+    on_proxy_down: 'restart_then_pause',
+    ...config.compression,
+  }).baseUrl;
 
   const backends: ProviderBackends = {};
   const claudeModels: Record<string, { id: string }> = {};
