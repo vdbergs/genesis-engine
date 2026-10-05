@@ -85,6 +85,21 @@ describe('GenesisServer', () => {
     expect(data.version).toBe('0.1.0');
   });
 
+  it('serves /api/headroom/savings with hour, day and allTime', async () => {
+    deps.savings = {
+      readAll: () => [
+        { timestamp: Date.now() - 1000, caller: 'ceo', model: 'opus', tokensBefore: 100, tokensAfter: 60, tokensSaved: 40, location: 'cloud' },
+      ],
+    };
+    await server.start();
+    const response = await fetch(`http://127.0.0.1:${port}/api/headroom/savings`);
+    expect(response.status).toBe(200);
+    const data = await response.json() as Record<string, { tokensSaved: number; percentSaved: number }>;
+    for (const key of ['hour', 'day', 'allTime']) {
+      expect(data[key]).toMatchObject({ tokensSaved: 40, percentSaved: 40 });
+    }
+  });
+
   it('serves /api/snapshot with 200', async () => {
     await server.start();
     const response = await fetch(`http://127.0.0.1:${port}/api/snapshot`);
