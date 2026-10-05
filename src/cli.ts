@@ -80,7 +80,7 @@ async function main(): Promise<void> {
       const config = loadConfig(configPath);
       const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
 
-      const { runLoop, poller, cleanup } = await buildRunLoop({
+      const { runLoop, poller, chiefEngineer, cleanup } = await buildRunLoop({
         config,
         factoryId: 'default',
         stateDir,
@@ -114,6 +114,7 @@ async function main(): Promise<void> {
           process.exitCode = 1;
         });
 
+        chiefEngineer?.start();
         await runLoop.start(1000);
       }
     } catch (error) {

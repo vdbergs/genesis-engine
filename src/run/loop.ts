@@ -66,6 +66,8 @@ interface RunState {
   controller: AbortController;
   activeCount: number;
   activeIssueNumbers: Set<number>;
+  /** Epoch ms each in-flight issue started. */
+  activeStartedAt: Map<number, number>;
 }
 
 /**
@@ -86,6 +88,7 @@ export class RunLoop {
       controller: new AbortController(),
       activeCount: 0,
       activeIssueNumbers: new Set(),
+      activeStartedAt: new Map(),
     };
   }
 
@@ -115,6 +118,11 @@ export class RunLoop {
     while (this.state.activeCount > 0) {
       await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
+  }
+
+  /** Issues running now, with when each started (epoch ms). */
+  inFlight(): Array<{ issue: number; startedAt: number }> {
+    return [...this.state.activeStartedAt].map(([issue, startedAt]) => ({ issue, startedAt }));
   }
 
   /** Stop polling and gracefully shut down. */
@@ -176,6 +184,7 @@ export class RunLoop {
     // Run the issue in the background.
     this.state.activeCount += 1;
     this.state.activeIssueNumbers.add(nextIssue.number);
+    this.state.activeStartedAt.set(nextIssue.number, Date.now());
     this.runIssueInBackground(nextIssue).catch((error) => {
       console.error(`Error running issue #${nextIssue.number}:`, error);
     });
@@ -194,6 +203,7 @@ export class RunLoop {
     } finally {
       this.state.activeCount -= 1;
       this.state.activeIssueNumbers.delete(issue.number);
+      this.state.activeStartedAt.delete(issue.number);
     }
   }
 

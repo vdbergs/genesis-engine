@@ -31,6 +31,9 @@ export class FakeGitHub implements GitHubClient {
   private readonly pulls = new Map<number, GitHubPullRequest>();
   private readonly comments = new Map<number, string[]>();
   private readonly checks = new Map<number, PullRequestChecksStatus>();
+  private readonly checkLogs = new Map<number, string>();
+  private readonly updatedBranches: number[] = [];
+  private lastMergeAt: number | null = null;
 
   constructor(seed: FakeGitHubSeed = {}) {
     for (const issue of seed.issues ?? []) {
@@ -138,6 +141,42 @@ export class FakeGitHub implements GitHubClient {
       throw new GitHubNotFoundError(`Issue #${issueNumber} does not exist.`);
     }
     issue.state = 'closed';
+  }
+
+  async listOpenPullRequests(): Promise<GitHubPullRequest[]> {
+    return [...this.pulls.values()]
+      .filter((pull) => pull.state === 'open')
+      .map((pull) => ({ ...pull, labels: [...pull.labels] }));
+  }
+
+  async getFailedCheckLog(prNumber: number): Promise<string> {
+    this.requirePull(prNumber);
+    return this.checkLogs.get(prNumber) ?? '';
+  }
+
+  async getLastMergeTime(): Promise<number | null> {
+    return this.lastMergeAt;
+  }
+
+  async updatePullRequestBranch(prNumber: number): Promise<void> {
+    this.requirePull(prNumber);
+    this.updatedBranches.push(prNumber);
+  }
+
+  /** Test helper: set the log text of a PR's failed check. */
+  setFailedCheckLog(prNumber: number, log: string): void {
+    this.requirePull(prNumber);
+    this.checkLogs.set(prNumber, log);
+  }
+
+  /** Test helper: set when the last PR merged. */
+  setLastMergeTime(at: number | null): void {
+    this.lastMergeAt = at;
+  }
+
+  /** Test helper: PR numbers whose branch was updated from the base. */
+  getUpdatedBranches(): number[] {
+    return [...this.updatedBranches];
   }
 
   /**

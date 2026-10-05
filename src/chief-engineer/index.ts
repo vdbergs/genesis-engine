@@ -124,8 +124,8 @@ export interface ChiefEngineerActions {
   resetAgent(agentId: string): Promise<void>;
   reassign(agentId: string, issue: number | undefined, note: string): Promise<void>;
   prioritise(issues: number[]): Promise<void>;
-  /** A Needs-you item: asks and true blockers only. */
-  needsYou(message: string): Promise<void>;
+  /** A Needs-you item: asks and true blockers only. `target` is the PR or issue to label. */
+  needsYou(message: string, target?: number): Promise<void>;
 }
 
 /** The slice of the approvals service the Chief Engineer needs. */
@@ -553,7 +553,7 @@ export class ChiefEngineer {
       case 'prioritise':
         return actions.prioritise(item.kind === 'no_merge' ? item.criticalPath : []);
       case 'escalate':
-        return actions.needsYou(`Chief Engineer: ${describeItem(item)}. ${decision.reason}`);
+        return actions.needsYou(`Chief Engineer: ${describeItem(item)}. ${decision.reason}`, pr?.number ?? agent?.issue);
     }
   }
 }

@@ -49,10 +49,12 @@ interface RestPull {
   base: { ref: string };
   state: string;
   merged: boolean;
+  merged_at?: string | null;
   labels: Array<{ name: string } | string>;
 }
 
 interface RestCheckRun {
+  id?: number;
   status: string;
   conclusion: string | null;
 }
@@ -204,6 +206,71 @@ export class OctokitGitHubClient implements GitHubClient {
     await this.request('PATCH', `/repos/${this.owner}/${this.repo}/issues/${issueNumber}`, {
       state: 'closed',
     });
+  }
+
+  async listOpenPullRequests(): Promise<GitHubPullRequest[]> {
+    const pulls = await this.request<RestPull[]>(
+      'GET',
+      `/repos/${this.owner}/${this.repo}/pulls?state=open&per_page=100`,
+    );
+    return pulls.map((pull) => this.toPull(pull));
+  }
+
+  async getFailedCheckLog(prNumber: number): Promise<string> {
+    const pull = await this.request<RestPull>(
+      'GET',
+      `/repos/${this.owner}/${this.repo}/pulls/${prNumber}`,
+    );
+    const payload = await this.request<{ check_runs: RestCheckRun[] }>(
+      'GET',
+      `/repos/${this.owner}/${this.repo}/commits/${pull.head.sha}/check-runs?per_page=100`,
+    );
+    const failed = payload.check_runs.find(
+      (run) =>
+        run.status === 'completed' &&
+        run.conclusion !== null &&
+        !['success', 'skipped', 'neutral'].includes(run.conclusion),
+    );
+    if (failed?.id === undefined) return '';
+    try {
+      // The job log endpoint answers with a redirect to the log text.
+      return await this.requestText(`/repos/${this.owner}/${this.repo}/actions/jobs/${failed.id}/logs`);
+    } catch (error) {
+      if (error instanceof GitHubNotFoundError) return '';
+      throw error;
+    }
+  }
+
+  async getLastMergeTime(): Promise<number | null> {
+    const pulls = await this.request<RestPull[]>(
+      'GET',
+      `/repos/${this.owner}/${this.repo}/pulls?state=closed&sort=updated&direction=desc&per_page=30`,
+    );
+    const times = pulls.flatMap((pull) => (pull.merged_at ? [Date.parse(pull.merged_at)] : []));
+    return times.length > 0 ? Math.max(...times) : null;
+  }
+
+  async updatePullRequestBranch(prNumber: number): Promise<void> {
+    await this.request('PUT', `/repos/${this.owner}/${this.repo}/pulls/${prNumber}/update-branch`, {});
+  }
+
+  private async requestText(path: string): Promise<string> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${this.token}`,
+          'X-GitHub-Api-Version': API_VERSION,
+          'User-Agent': 'genesis-engine',
+        },
+      });
+    } catch (error) {
+      throw new GitHubError(this.sanitize(`GET ${path} failed: ${messageOf(error)}`), 0);
+    }
+    if (response.ok) return response.text();
+    throw await this.toTypedError('GET', path, response);
   }
 
   private toIssue(item: RestIssue): GitHubIssue {

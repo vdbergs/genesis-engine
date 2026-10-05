@@ -124,4 +124,16 @@ export interface GitHubClient {
 
   /** Close an open issue. */
   closeIssue(issueNumber: number): Promise<void>;
+
+  /** Open pull requests. */
+  listOpenPullRequests(): Promise<GitHubPullRequest[]>;
+
+  /** Log text of the first failed check on a pull request, or '' when there is none. */
+  getFailedCheckLog(prNumber: number): Promise<string>;
+
+  /** Epoch ms of the most recent merged pull request, or null when none has merged. */
+  getLastMergeTime(): Promise<number | null>;
+
+  /** Merge the base branch into a pull request's branch. */
+  updatePullRequestBranch(prNumber: number): Promise<void>;
 }
