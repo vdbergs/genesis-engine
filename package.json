@@ -15,7 +15,8 @@
     "build": "tsc -p tsconfig.build.json && npm run build -w client",
     "typecheck": "tsc --noEmit && npm run typecheck -w client",
     "lint": "eslint .",
-    "test": "vitest run && npm test -w client",
+    "test": "vitest run",
+    "test:integration": "vitest run -c vitest.integration.config.ts",
     "test:e2e": "npm run test:e2e -w client",
     "format": "prettier --write .",
     "smoke:claude": "node tools/smoke-claude.mjs"
