@@ -92,9 +92,9 @@ export interface CheckHealthOptions {
 }
 
 /**
- * Ping the proxy with a timeout. Any HTTP response (any status) counts as
- * healthy: reaching the proxy's HTTP layer means it is up. Network errors,
- * rejections and timeouts count as down.
+ * Ping the proxy's /health endpoint with a timeout. Healthy only on a 2xx
+ * response; non-2xx statuses, network errors, rejections and timeouts count
+ * as down.
  *
  * Never touches the network when a `fetchFn` fake is injected, so tests use
  * fakes and never open a real socket.
@@ -119,9 +119,10 @@ export async function checkHealth(proxyUrl: string, options: CheckHealthOptions 
       // Don't hold the process open for the timeout in Node.
       (timer as unknown as { unref?: () => void }).unref?.();
     });
-    const attempt = (async () => fetchFn(`${base}/`, { signal: AbortSignal.timeout(timeoutMs) }))();
-    await Promise.race([attempt, timeout]);
-    return true;
+    const attempt = (async () => fetchFn(`${base}/health`, { signal: AbortSignal.timeout(timeoutMs) }))();
+    const response = (await Promise.race([attempt, timeout])) as { ok?: boolean; status?: number } | undefined;
+    const status = response?.status;
+    return response?.ok === true || (typeof status === 'number' && status >= 200 && status < 300);
   } catch {
     return false;
   } finally {
@@ -129,6 +130,17 @@ export async function checkHealth(proxyUrl: string, options: CheckHealthOptions 
       clearTimeout(timer);
     }
   }
+}
+
+/** Port the proxy listens on, taken from `compression.proxy` (never a literal). */
+export function proxyPort(compression: CompressionConfig): number {
+  const url = new URL(normalizeProxyUrl(compression.proxy));
+  return Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+}
+
+/** Arguments the service launcher passes to `headroom`, port from shared config. */
+export function headroomLaunchArgs(compression: CompressionConfig): string[] {
+  return ['proxy', '--port', String(proxyPort(compression))];
 }
 
 /** Injectable restart command: re-runs the proxy start script, for example. */

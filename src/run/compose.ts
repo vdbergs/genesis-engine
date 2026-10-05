@@ -33,6 +33,7 @@ import type { PollerEvent } from '../usage/poller.js';
 import { ProposalStore } from '../ceo/index.js';
 import { createCeoSchedule, type CeoSchedule } from '../ceo/schedule.js';
 import { NEEDS_YOU_LABEL } from './loop.js';
+import { checkHealth } from '../providers/headroom.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -233,6 +234,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
     issueFilter: (issue) => !fixing.has(issue.number) && (issueFilter?.(issue) ?? true),
     eventLog,
+    healthCheck: useRealGitHub ? () => checkHealth(config.compression.proxy) : undefined,
   });
 
   // Chief Engineer: unblocks PRs, QA, CI and agents alongside the loop (real runs only)

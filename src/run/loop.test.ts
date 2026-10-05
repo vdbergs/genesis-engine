@@ -2,11 +2,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   RunLoop,
   FakeIssueRunner,
+  NEEDS_YOU_LABEL,
   type IssueRunner,
   type CanStartNewIssueFn,
   type IsClaudePausedFn,
 } from './loop.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
+
 
 describe('RunLoop', () => {
   let mockGitHub: GitHubClient;
@@ -625,6 +627,73 @@ describe('RunLoop', () => {
       await loop.tickOnce();
       await loop.waitForIdle(5);
       expect(run).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('headroom health checks', () => {
+    const issue = (number: number): GitHubIssue =>
+      ({ number, title: `Issue ${number}`, body: '', labels: [], state: 'open' }) as unknown as GitHubIssue;
+
+    const setup = (healthy: { value: boolean }) => {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(1)]);
+      mockGitHub.createIssue = vi.fn(async () => ({ number: 999 }) as unknown as GitHubIssue);
+      mockGitHub.removeLabel = vi.fn(async () => {});
+      mockGitHub.closeIssue = vi.fn(async () => {});
+      const run = vi.fn(async () => 'success' as const);
+      const eventLog = { record: vi.fn() };
+      const loop = new RunLoop({
+        factoryId: 'f',
+        github: mockGitHub,
+        runner: { run },
+        canStartNewIssue,
+        isClaudePaused,
+        maxConcurrent: 1,
+        healthCheck: async () => healthy.value,
+        eventLog,
+      });
+      return { loop, run, eventLog };
+    };
+
+    it('starts no agent work and emits headroom_down while unhealthy', async () => {
+      const { loop, run, eventLog } = setup({ value: false });
+      await loop.tickOnce();
+      expect(run).not.toHaveBeenCalled();
+      expect(eventLog.record).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'headroom_down', factory: 'f', consecutiveFailures: 1 }),
+      );
+    });
+
+    it('works normally while healthy', async () => {
+      const { loop, run, eventLog } = setup({ value: true });
+      await loop.tickOnce();
+      expect(run).toHaveBeenCalled();
+      expect(eventLog.record).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'headroom_down' }));
+    });
+
+    it('3 failed checks create exactly one needs-you item; the next pass resolves it', async () => {
+      const healthy = { value: false };
+      const { loop, run } = setup(healthy);
+      for (let i = 0; i < 5; i++) {
+        await loop.tickOnce();
+      }
+      expect(mockGitHub.createIssue).toHaveBeenCalledTimes(1);
+      expect(mockGitHub.createIssue).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Headroom down', labels: [NEEDS_YOU_LABEL] }),
+      );
+      expect(mockGitHub.removeLabel).not.toHaveBeenCalled();
+
+      healthy.value = true;
+      await loop.tickOnce();
+      expect(mockGitHub.removeLabel).toHaveBeenCalledWith(999, NEEDS_YOU_LABEL);
+      expect(mockGitHub.closeIssue).toHaveBeenCalledWith(999);
+      expect(run).toHaveBeenCalled();
+    });
+
+    it('fewer than 3 failures create no needs-you item', async () => {
+      const { loop } = setup({ value: false });
+      await loop.tickOnce();
+      await loop.tickOnce();
+      expect(mockGitHub.createIssue).not.toHaveBeenCalled();
     });
   });
 });
