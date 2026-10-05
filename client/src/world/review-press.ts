@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import type { Agent, Factory } from '@world/types';
-import { AgentFigure } from './figures';
+import { AgentFigure, type FigureStyle } from './figures';
 import { GE } from './palette';
 import { pressSpot } from './visuals';
 
@@ -25,7 +25,7 @@ export class ReviewPressMesh {
   private readonly agents = new Map<string, Agent>();
   private readonly platform: THREE.Mesh;
 
-  constructor() {
+  constructor(private readonly style: FigureStyle = 'painterly') {
     this.platform = new THREE.Mesh(pressGeo, pressMat);
     this.platform.castShadow = false;
     this.platform.position.y = 0.02;
@@ -47,7 +47,7 @@ export class ReviewPressMesh {
     for (const agent of pressAgents) {
       let figure = this.figures.get(agent.id);
       if (!figure) {
-        figure = new AgentFigure(agent.role);
+        figure = new AgentFigure(agent.role, undefined, this.style);
         this.figures.set(agent.id, figure);
         this.group.add(figure.group);
       }
