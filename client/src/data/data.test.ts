@@ -342,7 +342,7 @@ describe('ServerApi', () => {
     const result = await api.sendCommand({ type: 'factory.close', factoryId: BUSY });
     expect(result).toEqual({ ok: true, events: [] });
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:8790/command',
+      'http://127.0.0.1:8790/api/commands',
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ type: 'factory.close', factoryId: BUSY }),
@@ -362,6 +362,27 @@ describe('ServerApi', () => {
     expect(resolveServer('http://localhost:9000')).toBe('http://localhost:9000');
     expect(resolveServer('http://evil.example')).toBe('http://127.0.0.1:8790');
     expect(resolveServer(null)).toBe('http://127.0.0.1:8790');
+  });
+
+  it('uses the page origin when served by genesis serve (LAN gateway)', () => {
+    expect(resolveServer(null, 'http://192.168.1.102:8791')).toBe('http://192.168.1.102:8791');
+    expect(resolveServer('http://evil.example', 'http://192.168.1.102:8791')).toBe('http://127.0.0.1:8790');
+  });
+
+  it('uses the routes genesis serve exposes', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(busySnapshot)));
+    const urls: string[] = [];
+    const api = new ServerApi({
+      fetch: fetchMock as unknown as typeof fetch,
+      socket: (url) => {
+        urls.push(url);
+        return { onopen: null, onmessage: null, onclose: null, onerror: null, close: () => undefined };
+      },
+    });
+    await api.getSnapshot();
+    expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:8790/api/snapshot');
+    api.connectEvents({ onEvent: () => undefined, onClose: () => undefined });
+    expect(urls).toEqual(['ws://127.0.0.1:8790/api/events']);
   });
 });
 
