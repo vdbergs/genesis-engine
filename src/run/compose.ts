@@ -27,6 +27,7 @@ import type { GitHubIssue } from '../github/types.js';
 import type { PollerEvent } from '../usage/poller.js';
 import { ProposalStore } from '../ceo/index.js';
 import { createCeoSchedule, type CeoSchedule } from '../ceo/schedule.js';
+import { NEEDS_YOU_LABEL } from './loop.js';
 
 export interface BuildRunLoopOptions {
   config: GenesisConfig;
@@ -260,15 +261,15 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
 
     // CEO: plans automatically when the queue runs low (real runs only)
     const proposalStore = new ProposalStore({ stateDir });
-    const ceoProvider = new RoutingProvider(config, createClaudeBackends(config));
+    // Reuse the provider instance created for the Chief Engineer
     ceo = createCeoSchedule({
       getState: async () => {
         const allIssues = await github.listOpenIssues();
         const needsYouIssues = allIssues.filter((issue) =>
-          issue.labels.some((label) => label.name === 'needs:you'),
+          issue.labels.includes(NEEDS_YOU_LABEL),
         );
         const blockedIssues = allIssues.filter((issue) =>
-          issue.labels.some((label) => label.name.startsWith('blocked:')),
+          issue.labels.some((label) => label.startsWith('blocked:')),
         );
         const availableIssues = allIssues.filter(
           (issue) =>
@@ -289,7 +290,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
           },
         };
       },
-      provider: ceoProvider,
+      provider,
       config,
       github,
       store: proposalStore,

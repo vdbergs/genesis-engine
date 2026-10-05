@@ -373,8 +373,9 @@ export function shouldPlanNow(
   timeSinceLastPlan: number | null,
 ): PlanDecision {
   if (isPaused) return { shouldPlan: false, reason: 'Claude work paused by usage limits' };
-  if (queue.pendingProposalCount >= config.max_pending ?? DEFAULT_CEO_CONFIG.max_pending!) {
-    return { shouldPlan: false, reason: `pending proposals at cap (${queue.pendingProposalCount}/${config.max_pending ?? DEFAULT_CEO_CONFIG.max_pending})` };
+  const maxPending = config.max_pending ?? DEFAULT_CEO_CONFIG.max_pending!;
+  if (queue.pendingProposalCount >= maxPending) {
+    return { shouldPlan: false, reason: `pending proposals at cap (${queue.pendingProposalCount}/${maxPending})` };
   }
   if (timeSinceLastPlan !== null && timeSinceLastPlan < (config.plan_minutes ?? DEFAULT_CEO_CONFIG.plan_minutes!) * 60_000) {
     const minutesRemaining = Math.ceil(
@@ -383,8 +384,9 @@ export function shouldPlanNow(
     return { shouldPlan: false, reason: `planned ${minutesRemaining} minute${minutesRemaining !== 1 ? 's' : ''} ago, waiting` };
   }
   const minQueue = config.min_queue ?? DEFAULT_CEO_CONFIG.min_queue!;
-  if (queue.availableCount >= minQueue) {
-    return { shouldPlan: false, reason: `queue has ${queue.availableCount} issues, waiting for fewer than ${minQueue}` };
+  const totalQueueSize = queue.availableCount + queue.pendingProposalCount;
+  if (totalQueueSize >= minQueue) {
+    return { shouldPlan: false, reason: `queue has ${totalQueueSize} issues (${queue.availableCount} available + ${queue.pendingProposalCount} pending), waiting for fewer than ${minQueue}` };
   }
-  return { shouldPlan: true, reason: `queue at ${queue.availableCount}, planning` };
+  return { shouldPlan: true, reason: `queue at ${totalQueueSize}, planning` };
 }

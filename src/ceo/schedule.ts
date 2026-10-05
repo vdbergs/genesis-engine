@@ -14,7 +14,6 @@ import {
   ceoConfig,
   planProposals,
   approveProposal,
-  rejectProposal,
   shouldPlanNow,
   type QueueInfo,
   type PlanContext,
@@ -61,7 +60,6 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
     github,
     store,
     notifier,
-    factoryId,
     isPaused,
     pollMs = 60_000,
     log = console.log,
@@ -90,11 +88,11 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
           }
 
           log(`CEO: planning (${decision.reason})`);
-          lastPlanAt = now();
 
           const proposals = await planProposals({ provider, config, context, store });
           if (proposals.length === 0) {
             log(`CEO: planned, got 0 proposals`);
+            lastPlanAt = now();
             return;
           }
 
@@ -111,13 +109,15 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
           if (config_ceo.auto_approve) {
             for (const proposal of stored) {
               try {
-                await approveProposal(store, github, proposal.id);
-                log(`CEO: auto-approved #${proposal.proposal.title}`);
+                const filed = await approveProposal(store, github, proposal.id);
+                log(`CEO: auto-approved #${filed?.issue ?? '?'}`);
               } catch (error) {
                 log(`CEO: auto-approve failed for "${proposal.proposal.title}": ${error instanceof Error ? error.message : String(error)}`);
               }
             }
           }
+
+          lastPlanAt = now();
         } catch (error) {
           log(`CEO: plan failed: ${error instanceof Error ? error.message : String(error)}`);
         } finally {

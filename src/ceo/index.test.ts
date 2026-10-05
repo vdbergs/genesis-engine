@@ -196,7 +196,7 @@ describe('rejected titles', () => {
 });
 
 describe('shouldPlanNow', () => {
-  const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 2 };
+  const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 1 };
 
   it('plans when the queue is low', () => {
     const decision = shouldPlanNow(queue, testConfig().ceo!, false, null);
@@ -224,7 +224,8 @@ describe('shouldPlanNow', () => {
   it('plans after plan_minutes have elapsed', () => {
     const planMinutes = 60;
     const msAgo = planMinutes * 60_000 + 1000; // 60m 1s ago
-    const decision = shouldPlanNow(queue, testConfig().ceo!, false, msAgo);
+    const lowQueue: QueueInfo = { availableCount: 1, pendingProposalCount: 0 };
+    const decision = shouldPlanNow(lowQueue, testConfig().ceo!, false, msAgo);
     expect(decision.shouldPlan).toBe(true);
   });
 
@@ -272,7 +273,6 @@ describe('CeoSchedule', () => {
   it('does not plan when the queue is full', async () => {
     const store = new ProposalStore({ stateDir: dir });
     const github = new FakeGitHub();
-    const logs: string[] = [];
     const queue: QueueInfo = { availableCount: 5, pendingProposalCount: 0 };
     const state = { queue, context };
     const config = testConfig();
@@ -288,7 +288,7 @@ describe('CeoSchedule', () => {
       notifier,
       factoryId: 'test',
       isPaused: () => false,
-      log: (_line) => {},
+      log: () => {},
     });
 
     await schedule.wake();
@@ -313,7 +313,7 @@ describe('CeoSchedule', () => {
       notifier,
       factoryId: 'test',
       isPaused: () => true,
-      log: (_line) => {},
+      log: () => {},
     });
 
     await schedule.wake();
@@ -342,7 +342,7 @@ describe('CeoSchedule', () => {
       notifier,
       factoryId: 'test',
       isPaused: () => false,
-      log: (_line) => {},
+      log: () => {},
       now: () => now,
     });
 
@@ -378,7 +378,7 @@ describe('CeoSchedule', () => {
       notifier,
       factoryId: 'test',
       isPaused: () => false,
-      log: (_line) => {},
+      log: () => {},
     });
 
     await schedule.wake();
@@ -391,7 +391,7 @@ describe('CeoSchedule', () => {
     const logs: string[] = [];
     const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 0 };
     const state = { queue, context };
-    const config = testConfig({ ceo: { ...testConfig().ceo, auto_approve: true } });
+    const config = testConfig({ ceo: { ...testConfig().ceo!, auto_approve: true } });
     const provider = new FakeProvider([createFakeResponse({ text: JSON.stringify([good]) })]);
     const notifier = { send: vi.fn() };
 
@@ -437,14 +437,17 @@ describe('CeoSchedule', () => {
       notifier,
       factoryId: 'test',
       isPaused: () => false,
-      log: (_line) => {},
+      log: () => {},
       pollMs: 50,
     });
 
     schedule.start();
     await new Promise((resolve) => setTimeout(resolve, 150));
-    await schedule.stop();
+    const wakeCountBefore = wakeCount;
+    expect(wakeCountBefore).toBeGreaterThan(0);
 
-    expect(wakeCount).toBeGreaterThan(0);
+    await schedule.stop();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(wakeCount).toBe(wakeCountBefore);
   });
 });
