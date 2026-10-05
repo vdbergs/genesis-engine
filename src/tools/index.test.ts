@@ -20,6 +20,7 @@ import {
   handleWriteFile,
   npmInvocation,
   ToolError,
+  packageScripts,
   verifyToolsConfig,
 } from './index.js';
 import type { ToolsConfig } from '../config/types.js';
@@ -315,6 +316,18 @@ describe('run_command', () => {
     expect(() =>
       handleRunCommand({ command: 'test' }, fixture.worktreeRoot, fixture.config),
     ).toThrow(/exited with code 3/);
+  });
+
+  it('runs any package.json script through npm, such as verify and test:e2e:verify (#204 hit ENOENT)', () => {
+    writeFileSync(
+      path.join(fixture.worktreeRoot, 'package.json'),
+      JSON.stringify({ scripts: { verify: 'node -e "console.log(1234)"', 'test:e2e:verify': 'node -e "console.log(5678)"' } }),
+    );
+    expect(packageScripts(fixture.worktreeRoot)).toEqual(new Set(['test', 'lint', 'typecheck', 'build', 'verify', 'test:e2e:verify']));
+    const config = verifyToolsConfig(fixture.config, 'verify');
+    expect(handleRunCommand({ command: 'verify' }, fixture.worktreeRoot, config)).toContain('1234');
+    const ui = verifyToolsConfig(fixture.config, 'test:e2e:verify');
+    expect(handleRunCommand({ command: 'test:e2e:verify' }, fixture.worktreeRoot, ui)).toContain('5678');
   });
 
   it('rejects non-allow-listed commands', () => {
