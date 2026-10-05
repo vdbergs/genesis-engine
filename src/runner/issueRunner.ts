@@ -35,6 +35,7 @@ import { runWorker, type RunWorkerParams, type WorkerResult } from '../roles/wor
 import { reviewDiff, critique } from '../roles/review.js';
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
 import type { NotifyFunction } from '../needs-you/types.js';
+import type { Event } from '../events/types.js';
 
 /**
  * The worktree operations the runner needs. `WorktreeManager` from
@@ -75,6 +76,10 @@ export interface RunIssueParams {
   checkTimeoutMs?: number;
   /** Worker round implementation; defaults to {@link runWorker}. */
   worker?: WorkerFn;
+  /** Event log for recording verdicts and escalations. */
+  eventLog?: { record(event: Event): void };
+  /** Factory ID for event logging. */
+  factory?: string;
 }
 
 /** Outcome of running an issue. */
@@ -123,6 +128,8 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     checkPollMs = DEFAULT_CHECK_POLL_MS,
     checkTimeoutMs = DEFAULT_CHECK_TIMEOUT_MS,
     worker = runWorker,
+    eventLog,
+    factory = 'unknown',
   } = params;
 
   const shouldStop = async (): Promise<boolean> => (stop?.aborted ?? false) || ((await guard?.()) ?? false);
@@ -166,8 +173,40 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   /** Count a failed round on the ladder and carry its notes to the next worker round. */
   const rejectRound = (model: string, reason: string, notes: string[], turns: number): void => {
     ladderState = onRoundResult(ladderState, { rejected: true, turnsWithoutPass: turns }, ladderConfig);
-    recordAttempt(escalationHistory, model, reason);
+    recordAttempt(escalationHistory, model, reason, notes);
     rejectionNotes = notes.length > 0 ? notes : [reason];
+  };
+
+  /** Record a verdict event to the event log. */
+  const recordVerdict = (role: 'reviewer' | 'critic', verdict: 'approve' | 'reject', notes: string[], rung: number): void => {
+    if (!eventLog) return;
+    eventLog.record({
+      kind: 'review_verdict',
+      factory,
+      issue: issue.number,
+      role,
+      rung,
+      pass: verdict === 'approve',
+      verdict,
+      notes: notes.length > 0 ? notes : undefined,
+      timestamp: Date.now(),
+    });
+  };
+
+  /** Post a rejection comment on the PR if it exists. */
+  const postRejectionComment = async (reason: string, notes: string[]): Promise<void> => {
+    if (!prNumber) return;
+
+    const lines = [`**Round Rejected:** ${reason}`];
+    if (notes.length > 0) {
+      lines.push('');
+      for (const note of notes) {
+        lines.push(`- ${note}`);
+      }
+    }
+    await github.comment(prNumber, lines.join('\n')).catch(() => {
+      // Comment posting is best effort; don't fail the run if it fails.
+    });
   };
 
   try {
@@ -247,14 +286,20 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       await setStateLabel(github, issue.number, STATE_LABELS.review);
 
       const reviewVerdict = await reviewDiff(issue, diff, provider, config, tier);
+      recordVerdict('reviewer', reviewVerdict.verdict, reviewVerdict.notes, ladderState.rungIndex);
       if (reviewVerdict.verdict === 'reject') {
-        rejectRound(assignment.model, 'reviewer rejected', prefixNotes('Reviewer', reviewVerdict.notes), workerResult.turns);
+        const notes = prefixNotes('Reviewer', reviewVerdict.notes);
+        rejectRound(assignment.model, 'reviewer rejected', notes, workerResult.turns);
+        await postRejectionComment('Reviewer rejected the changes', reviewVerdict.notes);
         continue;
       }
 
       const criticVerdict = await critique(issue, diff, workerResult.testOutput ?? '', provider, config, tier);
+      recordVerdict('critic', criticVerdict.verdict, criticVerdict.notes, ladderState.rungIndex);
       if (criticVerdict.verdict === 'reject') {
-        rejectRound(assignment.model, 'critic rejected', prefixNotes('Critic', criticVerdict.notes), workerResult.turns);
+        const notes = prefixNotes('Critic', criticVerdict.notes);
+        rejectRound(assignment.model, 'critic rejected', notes, workerResult.turns);
+        await postRejectionComment('Critic rejected the changes', criticVerdict.notes);
         continue;
       }
 
@@ -353,12 +398,15 @@ function errorText(error: unknown): string {
 }
 
 /** Record one failed round, merging consecutive rounds on the same model. */
-function recordAttempt(history: EscalationHistory, model: string, reason: string): void {
+function recordAttempt(history: EscalationHistory, model: string, reason: string, notes?: string[]): void {
   const lastAttempt = history.attempts[history.attempts.length - 1];
   if (lastAttempt && lastAttempt.model === model) {
     lastAttempt.rounds += 1;
     lastAttempt.reason = reason;
+    if (notes) {
+      lastAttempt.notes = [...(lastAttempt.notes ?? []), ...notes];
+    }
   } else {
-    history.attempts.push({ model, rounds: 1, reason });
+    history.attempts.push({ model, rounds: 1, reason, ...(notes ? { notes } : {}) });
   }
 }

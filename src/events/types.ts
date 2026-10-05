@@ -42,6 +42,10 @@ export interface ReviewVerdictEvent {
   role: RoleName;
   rung: number;
   pass: boolean;
+  /** Verdict: 'approve' or 'reject'. */
+  verdict?: 'approve' | 'reject';
+  /** Notes from the reviewer or critic. */
+  notes?: string[];
   timestamp: number;
 }
 

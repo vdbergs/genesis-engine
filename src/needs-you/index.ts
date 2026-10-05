@@ -28,6 +28,11 @@ function formatSummary(issue: GitHubIssue, history: EscalationHistory): string {
     for (const attempt of history.attempts) {
       const reason = attempt.reason ? ` — ${attempt.reason}` : '';
       lines.push(`- **${attempt.model}**: ${attempt.rounds} round${attempt.rounds !== 1 ? 's' : ''}${reason}`);
+      if (attempt.notes && attempt.notes.length > 0) {
+        for (const note of attempt.notes) {
+          lines.push(`  - ${note}`);
+        }
+      }
     }
   }
 
