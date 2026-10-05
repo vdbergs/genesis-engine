@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import type { AgentActivity, VisibleRole } from '@world/types';
 import { GE } from './palette';
 import { poseFor, type Vec2 } from './visuals';
+import { buildGreyboxFigure, swingLegs } from './greybox/figures';
 
 export const ROLE_COLORS: Record<VisibleRole, number> = {
   worker: GE.tierBronze,
@@ -17,6 +18,9 @@ export const ROLE_COLORS: Record<VisibleRole, number> = {
   'rescue-chief': GE.terracotta,
   'cleaning-crew': GE.slate,
 };
+
+/** `greybox` builds people from plain shapes; `painterly` keeps the low-poly look. */
+export type FigureStyle = 'greybox' | 'painterly';
 
 /** Walking speed in world units per second. */
 const WALK_SPEED = 1.6;
@@ -72,8 +76,8 @@ function limb(m: THREE.Material, x: number, y: number): THREE.Group {
 
 /** A low-poly person. The group origin is at foot level, facing +z. */
 export class AgentFigure {
-  readonly group = new THREE.Group();
-  readonly head = new THREE.Group();
+  readonly group: THREE.Group;
+  readonly head: THREE.Group;
   readonly body: THREE.Mesh;
   readonly leftArm: THREE.Group;
   readonly rightArm: THREE.Group;
@@ -85,8 +89,12 @@ export class AgentFigure {
   get holdingClipboard(): boolean {
     return this.clipboard.visible;
   }
-  private readonly clipboard = part(geo.clipboard, trim);
-  private readonly broom = new THREE.Group();
+  private readonly clipboard: THREE.Object3D;
+  private readonly broom: THREE.Object3D;
+  /** Resting heights of body and head, which the walking bob offsets. */
+  private readonly greybox: boolean;
+  private readonly bodyY: number;
+  private readonly headY: number;
   private handedClipboard = false;
   private target: Vec2 | null = null;
   private lastTimeMs: number | null = null;
@@ -94,7 +102,30 @@ export class AgentFigure {
   constructor(
     readonly role: VisibleRole,
     roleColor: number = ROLE_COLORS[role],
+    style: FigureStyle = 'painterly',
   ) {
+    this.greybox = style === 'greybox';
+    if (this.greybox) {
+      const parts = buildGreyboxFigure(role);
+      this.group = parts.object;
+      this.body = parts.body;
+      this.head = parts.head;
+      this.leftArm = parts.leftArm;
+      this.rightArm = parts.rightArm;
+      this.leftLeg = parts.leftLeg;
+      this.rightLeg = parts.rightLeg;
+      this.clipboard = parts.clipboard;
+      this.broom = parts.broom;
+      this.bodyY = parts.bodyY;
+      this.headY = parts.headY;
+      return;
+    }
+    this.group = new THREE.Group();
+    this.head = new THREE.Group();
+    this.bodyY = 0.73;
+    this.headY = 1.27;
+    this.clipboard = part(geo.clipboard, trim);
+    this.broom = new THREE.Group();
     // The senior's slate overalls need a lighter shirt to read against.
     const shirt = bodyMaterial(this.role === 'rescue-senior' ? GE.paperShadow : roleColor);
     this.body = part(geo.body, shirt);
@@ -199,8 +230,12 @@ export class AgentFigure {
     const pose = poseFor(this.walking ? 'walking' : activity, this.role, timeMs);
     this.leftArm.rotation.x = pose.leftArm;
     this.rightArm.rotation.x = pose.rightArm;
-    this.leftLeg.rotation.x = pose.leftLeg;
-    this.rightLeg.rotation.x = pose.rightLeg;
+    if (this.greybox) {
+      swingLegs(this.leftLeg, this.rightLeg, this.walking, timeMs);
+    } else {
+      this.leftLeg.rotation.x = pose.leftLeg;
+      this.rightLeg.rotation.x = pose.rightLeg;
+    }
     this.head.rotation.x = pose.headX;
     this.head.rotation.z = pose.headZ;
     this.clipboard.visible =
@@ -208,8 +243,8 @@ export class AgentFigure {
       this.handedClipboard ||
       (!this.walking && activity === 'reviewing');
     this.broom.visible = !this.clipboard.visible;
-    this.body.position.y = 0.73 + pose.bob;
-    this.head.position.y = 1.27 + pose.bob;
+    this.body.position.y = this.bodyY + pose.bob;
+    this.head.position.y = this.headY + pose.bob;
   }
 }
 
