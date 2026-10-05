@@ -43,15 +43,26 @@ export interface PlanIssueOptions {
   maxRounds?: number;
   /** Called after each review, e.g. to record it in the event log. */
   onVerdict?: (round: PlanRound) => void;
+  /**
+   * Writes the plan in a read-only session that can open files (see runAgentPlanner).
+   * Without it the plan is a single model call that sees only the file list.
+   */
+  write?: (system: string, prompt: string) => Promise<string>;
 }
 
-const WRITER_SYSTEM = `You are the engineer about to work on a GitHub issue in a TypeScript repository. \
+const WRITER_BASE = `You are the engineer about to work on a GitHub issue in a TypeScript repository. \
 Before writing any code, write a short implementation plan (at most 40 lines, plain markdown) with these sections:
 1. Files: the files you will create or change, and why.
-2. Approach: how you will do it.
+2. Approach: how you will do it, naming the real functions and modules you will use or change.
 3. Tests: for every acceptance criterion, the test that proves it (file and what it checks).
 4. Out of scope: what you will not change (no reformatting or tidying of unrelated files).
-Plan only what the issue asks for. Reply with the plan as text only: do not use any tools or read files.`;
+Plan only what the issue asks for.`;
+
+/** With a read-only session the writer opens the code first; without one it answers directly. */
+export const WRITER_SYSTEM_WITH_TOOLS = `${WRITER_BASE} \
+Open the files you need first (read-only: Read, Glob, Grep) so the plan names real files and functions, \
+then reply with the plan only.`;
+const WRITER_SYSTEM = `${WRITER_BASE} Reply with the plan as text only: do not use any tools or read files.`;
 
 const REVIEWER_SYSTEM = `You review an implementation plan before any code is written. \
 Approve when it covers every acceptance criterion with a concrete test, stays within the issue's scope, \
@@ -64,7 +75,7 @@ function issueText(issue: GitHubIssue): string {
 
 /** The writer's plan for the issue, taking earlier reviewer notes into account. */
 export async function writePlan(
-  options: Pick<PlanIssueOptions, 'issue' | 'provider' | 'writer' | 'files'>,
+  options: Pick<PlanIssueOptions, 'issue' | 'provider' | 'writer' | 'files' | 'write'>,
   feedback: string[] = [],
 ): Promise<string> {
   const files = (options.files ?? []).slice(0, MAX_PLAN_FILES);
@@ -73,6 +84,7 @@ export async function writePlan(
   if (feedback.length > 0) {
     parts.push(`The plan reviewer rejected your last plan:\n${feedback.map((n) => `- ${n}`).join('\n')}\nWrite a new plan that addresses every note.`);
   }
+  if (options.write) return (await options.write(WRITER_SYSTEM_WITH_TOOLS, parts.join('\n\n'))).trim();
   const response = await options.provider.complete({
     caller: 'worker',
     model: options.writer.model,

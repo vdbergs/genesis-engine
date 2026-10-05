@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { testConfig } from '../config/test-config.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import type { GitHubIssue } from '../github/types.js';
@@ -57,6 +57,17 @@ describe('planIssue', () => {
     expect(result).toMatchObject({ approved: false, plan: 'b', notes: ['still no test'] });
     expect(planBrief(result)).toContain('still no test');
     expect(planBrief(result)).toContain('did not approve');
+  });
+
+  it('writes the plan in the read-only session when one is given, telling it to open the code', async () => {
+    const provider = new FakeProvider([verdict('approve')]);
+    const write = vi.fn(async () => '  grounded plan  ');
+
+    const result = await planIssue({ issue, provider, config: testConfig(), writer, write });
+
+    expect(result.plan).toBe('grounded plan');
+    expect(write).toHaveBeenCalledWith(expect.stringContaining('Open the files you need first'), expect.stringContaining('GET /status'));
+    expect(provider.requests).toHaveLength(1); // only the review used the provider
   });
 
   it('counts a malformed review as a rejection', async () => {

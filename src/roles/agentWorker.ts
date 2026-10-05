@@ -330,3 +330,56 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** Tools the plan writer may use: read the repository, change nothing. */
+export const PLANNER_TOOLS = ['Read', 'Glob', 'Grep'];
+
+export interface RunAgentPlannerParams {
+  worktree: string;
+  config: ClaudeAgentConfig;
+  roleConfig: RoleAssignment;
+  system: string;
+  prompt: string;
+  /** Turns to read files before answering (default 15). */
+  maxTurns?: number;
+  query?: AgentQuery;
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Write a plan in a short read-only Claude Code session in the worktree: it can open,
+ * search and list files (inside the worktree) so the plan names real files and
+ * functions, but cannot change anything. Returns the plan text; throws on failure.
+ */
+export async function runAgentPlanner(params: RunAgentPlannerParams): Promise<string> {
+  const { worktree, config, roleConfig } = params;
+  const runQuery = params.query ?? defaultAgentQuery;
+  const modelId = resolveModelId(config, roleConfig.model);
+  const options: Options = {
+    model: modelId,
+    ...agentEffortOption(modelId, roleConfig.effort),
+    cwd: worktree,
+    tools: PLANNER_TOOLS,
+    permissionMode: 'default',
+    canUseTool: async (toolName, toolInput) => {
+      if (!PLANNER_TOOLS.includes(toolName)) return { behavior: 'deny', message: `${toolName} is not available while planning` };
+      const verdict = guardToolUse(worktree, toolName, toolInput);
+      return verdict.behavior === 'allow' ? { behavior: 'allow', updatedInput: toolInput } : verdict;
+    },
+    maxTurns: params.maxTurns ?? 15,
+    settingSources: [],
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: params.system },
+    env: buildAgentEnv(config.proxyUrl, config.auth, params.env, 'planner'),
+  };
+  let finished: Extract<SDKMessage, { type: 'result' }> | undefined;
+  let sessionError: string | undefined;
+  for await (const message of runQuery({ prompt: params.prompt, options })) {
+    sessionError ??= agentMessageError(message);
+    if (message.type === 'result') finished = message;
+  }
+  if (!finished || finished.subtype !== 'success' || finished.is_error) {
+    const detail = finished && finished.subtype === 'success' ? finished.result : sessionError ?? 'no result';
+    throw mapAgentError(sessionError ?? detail);
+  }
+  return finished.result.trim();
+}

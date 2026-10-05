@@ -106,6 +106,7 @@ export async function reviewDiff(
   provider: ModelProvider,
   config: GenesisConfig,
   tier: TierName = 'silver',
+  previousNotes: string[] = [],
 ): Promise<Verdict> {
   const role = getEffectiveRole(config, 'reviewer', tier);
   const modelName = role.model;
@@ -119,7 +120,7 @@ Notes explain your decision. Risk flags highlight security or operational concer
 Be concise and focus on real issues, not style preferences.`;
 
   const body = issue.body.slice(0, MAX_ISSUE_BODY_LENGTH);
-  const userPrompt = `Review this change for issue #${issue.number} "${issue.title}".\n\nIssue body (the requirements):\n${body}\n\nDiff:\n${truncated}`;
+  const userPrompt = `Review this change for issue #${issue.number} "${issue.title}".\n\nIssue body (the requirements):\n${body}\n\nDiff:\n${truncated}${previousNotesSection(previousNotes)}`;
 
   // First attempt
   let response = await provider.complete({
@@ -187,6 +188,7 @@ export async function critique(
   provider: ModelProvider,
   config: GenesisConfig,
   tier: TierName = 'silver',
+  previousNotes: string[] = [],
 ): Promise<Verdict> {
   const role = getEffectiveRole(config, 'critic', tier);
   const modelName = role.model;
@@ -200,7 +202,7 @@ Notes explain your decision and reference the specific requirements. \
 Risk flags highlight operational or compliance concerns. \
 Be concise and factual.`;
 
-  const userPrompt = `Judge this change for issue #${issue.number} "${issue.title}":\n\nIssue body:\n${issue.body.slice(0, MAX_ISSUE_BODY_LENGTH)}\n\nDiff:\n${truncated}\n\nTest output:\n${testOutput}`;
+  const userPrompt = `Judge this change for issue #${issue.number} "${issue.title}":\n\nIssue body:\n${issue.body.slice(0, MAX_ISSUE_BODY_LENGTH)}\n\nDiff:\n${truncated}\n\nTest output:\n${testOutput}${previousNotesSection(previousNotes)}`;
 
   // First attempt
   let response = await provider.complete({
@@ -248,4 +250,18 @@ Be concise and factual.`;
     verdict: 'reject',
     notes: ['Critic returned malformed verdict (invalid JSON after retry)'],
   };
+}
+
+/**
+ * The notes the last rejected round got, so a reviewer checks each one off instead of
+ * starting fresh (and moving the goalposts). Empty when there are none.
+ */
+export function previousNotesSection(notes: string[]): string {
+  if (notes.length === 0) return '';
+  return (
+    '\n\nNotes from the previous rejected round (the worker was asked to fix these). ' +
+    'For each, say in your notes whether it is now addressed. Reject only for notes still open or ' +
+    'for real problems this change introduced; do not raise new minor points about unchanged code.\n' +
+    notes.map((n) => `- ${n}`).join('\n')
+  );
 }
