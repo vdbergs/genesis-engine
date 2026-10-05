@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { startWorldData } from './data';
 import type { WorldState } from './data';
+import type { WorldSnapshot } from '@world/types';
 import { FrameStats } from './frame-stats';
 import { gaugeState } from './world/hq-state';
 import { freshAlert } from './hud/alerts';
@@ -10,6 +11,7 @@ import { mountConsole } from './hud/console';
 import { mountReferencesPanel } from './hud/references-panel';
 import { mountFactoryPanel } from './hud/factory-panel';
 import { mountHqPanel } from './hud/hq-panel';
+import { mountProposalsPanel } from './hud/proposals-panel';
 import type { CommandSink } from './hud/controls';
 import { mountLimitPrompt } from './hud/limit-prompt';
 import { mountNeedsYouPrompt } from './hud/needs-you-prompt';
@@ -48,6 +50,12 @@ export interface GenesisStats {
   factoryScreen(id: string): { x: number; y: number } | null;
   /** Current world store state, for QA. */
   readonly world: WorldState;
+  /** Rescue and crew visitors on their way to, at or back from a zone, for QA. */
+  readonly visits: { key: string; kind: string; phase: string; factory: string }[];
+  /** Crew pawns tidying zones and the most clutter a zone shows, for QA. */
+  readonly tidying: { crew: number; clutter: number };
+  /** Replace the world with a snapshot, for QA (a fixture loop will overwrite it later). */
+  applySnapshot(snapshot: WorldSnapshot): void;
   /** What HQ currently shows, for QA. */
   readonly hq: { ceo: string; baler: boolean; gauge: string };
 }
@@ -229,6 +237,13 @@ const genesis: GenesisStats = {
   get world() {
     return worldData.store.getState();
   },
+  get visits() {
+    return worldManager.visits;
+  },
+  get tidying() {
+    return worldManager.tidying;
+  },
+  applySnapshot: (snapshot) => worldData.store.applySnapshot(snapshot),
   get hq() {
     const { hq } = worldManager;
     return {
@@ -313,10 +328,17 @@ const sink: CommandSink = {
   },
 };
 const factoryPanel = mountFactoryPanel(hudRoot, worldData.store, sink, canvas);
-const hqPanel = mountHqPanel(hudRoot, worldData.store, sink, (id) => {
-  worldManager.select(id);
-  factoryPanel.open(id);
-});
+const proposalsPanel = mountProposalsPanel(hudRoot, worldData.store, sink);
+const hqPanel = mountHqPanel(
+  hudRoot,
+  worldData.store,
+  sink,
+  (id) => {
+    worldManager.select(id);
+    factoryPanel.open(id);
+  },
+  () => proposalsPanel.open(),
+);
 const limitPrompt = mountLimitPrompt(hudRoot, worldData.store, sink);
 // The paused badge brings the raise options back after Esc.
 reopenLimitPrompt = () => limitPrompt.reopen();
@@ -427,6 +449,7 @@ import.meta.hot?.dispose(() => {
   worldManager.removeEventListener('select', onSelect);
   factoryPanel.destroy();
   hqPanel.destroy();
+  proposalsPanel.destroy();
   limitPrompt.destroy();
   needsYouPrompt.destroy();
 });

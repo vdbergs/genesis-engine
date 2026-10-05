@@ -38,11 +38,23 @@ interface SavingsTally {
 }
 
 /** What the snapshot needs from the outside world. */
-export type LiveData = Pick<SnapshotDeps, 'activeIssues' | 'openPulls' | 'headroomTokensSavedToday' | 'proxyHealthy'>;
+export type LiveData = Pick<
+  SnapshotDeps,
+  'activeIssues' | 'openPulls' | 'needsYouIssues' | 'headroomTokensSavedToday' | 'proxyHealthy'
+>;
+
+/** Label on issues waiting for the owner, and the label that parks one (dismissed). */
+export const NEEDS_YOU_LABEL = 'needs-you';
+export const PARKED_LABEL = 'genesis:parked';
 
 /** Reads GitHub and Headroom for the snapshot, caching each for a few seconds. */
 export class LiveSources {
-  private github: { at: number; issues: LiveData['activeIssues']; pulls: LiveData['openPulls'] } | null = null;
+  private github: {
+    at: number;
+    issues: LiveData['activeIssues'];
+    pulls: LiveData['openPulls'];
+    needsYou: LiveData['needsYouIssues'];
+  } | null = null;
   private headroom: { at: number; tokens: number; healthy: boolean } | null = null;
   private tally: SavingsTally | null = null;
 
@@ -53,6 +65,7 @@ export class LiveSources {
     return {
       activeIssues: gh.issues,
       openPulls: gh.pulls,
+      needsYouIssues: gh.needsYou,
       headroomTokensSavedToday: hr.tokens,
       proxyHealthy: hr.healthy,
     };
@@ -62,9 +75,9 @@ export class LiveSources {
     return (this.options.now ?? Date.now)();
   }
 
-  private async readGitHub(): Promise<{ issues: LiveData['activeIssues']; pulls: LiveData['openPulls'] }> {
+  private async readGitHub(): Promise<NonNullable<LiveSources['github']>> {
     const { github, factoryId } = this.options;
-    if (!github) return { issues: [], pulls: {} };
+    if (!github) return { at: 0, issues: [], pulls: {}, needsYou: {} };
     const now = this.now();
     if (this.github && now - this.github.at < CACHE_MS) return this.github;
     try {
@@ -74,14 +87,23 @@ export class LiveSources {
         const stage = STAGE_LABELS.find(([, label]) => issue.labels.includes(label))?.[0];
         if (stage) active.push({ factory: factoryId, issue: issue.number, stage });
       }
+      const needsYou = issues
+        .filter((issue) => issue.labels.includes(NEEDS_YOU_LABEL) && !issue.labels.includes(PARKED_LABEL))
+        .map((issue) => issue.number);
       this.github = {
         at: now,
         issues: active,
         pulls: { [factoryId]: pulls.map((p) => ({ number: p.number, title: p.title })) },
+        needsYou: { [factoryId]: needsYou },
       };
     } catch {
       // Keep the last good data (or none) and retry after the cache window.
-      this.github = { at: now, issues: this.github?.issues ?? [], pulls: this.github?.pulls ?? {} };
+      this.github = {
+        at: now,
+        issues: this.github?.issues ?? [],
+        pulls: this.github?.pulls ?? {},
+        needsYou: this.github?.needsYou ?? {},
+      };
     }
     return this.github;
   }

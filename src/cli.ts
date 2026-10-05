@@ -16,6 +16,8 @@ import { ApprovalsCommand } from './commands/approvals.js';
 import { OctokitGitHubClient } from './github/octokit.js';
 import { ReferencesCommand } from './commands/references.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from './approvals/index.js';
+import { CeoCommand } from './commands/ceo.js';
+import { ProposalStore } from './ceo/index.js';
 
 function getVersion(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -84,9 +86,10 @@ async function main(): Promise<void> {
       const config = loadConfig(configPath);
       const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
 
-      const { runLoop, poller, chiefEngineer, cleanup } = await buildRunLoop({
+      const { runLoop, poller, chiefEngineer, ceo, cleanup } = await buildRunLoop({
         config,
-        factoryId: 'default',
+        // The same id `genesis serve` shows, so the view matches the run's events.
+        factoryId: `${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,
         stateDir,
         useRealGitHub: !fakeGitHub,
         issueFilter: (issue) =>
@@ -119,6 +122,7 @@ async function main(): Promise<void> {
         });
 
         chiefEngineer?.start();
+        ceo?.start();
         // Check for new work every 10 s: issues take minutes, and each check calls GitHub.
         await runLoop.start(10_000);
       }
@@ -205,6 +209,8 @@ async function main(): Promise<void> {
             store: new ApprovalStore({ stateDir }),
             events: eventLog,
           }),
+          github,
+          proposalStore: new ProposalStore({ stateDir }),
           configPath: resolveConfigPath(configPath),
           references: {
             repoRoot: process.cwd(),
@@ -254,6 +260,19 @@ async function main(): Promise<void> {
   if (args[0] === 'ref' || args[0] === 'refs') {
     const refs = new ReferencesCommand();
     process.exitCode = await refs.execute(args.slice(1));
+    return;
+  }
+
+  if (args[0] === 'ceo') {
+    const ceo = new CeoCommand({
+      github: process.env.GITHUB_TOKEN
+        ? new OctokitGitHubClient({
+            owner: process.env.GITHUB_OWNER || 'vdbergs',
+            repo: process.env.GITHUB_REPO || 'genesis-engine',
+          })
+        : undefined,
+    });
+    process.exitCode = await ceo.execute(args.slice(1));
     return;
   }
 

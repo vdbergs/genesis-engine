@@ -101,3 +101,29 @@ test('HQ and Events open one at a time as sheets', async ({ page }) => {
   await expect(page.getByTestId('hq-open-all')).toBeVisible();
   await expect(page.getByTestId('event-feed')).toBeHidden();
 });
+
+test('the CEO proposals panel opens as a sheet that fits 390 px', async ({ page }) => {
+  await page.goto('/?style=painterly&fixture=busy');
+  await page.waitForFunction(() => window.__genesis?.factories > 0);
+  await page.getByTestId('hq-toggle').tap();
+  await page.getByTestId('hq-proposals').tap();
+  const panel = page.getByTestId('proposals-panel');
+  await expect(panel).toBeVisible();
+  const box = await panel.boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  // A bottom sheet: it ends at the bottom of the viewport (iPhone 14 in Playwright is 390x664).
+  const viewport = page.viewportSize()!;
+  expect(box!.y + box!.height).toBeGreaterThanOrEqual(viewport.height - 1);
+  const approve = await page.getByTestId('proposal-approve').first().boundingBox();
+  expect(approve!.height).toBeGreaterThanOrEqual(44);
+  expect(await noHorizontalOverflow(page)).toBe(true);
+});
+
+test('the needs-you prompt answers to a tap', async ({ page }) => {
+  await page.goto('/?style=painterly&fixture=busy');
+  const prompt = page.getByTestId('needsyou-prompt');
+  await expect(prompt).toBeVisible({ timeout: 30_000 });
+  await prompt.locator('.ge-needsyou-rung').first().tap();
+  await expect(prompt).toBeHidden();
+});

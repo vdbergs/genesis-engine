@@ -52,6 +52,13 @@ export interface ProxyDownNotification {
   detail: string;
 }
 
+/** CEO proposed new issues: count and titles. */
+export interface CeoProposalsNotification {
+  type: 'ceo_proposals';
+  count: number;
+  titles: string[];
+}
+
 /** Union of all notification types. */
 export type Notification =
   | UsageAlertNotification
@@ -59,7 +66,8 @@ export type Notification =
   | FiveHourPauseNotification
   | NeedsYouNotification
   | ApprovalNeededNotification
-  | ProxyDownNotification;
+  | ProxyDownNotification
+  | CeoProposalsNotification;
 
 /** Notifier interface: implementations send notifications to various outputs. */
 export interface Notifier {
