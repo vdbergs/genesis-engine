@@ -16,6 +16,8 @@ export const GREY = {
   floorDim: 0x7e7e7e,
   furniture: 0x9c9c9c,
   figure: 0xa8a8a8,
+  road: 0x6e6e6e,
+  roadDash: 0xe4e4e4,
 } as const;
 
 /** The only colours allowed in greybox: status, so the mechanics stay readable. */
@@ -41,6 +43,8 @@ export const greyboxMaterials = {
   floorDim: flat(GREY.floorDim),
   furniture: flat(GREY.furniture),
   figure: flat(GREY.figure),
+  road: flat(GREY.road),
+  roadDash: flat(GREY.roadDash),
   /** White, tinted per vertex with the greys above: merged shells draw many greys in one call. */
   vertexGrey: new THREE.MeshStandardMaterial({
     color: 0xffffff,

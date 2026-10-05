@@ -52,6 +52,15 @@ test('no horizontal overflow at 390 px, portrait and landscape', async ({ page }
   expect(await noHorizontalOverflow(page)).toBe(true);
 });
 
+test('the greybox fixture loads on the phone', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await page.goto('/?fixture=greybox');
+  await page.waitForFunction(() => window.__genesis?.factories === 4);
+  await page.waitForFunction(() => window.__genesis.frames > 5);
+  expect(errors).toEqual([]);
+});
+
 test('the phone uses the light render preset', async ({ page }) => {
   await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.frames > 0);

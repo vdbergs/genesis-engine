@@ -6,6 +6,8 @@
 
 import * as THREE from 'three';
 import { GE } from './palette';
+import { greyboxMaterials } from './greybox/palette';
+import type { FigureStyle } from './figures';
 import { makeRoute, type Route } from './visits';
 import { zoneOffset, type Vec2 } from './visuals';
 
@@ -49,8 +51,12 @@ export function visitRoute(distance: number, zoneX: number, spot: Vec2): Route {
 }
 
 const stripGeo = new THREE.BoxGeometry(1, 1, 1);
-const stripMat = new THREE.MeshLambertMaterial({ color: GE.slate });
-const dashMat = new THREE.MeshLambertMaterial({ color: GE.paper });
+const painterlyMats = {
+  strip: new THREE.MeshLambertMaterial({ color: GE.slate }),
+  dash: new THREE.MeshLambertMaterial({ color: GE.paper }),
+};
+/** Greybox roads: flat dark-grey strips with light dashes, from the shared palette. */
+const greyboxMats = { strip: greyboxMaterials.road, dash: greyboxMaterials.roadDash };
 const DASH_LENGTH = 1;
 const DASH_PITCH = 2.4;
 
@@ -61,9 +67,14 @@ const DASH_PITCH = 2.4;
 export class RoadMesh {
   readonly group = new THREE.Group();
   private dashes: THREE.InstancedMesh | null = null;
-  private readonly strip = new THREE.Mesh(stripGeo, stripMat);
+  private readonly strip: THREE.Mesh;
+  private readonly dashMat: THREE.Material;
 
-  constructor(length: number) {
+  constructor(length: number, style: FigureStyle = 'painterly') {
+    const mats = style === 'greybox' ? greyboxMats : painterlyMats;
+    this.strip = new THREE.Mesh(stripGeo, mats.strip);
+    this.strip.name = 'road.strip';
+    this.dashMat = mats.dash;
     this.strip.receiveShadow = true;
     this.group.add(this.strip);
     this.setLength(length);
@@ -81,7 +92,8 @@ export class RoadMesh {
     }
     const count = Math.floor(length / DASH_PITCH);
     if (count === 0) return;
-    const dashes = new THREE.InstancedMesh(stripGeo, dashMat, count);
+    const dashes = new THREE.InstancedMesh(stripGeo, this.dashMat, count);
+    dashes.name = 'road.dashes';
     const m = new THREE.Matrix4();
     const s = new THREE.Vector3(0.12, 0.02, DASH_LENGTH);
     for (let i = 0; i < count; i++) {

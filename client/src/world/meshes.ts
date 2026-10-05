@@ -450,7 +450,7 @@ export class FactoryMesh {
     if (this.road) {
       this.road.setLength(length);
     } else {
-      this.road = new RoadMesh(length);
+      this.road = new RoadMesh(length, this.style);
       this.group.add(this.road.group);
     }
   }
