@@ -21,6 +21,8 @@ import { GreyboxHq, type HqControl } from '../greybox/hq';
 import { DEFAULT_STYLE, parseStyle, type AssetStyle } from './style';
 
 export { DEFAULT_STYLE, parseStyle, type AssetStyle, type HqControl };
+export { MANIFEST, validateManifest, type ManifestEntry, type PaletteKey } from './manifest';
+export { loadAsset, loadAssetSync, resetLoader, type AssetLoaderResult } from './loader';
 
 export const SLOT_NAMES = [
   'hq',
