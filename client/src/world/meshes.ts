@@ -16,6 +16,7 @@ import { DockMesh } from './docks';
 import { ZoneMesh } from './zones';
 import { ReviewPressMesh } from './review-press';
 import { REVIEW_PRESS_POS, zoneOffset } from './visuals';
+import { ANCHORS, type FactoryShell } from './greybox/factory';
 import { RoadMesh, roadLength, visitRoute } from './roads';
 import { VisitTracker, isVisitor, type Route, type VisitState } from './visits';
 import { VisitorsMesh } from './visitors';
@@ -284,7 +285,8 @@ export class FactoryMesh {
   private readonly trim = lambert(GE.tierSilver);
   private readonly chimney = lambert(GE.slate);
   private readonly windowMat = createPainterlyMaterial(GE.ochre);
-  private readonly shutter: THREE.Mesh;
+  private shutter: THREE.Mesh | null = null;
+  private readonly shell: FactoryShell | null;
   private readonly selectRing: THREE.Mesh;
   private readonly plaqueCanvas: HTMLCanvasElement;
   private readonly plaqueTexture: THREE.CanvasTexture;
@@ -306,38 +308,50 @@ export class FactoryMesh {
   private open = true;
   private readonly createCanvas: CanvasFactory;
 
-  constructor(factory: Factory, createCanvas: CanvasFactory = defaultCanvas) {
+  constructor(
+    factory: Factory,
+    createCanvas: CanvasFactory = defaultCanvas,
+    shell: FactoryShell | null = null,
+  ) {
     this.createCanvas = createCanvas;
+    this.shell = shell;
     this.visits = new VisitTracker((zoneId) => this.routeTo(zoneId));
     this.group.add(this.visitors.group);
-    const body = box(6, 5, 6, this.wall);
-    body.position.y = 2.5;
+    if (shell) {
+      this.group.add(shell.group);
+    } else {
+      const body = box(6, 5, 6, this.wall);
+      body.position.y = 2.5;
 
-    // A three-sided cylinder lying along z makes the gable roof.
-    const roof = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.6, 6.4, 3), this.roof);
-    roof.rotation.x = -Math.PI / 2;
-    roof.position.y = 5 + 1.8;
-    roof.castShadow = true;
+      // A three-sided cylinder lying along z makes the gable roof.
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.6, 6.4, 3), this.roof);
+      roof.rotation.x = -Math.PI / 2;
+      roof.position.y = 5 + 1.8;
+      roof.castShadow = true;
 
-    const trim = box(6.4, 0.35, 6.6, this.trim);
-    trim.position.y = 5.1;
+      const trim = box(6.4, 0.35, 6.6, this.trim);
+      trim.position.y = 5.1;
 
-    const chimney = box(1, 2.6, 1, this.chimney);
-    chimney.position.set(1.7, 7.6, -1.3);
+      const chimney = box(1, 2.6, 1, this.chimney);
+      chimney.position.set(1.7, 7.6, -1.3);
 
-    const window = box(3.2, 1.4, 0.2, this.windowMat);
-    window.position.set(0, 3.5, 3.05);
-    window.castShadow = false;
+      const window = box(3.2, 1.4, 0.2, this.windowMat);
+      window.position.set(0, 3.5, 3.05);
+      window.castShadow = false;
 
-    this.shutter = box(3, 2.2, 0.25, lambert(GE.slate));
-    this.shutter.position.set(0, 1.1, 3.1);
+      const shutter = box(3, 2.2, 0.25, lambert(GE.slate));
+      shutter.position.set(0, 1.1, 3.1);
+      this.shutter = shutter;
+      this.group.add(body, roof, trim, chimney, window, shutter);
+    }
 
     this.selectRing = new THREE.Mesh(
       new THREE.RingGeometry(5.2, 6, 48),
       new THREE.MeshBasicMaterial({ color: GE.brass }),
     );
     this.selectRing.rotation.x = -Math.PI / 2;
-    this.selectRing.position.y = 0.05;
+    // The greybox floor slabs are 0.1 m thick.
+    this.selectRing.position.y = shell ? 0.15 : 0.05;
     this.selectRing.visible = false;
 
     this.plaqueCanvas = createCanvas();
@@ -379,15 +393,17 @@ export class FactoryMesh {
     this.halo.renderOrder = 1;
     this.halo.visible = false;
 
-    this.group.add(body, roof, trim, chimney, window, this.shutter, this.selectRing);
+    this.group.add(this.selectRing);
     this.group.add(this.halo, this.nameplate);
 
     this.dock = new DockMesh();
-    this.dock.group.position.set(5, 0, 0);
+    if (shell) this.dock.group.position.set(ANCHORS.dock.x, 0.1, ANCHORS.dock.z);
+    else this.dock.group.position.set(5, 0, 0);
     this.group.add(this.dock.group);
 
     this.reviewPress = new ReviewPressMesh();
-    this.reviewPress.group.position.set(REVIEW_PRESS_POS.x, 0, REVIEW_PRESS_POS.z);
+    if (shell) this.reviewPress.group.position.set(ANCHORS.print.x, 0.1, ANCHORS.print.z);
+    else this.reviewPress.group.position.set(REVIEW_PRESS_POS.x, 0, REVIEW_PRESS_POS.z);
     this.group.add(this.reviewPress.group);
 
     this.setFactory(factory);
@@ -412,6 +428,7 @@ export class FactoryMesh {
   /** Follow a factory's state; redraws the plaque only when its text or colours change. */
   setFactory(factory: Factory): void {
     this.setOpen(factory.isOpen);
+    this.shell?.setFactory(factory);
     const look = nameplateLook(factory);
     this.trim.color.setHex(look.tierColor);
     this.pulsing = look.pulse;
@@ -475,8 +492,10 @@ export class FactoryMesh {
     this.windowMat.emissive.setHex(open ? GE.ochre : 0x000000);
     this.windowMat.emissiveIntensity = open ? 0.6 : 0;
     // Rolled up into a thin band above the door when open, down to the ground when closed.
-    this.shutter.scale.y = open ? 0.2 : 1;
-    this.shutter.position.y = open ? 2.0 : 1.1;
+    if (this.shutter) {
+      this.shutter.scale.y = open ? 0.2 : 1;
+      this.shutter.position.y = open ? 2.0 : 1.1;
+    }
   }
 
   get isOpen(): boolean {
@@ -576,6 +595,7 @@ export class FactoryMesh {
       this.group.remove(this.road.group);
       this.road.dispose();
     }
+    this.shell?.dispose();
     disposeObject(this.group);
   }
 }

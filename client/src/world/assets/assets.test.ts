@@ -81,7 +81,7 @@ describe('asset slots', () => {
 
   it('falls back to the painterly builder when a slot has no greybox one', () => {
     expect(getSlot('hq', 'greybox')).toBe(getSlot('hq', 'painterly'));
-    expect(getSlot('factory', 'greybox')).toBe(getSlot('factory', 'painterly'));
+    expect(getSlot('factory', 'greybox')).not.toBe(getSlot('factory', 'painterly'));
   });
 
   it('builds named pieces', () => {

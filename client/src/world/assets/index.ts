@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import type { Factory } from '@world/types';
 import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from '../meshes';
+import { createFactoryShell } from '../greybox/factory';
 import { greyboxMaterials as M } from '../greybox/palette';
 import { DEFAULT_STYLE, parseStyle, type AssetStyle } from './style';
 
@@ -63,6 +64,17 @@ const painterlyHq: SlotBuilder<HqAsset> = () => {
 const painterlyFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas }) => {
   if (!factory) throw new Error('the factory slot needs a factory');
   const mesh = new FactoryMesh(factory, createCanvas ?? defaultCanvas);
+  return {
+    object: mesh.group,
+    mesh,
+    update: (_state, timeMs) => mesh.tick(timeMs),
+    dispose: () => mesh.dispose(),
+  };
+};
+
+const greyboxFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas }) => {
+  if (!factory) throw new Error('the factory slot needs a factory');
+  const mesh = new FactoryMesh(factory, createCanvas ?? defaultCanvas, createFactoryShell(factory));
   return {
     object: mesh.group,
     mesh,
@@ -159,8 +171,9 @@ const painterly: Partial<Record<SlotName, SlotBuilder>> = {
   factory: painterlyFactory,
 };
 
-/** Slots with a greybox builder; the rest (hq, factory for now) fall back to the painterly one. */
+/** Slots with a greybox builder; the rest (hq for now) fall back to the painterly one. */
 const greybox: Partial<Record<SlotName, SlotBuilder>> = {
+  factory: greyboxFactory,
   figure: greyboxFigure,
   'vehicle.go-kart': greyboxGoKart,
   'vehicle.truck': greyboxTruck,
