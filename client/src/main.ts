@@ -6,6 +6,11 @@ import { FrameStats } from './frame-stats';
 import { mountAgentPanel } from './hud/agent-panel';
 import { mountConsole } from './hud/console';
 import { mountReferencesPanel } from './hud/references-panel';
+import { mountFactoryPanel } from './hud/factory-panel';
+import { mountHqPanel } from './hud/hq-panel';
+import type { CommandSink } from './hud/controls';
+import { mountLimitPrompt } from './hud/limit-prompt';
+import { mountNeedsYouPrompt } from './hud/needs-you-prompt';
 import { mountHud } from './hud/hud';
 import { storeSource } from './hud/source';
 import { Effects } from './render/effects';
@@ -214,7 +219,8 @@ import.meta.hot?.dispose(() => {
 // HUD overlay: reads the same store as the world (`?fixture=` plays demo data into it).
 const hudRoot = document.getElementById('hud');
 if (!hudRoot) throw new Error('#hud missing from index.html');
-const unmountHud = mountHud(hudRoot, storeSource(worldData.store));
+let reopenLimitPrompt = (): void => {};
+const unmountHud = mountHud(hudRoot, storeSource(worldData.store), () => reopenLimitPrompt());
 import.meta.hot?.dispose(unmountHud);
 
 // Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).
@@ -227,6 +233,36 @@ import.meta.hot?.dispose(() => referencesPanel.destroy());
 
 // Right-click panel: what the agents in a factory are doing, in plain words.
 const agentPanel = mountAgentPanel(hudRoot, worldData.store, canvas);
+
+// Factory panel, HQ controls and the limit / needs-you prompts send commands through the data layer.
+const sink: CommandSink = {
+  // A refused command resolves with `ok: false`; the panels treat it as a failed send.
+  send: async (command) => {
+    const result = await worldData.sendCommand(command);
+    if (result && result.ok === false) {
+      throw new Error(`${result.error.command}: ${result.error.reason}`);
+    }
+    return result;
+  },
+};
+const factoryPanel = mountFactoryPanel(hudRoot, worldData.store, sink, canvas);
+const hqPanel = mountHqPanel(hudRoot, worldData.store, sink, (id) => {
+  worldManager.select(id);
+  factoryPanel.open(id);
+});
+const limitPrompt = mountLimitPrompt(hudRoot, worldData.store, sink);
+// The paused badge brings the raise options back after Esc.
+reopenLimitPrompt = () => limitPrompt.reopen();
+const needsYouPrompt = mountNeedsYouPrompt(hudRoot, worldData.store, sink, async () => {
+  const { config } = await worldData.config.getConfig();
+  return { escalation: config.escalation, tiers: config.tiers };
+});
+const onSelect = (e: Event): void => {
+  const id = (e as CustomEvent<{ factoryId: string | null }>).detail.factoryId;
+  if (id) factoryPanel.open(id, { focus: false });
+  else factoryPanel.close();
+};
+worldManager.addEventListener('select', onSelect);
 canvas.tabIndex = 0;
 canvas.setAttribute(
   'aria-label',
@@ -278,4 +314,9 @@ import.meta.hot?.dispose(() => {
   canvas.removeEventListener('contextmenu', onCanvasContextMenu);
   canvas.removeEventListener('keydown', onCanvasKeyDown);
   agentPanel.destroy();
+  worldManager.removeEventListener('select', onSelect);
+  factoryPanel.destroy();
+  hqPanel.destroy();
+  limitPrompt.destroy();
+  needsYouPrompt.destroy();
 });

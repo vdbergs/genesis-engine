@@ -60,6 +60,8 @@ export interface SnapshotDeps {
   factoryStore: FactoryStoreState;
   /** Usage limits state machine. */
   usageLimits: UsageLimitsState;
+  /** Configured `usage.raise_options`; the limit prompt offers those above the current limit. */
+  raiseOptions: number[];
   /** Escalation ladder config. */
   escalation: EscalationConfig;
   /** Queued issues waiting to be started. */
@@ -110,6 +112,11 @@ function computeAlertLevel(
     return 'amber';
   }
   return 'green';
+}
+
+/** Raise options above the current limit. */
+function computeRaiseOptions(currentLimit: number, options: number[]): number[] {
+  return options.filter((o) => o > currentLimit);
 }
 
 /** Map a World alert level from usage thresholds. */
@@ -256,6 +263,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
     ),
     awaitingCEO: !deps.usageLimits.factoryOpen && deps.usageLimits.closedReason === 'weekly-limit',
     headroomTokensSavedToday: deps.headroomTokensSavedToday,
+    raiseOptions: computeRaiseOptions(deps.usageLimits.weeklyLimit, deps.raiseOptions),
   };
 
   // Build factories.

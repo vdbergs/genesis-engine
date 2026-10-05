@@ -46,6 +46,7 @@ function emptySnapshot(state: WorldState): WorldSnapshot {
         alertLevel: 'green',
         awaitingCEO: false,
         headroomTokensSavedToday: 0,
+        raiseOptions: [],
       },
       proxyHealthy: state.proxyHealthy,
     },
