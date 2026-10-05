@@ -39,7 +39,7 @@ roles:
   manager: { model: haiku }
   worker: { model: haiku }
   chores: { model: qwen }
-  small_edits: { model: gemma }
+  small_edits: { model: haiku }   # was gemma; local models aren't routed through Headroom yet
   reviewer: { model: sonnet, effort: medium }
   critic: { model: sonnet, effort: medium }
   qa_report: { model: haiku }
