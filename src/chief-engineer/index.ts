@@ -177,6 +177,9 @@ export function detectBlocked(
   return items;
 }
 
+/** How long an item the Chief Engineer acted on is left alone before it acts again (6 hours). */
+export const DONE_COOLDOWN_MS = 6 * 60 * MINUTE_MS;
+
 /** Stable identity of an item, so a refused action is not retried for it. */
 export function itemKey(item: BlockedItem): string {
   switch (item.kind) {
@@ -371,6 +374,13 @@ export class ChiefEngineer {
   private readonly now: () => number;
   /** Items already acted on and still present: not repeated until they clear. */
   private readonly handled = new Set<string>();
+  /**
+   * Items an action was carried out on, with when. An item leaves the snapshot while
+   * the run loop retries its issue and comes back if that retry fails too; acting
+   * each time posted the same send-back ten times on one PR. Such an item waits
+   * DONE_COOLDOWN_MS before the next action.
+   */
+  private readonly done = new Map<string, number>();
   /** Item + action pairs refused by policy or the owner: never retried. */
   private readonly refused = new Set<string>();
   private readonly log: DecisionRecord[] = [];
@@ -399,7 +409,8 @@ export class ChiefEngineer {
     const present = new Set(items.map(itemKey));
     for (const key of this.handled) if (!present.has(key)) this.handled.delete(key);
 
-    const fresh = items.filter((item) => !this.handled.has(itemKey(item)));
+    for (const [key, at] of this.done) if (now - at >= DONE_COOLDOWN_MS) this.done.delete(key);
+    const fresh = items.filter((item) => !this.handled.has(itemKey(item)) && !this.done.has(itemKey(item)));
     const backstopDue =
       this.lastWakeAt === null || now - this.lastWakeAt >= this.config.backstop_minutes * MINUTE_MS;
     if (fresh.length === 0 && !backstopDue) return [];
@@ -541,6 +552,7 @@ export class ChiefEngineer {
 
     try {
       await this.perform(decision);
+      this.done.set(key, this.now());
       return finish('done');
     } catch (error) {
       return finish('failed', error instanceof Error ? error.message : String(error));
