@@ -56,6 +56,8 @@ export interface RunLoopOptions {
   maxConcurrent: number;
   /** Timeout (ms) to wait for running issues to finish on shutdown. */
   shutdownTimeoutMs?: number;
+  /** Only issues passing this filter are picked (e.g. `--issue 12`, `--label genesis`). */
+  issueFilter?: (issue: GitHubIssue) => boolean;
 }
 
 /** RunLoop state during execution. */
@@ -108,6 +110,13 @@ export class RunLoop {
     });
   }
 
+  /** Resolve once no issue is running (used by `--once` to let the picked issue finish). */
+  async waitForIdle(pollMs: number = 250): Promise<void> {
+    while (this.state.activeCount > 0) {
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
+
   /** Stop polling and gracefully shut down. */
   async stop(timeoutMs: number = this.options.shutdownTimeoutMs ?? 5000): Promise<void> {
     this.state.isShuttingDown = true;
@@ -152,14 +161,17 @@ export class RunLoop {
 
     // Pick the next issue from the queue, excluding issues already in flight.
     const allIssues = await this.options.github.listOpenIssues();
+    const filter = this.options.issueFilter ?? (() => true);
     const availableIssues = allIssues.filter(
-      (issue) => !this.state.activeIssueNumbers.has(issue.number),
+      (issue) => !this.state.activeIssueNumbers.has(issue.number) && filter(issue),
     );
     const nextIssue = await pickNextIssue(availableIssues, this.options.github);
 
     if (!nextIssue) {
       return; // Nothing to do.
     }
+
+    console.log(`Picked issue #${nextIssue.number}: ${nextIssue.title}`);
 
     // Run the issue in the background.
     this.state.activeCount += 1;

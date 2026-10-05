@@ -13,7 +13,9 @@ import { UsagePoller } from '../usage/poller.js';
 import { StatusLineFileSource } from '../usage/readings.js';
 import { EventLog } from '../events/index.js';
 import { ConsoleNotifier, type Notifier } from '../notify/index.js';
-import { RunLoop, type CanStartNewIssueFn, type IsClaudePausedFn, FakeIssueRunner } from './loop.js';
+import { RunLoop, type CanStartNewIssueFn, type IsClaudePausedFn, FakeIssueRunner, type IssueRunner } from './loop.js';
+import { createRealIssueRunner } from './realRunner.js';
+import type { GitHubIssue } from '../github/types.js';
 import type { PollerEvent } from '../usage/poller.js';
 
 export interface BuildRunLoopOptions {
@@ -29,6 +31,12 @@ export interface BuildRunLoopOptions {
   notifier?: Notifier;
   /** Optional logger for factory store. */
   logger?: { warn: (message: string) => void };
+  /** Main repo checkout worktrees branch from (real runs). Defaults to the current directory. */
+  repoRoot?: string;
+  /** Only issues passing this filter are picked. */
+  issueFilter?: (issue: GitHubIssue) => boolean;
+  /** Issue runner override (tests). Real GitHub runs use the real runner; fake GitHub uses a fake. */
+  runner?: IssueRunner;
 }
 
 export interface BuildRunLoopResult {
@@ -51,10 +59,13 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     factoryId,
     stateDir,
     useRealGitHub,
-    githubOwner = 'vdbergs',
-    githubRepo = 'genesis-engine',
+    githubOwner = process.env.GITHUB_OWNER || 'vdbergs',
+    githubRepo = process.env.GITHUB_REPO || 'genesis-engine',
     notifier: injectedNotifier,
     logger,
+    repoRoot = process.cwd(),
+    issueFilter,
+    runner: injectedRunner,
   } = options;
 
   // GitHub client
@@ -162,10 +173,15 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   const runLoop = new RunLoop({
     factoryId,
     github,
-    runner: new FakeIssueRunner('success'), // Keep until real runner (#31)
+    runner:
+      injectedRunner ??
+      (useRealGitHub
+        ? createRealIssueRunner({ config, github, notifier, factoryId, repoRoot, shouldPause: isClaudePaused })
+        : new FakeIssueRunner('success')),
     canStartNewIssue,
     isClaudePaused,
     maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
+    issueFilter,
   });
 
   // Cleanup: stop poller, flush event log

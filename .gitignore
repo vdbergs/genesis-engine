@@ -24,3 +24,7 @@ Thumbs.db
 # Playwright
 test-results/
 playwright-report/
+
+# Genesis runtime: issue worktrees and run state
+.genesis/
+.state/

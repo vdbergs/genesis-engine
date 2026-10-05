@@ -51,6 +51,8 @@ async function main(): Promise<void> {
     let configPath: string | undefined;
     let once = false;
     let fakeGitHub = false;
+    const onlyIssues = new Set<number>();
+    let onlyLabel: string | undefined;
     for (let i = 1; i < args.length; i += 1) {
       if (args[i] === '--config' && i + 1 < args.length) {
         configPath = args[i + 1];
@@ -59,6 +61,18 @@ async function main(): Promise<void> {
         once = true;
       } else if (args[i] === '--fake-github') {
         fakeGitHub = true;
+      } else if (args[i] === '--issue' && i + 1 < args.length) {
+        const n = Number(args[i + 1]);
+        if (!Number.isInteger(n) || n <= 0) {
+          process.stderr.write(`--issue needs an issue number, got "${args[i + 1]}"\n`);
+          process.exitCode = 1;
+          return;
+        }
+        onlyIssues.add(n);
+        i += 1;
+      } else if (args[i] === '--label' && i + 1 < args.length) {
+        onlyLabel = args[i + 1];
+        i += 1;
       }
     }
 
@@ -71,11 +85,15 @@ async function main(): Promise<void> {
         factoryId: 'default',
         stateDir,
         useRealGitHub: !fakeGitHub,
+        issueFilter: (issue) =>
+          (onlyIssues.size === 0 || onlyIssues.has(issue.number)) &&
+          (onlyLabel === undefined || issue.labels.includes(onlyLabel)),
       });
 
       if (once) {
-        // For --once, tick once then clean up
+        // For --once, pick one issue, let it run to the end, then clean up.
         await runLoop.tickOnce();
+        await runLoop.waitForIdle();
         await cleanup();
         process.exitCode = 0;
       } else {

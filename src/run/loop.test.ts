@@ -495,4 +495,67 @@ describe('RunLoop', () => {
       expect(outcome).toBe('failure');
     });
   });
+  describe('issue filter and waitForIdle (go-live)', () => {
+    const issue = (number: number, labels: string[] = []): GitHubIssue => ({
+      number,
+      title: `Issue ${number}`,
+      body: '',
+      labels,
+      state: 'open',
+    } as unknown as GitHubIssue);
+
+    it('only picks issues that pass the filter', async () => {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(1), issue(2, ['genesis']), issue(3)]);
+      const run = vi.fn(async () => 'success' as const);
+      const loop = new RunLoop({
+        factoryId: 'f',
+        github: mockGitHub,
+        runner: { run },
+        canStartNewIssue,
+        isClaudePaused,
+        maxConcurrent: 1,
+        issueFilter: (i) => i.labels.includes('genesis'),
+      });
+
+      await loop.tickOnce();
+      await loop.waitForIdle(5);
+
+      expect(run).toHaveBeenCalledTimes(1);
+      expect((run.mock.calls[0] as unknown as [GitHubIssue])[0].number).toBe(2);
+    });
+
+    it('picks nothing when no issue passes the filter', async () => {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(1), issue(3)]);
+      const run = vi.fn(async () => 'success' as const);
+      const loop = new RunLoop({
+        factoryId: 'f',
+        github: mockGitHub,
+        runner: { run },
+        canStartNewIssue,
+        isClaudePaused,
+        maxConcurrent: 1,
+        issueFilter: (i) => i.number === 99,
+      });
+
+      await loop.tickOnce();
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it('waitForIdle resolves only after the running issue finishes', async () => {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(7)]);
+      let finish: () => void = () => {};
+      const run = vi.fn(() => new Promise<'success'>((resolve) => { finish = () => resolve('success'); }));
+      const loop = new RunLoop({ factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused, maxConcurrent: 1 });
+
+      await loop.tickOnce();
+      let idle = false;
+      const waiting = loop.waitForIdle(5).then(() => { idle = true; });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(idle).toBe(false);
+
+      finish();
+      await waiting;
+      expect(idle).toBe(true);
+    });
+  });
 });

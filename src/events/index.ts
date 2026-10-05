@@ -43,12 +43,13 @@ export class EventLog {
   }
 
   /**
-   * Record an event as a single JSON line in today's file.
-   * Creates the state directory and file if missing.
+   * Record an event as a single JSON line in the file for the event's own day
+   * (UTC, from its timestamp), so an event lands on the day it happened even
+   * when it is written later. Creates the state directory and file if missing.
    */
   record(event: Event): void {
-    const now = new Date();
-    const dateStr = now.toISOString().split('T')[0]; // YYYY-MM-DD
+    const when = typeof event.timestamp === 'number' ? new Date(event.timestamp) : new Date();
+    const dateStr = when.toISOString().split('T')[0]; // YYYY-MM-DD
     const filename = `${this.filenamePrefix}.${dateStr}.jsonl`;
     const filePath = join(this.stateDir, filename);
 

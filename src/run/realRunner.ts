@@ -1,0 +1,113 @@
+/**
+ * The real issue runner for `genesis run`: {@link runIssue} wired to config.
+ *
+ * - One provider routes each request to its model key's backend (Claude on the
+ *   Agent SDK or API key, OpenCode, Ollama) through {@link createProvider}.
+ * - Worker rounds on a Claude model run as an Agent SDK session in the worktree
+ *   when `claude_auth` is `subscription` (the default), because that provider is
+ *   single-shot with no tools; other models use the tool-loop worker.
+ * - Worktrees live under `<repoRoot>/.genesis/worktrees`.
+ */
+
+import { join } from 'node:path';
+import type { GenesisConfig, TierName } from '../config/types.js';
+import type { GitHubClient, GitHubIssue } from '../github/types.js';
+import type { Notifier } from '../notify/index.js';
+import { WorktreeManager } from '../git/worktrees.js';
+import { createClaudeBackends, createProvider, type ProviderBackends } from '../providers/registry.js';
+import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
+import { runAgentWorker } from '../roles/agentWorker.js';
+import { runWorker } from '../roles/worker.js';
+import { runIssue, type IssueWorkspace, type RunIssueParams, type WorkerFn } from '../runner/issueRunner.js';
+import type { IssueRunner, Outcome } from './loop.js';
+
+/** Routes each request to the provider for its model key, built once per key. */
+export class RoutingProvider implements ModelProvider {
+  private readonly byKey = new Map<string, ModelProvider>();
+
+  constructor(
+    private readonly config: GenesisConfig,
+    private readonly backends: ProviderBackends,
+  ) {}
+
+  complete(request: ModelRequest): Promise<ModelResponse> {
+    let provider = this.byKey.get(request.model);
+    if (provider === undefined) {
+      provider = createProvider(request.model, this.config, this.backends, { compression: this.config.compression });
+      this.byKey.set(request.model, provider);
+    }
+    return provider.complete(request);
+  }
+}
+
+/** Claude model keys and IDs from config, for the Agent SDK worker. */
+function claudeModels(config: GenesisConfig): Record<string, { id: string }> {
+  const models: Record<string, { id: string }> = {};
+  for (const [key, entry] of Object.entries(config.models)) {
+    if (entry.provider === 'claude') models[key] = { id: entry.id };
+  }
+  return models;
+}
+
+/** Picks the worker implementation for each round's model. */
+export function chooseWorker(config: GenesisConfig): WorkerFn {
+  const useAgentSdk = config.claude_auth !== 'api_key';
+  const models = claudeModels(config);
+  return (params) => {
+    const isClaude = config.models[params.roleConfig.model]?.provider === 'claude';
+    if (isClaude && useAgentSdk) {
+      return runAgentWorker({
+        ...params,
+        config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
+      });
+    }
+    return runWorker(params);
+  };
+}
+
+export interface RealIssueRunnerOptions {
+  config: GenesisConfig;
+  github: GitHubClient;
+  notifier: Notifier;
+  factoryId: string;
+  /** Main checkout the worktrees branch from. */
+  repoRoot: string;
+  /** True when the run must stop (usage pause). Checked between rounds. */
+  shouldPause: () => boolean;
+  tier?: TierName;
+  /** Overrides for tests. */
+  workspace?: IssueWorkspace;
+  provider?: ModelProvider;
+  worker?: WorkerFn;
+  run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
+}
+
+/** The loop's {@link IssueRunner}, backed by {@link runIssue}. */
+export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRunner {
+  const { config, github, notifier, factoryId, repoRoot, shouldPause, tier = 'silver' } = options;
+  const workspace =
+    options.workspace ?? new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees') });
+  const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config));
+  const worker = options.worker ?? chooseWorker(config);
+  const run = options.run ?? runIssue;
+
+  return {
+    async run(issue: GitHubIssue, signal: AbortSignal): Promise<Outcome> {
+      const result = await run({
+        issue,
+        config,
+        github,
+        provider,
+        worktreeManager: workspace,
+        tier,
+        stop: signal,
+        guard: async () => shouldPause(),
+        notify: (message) => notifier.send({ type: 'needs_you', factory: factoryId, issue: issue.number, summary: message }),
+        testCommand: 'test',
+        worker,
+      });
+      console.log(`Issue #${issue.number}: ${result.outcome} (${result.message})`);
+      return result.outcome === 'merged' ? 'success' : 'failure';
+    },
+  };
+}
