@@ -21,6 +21,7 @@ describe('World snapshot', () => {
   describe('buildSnapshot', () => {
     it('returns a snapshot with correct shape', () => {
       const deps: SnapshotDeps = {
+        raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
         factoryStore: {
           factories: {
             'owner/test-repo': {
@@ -61,6 +62,7 @@ describe('World snapshot', () => {
     it('puts summaries from the summariser on the matching agents', () => {
       const summary = { text: 'Running the tests.', updatedAt: 5 };
       const snapshot = buildSnapshot({
+        raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
         factoryStore: {
           factories: { 'owner/test-repo': { id: 'owner/test-repo', isOpen: true } },
         } as unknown as FactoryStoreState,
@@ -89,6 +91,7 @@ describe('World snapshot', () => {
 
     it('builds factories from factory store', () => {
       const deps: SnapshotDeps = {
+        raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
         factoryStore: {
           factories: {
             'owner/repo-1': {
@@ -136,6 +139,7 @@ describe('World snapshot', () => {
 
     it('includes zones and agents for each factory', () => {
       const deps: SnapshotDeps = {
+        raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
         factoryStore: {
           factories: {
             'owner/test': {
@@ -182,6 +186,7 @@ describe('World snapshot', () => {
     it('maps events from event log', () => {
       const nowMs = Date.now();
       const deps: SnapshotDeps = {
+        raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
         factoryStore: { factories: {} } as unknown as FactoryStoreState,
         usageLimits: {
           weeklyLimit: 0.5,
@@ -226,6 +231,7 @@ describe('World snapshot', () => {
 
     it('includes usage metrics', () => {
       const deps: SnapshotDeps = {
+        raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
         factoryStore: { factories: {} } as unknown as FactoryStoreState,
         usageLimits: {
           weeklyLimit: 0.75,

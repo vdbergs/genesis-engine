@@ -10,8 +10,8 @@ export interface LimitPrompt {
 
 /**
  * Modal shown while usage says awaiting-CEO: raise the weekly limit or keep the factories
- * closed until reset. Esc dismisses it for now (the paused badge stays); it returns when
- * the awaiting state starts again.
+ * closed until reset. Esc dismisses it for now (the paused badge stays and `reopen()` brings
+ * it back); later usage updates do not reopen it, only a new awaiting state does.
  */
 export function mountLimitPrompt(
   root: HTMLElement,
@@ -36,12 +36,12 @@ export function mountLimitPrompt(
   body.append(title, message, options, error);
   dialog.append(body);
 
-  let wasAwaiting = false;
+  let dismissed = false;
   let sending = false;
 
   const modal = makeModal(dialog, backdrop, {
     onEscape: () => {
-      wasAwaiting = false;
+      dismissed = true;
       modal.close();
     },
   });
@@ -67,6 +67,8 @@ export function mountLimitPrompt(
     disableButtons(true);
     try {
       await sink.send(command);
+      // Keep-closed leaves the state awaiting; the badge brings this back.
+      dismissed = true;
       modal.close();
     } catch (err) {
       sending = false;
@@ -79,12 +81,11 @@ export function mountLimitPrompt(
     const usage = store.getState().usage;
     const awaiting = usage?.awaitingCEO === true;
     if (!usage || !awaiting) {
-      wasAwaiting = false;
+      dismissed = false;
       modal.close();
       return;
     }
-    if (wasAwaiting) return;
-    wasAwaiting = true;
+    if (dismissed || modal.isOpen()) return;
     clearError();
     sending = false;
     message.textContent = `Claude work stopped at ${Math.round(usage.currentLimit * 100)}% of the week. Raise the limit or keep it closed until reset.`;
@@ -114,7 +115,7 @@ export function mountLimitPrompt(
 
   return {
     reopen() {
-      wasAwaiting = false;
+      dismissed = false;
       sync();
     },
     destroy() {

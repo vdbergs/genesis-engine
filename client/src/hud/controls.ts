@@ -1,5 +1,5 @@
 import type { WorldCommand } from '@world/commands';
-import type { Factory, FactoryTier, Usage, WorldEvent } from '@world/types';
+import type { Factory, FactoryTier, WorldEvent } from '@world/types';
 import type { EscalationConfig, TiersConfig } from '@config/types';
 import { capIndexFor, terminalIndex } from '../../../src/escalation/ladder';
 
@@ -15,8 +15,6 @@ export const loggingSink: CommandSink = {
     return Promise.resolve({ ok: true, events: [] });
   },
 };
-
-export const DEFAULT_RAISE_OPTIONS = [0.6, 0.7, 0.8, 0.9, 0.99];
 
 export const factorySwitchCommand = (factoryId: string, open: boolean): WorldCommand => ({
   type: open ? 'factory.open' : 'factory.close',
@@ -44,11 +42,6 @@ export const retryCommand = (
   rungIndex: number,
   tier: FactoryTier,
 ): WorldCommand => ({ type: 'needsYou.retry', issueNumber, rungIndex, tier });
-
-/** Raise options above the current limit. */
-export function raiseOptions(usage: Usage, options: number[] = DEFAULT_RAISE_OPTIONS): number[] {
-  return options.filter((o) => o > usage.currentLimit);
-}
 
 export interface RungOption {
   index: number;

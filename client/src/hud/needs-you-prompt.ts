@@ -81,6 +81,7 @@ export function mountNeedsYouPrompt(
       await sink.send(command);
       dismissed.add(issue);
       current = null;
+      sending = false;
       modal.close();
     } catch (err) {
       sending = false;
@@ -134,6 +135,16 @@ export function mountNeedsYouPrompt(
       summary.textContent = item.summary;
       showError(err instanceof Error ? err.message : String(err));
       rungs.replaceChildren();
+      const again = el('button', {
+        cls: 'ge-needsyou-rung',
+        testid: 'needsyou-reload',
+        text: 'Try again',
+      });
+      again.addEventListener('click', () => {
+        modal.close();
+        void sync();
+      });
+      rungs.append(again);
       modal.open();
     }
   };

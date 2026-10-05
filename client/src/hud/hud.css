@@ -1041,6 +1041,22 @@
   transform: none;
 }
 
+/* Command errors: shown in place; empty ones take no room */
+.ge-limit-error,
+.ge-needsyou-error,
+.ge-confirm-error,
+.ge-factory-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #ff8a80;
+}
+.ge-limit-error:empty,
+.ge-needsyou-error:empty,
+.ge-confirm-error:empty,
+.ge-factory-error:empty {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ge-btn:hover:not(:disabled),
   .ge-hq-btn:hover,

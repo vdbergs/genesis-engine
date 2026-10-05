@@ -55,6 +55,9 @@ export function mountFactoryPanel(
   const toggleText = el('span');
   toggleLabel.append(toggle, toggleText);
 
+  const error = el('p', { cls: 'ge-factory-error', testid: 'factory-error' });
+  error.setAttribute('role', 'alert');
+
   const issues = el('ul', { cls: 'ge-factory-issues-list', testid: 'factory-issues' });
   const dock = el('ul', { cls: 'ge-factory-dock-list', testid: 'factory-dock' });
   const section = (heading: string, body: HTMLElement): HTMLElement => {
@@ -67,6 +70,7 @@ export function mountFactoryPanel(
   content.append(
     section('Factory', info),
     toggleLabel,
+    error,
     section('Current issues', issues),
     section('Dock queue', dock),
   );
@@ -130,9 +134,19 @@ export function mountFactoryPanel(
 
   toggle.addEventListener('change', () => {
     if (!factoryId) return;
-    void sink.send(factorySwitchCommand(factoryId, toggle.checked));
-    // State changes only when the server's events come back.
-    render();
+    const id = factoryId;
+    toggle.disabled = true;
+    error.textContent = '';
+    sink
+      .send(factorySwitchCommand(id, toggle.checked))
+      .catch((err: unknown) => {
+        error.textContent = err instanceof Error ? err.message : String(err);
+      })
+      .finally(() => {
+        toggle.disabled = false;
+        // State changes only when the server's events come back; until then show the real one.
+        if (!panel.hidden && factoryId === id) render();
+      });
   });
   closeBtn.addEventListener('click', () => close());
   const unsubscribe = store.subscribe('factories', () => {
@@ -148,6 +162,7 @@ export function mountFactoryPanel(
           : (returnFocusTo ?? null);
       document.addEventListener('keydown', onKey);
     }
+    if (factoryId !== id) error.textContent = '';
     factoryId = id;
     panel.hidden = false;
     render();

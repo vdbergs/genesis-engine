@@ -235,7 +235,16 @@ import.meta.hot?.dispose(() => referencesPanel.destroy());
 const agentPanel = mountAgentPanel(hudRoot, worldData.store, canvas);
 
 // Factory panel, HQ controls and the limit / needs-you prompts send commands through the data layer.
-const sink: CommandSink = { send: (command) => worldData.sendCommand(command) };
+const sink: CommandSink = {
+  // A refused command resolves with `ok: false`; the panels treat it as a failed send.
+  send: async (command) => {
+    const result = await worldData.sendCommand(command);
+    if (result && result.ok === false) {
+      throw new Error(`${result.error.command}: ${result.error.reason}`);
+    }
+    return result;
+  },
+};
 const factoryPanel = mountFactoryPanel(hudRoot, worldData.store, sink, canvas);
 const hqPanel = mountHqPanel(hudRoot, worldData.store, sink, (id) => {
   worldManager.select(id);

@@ -5,6 +5,8 @@ import { limitReachedSnapshot, quietSnapshot } from '@world/fixtures';
 import type { WorldSnapshot } from '@world/types';
 import { WorldStore } from '../data/store';
 import { mountLimitPrompt } from './limit-prompt';
+import { mountFactoryPanel } from './factory-panel';
+import { mountHqPanel } from './hq-panel';
 import { mountNeedsYouPrompt } from './needs-you-prompt';
 
 const flush = async (): Promise<void> => {
@@ -65,6 +67,20 @@ describe('limit prompt', () => {
     prompt.reopen();
     expect(dialog.hidden).toBe(false);
   });
+
+  it('stays dismissed through later usage updates, and returns on a new awaiting state', () => {
+    const store = new WorldStore();
+    store.applySnapshot(awaiting([0.7]));
+    mountLimitPrompt(root, store, { send: vi.fn() });
+    const dialog = q(root, 'limit-prompt')!;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(dialog.hidden).toBe(true);
+    store.applySnapshot(awaiting([0.7]));
+    expect(dialog.hidden).toBe(true);
+    store.applySnapshot(quietSnapshot);
+    store.applySnapshot(awaiting([0.7]));
+    expect(dialog.hidden).toBe(false);
+  });
 });
 
 describe('needs-you prompt', () => {
@@ -110,5 +126,38 @@ describe('needs-you prompt', () => {
     await flush();
     expect(send).toHaveBeenCalledTimes(2);
     expect(q(root, 'needsyou-prompt')!.hidden).toBe(true);
+  });
+});
+
+describe('command failures in the panels', () => {
+  it('HQ confirm stays open with the error when the send fails, and closes on retry', async () => {
+    const store = new WorldStore();
+    store.applySnapshot(quietSnapshot);
+    const send = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce({});
+    mountHqPanel(root, store, { send }, () => undefined);
+    click(root, 'hq-close-all');
+    click(root, 'hq-confirm-yes');
+    await flush();
+    expect(q(root, 'hq-confirm')!.hidden).toBe(false);
+    expect(q(root, 'hq-confirm-error')!.textContent).toContain('down');
+    click(root, 'hq-confirm-yes');
+    await flush();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(q(root, 'hq-confirm')!.hidden).toBe(true);
+  });
+
+  it('factory switch shows the error and keeps the real state when the send fails', async () => {
+    const store = new WorldStore();
+    store.applySnapshot(quietSnapshot);
+    const factory = quietSnapshot.factories[0]!;
+    const send = vi.fn().mockRejectedValue(new Error('refused'));
+    const panel = mountFactoryPanel(root, store, { send });
+    panel.open(factory.id, { focus: false });
+    const toggle = q(root, 'factory-switch') as HTMLInputElement;
+    toggle.checked = !factory.isOpen;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    expect(q(root, 'factory-error')!.textContent).toContain('refused');
+    expect(toggle.checked).toBe(factory.isOpen);
   });
 });

@@ -37,8 +37,10 @@ export function mountHqPanel(
   const no = el('button', { cls: 'ge-confirm-no', testid: 'hq-confirm-no', text: 'Cancel' });
   const buttons = el('div', { cls: 'ge-confirm-buttons' });
   buttons.append(yes, no);
+  const error = el('p', { cls: 'ge-confirm-error', testid: 'hq-confirm-error' });
+  error.setAttribute('role', 'alert');
   const body = el('div', { cls: 'ge-modal-content' });
-  body.append(confirmTitle, buttons);
+  body.append(confirmTitle, buttons, error);
   dialog.append(body);
 
   const modal = makeModal(dialog, backdrop);
@@ -46,6 +48,7 @@ export function mountHqPanel(
 
   const ask = (open: boolean): void => {
     pending = open;
+    error.textContent = '';
     confirmTitle.textContent = open ? 'Open all factories?' : 'Close all factories?';
     modal.open();
     // Focus the safe choice first.
@@ -54,10 +57,26 @@ export function mountHqPanel(
   openAll.addEventListener('click', () => ask(true));
   closeAll.addEventListener('click', () => ask(false));
   no.addEventListener('click', () => modal.close());
+  let sending = false;
   yes.addEventListener('click', () => {
-    if (pending !== null) void sink.send(bulkCommand(pending));
-    pending = null;
-    modal.close();
+    if (pending === null || sending) return;
+    sending = true;
+    yes.disabled = true;
+    error.textContent = '';
+    // Close only once the command went through; on failure keep the dialog so it can be retried.
+    sink
+      .send(bulkCommand(pending))
+      .then(() => {
+        pending = null;
+        modal.close();
+      })
+      .catch((err: unknown) => {
+        error.textContent = err instanceof Error ? err.message : String(err);
+      })
+      .finally(() => {
+        sending = false;
+        yes.disabled = false;
+      });
   });
 
   // Rows are kept per factory so a state change never drops the keyboard focus.

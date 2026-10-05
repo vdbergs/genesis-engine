@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EscalationConfig, TiersConfig } from '@config/types';
-import type { Factory, Usage, WorldEvent } from '@world/types';
+import type { Factory, WorldEvent } from '@world/types';
 import {
   bulkCommand,
   dismissCommand,
@@ -9,7 +9,6 @@ import {
   keepClosedCommand,
   pendingNeedsYou,
   raiseCommand,
-  raiseOptions,
   retryCommand,
   retryRungs,
 } from './controls';
@@ -67,13 +66,6 @@ describe('commands', () => {
       rungIndex: 1,
       tier: 'gold',
     });
-  });
-});
-
-describe('raiseOptions', () => {
-  it('offers only options above the current limit', () => {
-    expect(raiseOptions({ currentLimit: 0.5 } as Usage)).toEqual([0.6, 0.7, 0.8, 0.9, 0.99]);
-    expect(raiseOptions({ currentLimit: 0.8 } as Usage)).toEqual([0.9, 0.99]);
   });
 });
 
