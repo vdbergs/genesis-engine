@@ -40,6 +40,37 @@ describe('clutterCount', () => {
     expect(clutterCount(0.7)).toBe(MAX_CLUTTER);
     expect(clutterCount(1)).toBe(MAX_CLUTTER);
   });
+
+  it('returns specific counts at key context fill levels', () => {
+    expect(clutterCount(0.0)).toBe(0);
+    expect(clutterCount(0.3)).toBe(0);
+    expect(clutterCount(0.5)).toBeGreaterThan(0);
+    expect(clutterCount(0.5)).toBeLessThan(MAX_CLUTTER);
+    expect(clutterCount(0.7)).toBe(MAX_CLUTTER);
+    expect(clutterCount(1.0)).toBe(MAX_CLUTTER);
+  });
+
+  it('gives the same count for the same fill on multiple calls', () => {
+    const fills = [0, 0.25, 0.3, 0.5, 0.7, 1];
+    for (const fill of fills) {
+      expect(clutterCount(fill)).toBe(clutterCount(fill));
+    }
+  });
+
+  it('keeps the first n pieces when going from n to n+1 pieces', () => {
+    const fill1 = 0.35;
+    const fill2 = 0.55;
+    const count1 = clutterCount(fill1);
+    const count2 = clutterCount(fill2);
+    expect(count2).toBeGreaterThan(count1);
+
+    const slots1 = Array.from({ length: count1 }, (_, i) => clutterSlot(i));
+    const slots2 = Array.from({ length: count2 }, (_, i) => clutterSlot(i));
+
+    for (let i = 0; i < count1; i++) {
+      expect(slots2[i]).toEqual(slots1[i]);
+    }
+  });
 });
 
 describe('clutterSlot', () => {
