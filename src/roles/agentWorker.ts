@@ -247,6 +247,8 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
       },
       maxTurns: turnLimit - turns,
       settingSources: [],
+      // No auto-memory: a worktree's memory folder is the main project's, shared with the owner's sessions.
+      settings: { autoMemoryEnabled: false },
       systemPrompt: { type: 'preset', preset: 'claude_code', append: systemPrompt },
       env: buildAgentEnv(config.proxyUrl, config.auth, params.env, 'engineer'),
       abortController,
@@ -368,6 +370,7 @@ export async function runAgentPlanner(params: RunAgentPlannerParams): Promise<st
     },
     maxTurns: params.maxTurns ?? 15,
     settingSources: [],
+    settings: { autoMemoryEnabled: false },
     systemPrompt: { type: 'preset', preset: 'claude_code', append: params.system },
     env: buildAgentEnv(config.proxyUrl, config.auth, params.env, 'planner'),
   };
