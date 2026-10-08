@@ -8,6 +8,7 @@ import type { GitHubIssue } from '../github/types.js';
 import type { LayaDecider } from '../providers/local-systemone.js';
 import { ProviderError } from '../providers/types.js';
 import type { LayaDecisionLog } from './laya-log.js';
+import type { LiveDecisions } from './spot-check.js';
 
 const TIERS: TierName[] = ['bronze', 'silver', 'gold'];
 
@@ -26,13 +27,24 @@ export interface RouteOptions {
   tier: TierName;
   roles: RoleName[];
   log?: LayaDecisionLog;
+  /** Live routing: Laya decides whatever `authoritative` says, and the cloud model is only the fallback and the spot-check. */
+  live?: LiveDecisions;
 }
 
 export async function routeIssue(issue: GitHubIssue, options: RouteOptions): Promise<RouteResult> {
   const { decider, settings, tier, roles, log } = options;
   const text = `Ticket: ${issue.title}\n\n${issue.body}`;
+  const live = options.live && !options.live.guard.isShadowed('routing') ? options.live : undefined;
+  const askCloud = async (): Promise<RouteResult & { role: RoleName }> => {
+    const [role, level] = await Promise.all([
+      live!.cloud(`Which role should handle this ticket? ${text}`, roles),
+      live!.cloud(`Which model tier should handle this ticket? ${text}`, TIERS),
+    ]);
+    return { role: role as RoleName, tier: level as TierName, decidedBy: 'claude', fallback: false };
+  };
   let result: RouteResult;
   let detail: string;
+  let spotChecked = false;
   try {
     const [role, level] = await Promise.all([
       decider.decide({ kind: 'choice', question: `Which role should handle this ticket? ${text}`, options: roles }),
@@ -47,8 +59,19 @@ export async function routeIssue(issue: GitHubIssue, options: RouteOptions): Pro
       throw new ProviderError('ProviderError', 'Laya chose a role or tier outside the options');
     }
     detail = `role ${chosenRole} (${role.probability.toFixed(2)}), tier ${chosenTier} (${level.probability.toFixed(2)})`;
-    if (settings.authoritative) {
+    if (live || settings.authoritative) {
       result = { role: chosenRole, tier: chosenTier, decidedBy: 'laya', fallback: false };
+      if (live) {
+        const checked = await live.spotCheck.sample('routing', `${chosenRole}/${chosenTier}`, async () => {
+          const cloud = await askCloud();
+          return `${cloud.role}/${cloud.tier}`;
+        });
+        spotChecked = checked.sampled;
+        if (checked.drifted) {
+          live.guard.flipToShadow('routing');
+          detail = `${detail}; spot-check drifted, routing is back in shadow`;
+        }
+      }
     } else {
       // Not authoritative: Laya is only logged, today's tier stands.
       result = { tier, decidedBy: 'claude', fallback: false };
@@ -58,7 +81,22 @@ export async function routeIssue(issue: GitHubIssue, options: RouteOptions): Pro
     if (!(error instanceof ProviderError)) throw error;
     result = { tier, decidedBy: 'claude', fallback: true };
     detail = `unavailable (${error.message}), keeping tier ${tier}`;
+    if (live) {
+      try {
+        const cloud = await askCloud();
+        result = { ...cloud, fallback: true };
+        detail = `unavailable (${error.message}), cloud chose role ${cloud.role}, tier ${cloud.tier}`;
+      } catch (cloudError) {
+        if (!(cloudError instanceof ProviderError)) throw cloudError;
+        detail = `unavailable (${error.message}), cloud failed too (${cloudError.message}), keeping tier ${tier}`;
+      }
+    }
   }
-  await log?.({ role: 'routing', fallback: result.fallback, detail });
+  await log?.({
+    role: 'routing',
+    fallback: result.fallback,
+    detail,
+    ...(live && { model: settings.model, spotChecked, mode: 'live' as const }),
+  });
   return result;
 }

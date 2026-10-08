@@ -7,7 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as clientFactory from '../providers/client-factory.js';
 import { ShadowStore, type ShadowKind, type ShadowRow } from '../dispatcher/shadow.js';
-import { parseLayaReportArgs, runLayaMode, runLayaReport, type LayaReportOptions } from './laya.js';
+import { loadConfig } from '../config/index.js';
+import { parseLayaReportArgs, runLayaMode, runLayaReport, runLayaStatus, type LayaReportOptions } from './laya.js';
 
 vi.mock('../providers/client-factory.js', () => ({
   createLocalModelClient: vi.fn(),
@@ -215,8 +216,8 @@ describe('genesis laya report', () => {
 describe('runLayaMode', () => {
   const shipped = readFileSync(join(process.cwd(), 'genesis.config.yaml'), 'utf8');
 
-  function setup(samples: number, agreed: number): { configPath: string; dbPath: string; lines: string[] } {
-    const rows = Array.from({ length: samples }, (_, i) => row(i + 1, i < agreed, 'triage', '2026-10-01T00:00:00Z'));
+  function setup(samples: number, agreed: number, kind: ShadowKind = 'triage'): { configPath: string; dbPath: string; lines: string[] } {
+    const rows = Array.from({ length: samples }, (_, i) => row(i + 1, i < agreed, kind, '2026-10-01T00:00:00Z'));
     const configPath = join(mkdtempSync(join(tmpdir(), 'laya-mode-')), 'genesis.config.yaml');
     writeFileSync(configPath, shipped);
     return { configPath, dbPath: seed(rows), lines: [] };
@@ -228,7 +229,7 @@ describe('runLayaMode', () => {
 
   it('refuses live below the agreement threshold, giving the rate and the threshold', () => {
     const { configPath, dbPath, lines } = setup(100, 80);
-    runLayaMode('live', configPath, dbPath, (line) => lines.push(line));
+    runLayaMode('triage', 'live', configPath, dbPath, (line) => lines.push(line));
     expect(lines.join(' ')).toMatch(/80\.0%.*90\.0%/);
     expect(process.exitCode).toBe(1);
     expect(readFileSync(configPath, 'utf8')).toBe(shipped);
@@ -236,7 +237,7 @@ describe('runLayaMode', () => {
 
   it('refuses live with too few samples even at 100% agreement', () => {
     const { configPath, dbPath, lines } = setup(10, 10);
-    runLayaMode('live', configPath, dbPath, (line) => lines.push(line));
+    runLayaMode('triage', 'live', configPath, dbPath, (line) => lines.push(line));
     expect(lines.join(' ')).toMatch(/10 samples.*50/);
     expect(process.exitCode).toBe(1);
     expect(readFileSync(configPath, 'utf8')).toBe(shipped);
@@ -244,18 +245,102 @@ describe('runLayaMode', () => {
 
   it('writes live when the gate passes, and shadow always switches back', () => {
     const { configPath, dbPath, lines } = setup(50, 50);
-    runLayaMode('live', configPath, dbPath, (line) => lines.push(line));
+    runLayaMode('triage', 'live', configPath, dbPath, (line) => lines.push(line));
     expect(process.exitCode).toBeUndefined();
     expect(readFileSync(configPath, 'utf8')).toMatch(/triage_mode: live/);
 
-    runLayaMode('shadow', configPath, join(tmpdir(), 'no-such-laya.db'), (line) => lines.push(line));
+    runLayaMode('triage', 'shadow', configPath, join(tmpdir(), 'no-such-laya.db'), (line) => lines.push(line));
     expect(readFileSync(configPath, 'utf8')).toMatch(/triage_mode: shadow/);
   });
 
-  it('rejects an unknown mode', () => {
+  it('rejects an unknown mode or kind', () => {
     const { configPath, dbPath, lines } = setup(1, 1);
-    runLayaMode('maybe', configPath, dbPath, (line) => lines.push(line));
+    runLayaMode('triage', 'maybe', configPath, dbPath, (line) => lines.push(line));
+    runLayaMode('planning', 'live', configPath, dbPath, (line) => lines.push(line));
     expect(lines[0]).toMatch(/usage/);
+    expect(lines[1]).toMatch(/usage/);
     expect(process.exitCode).toBe(1);
+  });
+
+  it('refuses live routing below the threshold and leaves routing in shadow', () => {
+    const { configPath, dbPath, lines } = setup(100, 60, 'routing');
+    runLayaMode('routing', 'live', configPath, dbPath, (line) => lines.push(line));
+    expect(lines.join(' ')).toMatch(/Not switching routing to live.*60\.0%.*90\.0%/);
+    expect(process.exitCode).toBe(1);
+    expect(loadConfig(configPath).local.laya?.routing_mode ?? 'shadow').toBe('shadow');
+  });
+
+  it('turns routing live above the threshold', () => {
+    const { configPath, dbPath, lines } = setup(100, 95, 'routing');
+    runLayaMode('routing', 'live', configPath, dbPath, (line) => lines.push(line));
+    expect(process.exitCode).toBeUndefined();
+    expect(loadConfig(configPath).local.laya?.routing_mode).toBe('live');
+    expect(lines).toEqual(['Routing mode is now live']);
+  });
+
+  it('turns pass/fail and routing live independently', () => {
+    const rows = [
+      ...Array.from({ length: 60 }, (_, i) => row(i + 1, true, 'routing', '2026-10-01T00:00:00Z')),
+      ...Array.from({ length: 60 }, (_, i) => row(i + 100, true, 'pass_fail', '2026-10-01T00:00:00Z')),
+    ];
+    const dbPath = seed(rows);
+    const configPath = join(mkdtempSync(join(tmpdir(), 'laya-mode-')), 'genesis.config.yaml');
+    writeFileSync(configPath, shipped);
+    const lines: string[] = [];
+
+    runLayaMode('passfail', 'live', configPath, dbPath, (line) => lines.push(line));
+    let laya = loadConfig(configPath).local.laya;
+    expect(laya?.passfail_mode).toBe('live');
+    expect(laya?.routing_mode ?? 'shadow').toBe('shadow');
+
+    runLayaMode('routing', 'live', configPath, dbPath, (line) => lines.push(line));
+    laya = loadConfig(configPath).local.laya;
+    expect(laya?.routing_mode).toBe('live');
+    expect(laya?.passfail_mode).toBe('live');
+    expect(laya?.triage_mode ?? 'shadow').toBe('shadow');
+  });
+});
+
+describe('runLayaStatus', () => {
+  const shipped = readFileSync(join(process.cwd(), 'genesis.config.yaml'), 'utf8');
+
+  function configAt(): string {
+    const configPath = join(mkdtempSync(join(tmpdir(), 'laya-status-')), 'genesis.config.yaml');
+    writeFileSync(configPath, shipped);
+    return configPath;
+  }
+
+  afterEach(() => {
+    process.exitCode = undefined;
+  });
+
+  it('lists triage, routing and passfail with each mode and rate', () => {
+    const rows = [
+      ...Array.from({ length: 50 }, (_, i) => row(i + 1, i < 47, 'triage', '2026-10-01T00:00:00Z')),
+      ...Array.from({ length: 4 }, (_, i) => row(i + 100, i < 2, 'routing', '2026-10-01T00:00:00Z')),
+      ...Array.from({ length: 50 }, (_, i) => row(i + 200, true, 'pass_fail', '2026-10-01T00:00:00Z')),
+    ];
+    const dbPath = seed(rows);
+    const configPath = configAt();
+    const lines: string[] = [];
+    runLayaMode('triage', 'live', configPath, dbPath, () => undefined);
+    runLayaMode('passfail', 'live', configPath, dbPath, () => undefined);
+
+    runLayaStatus(configPath, dbPath, (line) => lines.push(line));
+    expect(lines).toEqual([
+      'Triage: live, agreement 94.0% (50 samples)',
+      'Routing: shadow, agreement 50.0% (4 samples)',
+      'Pass/fail: live, agreement 100.0% (50 samples)',
+    ]);
+  });
+
+  it('still lists all three kinds when the store is empty', () => {
+    const lines: string[] = [];
+    runLayaStatus(configAt(), join(tmpdir(), 'no-such-laya.db'), (line) => lines.push(line));
+    expect(lines).toEqual([
+      'Triage: shadow, no samples yet',
+      'Routing: shadow, no samples yet',
+      'Pass/fail: shadow, no samples yet',
+    ]);
   });
 });

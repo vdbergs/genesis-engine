@@ -280,6 +280,10 @@ export interface LayaConfig {
   shadow?: boolean;
   /** `shadow` (default): the cloud model's triage counts. `live`: Laya's counts, and the cloud is the fallback. */
   triage_mode?: 'shadow' | 'live';
+  /** Same switch for routing; going live needs that kind's agreement gate. Default `shadow`. */
+  routing_mode?: 'shadow' | 'live';
+  /** Same switch for pass/fail, independent of routing. Default `shadow`. */
+  passfail_mode?: 'shadow' | 'live';
   /** Triage agreement (0 to 1) the shadow report must show before `live` is allowed; default 0.9. */
   live_min_agreement?: number;
   /** Triage samples the shadow report must hold before `live` is allowed; default 50. */

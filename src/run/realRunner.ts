@@ -12,7 +12,14 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { GenesisConfig, RoleName, TierName } from '../config/types.js';
+import type { GenesisConfig, LayaConfig, RoleName, TierName } from '../config/types.js';
+import { resolveConfigPath } from '../config/index.js';
+import { buildLayaReport } from '../commands/laya.js';
+import { createModelClient } from '../providers/client-factory.js';
+import { createCloudChoice } from '../dispatcher/cloud-choice.js';
+import { checkLiveGate, DEFAULT_LIVE_MIN_AGREEMENT, DEFAULT_LIVE_MIN_SAMPLES, gateRows } from '../dispatcher/live-gate.js';
+import { defaultShadowDbPath, ShadowStore, type ShadowKind, type ShadowRow } from '../dispatcher/shadow.js';
+import { createSampledSpotCheck, LiveModeGuard, type LiveDecisions } from '../dispatcher/spot-check.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
 import type { Notifier } from '../notify/index.js';
 import { WorktreeManager } from '../git/worktrees.js';
@@ -246,6 +253,53 @@ function currentBranch(repoRoot: string): Promise<string> {
   });
 }
 
+/**
+ * Live routing and pass/fail, for the kinds whose gate still holds. Config can be edited by hand, so the gate is
+ * checked here too; a kind that fails it stays in shadow mode. The cloud model is the fallback and the spot-check reference.
+ */
+function openLiveDecisions(
+  config: GenesisConfig,
+  settings: LayaConfig,
+): { decisions: LiveDecisions; routing: boolean; passFail: boolean } | undefined {
+  const dbPath = defaultShadowDbPath();
+  let rows: ShadowRow[] = [];
+  try {
+    const store = new ShadowStore(dbPath);
+    try {
+      rows = store.rows();
+    } finally {
+      store.close();
+    }
+  } catch (error) {
+    console.warn(`Laya routing and pass/fail stay in shadow mode: cannot open ${dbPath} (${error instanceof Error ? error.message : String(error)})`);
+    return undefined;
+  }
+  const report = buildLayaReport(gateRows(rows));
+  const limits = {
+    min_agreement: settings.live_min_agreement ?? DEFAULT_LIVE_MIN_AGREEMENT,
+    min_samples: settings.live_min_samples ?? DEFAULT_LIVE_MIN_SAMPLES,
+  };
+  const allowed = (mode: LayaConfig['routing_mode'], kind: ShadowKind, label: string): boolean => {
+    if (mode !== 'live') return false;
+    const gate = checkLiveGate(report, limits, kind);
+    if (!gate.ok) console.warn(`Laya ${label} stays in shadow mode: ${gate.message}`);
+    return gate.ok;
+  };
+  const routing = allowed(settings.routing_mode, 'routing', 'routing');
+  const passFail = allowed(settings.passfail_mode, 'pass_fail', 'pass/fail');
+  if (!routing && !passFail) return undefined;
+  const client = createModelClient('claude', config.compression);
+  return {
+    routing,
+    passFail,
+    decisions: {
+      cloud: createCloudChoice(client, config.models.sonnet.id, settings.timeout_ms),
+      spotCheck: createSampledSpotCheck(),
+      guard: new LiveModeGuard(resolveConfigPath()),
+    },
+  };
+}
+
 /** The loop's {@link IssueRunner}, backed by {@link runIssue}. */
 export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRunner {
   const { config, github, notifier, factoryId, repoRoot, shouldPause, tier = 'silver' } = options;
@@ -265,19 +319,36 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         console.warn(`Laya drift: could not send the needs-you event (${error instanceof Error ? error.message : String(error)}): ${summary}`);
       }),
   });
-  // Each Laya role is built only when its switch is on, so with both off Laya is never called.
+  // Each Laya role is built only when its switch is on (or its kind is live), so with both off Laya is never called.
   const laya = config.local.laya;
+  const liveRouting = laya?.routing_mode === 'live';
+  const livePassFail = laya?.passfail_mode === 'live';
   const decider =
-    laya && (laya.roles?.routing || laya.roles?.pass_fail) ? fallback.wrap(new LocalSystemOneProvider(laya)) : undefined;
+    laya && (laya.roles?.routing || laya.roles?.pass_fail || liveRouting || livePassFail)
+      ? fallback.wrap(new LocalSystemOneProvider(laya))
+      : undefined;
+  const liveDecisions = decider && laya && (liveRouting || livePassFail) ? openLiveDecisions(config, laya) : undefined;
   const routing =
-    decider && laya?.roles?.routing
+    decider && (laya?.roles?.routing || liveRouting)
       ? (issue: GitHubIssue, startTier: TierName, log: LayaDecisionLog) =>
-          routeIssue(issue, { decider, settings: laya, tier: startTier, roles: Object.keys(config.roles) as RoleName[], log })
+          routeIssue(issue, {
+            decider,
+            settings: laya!,
+            tier: startTier,
+            roles: Object.keys(config.roles) as RoleName[],
+            log,
+            live: liveDecisions?.routing ? liveDecisions.decisions : undefined,
+          })
       : undefined;
   const passFail =
-    decider && laya?.roles?.pass_fail
+    decider && (laya?.roles?.pass_fail || livePassFail)
       ? (input: { issue: GitHubIssue; diff: string; testOutput: string }, log: LayaDecisionLog) =>
-          checkPassFail(input, { decider, settings: laya, log })
+          checkPassFail(input, {
+            decider,
+            settings: laya!,
+            log,
+            live: liveDecisions?.passFail ? liveDecisions.decisions : undefined,
+          })
       : undefined;
 
   return {

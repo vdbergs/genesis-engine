@@ -19,7 +19,7 @@ import { StatusLineFileSource } from './usage/readings.js';
 import { FactoryStore } from './factory/store.js';
 import { EventLog } from './events/index.js';
 import { FactoryCommand } from './commands/factory.js';
-import { parseLayaReportArgs, runLayaMode, runLayaReport } from './commands/laya.js';
+import { parseLayaReportArgs, runLayaMode, runLayaReport, runLayaStatus } from './commands/laya.js';
 import { defaultShadowDbPath } from './dispatcher/shadow.js';
 import {
   parseHeadroomRollupArgs,
@@ -354,10 +354,19 @@ async function main(): Promise<void> {
 
   if (args[0] === 'laya') {
     if (args[1] === 'mode') {
-      runLayaMode(args[2], resolveConfigPath(undefined), defaultShadowDbPath(), (line) => process.stdout.write(`${line}\n`));
+      // `laya mode <shadow|live>` with no kind keeps meaning triage.
+      const [kind, mode] = args[2] === 'shadow' || args[2] === 'live' ? ['triage', args[2]] : [args[2], args[3]];
+      runLayaMode(kind, mode, resolveConfigPath(undefined), defaultShadowDbPath(), (line) => process.stdout.write(`${line}\n`));
       return;
     }
-    const usage = 'usage: genesis laya report [--last N] [--since <date>] [--json]\n       genesis laya mode <shadow|live>\n';
+    if (args[1] === 'status') {
+      runLayaStatus(resolveConfigPath(undefined), defaultShadowDbPath(), (line) => process.stdout.write(`${line}\n`));
+      return;
+    }
+    const usage =
+      'usage: genesis laya report [--last N] [--since <date>] [--json]\n' +
+      '       genesis laya mode [triage|routing|passfail] <shadow|live>\n' +
+      '       genesis laya status\n';
     const options = args[1] === 'report' ? parseLayaReportArgs(args.slice(2)) : undefined;
     if (!options) {
       process.stderr.write(usage);

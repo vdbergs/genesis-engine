@@ -6,6 +6,7 @@ import type { LayaConfig } from '../config/types.js';
 import { routeIssue } from './routing.js';
 import { checkPassFail } from './passfail.js';
 import type { LayaDecisionRecord } from './laya-log.js';
+import { LiveModeGuard, type LiveDecisions } from './spot-check.js';
 
 const issue = { number: 1, title: 'Fix it', body: 'Please', labels: [] } as unknown as GitHubIssue;
 const settings = { url: 'http://127.0.0.1:8790', authoritative: true } as LayaConfig;
@@ -106,5 +107,73 @@ describe('checkPassFail', () => {
     const d = decider(() => ({ kind: 'noul', probability: 0.1 }));
     const result = await checkPassFail(input, { decider: d, settings: { ...settings, authoritative: false } });
     expect(result).toMatchObject({ verdict: 'pass', decidedBy: 'claude', fallback: false });
+  });
+});
+
+describe('routeIssue, live', () => {
+  const pick = (q: LayaQuestion): LayaAnswer => ({
+    kind: 'choice',
+    choice: q.kind === 'choice' && q.options.includes('gold') ? 'gold' : 'reviewer',
+    probability: 0.9,
+  });
+  const neverDrifts = { sample: async () => ({ sampled: false, drifted: false }) };
+
+  function live(cloud: LiveDecisions['cloud'], spotCheck: LiveDecisions['spotCheck'] = neverDrifts): LiveDecisions {
+    return { cloud, spotCheck, guard: new LiveModeGuard() };
+  }
+
+  it('takes the decision from Laya, not the cloud model, and logs kind, model and spot-check', async () => {
+    const log = vi.fn<(r: LayaDecisionRecord) => void>();
+    const cloud = vi.fn(async () => 'worker');
+    const result = await routeIssue(issue, {
+      decider: decider(pick),
+      settings: { ...settings, authoritative: false, model: 'laya-1' },
+      tier: 'silver',
+      roles: [...roles],
+      log,
+      live: live(cloud),
+    });
+    expect(result).toEqual({ role: 'reviewer', tier: 'gold', decidedBy: 'laya', fallback: false });
+    expect(cloud).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'routing', model: 'laya-1', spotChecked: false, mode: 'live', fallback: false }),
+    );
+  });
+
+  it('falls back to the cloud model when Ollama is unreachable, and logs the fallback', async () => {
+    const log = vi.fn<(r: LayaDecisionRecord) => void>();
+    const cloud = vi.fn(async (_question: string, options: string[]) => (options.includes('gold') ? 'bronze' : 'worker'));
+    const result = await routeIssue(issue, {
+      decider: decider(() => new ProviderError('ProviderError', 'connect ECONNREFUSED')),
+      settings,
+      tier: 'silver',
+      roles: [...roles],
+      log,
+      live: live(cloud),
+    });
+    expect(result).toEqual({ role: 'worker', tier: 'bronze', decidedBy: 'claude', fallback: true });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ role: 'routing', fallback: true, mode: 'live' }));
+  });
+
+  it('records a sampled decision as spot-checked', async () => {
+    const log = vi.fn<(r: LayaDecisionRecord) => void>();
+    const sampled = { sample: async () => ({ sampled: true, drifted: false }) };
+    await routeIssue(issue, {
+      decider: decider(pick),
+      settings,
+      tier: 'silver',
+      roles: [...roles],
+      log,
+      live: live(async () => 'worker', sampled),
+    });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ spotChecked: true }));
+  });
+
+  it('drops routing back to shadow on drift', async () => {
+    const drifted = { sample: async () => ({ sampled: true, drifted: true }) };
+    const decisions = live(async () => 'worker', drifted);
+    await routeIssue(issue, { decider: decider(pick), settings, tier: 'silver', roles: [...roles], live: decisions });
+    expect(decisions.guard.isShadowed('routing')).toBe(true);
+    expect(decisions.guard.isShadowed('pass_fail')).toBe(false);
   });
 });

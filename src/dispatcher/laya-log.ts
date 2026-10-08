@@ -11,6 +11,10 @@ export interface LayaDecisionRecord {
   /** True when Laya was unavailable or malformed and today's Claude path decided. */
   fallback: boolean;
   detail: string;
+  /** Set on live decisions: the Laya model, whether the drift spot-check sampled it, and the mode it ran in. */
+  model?: string;
+  spotChecked?: boolean;
+  mode?: 'shadow' | 'live';
 }
 
 export type LayaDecisionLog = (record: LayaDecisionRecord) => void | Promise<void>;
@@ -27,10 +31,15 @@ export async function recordLayaDecision(
     role: record.role,
     fallback: record.fallback,
     detail: record.detail,
+    ...(record.model !== undefined && { model: record.model }),
+    ...(record.spotChecked !== undefined && { spotChecked: record.spotChecked }),
+    ...(record.mode !== undefined && { mode: record.mode }),
     timestamp: Date.now(),
   });
+  const live =
+    record.mode === 'live' ? `, model ${record.model ?? 'unknown'}, spot-checked: ${record.spotChecked ? 'yes' : 'no'}` : '';
   await github
-    .comment(issue, `Laya ${record.role}: ${record.detail} (fallback: ${record.fallback ? 'yes' : 'no'})`)
+    .comment(issue, `Laya ${record.role}: ${record.detail} (fallback: ${record.fallback ? 'yes' : 'no'}${live})`)
     .catch((error: unknown) => {
       // Best effort: a failed comment must not fail the run.
       console.warn(`Issue #${issue}: could not log the Laya decision: ${error instanceof Error ? error.message : String(error)}`);

@@ -202,6 +202,10 @@ export interface LayaDecisionEvent {
   role: 'routing' | 'pass_fail';
   fallback: boolean;
   detail: string;
+  /** Set on live decisions. */
+  model?: string;
+  spotChecked?: boolean;
+  mode?: 'shadow' | 'live';
   timestamp: number;
 }
 

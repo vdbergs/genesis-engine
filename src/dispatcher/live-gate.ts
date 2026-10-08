@@ -1,7 +1,7 @@
-/** The gate on `genesis laya mode live`: triage agreement from the shadow report must clear a rate over a minimum sample count. */
+/** The gate on `genesis laya mode <kind> live`: that kind's agreement from the shadow report must clear a rate over a minimum sample count. */
 
 import type { LayaReport } from '../commands/laya.js';
-import type { ShadowRow } from './shadow.js';
+import type { ShadowKind, ShadowRow } from './shadow.js';
 
 export interface LiveGateLimits {
   min_agreement: number;
@@ -20,18 +20,18 @@ export function gateRows(rows: ShadowRow[]): ShadowRow[] {
   return rows.filter((row) => row.source !== 'live-sample');
 }
 
-export function checkLiveGate(report: LayaReport, limits: LiveGateLimits): LiveGateResult {
-  const triage = report.kinds.triage as LayaReport['kinds']['triage'] | undefined;
-  if (!triage || triage.samples === 0 || triage.rate === null) {
-    return { ok: false, message: `no triage samples yet; need at least ${limits.min_samples}` };
+export function checkLiveGate(report: LayaReport, limits: LiveGateLimits, kind: ShadowKind = 'triage'): LiveGateResult {
+  const entry = report.kinds[kind] as LayaReport['kinds'][ShadowKind] | undefined;
+  if (!entry || entry.samples === 0 || entry.rate === null) {
+    return { ok: false, message: `no ${kind} samples yet; need at least ${limits.min_samples}` };
   }
-  if (triage.samples < limits.min_samples) {
-    return { ok: false, message: `only ${triage.samples} samples; need at least ${limits.min_samples}` };
+  if (entry.samples < limits.min_samples) {
+    return { ok: false, message: `only ${entry.samples} samples; need at least ${limits.min_samples}` };
   }
-  if (triage.rate < limits.min_agreement) {
+  if (entry.rate < limits.min_agreement) {
     return {
       ok: false,
-      message: `agreement ${percent(triage.rate)} is below the ${percent(limits.min_agreement)} threshold`,
+      message: `agreement ${percent(entry.rate)} is below the ${percent(limits.min_agreement)} threshold`,
     };
   }
   return { ok: true };

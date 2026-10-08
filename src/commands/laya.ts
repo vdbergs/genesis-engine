@@ -3,6 +3,7 @@
 import { existsSync } from 'node:fs';
 import { loadConfig, saveConfigPatch } from '../config/index.js';
 import { checkLiveGate, DEFAULT_LIVE_MIN_AGREEMENT, DEFAULT_LIVE_MIN_SAMPLES, gateRows } from '../dispatcher/live-gate.js';
+import { MODE_KEYS } from '../dispatcher/spot-check.js';
 import { ShadowStore, type ShadowKind, type ShadowRow } from '../dispatcher/shadow.js';
 
 const KINDS: ShadowKind[] = ['triage', 'routing', 'pass_fail'];
@@ -191,15 +192,30 @@ export function runLayaReport(
   }
 }
 
-/** `genesis laya mode <shadow|live>`; going live is refused unless the shadow report clears the gate. */
+/** The decision kinds as the CLI names them; the shadow report and decision log say `pass_fail`. */
+const CLI_KINDS: Record<string, ShadowKind> = { triage: 'triage', routing: 'routing', passfail: 'pass_fail' };
+
+function readRows(dbPath: string): ShadowRow[] {
+  if (!existsSync(dbPath)) return [];
+  const store = new ShadowStore(dbPath);
+  try {
+    return store.rows();
+  } finally {
+    store.close();
+  }
+}
+
+/** `genesis laya mode <triage|routing|passfail> <shadow|live>`; going live is refused unless that kind's shadow agreement clears the gate. */
 export function runLayaMode(
+  kindName: string | undefined,
   mode: string | undefined,
   configPath: string,
   dbPath: string,
   out: (line: string) => void,
 ): void {
-  if (mode !== 'shadow' && mode !== 'live') {
-    out('usage: genesis laya mode <shadow|live>');
+  const kind = kindName === undefined ? undefined : CLI_KINDS[kindName];
+  if (!kind || (mode !== 'shadow' && mode !== 'live')) {
+    out('usage: genesis laya mode [triage|routing|passfail] <shadow|live>');
     process.exitCode = 1;
     return;
   }
@@ -219,38 +235,56 @@ export function runLayaMode(
   }
 
   if (mode === 'live') {
-    let rows: ShadowRow[] = [];
-    if (existsSync(dbPath)) {
-      const store = new ShadowStore(dbPath);
-      try {
-        rows = store.rows();
-      } finally {
-        store.close();
-      }
-    }
-    const gate = checkLiveGate(buildLayaReport(gateRows(rows)), {
-      min_agreement: config.local.laya.live_min_agreement ?? DEFAULT_LIVE_MIN_AGREEMENT,
-      min_samples: config.local.laya.live_min_samples ?? DEFAULT_LIVE_MIN_SAMPLES,
-    });
+    const gate = checkLiveGate(
+      buildLayaReport(gateRows(readRows(dbPath))),
+      {
+        min_agreement: config.local.laya.live_min_agreement ?? DEFAULT_LIVE_MIN_AGREEMENT,
+        min_samples: config.local.laya.live_min_samples ?? DEFAULT_LIVE_MIN_SAMPLES,
+      },
+      kind,
+    );
     if (!gate.ok) {
-      out(`Not switching triage to live: ${gate.message}`);
+      out(`Not switching ${kindName} to live: ${gate.message}`);
       process.exitCode = 1;
       return;
     }
   }
 
-  const result = saveLayaMode(configPath, mode);
+  const result = saveLayaMode(configPath, mode, kind);
   if (!result.ok) {
     out(`Could not save the config: ${result.message}`);
     process.exitCode = 1;
     return;
   }
-  out(`Triage mode is now ${mode}`);
+  out(`${KIND_LABELS[kind]} mode is now ${mode}`);
 }
 
-/** Writes `local.laya.triage_mode`; no gate check, so callers going live must check it first. */
-export function saveLayaMode(configPath: string, mode: 'shadow' | 'live'): { ok: true } | { ok: false; message: string } {
-  const result = saveConfigPatch(configPath, { changes: { local: { laya: { triage_mode: mode } } } });
+/** `genesis laya status`: each decision kind's mode and shadow agreement. Makes no model calls. */
+export function runLayaStatus(configPath: string, dbPath: string, out: (line: string) => void): void {
+  let config;
+  try {
+    config = loadConfig(configPath);
+  } catch (error) {
+    out(`Cannot read the config: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+    return;
+  }
+  const report = buildLayaReport(readRows(dbPath));
+  for (const kind of KINDS) {
+    const mode = config.local.laya?.[MODE_KEYS[kind]] ?? 'shadow';
+    const { samples, rate } = report.kinds[kind];
+    const agreement = rate === null ? 'no samples yet' : `agreement ${(rate * 100).toFixed(1)}% (${samples} samples)`;
+    out(`${KIND_LABELS[kind]}: ${mode}, ${agreement}`);
+  }
+}
+
+/** Writes the kind's `local.laya` mode key; no gate check, so callers going live must check it first. */
+export function saveLayaMode(
+  configPath: string,
+  mode: 'shadow' | 'live',
+  kind: ShadowKind = 'triage',
+): { ok: true } | { ok: false; message: string } {
+  const result = saveConfigPatch(configPath, { changes: { local: { laya: { [MODE_KEYS[kind]]: mode } } } });
   if (!result.ok) {
     return { ok: false, message: result.errors.map((e) => `${e.path}: ${e.message}`).join('; ') };
   }
