@@ -324,6 +324,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             openIssueTitles: allIssues.map((issue) => issue.title),
             mergedPrTitles: await recentMergedTitles(repoRoot),
             needsYou: needsYouIssues.map((issue) => `#${issue.number}: ${issue.title}`),
+            doneTitles: board?.doneTitles() ?? [],
           },
         };
       },

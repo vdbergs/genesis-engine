@@ -300,6 +300,17 @@ export class LocalBoard implements GitHubClient {
     return this.list('issue').filter((i) => boardColumn(i) === 'warehouse');
   }
 
+  /**
+   * Titles of tickets closed (warehouse, shipped or closed) in the last `days` days, for
+   * the planner. The board keeps no close time; closing sets `updated_at`, which stands in.
+   */
+  doneTitles(days = 60): string[] {
+    const since = this.now() - days * 86_400_000;
+    return this.list('issue')
+      .filter((i) => ['warehouse', 'shipped', 'closed'].includes(boardColumn(i)) && (i.mergedAt ?? i.updatedAt) >= since)
+      .map((i) => i.title);
+  }
+
   startFlight(): Flight {
     const result = this.db.prepare("INSERT INTO flights (started_at, status) VALUES (?, 'boarding')").run(this.now());
     return this.flight(Number(result.lastInsertRowid))!;

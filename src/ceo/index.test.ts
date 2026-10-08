@@ -106,6 +106,21 @@ describe('duplicate proposals', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('lists finished work in the prompt and drops reworded proposals of it', async () => {
+    const provider = new FakeProvider([
+      createFakeResponse({ text: JSON.stringify([{ ...good, title: 'Resource bar: show the Headroom savings' }, good]) }),
+    ]);
+    const proposals = await planProposals({
+      provider,
+      config: testConfig(),
+      context: { ...context, doneTitles: ['Resource bar: show Headroom savings'] },
+    });
+    expect(proposals.map((p) => p.title)).toEqual([good.title]);
+    const prompt = JSON.stringify(provider.requests[0]);
+    expect(prompt).toContain('## Already done (do not propose again)');
+    expect(prompt).toContain('Resource bar: show Headroom savings');
+  });
 });
 
 describe('ProposalStore', () => {

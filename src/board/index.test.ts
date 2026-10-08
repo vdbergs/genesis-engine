@@ -86,6 +86,21 @@ describe('LocalBoard tickets', () => {
     expect(col(['genesis:merged'], 'closed', 3)).toBe('shipped');
     expect(col([], 'closed')).toBe('closed');
   });
+
+  it('lists the titles of tickets closed in the last 60 days as done', () => {
+    const day = 86_400_000;
+    let clock = 0;
+    const board = new LocalBoard({ dbPath: ':memory:', repoRoot: tmpdir(), now: () => clock });
+    boards.push(board);
+    board.addTicket({ title: 'Long ago', labels: ['genesis:merged'], state: 'closed' });
+    clock = 61 * day;
+    board.addTicket({ title: 'Merged', labels: ['genesis:merged'], state: 'closed' });
+    const dropped = board.addTicket({ title: 'Closed without merging' });
+    board.setState(dropped.number, 'closed');
+    board.addTicket({ title: 'Still open' });
+    clock = 62 * day;
+    expect(board.doneTitles().sort()).toEqual(['Closed without merging', 'Merged']);
+  });
 });
 
 describe('LocalBoard pull requests', () => {

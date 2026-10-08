@@ -43,6 +43,8 @@ export interface PlanContext {
   rejectedTitles?: string[];
   /** Titles already proposed and waiting for the owner (or being filed); not proposed again. */
   pendingTitles?: string[];
+  /** Titles of tickets closed in the last 60 days; not proposed again. */
+  doneTitles?: string[];
   /** What the owner asked the CEO to plan (from the chat); the proposals focus on it. */
   request?: string;
 }
@@ -62,7 +64,7 @@ export const HOUSE_RULES = [
   `Keep each issue small: at most ${MAX_BUILD_BULLETS} build bullets.`,
   'Write acceptance criteria an agent can check with tests.',
   'Anything visual, or performance judged by eye, goes under ownerChecks, not acceptance.',
-  'Do not duplicate an open issue or a proposal already waiting for the owner, even with different wording.',
+  'Do not duplicate an open issue, finished work, or a proposal already waiting for the owner, even with different wording.',
 ];
 
 const VISUAL = /screenshot|\bfps\b|frame ?rate|\blooks?\b|\bfeels?\b/i;
@@ -103,6 +105,9 @@ export function buildPrompt(context: PlanContext, max: number): string {
     '',
     '## Rejected by the owner (never propose these again)',
     list(context.rejectedTitles ?? []),
+    '',
+    '## Already done (do not propose again)',
+    list(context.doneTitles ?? []),
   ].join('\n');
 }
 
@@ -224,7 +229,12 @@ export async function planProposals({ provider, config, context: base, store }: 
   });
   return validateProposals(
     response.text,
-    [...context.openIssueTitles, ...(context.pendingTitles ?? []), ...(context.rejectedTitles ?? [])],
+    [
+      ...context.openIssueTitles,
+      ...(context.pendingTitles ?? []),
+      ...(context.rejectedTitles ?? []),
+      ...(context.doneTitles ?? []),
+    ],
     max,
   );
 }

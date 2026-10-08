@@ -965,7 +965,7 @@ export class GenesisServer {
     const needsYou = snapshot.factories
       .flatMap((f) => f.needsYou ?? [])
       .map((n) => (titles[String(n)] ? `#${n}: ${titles[String(n)]}` : `#${n}`));
-    return { roadmap, openIssueTitles, mergedPrTitles, needsYou };
+    return { roadmap, openIssueTitles, mergedPrTitles, needsYou, doneTitles: this.deps.board?.doneTitles() ?? [] };
   }
 
   /** Handle WebSocket connection. */
