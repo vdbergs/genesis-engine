@@ -17,6 +17,7 @@ import type { Notifier } from '../notify/index.js';
 import { WorktreeManager } from '../git/worktrees.js';
 import type { SavingsRecorder } from '../savings/index.js';
 import { createClaudeBackends, createProvider, type ProviderBackends } from '../providers/registry.js';
+import { createTriage } from '../dispatcher/triage.js';
 import type { HeadroomGate } from '../providers/headroom-gate.js';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
 import { runAgentPlanner, runAgentWorker } from '../roles/agentWorker.js';
@@ -164,6 +165,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
   const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config), options.savings, options.gate);
   const worker = options.worker ?? chooseWorker(config, options.gate);
   const run = options.run ?? runIssue;
+  const triage = createTriage(config);
 
   return {
     async run(issue: GitHubIssue, signal: AbortSignal): Promise<Outcome> {
@@ -192,6 +194,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         worker: activity ? (params) => worker({ ...params, onActivity: touch }) : worker,
         factory: factoryId,
         eventLog: options.eventLog,
+        triage,
       }).finally(() => activity?.delete(issue.number));
       console.log(`Issue #${issue.number}: ${result.outcome} (${result.message})`);
       // Workers run in their own worktree; if the main checkout moved anyway, say so loudly.

@@ -193,6 +193,22 @@ const chiefEngineerSchema = z.object({
   daily_token_cap: positiveInt('chief_engineer.daily_token_cap'),
 }).strict();
 
+const layaSchema = z.object({
+  url: z
+    .string({ error: 'local.laya.url must be a string' })
+    .regex(/^https?:\/\/\S+$/i, 'local.laya.url must be an http(s) URL'),
+  model: z.string({ error: 'local.laya.model must be a string' }).min(1, 'local.laya.model must be a non-empty string'),
+  timeout_ms: positiveInt('local.laya.timeout_ms'),
+  authoritative: z.boolean({ error: 'local.laya.authoritative must be true or false' }),
+  thresholds: z.object({
+    small_below: fractionSchema('local.laya.thresholds.small_below'),
+    large_at_or_above: fractionSchema('local.laya.thresholds.large_at_or_above'),
+    risk_at_or_above: fractionSchema('local.laya.thresholds.risk_at_or_above'),
+  }).refine((t) => t.small_below <= t.large_at_or_above, {
+    message: 'local.laya.thresholds.small_below must not exceed large_at_or_above',
+  }),
+});
+
 const ceoSchema = z.object({
   max_proposals: positiveInt('ceo.max_proposals'),
   min_queue: nonNegativeInt('ceo.min_queue').optional(),
@@ -256,6 +272,7 @@ const configSchema = z.object({
     ollama: z
       .string({ error: 'local.ollama must be a string' })
       .regex(/^https?:\/\/\S+$/i, 'local.ollama must be an http(s) URL'),
+    laya: layaSchema.optional(),
   }),
   models: modelsSchema,
   roles: rolesSchema,

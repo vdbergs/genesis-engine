@@ -17,7 +17,7 @@ interface MutableAssignment {
 interface MutableConfig {
   roles: Record<string, MutableAssignment>;
   compression: { proxy: string };
-  local?: { ollama?: string };
+  local?: { ollama?: string; laya?: Record<string, unknown> };
   usage: { weekly_alerts: number[] };
   escalation: Array<MutableAssignment | string>;
   context: { compact_at: number };
@@ -105,6 +105,40 @@ describe('loadConfig', () => {
   it('ships the Ollama address, which testConfig() picks up', () => {
     expect(loadConfig(DEFAULT_PATH).local.ollama).toBe('http://127.0.0.1:11434');
     expect(testConfig().local.ollama).toBe('http://127.0.0.1:11434');
+  });
+
+  it('ships the Laya block, and a config without it still loads', () => {
+    expect(loadConfig(DEFAULT_PATH).local.laya).toMatchObject({
+      url: 'http://127.0.0.1:8790',
+      authoritative: false,
+      thresholds: { small_below: 0.33, large_at_or_above: 0.67, risk_at_or_above: 0.5 },
+    });
+    const without = writeVariant((cfg) => {
+      delete cfg.local?.laya;
+    });
+    expect(loadConfig(without).local.laya).toBeUndefined();
+  });
+
+  it('rejects a Laya URL that is not http(s), an empty model, and a bad threshold', () => {
+    const badUrl = writeVariant((cfg) => {
+      cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, url: 'localhost:8790' } };
+    });
+    expect(() => loadConfig(badUrl)).toThrowError(/local\.laya\.url/);
+
+    const emptyModel = writeVariant((cfg) => {
+      cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, model: '' } };
+    });
+    expect(() => loadConfig(emptyModel)).toThrowError(/local\.laya\.model/);
+
+    const badThreshold = writeVariant((cfg) => {
+      cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, thresholds: { ...(cfg.local?.laya?.thresholds as object), risk_at_or_above: 1.5 } } };
+    });
+    expect(() => loadConfig(badThreshold)).toThrowError(/risk_at_or_above/);
+
+    const inverted = writeVariant((cfg) => {
+      cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, thresholds: { small_below: 0.8, large_at_or_above: 0.4, risk_at_or_above: 0.5 } } };
+    });
+    expect(() => loadConfig(inverted)).toThrowError(/small_below/);
   });
 
   it('rejects a missing or non-URL local.ollama', () => {

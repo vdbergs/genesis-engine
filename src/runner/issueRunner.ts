@@ -28,6 +28,7 @@ import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js'
 import type { ModelProvider } from '../providers/types.js';
 import type { CreatedWorktree } from '../git/worktrees.js';
 import { RuleClassifier } from '../dispatcher/classify.js';
+import { triageIssue, type TriageFn } from '../dispatcher/triage.js';
 import { buildPRTitle } from './prTitle.js';
 import {
   startRung,
@@ -92,6 +93,8 @@ export interface RunIssueParams {
   eventLog?: { record(event: Event): void };
   /** Factory ID for event logging. */
   factory?: string;
+  /** Sets size and risk for the ticket; defaults to the rules only. */
+  triage?: TriageFn;
 }
 
 /** Outcome of running an issue. */
@@ -134,6 +137,13 @@ const DEFAULT_CHECK_TIMEOUT_MS = 20 * 60 * 1000;
 /** Safety net against a misconfigured ladder that never terminates. */
 const MAX_ROUNDS = 100;
 
+function rulesTriage(config: GenesisConfig): TriageFn {
+  const classifier = new RuleClassifier(
+    config.dispatcher.rules ?? { risk_keywords: [], risk_labels: [], small_keywords: [] },
+  );
+  return (issue) => triageIssue(issue, { classifier });
+}
+
 /**
  * Run an issue from open to merged PR or needs_you.
  *
@@ -172,10 +182,18 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     return { outcome: 'stopped', message: `Issue #${issue.number} stopped before starting` };
   }
 
-  const classifier = new RuleClassifier(
-    config.dispatcher.rules ?? { risk_keywords: [], risk_labels: [], small_keywords: [] },
-  );
-  const classification = classifier.classify(issue);
+  const triage = await (params.triage ?? rulesTriage(config))(issue);
+  eventLog?.record({
+    kind: 'dispatch_decision',
+    factory,
+    issue: issue.number,
+    size: triage.size,
+    risky: triage.risky,
+    decidedBy: triage.decidedBy,
+    rules: triage.rules,
+    laya: triage.laya,
+    timestamp: Date.now(),
+  });
 
   const ladderConfig: LadderConfig = {
     escalation: config.escalation,
@@ -185,7 +203,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   };
   let ladderState: LadderState = startRung(
     tier,
-    { small: classification.size === 'small', risky: classification.risky },
+    { small: triage.size === 'small', risky: triage.risky },
     ladderConfig,
   );
   // The owner chose a rung for a retry (needs-you prompt): start there, once.

@@ -260,6 +260,30 @@ export interface FactorySettings {
 export interface LocalConfig {
   /** Ollama address, e.g. `http://127.0.0.1:11434`. */
   ollama: string;
+  /** Laya, the local decision model (tools/laya); absent when not set up. */
+  laya?: LayaConfig;
+}
+
+/** Laya service settings and how its answers map onto the dispatcher's decision. */
+export interface LayaConfig {
+  /** Base address of the service, e.g. `http://127.0.0.1:8790`. */
+  url: string;
+  /** Hugging Face repo id of the Laya model; passed to tools/laya/server.py. */
+  model: string;
+  /** Longest wait for one answer before Laya counts as unavailable. */
+  timeout_ms: number;
+  /** When true, Laya decides while it is up. When false, the rules decide and Laya is only logged. */
+  authoritative: boolean;
+  thresholds: LayaThresholds;
+}
+
+export interface LayaThresholds {
+  /** Difficulty score strictly below this maps to `small`. */
+  small_below: number;
+  /** Difficulty score at or above this maps to `large`. */
+  large_at_or_above: number;
+  /** Risk probability at or above this marks the ticket risky. */
+  risk_at_or_above: number;
 }
 
 /** Root orchestrator config: one file holds every model/role/tier/limit assignment. */

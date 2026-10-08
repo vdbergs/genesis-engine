@@ -58,7 +58,8 @@ function walk(root: string, dir: string, excludes: string[], out: string[]): voi
     const path = join(dir, entry.name);
     const rel = relative(root, path).split('\\').join('/');
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name) || excludes.includes(rel + '/')) continue;
+      // `.test-*` are scratch folders other tests create in the repo and delete while this runs.
+      if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.test-') || excludes.includes(rel + '/')) continue;
       walk(root, path, excludes, out);
     } else if (!SKIP_FILES.has(entry.name) && !BINARY_EXT.test(entry.name) && !excludes.includes(rel)) {
       out.push(rel);

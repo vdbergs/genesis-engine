@@ -7,6 +7,7 @@
  */
 
 import type { ModelName, RoleName } from '../config/types.js';
+import type { LayaReading } from '../dispatcher/triage.js';
 
 /** Model call event: tokens, duration, whether via proxy (always true). */
 export interface ModelCallEvent {
@@ -176,6 +177,19 @@ export interface FlightEvent {
   timestamp: number;
 }
 
+/** The dispatcher's size and risk for a new ticket: the rules' answer, Laya's, and which one decided. */
+export interface DispatchDecisionEvent {
+  kind: 'dispatch_decision';
+  factory: string;
+  issue: number;
+  size: 'small' | 'normal' | 'large';
+  risky: boolean;
+  decidedBy: 'laya' | 'rules';
+  rules: { size: 'small' | 'normal' | 'large'; risky: boolean };
+  laya: LayaReading;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -191,4 +205,5 @@ export type Event =
   | HeadroomBlockedEvent
   | RunProgressEvent
   | RunScheduledEvent
-  | FlightEvent;
+  | FlightEvent
+  | DispatchDecisionEvent;

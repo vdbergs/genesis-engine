@@ -390,6 +390,39 @@ describe('runIssue', () => {
     expect(fixture.github.getComments(2)).toEqual([]);
   });
 
+  it('starts from the triage result instead of the rules, and logs the decision', async () => {
+    const fixture = setupFixture({
+      title: 'Fix auth bug',
+      body: 'There is an auth vulnerability that needs fixing',
+    });
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const events: Event[] = [];
+    const triage = vi.fn(async () => ({
+      size: 'small' as const,
+      risky: false,
+      decidedBy: 'laya' as const,
+      rules: { size: 'normal' as const, risky: true },
+      laya: { status: 'answered' as const, difficulty: { score: 0.1, probability: 0.9 }, risk: { probability: 0.1 } },
+    }));
+
+    await fixture.run({ triage, eventLog: { record: (event) => events.push(event) }, factory: 'test/repo' });
+
+    expect(triage).toHaveBeenCalledWith(fixture.issue);
+    expect(workerRequests(fixture.provider)[0]?.model).toBe('gemma');
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: 'dispatch_decision',
+        factory: 'test/repo',
+        issue: 1,
+        size: 'small',
+        risky: false,
+        decidedBy: 'laya',
+        rules: { size: 'normal', risky: true },
+        laya: expect.objectContaining({ status: 'answered' }),
+      }),
+    );
+  });
+
   it('risk-flagged issue starts at rung 3 (Sonnet)', async () => {
     const fixture = setupFixture({
       title: 'Fix auth bug',
