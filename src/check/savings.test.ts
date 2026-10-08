@@ -95,6 +95,7 @@ describe('headroom savings', () => {
       claude: { ok: true, message: 'claude ok' },
       github: { ok: true, message: 'authenticated' },
       savings: { ok: true, message: 'no data' },
+      laya: { ok: true, message: 'not set up' },
       loop: { ok: true, message: 'loop: not running' },
       all_ok: true,
     };

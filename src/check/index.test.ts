@@ -427,6 +427,7 @@ describe('check', () => {
       claude: { ok: true, message: 'claude ok' },
       github: { ok: true, message: 'authenticated to test-owner/test-repo' },
       savings: { ok: true, message: '24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)' },
+      laya: { ok: true, message: 'not set up' },
       loop: { ok: true, message: 'loop: not running' },
       all_ok: true,
       savings_obj: {
@@ -453,6 +454,7 @@ describe('check', () => {
         claude               ok    claude ok
         github               ok    authenticated to test-owner/test-repo
         headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
+        laya                 ok    not set up
         loop                 ok    loop: not running
         "
       `);
@@ -468,6 +470,7 @@ describe('check', () => {
         claude               ok    claude ok
         github               ok    authenticated to test-owner/test-repo
         headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
+        laya                 ok    not set up
         loop                 ok    loop: not running
 
         Headroom savings:

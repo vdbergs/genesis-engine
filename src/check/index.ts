@@ -16,6 +16,8 @@ import { OctokitGitHubClient } from '../github/index.js';
 import { defaultLedgerDbPath } from '../savings/ledger.js';
 import { checkSavings, formatSavingsTable, type LedgerSavings } from './savings.js';
 import { boardStateDir, findActiveRun } from '../run/lock.js';
+import { defaultShadowDbPath } from '../dispatcher/shadow.js';
+import { checkLaya } from './laya.js';
 
 export interface CheckResult {
   ok: boolean;
@@ -32,6 +34,8 @@ export interface CheckReport {
   github: CheckResult;
   /** Headroom savings from the per-call ledger; information only, it never fails the check. */
   savings: CheckResult;
+  /** Laya mode, agreement and fallbacks per decision type; low agreement warns, it never fails the check. */
+  laya: CheckResult;
   /** Whether a factory loop holds the run lock; information only, it never fails the check. */
   loop: CheckResult;
   all_ok: boolean;
@@ -226,6 +230,8 @@ export function checkLoop(stateDir: string, isAlive?: (pid: number) => boolean):
  * @param localFetch optional fetch for Ollama (injected for tests)
  * @param ledgerPath Headroom savings ledger path (injected for tests)
  * @param stateDir folder holding the run lock (injected for tests)
+ * @param layaDbPath Laya shadow database path (injected for tests)
+ * @param eventsDir folder holding the event log (injected for tests)
  */
 export async function runChecks(
   configPath?: string,
@@ -235,6 +241,8 @@ export async function runChecks(
   localFetch?: typeof fetch,
   ledgerPath: string = defaultLedgerDbPath(),
   stateDir: string = boardStateDir(),
+  layaDbPath: string = defaultShadowDbPath(),
+  eventsDir: string = boardStateDir(),
 ): Promise<CheckReport> {
   const config_result = checkConfig(configPath);
   let config: GenesisConfig | null = null;
@@ -268,6 +276,9 @@ export async function runChecks(
     claude: claude_result,
     github: github_result,
     savings: savings.result,
+    laya: config
+      ? checkLaya(config, { dbPath: layaDbPath, eventsDir })
+      : { ok: true, message: 'skipped: config failed to load' },
     loop: checkLoop(stateDir),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
@@ -303,6 +314,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('claude', report.claude) + '\n');
   process.stdout.write(formatResult('github', report.github) + '\n');
   process.stdout.write(formatResult('headroom savings', report.savings) + '\n');
+  process.stdout.write(formatResult('laya', report.laya) + '\n');
   process.stdout.write(formatResult('loop', report.loop) + '\n');
 
   if (options.savings) {
