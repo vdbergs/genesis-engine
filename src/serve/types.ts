@@ -69,6 +69,8 @@ export interface ServeDependencies {
   };
   /** Headroom savings records; without it GET /api/headroom/savings reports zeros. */
   savings?: Pick<SavingsStore, 'readAll'>;
+  /** Start of this run (epoch ms), the savings report's run window; defaults to when the server was built. */
+  runStartedAtMs?: number;
   /** Config file the manager's console edits; without it PUT /api/config answers 501. */
   configPath?: string;
   /** Called after a save with the new config and the sections the server applied live. */

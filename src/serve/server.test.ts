@@ -100,6 +100,46 @@ describe('GenesisServer', () => {
     }
   });
 
+  it('serves /api/headroom/savings totals for the run window and the 24-hour window', async () => {
+    const now = Date.now();
+    deps.runStartedAtMs = now - 60 * 60 * 1000;
+    deps.savings = {
+      readAll: () => [
+        // In the 24-hour window, before this run started.
+        { timestamp: now - 3 * 60 * 60 * 1000, caller: 'ceo', model: 'opus', tokensBefore: 1000, tokensAfter: 800, tokensSaved: 200, location: 'cloud' },
+        // In both windows.
+        { timestamp: now - 10 * 60 * 1000, caller: 'worker', model: 'opus', tokensBefore: 400, tokensAfter: 100, tokensSaved: 300, location: 'cloud' },
+        // In neither.
+        { timestamp: now - 2 * 24 * 60 * 60 * 1000, caller: 'ceo', model: 'opus', tokensBefore: 5000, tokensAfter: 0, tokensSaved: 5000, location: 'cloud' },
+      ],
+    };
+    server = new GenesisServer(config, deps);
+    await server.start();
+    const response = await fetch(`http://127.0.0.1:${port}/api/headroom/savings`);
+    expect(response.status).toBe(200);
+    const data = await response.json() as Record<string, unknown>;
+    expect(data.noData).toBe(false);
+    expect(data.run).toMatchObject({ tokensIn: 400, tokensOut: 100, tokensSaved: 300, percentSaved: 75, calls: 1 });
+    expect(data.day).toMatchObject({ tokensIn: 1400, tokensOut: 900, tokensSaved: 500, percentSaved: 35.7, calls: 2 });
+  });
+
+  it('serves zeros and noData from /api/headroom/savings when nothing is recorded', async () => {
+    deps.savings = { readAll: () => [] };
+    const empty = new GenesisServer(config, deps);
+    const zeros = { tokensIn: 0, tokensOut: 0, tokensSaved: 0, percentSaved: 0, calls: 0 };
+    for (const s of [empty, server]) {
+      if (s === server) delete deps.savings;
+      await s.start();
+      const response = await fetch(`http://127.0.0.1:${port}/api/headroom/savings`);
+      expect(response.status).toBe(200);
+      const data = await response.json() as Record<string, unknown>;
+      expect(data.noData).toBe(true);
+      expect(data.run).toMatchObject(zeros);
+      expect(data.day).toMatchObject(zeros);
+      await s.stop();
+    }
+  });
+
   it('serves /api/snapshot with 200', async () => {
     await server.start();
     const response = await fetch(`http://127.0.0.1:${port}/api/snapshot`);

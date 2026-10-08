@@ -1,20 +1,28 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POLL_MS } from '../data/connection';
+import { mountHud } from './hud';
+import { fixtureSource } from './source';
 import { mountSavings } from './savings';
 
 const totals = (tokensSaved: number, percentSaved: number, calls: number) => ({
+  tokensIn: Math.round(tokensSaved / (percentSaved / 100 || 1)),
+  tokensOut: Math.round(tokensSaved / (percentSaved / 100 || 1)) - tokensSaved,
   tokensSaved,
   percentSaved,
   calls,
 });
 const report = {
+  run: { ...totals(4000, 25, 3), byCaller: {}, byModel: {} },
   day: {
     ...totals(12_400, 31.25, 9),
     byCaller: { worker: totals(9000, 30, 5), critic: totals(3400, 35, 4) },
     byModel: { 'sonnet-5-5': totals(12_400, 31.25, 9) },
   },
+  noData: false,
 };
-const empty = { day: { ...totals(0, 0, 0), byCaller: {}, byModel: {} } };
+const zeros = { ...totals(0, 0, 0), byCaller: {}, byModel: {} };
+const empty = { run: zeros, day: zeros, noData: true };
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
@@ -42,6 +50,21 @@ describe('savings item', () => {
   it('shows tokens saved and percent saved', async () => {
     await mount(async () => report);
     expect(value()).toBe('12k · 31.3%');
+  });
+
+  it('shows the saved-token count and percent from the endpoint', async () => {
+    const s = await mount(async () => report);
+    expect(value()).toBe('12k · 31.3%');
+    expect(s.item.dataset.state).toBe('data');
+    expect(s.item.getAttribute('aria-label')).toContain('12k tokens saved, 31.3%');
+    const summary = root.querySelector('[data-testid=savings-summary]')!.textContent!;
+    expect(summary).toContain('This run: 4k saved (25%)');
+  });
+
+  it('shows the no data label when noData is true', async () => {
+    const s = await mount(async () => empty);
+    expect(value()).toBe('no data');
+    expect(s.item.dataset.state).toBe('empty');
   });
 
   it.each([
@@ -78,13 +101,24 @@ describe('savings item', () => {
     expect(document.activeElement).toBe(s.item);
   });
 
-  it('polls every 30 seconds', async () => {
+  it("polls on the resource bar's interval", async () => {
     vi.useFakeTimers();
     const fetchSavings = vi.fn(async () => report);
     const s = mountSavings(root, { fetchSavings });
     expect(fetchSavings).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(fetchSavings).toHaveBeenCalledTimes(2);
     s.destroy();
+  });
+
+  it('sits inside the resource bar built by mountHud', async () => {
+    const unmount = mountHud(root, fixtureSource('quiet'), undefined, {
+      fetchSavings: async () => report,
+    });
+    await flush();
+    const bar = root.querySelector('[data-testid=resource-bar]');
+    expect(bar?.querySelector('[data-testid=savings-item]')).not.toBeNull();
+    expect(bar?.querySelector('[data-testid=savings-value]')?.textContent).toBe('12k · 31.3%');
+    unmount();
   });
 });

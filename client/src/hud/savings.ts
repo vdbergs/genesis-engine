@@ -1,10 +1,11 @@
 import { el, modalShell } from './dom';
 import { formatTokens } from './format';
+import { POLL_MS } from '../data/connection';
 import { makeModal } from './modal';
 
-const POLL_MS = 30_000;
-
 interface Totals {
+  tokensIn: number;
+  tokensOut: number;
   tokensSaved: number;
   percentSaved: number;
   calls: number;
@@ -13,6 +14,12 @@ interface Totals {
 interface Day extends Totals {
   byCaller: Record<string, Totals>;
   byModel: Record<string, Totals>;
+}
+
+interface Report {
+  day: Day;
+  /** Since this run started; null when the endpoint doesn't report it. */
+  run: Totals | null;
 }
 
 export interface SavingsOptions {
@@ -30,7 +37,13 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 
 function totals(v: unknown): Totals {
   const t = (v ?? {}) as Record<string, unknown>;
-  return { tokensSaved: num(t.tokensSaved), percentSaved: num(t.percentSaved), calls: num(t.calls) };
+  return {
+    tokensIn: num(t.tokensIn),
+    tokensOut: num(t.tokensOut),
+    tokensSaved: num(t.tokensSaved),
+    percentSaved: num(t.percentSaved),
+    calls: num(t.calls),
+  };
 }
 
 function group(v: unknown): [string, Totals][] {
@@ -40,17 +53,22 @@ function group(v: unknown): [string, Totals][] {
     .sort((a, b) => b[1].tokensSaved - a[1].tokensSaved);
 }
 
-/** Today's savings from a report body, or null when there are no records. */
-function parseDay(body: unknown): Day | null {
-  const day = (body as { day?: unknown } | null)?.day;
+/** Today's and this run's savings from a report body, or null when there are no records. */
+function parseReport(body: unknown): Report | null {
+  const b = body as { day?: unknown; run?: unknown; noData?: unknown } | null;
+  if (b?.noData === true) return null;
+  const day = b?.day;
   if (!day || typeof day !== 'object') return null;
   const t = totals(day);
   if (t.calls <= 0) return null;
   const d = day as { byCaller?: unknown; byModel?: unknown };
   return {
-    ...t,
-    byCaller: Object.fromEntries(group(d.byCaller)),
-    byModel: Object.fromEntries(group(d.byModel)),
+    day: {
+      ...t,
+      byCaller: Object.fromEntries(group(d.byCaller)),
+      byModel: Object.fromEntries(group(d.byModel)),
+    },
+    run: b?.run && typeof b.run === 'object' ? totals(b.run) : null,
   };
 }
 
@@ -60,7 +78,7 @@ export function formatSavedPercent(percent: number): string {
 }
 
 /**
- * Resource-bar item with today's Headroom savings, polled every 30 s. Click opens a
+ * Resource-bar item with today's Headroom savings, polled on the resource bar's interval. Click opens a
  * paper-card breakdown by caller and by model; no records or an error show "no data".
  */
 export function mountSavings(root: HTMLElement, options: SavingsOptions): Savings {
@@ -91,7 +109,7 @@ export function mountSavings(root: HTMLElement, options: SavingsOptions): Saving
     if (e.target === backdrop) modal.close();
   });
 
-  let day: Day | null = null;
+  let report: Report | null = null;
 
   function table(kind: 'caller' | 'model', heading: string, rows: Record<string, Totals>): HTMLElement {
     const section = el('section');
@@ -121,13 +139,14 @@ export function mountSavings(root: HTMLElement, options: SavingsOptions): Saving
 
   function render(): void {
     tables.replaceChildren();
-    if (!day) {
+    if (!report) {
       value.textContent = 'no data';
       item.dataset.state = 'empty';
       item.setAttribute('aria-label', 'Headroom savings: no data');
       summary.textContent = 'No Headroom savings data yet.';
       return;
     }
+    const { day, run } = report;
     const tokens = formatTokens(day.tokensSaved);
     const pct = formatSavedPercent(day.percentSaved);
     value.textContent = `${tokens} · ${pct}`;
@@ -136,7 +155,14 @@ export function mountSavings(root: HTMLElement, options: SavingsOptions): Saving
       'aria-label',
       `Headroom savings today: ${tokens} tokens saved, ${pct}. Open the breakdown.`,
     );
-    summary.textContent = `${tokens} tokens saved today (${pct}) over ${day.calls} calls.`;
+    summary.textContent =
+      `${tokens} tokens saved today (${pct}) over ${day.calls} calls: ` +
+      `${formatTokens(day.tokensIn)} in, ${formatTokens(day.tokensOut)} out.`;
+    if (run) {
+      summary.textContent +=
+        ` This run: ${formatTokens(run.tokensSaved)} saved (${formatSavedPercent(run.percentSaved)}), ` +
+        `${formatTokens(run.tokensIn)} in, ${formatTokens(run.tokensOut)} out.`;
+    }
     // Claude calls cannot be measured per call (only Headroom's daily total), so the per-call
     // tables show only when some calls were measured, e.g. local models.
     if (Object.keys(day.byCaller).length > 0) tables.append(table('caller', 'By caller', day.byCaller));
@@ -155,14 +181,14 @@ export function mountSavings(root: HTMLElement, options: SavingsOptions): Saving
 
   let stopped = false;
   async function refresh(): Promise<void> {
-    let next: Day | null = null;
+    let next: Report | null = null;
     try {
-      next = parseDay(await options.fetchSavings());
+      next = parseReport(await options.fetchSavings());
     } catch {
       next = null;
     }
     if (stopped) return;
-    day = next;
+    report = next;
     render();
   }
 

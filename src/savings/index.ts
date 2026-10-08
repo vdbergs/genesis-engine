@@ -58,6 +58,10 @@ export interface SavingsCall {
 
 /** Tokens saved and percent saved over some set of records. */
 export interface SavingsTotals {
+  /** Input tokens before compression (the sum of `tokensBefore`). */
+  tokensIn: number;
+  /** Input tokens after compression (the sum of `tokensAfter`), so `tokensIn - tokensOut = tokensSaved`. */
+  tokensOut: number;
   tokensBefore: number;
   tokensAfter: number;
   tokensSaved: number;
@@ -71,9 +75,13 @@ export interface SavingsAggregate extends SavingsTotals {
 }
 
 export interface SavingsReport {
+  /** Since this run (the server) started. */
+  run: SavingsAggregate;
   hour: SavingsAggregate;
   day: SavingsAggregate;
   allTime: SavingsAggregate;
+  /** True when Headroom has recorded nothing yet. */
+  noData: boolean;
 }
 
 export const UNKNOWN_CALLER = 'unknown';
@@ -165,7 +173,15 @@ function totalsOf(records: SavingsRecord[]): SavingsTotals {
     tokensSaved += r.tokensSaved;
   }
   const percentSaved = tokensBefore > 0 ? Math.round((tokensSaved / tokensBefore) * 1000) / 10 : 0;
-  return { tokensBefore, tokensAfter, tokensSaved, percentSaved, calls: records.length };
+  return {
+    tokensIn: tokensBefore,
+    tokensOut: tokensAfter,
+    tokensBefore,
+    tokensAfter,
+    tokensSaved,
+    percentSaved,
+    calls: records.length,
+  };
 }
 
 function groupTotals(records: SavingsRecord[], key: (r: SavingsRecord) => string): Record<string, SavingsTotals> {
@@ -199,12 +215,21 @@ export function aggregateSavings(
   };
 }
 
-/** Aggregates for the last hour, the last day and all time, as of `nowMs`. */
-export function savingsReport(records: SavingsRecord[], nowMs: number = Date.now()): SavingsReport {
+/**
+ * Aggregates for this run (since `runStartedAtMs`; all time when not given), the last hour, the
+ * last day and all time, as of `nowMs`.
+ */
+export function savingsReport(
+  records: SavingsRecord[],
+  nowMs: number = Date.now(),
+  runStartedAtMs?: number,
+): SavingsReport {
   return {
+    run: aggregateSavings(records, { sinceMs: runStartedAtMs, untilMs: nowMs }),
     hour: aggregateSavings(records, { sinceMs: nowMs - HOUR_MS, untilMs: nowMs }),
     day: aggregateSavings(records, { sinceMs: nowMs - DAY_MS, untilMs: nowMs }),
     allTime: aggregateSavings(records),
+    noData: records.length === 0,
   };
 }
 

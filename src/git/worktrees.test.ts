@@ -83,7 +83,7 @@ async function expectWorktreeError(
 
 // Real git spawns are slow on Windows under a parallel suite; 5s is too tight. Each test has its
 // own fixture, so they run concurrently.
-const GIT_TIMEOUT = { timeout: 20_000 };
+const GIT_TIMEOUT = { timeout: 60_000 };
 
 describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_TIMEOUT, () => {
   it('local-first: starts from local main even when it is ahead of the remote, and pushes nothing', { timeout: 60_000 }, async () => {

@@ -180,13 +180,17 @@ export class GenesisServer {
   private tailSeen = 0;
   private tailDay = '';
   private isRunning = false;
+  /** Start of the savings report's run window. */
+  private readonly runStartedAtMs: number;
   /** The staff board's log on the board database, opened on first use. */
   private staffLog: StaffLog | undefined;
 
   constructor(
     private serveConfig: ServeConfig,
     private deps: ServeDependencies,
-  ) {}
+  ) {
+    this.runStartedAtMs = deps.runStartedAtMs ?? Date.now();
+  }
 
   /** Start the server. */
   async start(): Promise<void> {
@@ -310,7 +314,7 @@ export class GenesisServer {
       }
 
       if (req.method === 'GET' && pathname === '/api/headroom/savings') {
-        const report = savingsReport(this.deps.savings?.readAll() ?? []);
+        const report = savingsReport(this.deps.savings?.readAll() ?? [], Date.now(), this.runStartedAtMs);
         // Today's totals come from Headroom itself: the per-call ledger cannot measure Claude
         // calls (the Agent SDK hides Headroom's response headers), so it reads 0.
         const today = await this.headroomDay();

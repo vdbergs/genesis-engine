@@ -73,18 +73,32 @@ describe('aggregation', () => {
 
   it('totals, percent and per-caller grouping', () => {
     const all = aggregateSavings(records);
-    expect(all).toMatchObject({ tokensBefore: 5000, tokensAfter: 3200, tokensSaved: 1800, percentSaved: 36, calls: 4 });
+    expect(all).toMatchObject({
+      tokensIn: 5000,
+      tokensOut: 3200,
+      tokensBefore: 5000,
+      tokensAfter: 3200,
+      tokensSaved: 1800,
+      percentSaved: 36,
+      calls: 4,
+    });
     expect(all.byCaller.ceo).toMatchObject({ tokensSaved: 600, percentSaved: 30 });
     expect(all.byCaller.engineer).toMatchObject({ tokensSaved: 1200, percentSaved: 40 });
     expect(all.byModel.opus.calls).toBe(2);
   });
 
   it('windows the report and handles no records', () => {
-    const report = savingsReport(records, now);
+    const report = savingsReport(records, now, now - 3 * 3_600_000);
     expect(report.hour.tokensSaved).toBe(700);
     expect(report.day.tokensSaved).toBe(1700);
     expect(report.allTime.tokensSaved).toBe(1800);
-    expect(savingsReport([], now).hour.percentSaved).toBe(0);
+    expect(report.run).toMatchObject({ tokensIn: 4000, tokensOut: 2300, tokensSaved: 1700, calls: 3 });
+    expect(report.noData).toBe(false);
+    expect(savingsReport(records, now).run.tokensSaved).toBe(1800);
+    const empty = savingsReport([], now);
+    expect(empty.hour.percentSaved).toBe(0);
+    expect(empty.noData).toBe(true);
+    expect(empty.run).toMatchObject({ tokensIn: 0, tokensOut: 0, tokensSaved: 0, percentSaved: 0, calls: 0 });
   });
 });
 
