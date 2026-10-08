@@ -88,7 +88,12 @@ export function mountHud(
   root: HTMLElement,
   source: HudSource,
   onBadge?: () => void,
-  options: { fetchSavings?: SavingsOptions['fetchSavings']; savingsPollMs?: number } = {},
+  options: {
+    fetchSavings?: SavingsOptions['fetchSavings'];
+    savingsPollMs?: number;
+    /** The live town feed's disconnected flag; shows a banner while true. */
+    townFeed?: { disconnected: boolean; onChange(listener: () => void): () => void };
+  } = {},
 ): () => void {
   root.classList.add('ge-hud');
 
@@ -110,6 +115,18 @@ export function mountHud(
   const conn = el('span', { cls: 'ge-conn', testid: 'connection-state' });
   conn.setAttribute('role', 'status');
   bar.append(weekly.root, fiveHour.root, badge, savings.item, conn);
+
+  const banner = el('div', { cls: 'ge-disconnected', testid: 'town-disconnected' });
+  banner.setAttribute('role', 'alert');
+  banner.textContent = 'Disconnected: the town is not receiving live updates. Retrying...';
+  banner.hidden = true;
+  root.append(banner);
+  const townFeed = options.townFeed;
+  const showBanner = (): void => {
+    banner.hidden = !townFeed?.disconnected;
+  };
+  const stopBanner = townFeed?.onChange(showBanner);
+  showBanner();
 
   const feed = el('aside', { cls: 'ge-panel ge-feed', testid: 'event-feed' });
   feed.setAttribute('aria-label', 'Event feed');
@@ -324,6 +341,8 @@ export function mountHud(
     clearInterval(timer);
     savings.destroy();
     unsubscribe();
+    stopBanner?.();
+    banner.remove();
     document.removeEventListener('keydown', onEscape);
     toast.remove();
     bar.remove();

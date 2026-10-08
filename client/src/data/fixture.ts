@@ -4,6 +4,7 @@ import type { Agent, Factory, WorldEvent, WorldSnapshot } from '@world/types';
 import type { WorldApi } from './api';
 import { TOUR_LENGTH_MS, TOUR_STEPS, playStep, tourSnapshot } from '../tour/tour';
 import type { WorldStore } from './store';
+import { eventToCommands, runCommands } from '../town/commands';
 
 export type FixtureName = 'quiet' | 'busy' | 'limit' | 'rescue' | 'greybox' | 'tour';
 
@@ -283,7 +284,7 @@ export class FixturePlayer implements WorldApi {
           if ('snapshot' in step)
             this.store.applySnapshot({ ...step.snapshot, generatedAt: Date.now() });
           else if ('run' in step) step.run(this.store, Date.now());
-          else this.store.applyEvent(step.event(loopStart + step.at));
+          else runCommands(eventToCommands(step.event(loopStart + step.at)), this.store);
         }, step.at),
       );
     }

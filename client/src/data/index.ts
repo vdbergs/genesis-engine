@@ -9,6 +9,8 @@ import { FixtureBoardApi, ServerBoardApi, type BoardApi } from './board-api';
 import { FixtureStaffApi, ServerStaffApi, type StaffApi } from './staff-api';
 import { FixturePlayer, isFixtureName, type FixtureName } from './fixture';
 import { WorldStore } from './store';
+import type { SceneCommand } from '../town/commands';
+import { createTownSource, resolveSource, type TownFeed } from '../town/source';
 
 export * from './store';
 export * from './api';
@@ -37,6 +39,10 @@ export interface WorldData {
   staff: StaffApi;
   // GET /api/headroom/savings; rejects on any error (and always in fixture mode: no data).
   savings(): Promise<unknown>;
+  /** Town feed chosen by `?source=live|replay`; absent when the page did not ask for one. */
+  town?: TownFeed;
+  /** Calls `listener` with the scene commands the town feed produces; returns an unsubscribe function. */
+  onSceneCommands(listener: (commands: SceneCommand[]) => void): () => void;
   // GET /api/town-layout for the given sticky slots; rejects in fixture mode (the client lays the town out itself).
   townLayout(previous: ReadonlyMap<string, number>): Promise<TownLayout>;
   stop(): void;
@@ -82,6 +88,11 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
   const fixtureReferences = new FixtureReferencesApi();
   const fixtureChat = new FixtureCeoChatApi();
   const fixtureBoard = new FixtureBoardApi();
+  const sceneListeners = new Set<(commands: SceneCommand[]) => void>();
+  const onSceneCommands: WorldData['onSceneCommands'] = (l) => {
+    sceneListeners.add(l);
+    return () => sceneListeners.delete(l);
+  };
   const fixtureStaff = new FixtureStaffApi();
   const playFixture = (name: FixtureName): WorldData => {
     const player = new FixturePlayer(name, store);
@@ -95,6 +106,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       board: fixtureBoard,
       staff: fixtureStaff,
       savings: () => Promise.reject(new Error('no savings data in fixture mode')),
+      onSceneCommands,
       townLayout: () => Promise.reject(new Error('no town layout endpoint in fixture mode')),
       stop: () => player.stop(),
     };
@@ -122,8 +134,20 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
     },
   });
   connection.start();
+  const source = resolveSource(search, import.meta.env.VITE_TOWN_SOURCE);
+  const town = source
+    ? createTownSource(source, {
+        api: server,
+        board: serverBoard,
+        emit: (commands) => sceneListeners.forEach((l) => l(commands)),
+        recorded: [],
+      })
+    : undefined;
+  town?.start();
   return {
     store,
+    town,
+    onSceneCommands,
     sendCommand: (c) => (fallback ? fallback.sendCommand(c) : server.sendCommand(c)),
     config: {
       getConfig: () => (fallback ? fixtureConfig : serverConfig).getConfig(),
@@ -157,6 +181,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       fallback ? Promise.reject(new Error('no town layout endpoint in fixture mode')) : layoutApi.fetchTownLayout(previous),
     stop: () => {
       connection.stop();
+      town?.stop();
       fallback?.stop();
     },
   };

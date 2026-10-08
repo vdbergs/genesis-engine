@@ -48,8 +48,9 @@ export class TownCommand {
 
   async execute(args: string[]): Promise<number> {
     const [subcommand, ...rest] = args;
+    if (subcommand === 'watch') return this.watch(rest);
     if (subcommand !== 'tour') {
-      this.err('Usage: genesis town tour [--headless]\n');
+      this.err('Usage: genesis town tour [--headless] | genesis town watch [--source live|replay]\n');
       return 1;
     }
     const unknown = rest.filter((a) => a !== '--headless');
@@ -63,5 +64,27 @@ export class TownCommand {
     }
     this.out('Starting the client; open http://127.0.0.1:5173/?fixture=tour to watch the tour (it repeats).\n');
     return this.run('npm', ['run', 'dev', '-w', 'client'], repoRoot);
+  }
+
+  /** Starts the client and prints the address that shows the town driven by the chosen source. */
+  private async watch(rest: string[]): Promise<number> {
+    const flag = rest.findIndex((a) => a === '--source' || a.startsWith('--source='));
+    let source = 'live';
+    let extra = rest;
+    if (flag >= 0) {
+      const inline = rest[flag].startsWith('--source=');
+      source = inline ? rest[flag].slice('--source='.length) : (rest[flag + 1] ?? '');
+      extra = rest.filter((_, i) => i !== flag && (inline || i !== flag + 1));
+    }
+    if (source !== 'live' && source !== 'replay') {
+      this.err(`Unknown source: ${source || '(missing)'}\nUsage: genesis town watch [--source live|replay]\n`);
+      return 1;
+    }
+    if (extra.length > 0) {
+      this.err(`Unknown option: ${extra[0]}\nUsage: genesis town watch [--source live|replay]\n`);
+      return 1;
+    }
+    this.out(`Starting the client; open http://127.0.0.1:5173/?source=${source} to watch the town.\n`);
+    return this.run('npm', ['run', 'dev', '-w', 'client'], this.options.repoRoot);
   }
 }

@@ -286,6 +286,12 @@ unsubscribeWorld.push(
     }, 300);
   }),
 );
+// The board snapshot from the town feed re-reads the board; setBoard stays the one owner of ticket positions.
+unsubscribeWorld.push(
+  worldData.onSceneCommands((commands) => {
+    if (commands.some((c) => c.type === 'place-ticket')) syncBoard();
+  }),
+);
 syncFactories();
 syncUsage();
 syncProxy();
@@ -389,6 +395,7 @@ if (!hudRoot) throw new Error('#hud missing from index.html');
 let reopenLimitPrompt = (): void => {};
 const unmountHud = mountHud(hudRoot, storeSource(worldData.store), () => reopenLimitPrompt(), {
   fetchSavings: () => worldData.savings(),
+  townFeed: worldData.town,
 });
 import.meta.hot?.dispose(unmountHud);
 

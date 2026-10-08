@@ -60,3 +60,30 @@ describe('genesis town tour', () => {
     expect(result.stdout).toContain('tour ok');
   }, 60_000);
 });
+
+describe('genesis town watch', () => {
+  it('defaults to the live source and starts the client', async () => {
+    const { town, out, calls } = setup();
+    expect(await town.execute(['watch'])).toBe(0);
+    expect(calls[0]?.args).toEqual(['run', 'dev', '-w', 'client']);
+    expect(out.join('')).toContain('?source=live');
+  });
+
+  it('accepts --source replay and --source=live', async () => {
+    const a = setup();
+    expect(await a.town.execute(['watch', '--source', 'replay'])).toBe(0);
+    expect(a.out.join('')).toContain('?source=replay');
+    const b = setup();
+    expect(await b.town.execute(['watch', '--source=live'])).toBe(0);
+    expect(b.out.join('')).toContain('?source=live');
+  });
+
+  it('rejects a bad source or option', async () => {
+    const { town, err, calls } = setup();
+    expect(await town.execute(['watch', '--source', 'tape'])).toBe(1);
+    expect(await town.execute(['watch', '--source'])).toBe(1);
+    expect(await town.execute(['watch', '--fast'])).toBe(1);
+    expect(err.join('')).toContain('Usage');
+    expect(calls).toEqual([]);
+  });
+});

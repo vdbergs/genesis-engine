@@ -2336,6 +2336,24 @@
   font-weight: bold;
   font-variant-numeric: tabular-nums;
 }
+
+.ge-disconnected {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: #b3261e;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+}
+.ge-disconnected[hidden] {
+  display: none;
+}
+
 /* On a phone the legend drops below the bar and the launcher row, and stays clear of the bottom tabs. */
 @media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
   .ge-legend-panel {
