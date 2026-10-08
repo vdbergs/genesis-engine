@@ -229,3 +229,24 @@ describe('createRealIssueRunner', () => {
     expect(notifier.send).toHaveBeenCalledWith({ type: 'needs_you', factory: 'default', issue: 12, summary: 'stuck after Opus' });
   });
 });
+
+describe('Headroom mode test', () => {
+  it('sends the arm\'s tickets through the token-mode proxy and the rest through the normal one', async () => {
+    const { headroomArm } = await import('./realRunner.js');
+    const config = testConfig({ experiments: { headroom_token_mode: { enabled: true, proxy: 'http://127.0.0.1:8789', arm: 'odd' } } });
+    expect(headroomArm(config, 301)).toEqual({ arm: 'token', proxyUrl: 'http://127.0.0.1:8789' });
+    expect(headroomArm(config, 302)).toEqual({ arm: 'cache', proxyUrl: config.compression.proxy });
+    const off = testConfig({ experiments: { headroom_token_mode: { enabled: false, proxy: 'http://127.0.0.1:8789', arm: 'odd' } } });
+    expect(headroomArm(off, 301).arm).toBe('cache');
+  });
+
+  it('checks the test proxy is alive before using it', async () => {
+    const { proxyAlive } = await import('./realRunner.js');
+    const up = (async () => new Response('ok')) as unknown as typeof fetch;
+    const down = (async () => {
+      throw new Error('refused');
+    }) as unknown as typeof fetch;
+    expect(await proxyAlive('http://127.0.0.1:8789', up)).toBe(true);
+    expect(await proxyAlive('http://127.0.0.1:8789', down)).toBe(false);
+  });
+});

@@ -44,7 +44,14 @@ export type WorkerOutcome = 'done' | 'turn_limit' | 'stopped' | 'error';
 export interface WorkerResult {
   outcome: WorkerOutcome;
   turns: number;
-  usage: { input: number; output: number };
+  usage: {
+    input: number;
+    output: number;
+    /** Agent SDK sessions only: prompt-cache reads and writes, and the cost at API prices. */
+    cacheRead?: number;
+    cacheWrite?: number;
+    costUsd?: number;
+  };
   commitSha?: string;
   testOutput?: string;
   errorCode?: string;

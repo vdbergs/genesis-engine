@@ -24,6 +24,7 @@ import {
   defaultAgentQuery,
   mapAgentError,
   resolveModelId,
+  resultCacheUsage,
   resultUsage,
   type AgentQuery,
   type ClaudeAgentConfig,
@@ -223,7 +224,7 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
 /** Close the staff session with how the round ended. */
 function endStaffSession(staff: StaffRecorder | undefined, result: WorkerResult): void {
   if (!staff) return;
-  staff.progress({ turns: result.turns, tokens: result.usage });
+  staff.progress({ turns: result.turns, tokens: { input: result.usage.input, output: result.usage.output } });
   switch (result.outcome) {
     case 'done':
       staff.end('done', 'tests passed');
@@ -264,13 +265,16 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
   let sessionId: string | undefined;
   let input = 0;
   let output = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  let costUsd = 0;
   let testOutput = '';
   let prompt = buildUserPrompt(issue);
 
   const result = (outcome: WorkerResult['outcome'], extra: Partial<WorkerResult> = {}): WorkerResult => ({
     outcome,
     turns,
-    usage: { input, output },
+    usage: { input, output, cacheRead, cacheWrite, costUsd },
     testOutput,
     ...extra,
   });
@@ -356,6 +360,10 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
     const usage = resultUsage(finished);
     input += usage.input;
     output += usage.output;
+    const cache = resultCacheUsage(finished);
+    cacheRead += cache.cacheRead;
+    cacheWrite += cache.cacheWrite;
+    costUsd += cache.costUsd;
     params.staff?.progress({ turns, tokens: { input, output } });
 
     if (finished.subtype === 'error_max_turns') {

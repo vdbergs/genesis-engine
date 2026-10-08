@@ -329,6 +329,8 @@ export interface GenesisConfig {
   plan_review?: PlanReviewConfig;
   /** The read-only planner session (see runAgentPlanner); built-in defaults apply when absent. */
   planner?: PlannerConfig;
+  /** Owner-approved experiments; absent or disabled means normal behaviour. */
+  experiments?: ExperimentsConfig;
   /**
    * Where tickets and pull requests live: `local` (the SQLite board, GitHub only as the
    * flight's backup; docs/local-first-workflow.md) or `github`. Defaults to github.
@@ -368,4 +370,20 @@ export interface FlightConfig {
   branch: string;
   /** npm script run on the flight's commit before it is pushed. */
   verify_command: string;
+}
+
+/**
+ * Headroom mode test (owner, 2026-10-08): worker sessions of tickets in `arm` (odd or even
+ * ticket numbers) go through a second Headroom in token mode at `proxy`; the rest stay on
+ * `compression.proxy` (cache mode). Every session's usage is logged to compare the two.
+ */
+export interface HeadroomModeExperiment {
+  enabled: boolean;
+  /** The token-mode Headroom, e.g. http://127.0.0.1:8789. */
+  proxy: string;
+  arm: 'odd' | 'even';
+}
+
+export interface ExperimentsConfig {
+  headroom_token_mode?: HeadroomModeExperiment;
 }
