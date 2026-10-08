@@ -33,7 +33,7 @@ import {
 } from '../references/index.js';
 import { spawnGitRunner } from '../git/worktrees.js';
 import { savingsReport } from '../savings/index.js';
-import { StaffLog } from '../staff/index.js';
+import { StaffLog, type StaffView } from '../staff/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
 import { answerChat, MAX_CHAT_MESSAGE_LENGTH, type ChatContext } from '../ceo/chat.js';
 import type { PlanContext } from '../ceo/index.js';
@@ -58,6 +58,7 @@ export function chatContext(
   snapshot: ReturnType<typeof buildSnapshot>,
   openIssueTitles: string[],
   pendingProposalTitles: string[],
+  crew?: { staff: StaffView; maxParallel?: number },
 ): ChatContext {
   const usage = snapshot.hq.usage;
   const titles = snapshot.issueTitles ?? {};
@@ -67,14 +68,21 @@ export function chatContext(
     `Now: ${localStamp(Date.now())}. Every time below is the owner's local time.`,
     `Usage: weekly ${pct(usage.weeklyFraction)} of a ${pct(usage.currentLimit)} limit, 5-hour window ${pct(usage.fiveHourFraction)}, alert ${usage.alertLevel}${usage.awaitingCEO ? ', paused waiting for the owner' : ''}.`,
     `Headroom proxy ${snapshot.hq.proxyHealthy ? 'healthy' : 'DOWN'}.`,
+    // Who is working comes from the staff board when there is one: the town's factory shows
+    // one worker figure, which made the CEO say "only one worker" while eight agents worked.
+    ...(crew ? crewLines(crew.staff, crew.maxParallel, issue) : []),
     ...snapshot.factories.map((f) => {
       const agents = f.zones.flatMap((z) => z.agents);
       const parts = [
         `Factory ${f.id}: ${f.isOpen ? 'open' : 'closed'}, ${f.nameplate}`,
-        ...agents
-          .filter((a) => a.currentIssue !== null)
-          .map((a) => `${a.role} (${a.model}) ${a.activity} on ${issue(a.currentIssue as number)}`),
-        agents.some((a) => a.currentIssue !== null) ? '' : 'no issue in progress',
+        ...(crew
+          ? []
+          : [
+              ...agents
+                .filter((a) => a.currentIssue !== null)
+                .map((a) => `${a.role} (${a.model}) ${a.activity} on ${issue(a.currentIssue as number)}`),
+              agents.some((a) => a.currentIssue !== null) ? '' : 'no issue in progress',
+            ]),
         f.dockQueue.length ? `PRs waiting: ${f.dockQueue.map((p) => `#${p.number} ${p.title}`).join('; ')}` : 'no PRs waiting',
         f.needsYou?.length ? `needs you: ${f.needsYou.map(issue).join(', ')}` : '',
       ];
@@ -93,6 +101,32 @@ export function chatContext(
   };
 }
 
+
+const ROLE_WORDS: Record<string, string> = {
+  planner: 'planner',
+  plan_reviewer: 'plan reviewer',
+  worker: 'worker',
+  reviewer: 'reviewer',
+  critic: 'critic',
+};
+
+/** The agents working right now, from the staff board: all of them run in parallel. */
+export function crewLines(staff: StaffView, maxParallel: number | undefined, issue: (n: number) => string): string[] {
+  const working = staff.working;
+  const tickets = new Set(working.map((m) => m.issue));
+  const head =
+    `Agents at work right now: ${working.length} on ${tickets.size} ticket${tickets.size === 1 ? '' : 's'}, all in parallel` +
+    (maxParallel ? ` (up to ${maxParallel} tickets at once).` : '.') +
+    ' Each ticket has its own agent for its current step (planner, plan reviewer, worker, reviewer or critic); tickets do not wait for one shared worker.';
+  if (working.length === 0) return [`Agents at work right now: none.`];
+  return [
+    head,
+    ...working.map(
+      (m) =>
+        `- ${ROLE_WORDS[m.role] ?? m.role} (${m.model}) on ${issue(m.issue)}${m.round > 1 ? `, round ${m.round}` : ''}, since ${localStamp(m.startedAt)}`,
+    ),
+  ];
+}
 
 /** Today's UTC date (YYYY-MM-DD), the day `EventLog.getAll` reads. */
 function todayUtc(): string {
@@ -812,7 +846,7 @@ export class GenesisServer {
           provider,
           config: this.deps.config,
           store: chatStore,
-          context: chatContext(snapshot, open.lines, this.deps.proposalStore?.pendingTitles() ?? []),
+          context: chatContext(snapshot, open.lines, this.deps.proposalStore?.pendingTitles() ?? [], this.crew()),
           message,
           proposals: this.deps.proposalStore,
           planContext: async () => ({ ...(await this.planContext(snapshot, openIssues)), openTickets: open.lines }),
@@ -983,6 +1017,18 @@ export class GenesisServer {
     }
 
     this.sendJson(req, res, 400, { ok: false, error: "action must be 'add' or 'move'" });
+  }
+
+  /** Who is working, for the CEO chat; undefined without a local board (or if it cannot be read). */
+  private crew(): { staff: StaffView; maxParallel?: number } | undefined {
+    const board = this.deps.board;
+    if (!board) return undefined;
+    try {
+      this.staffLog ??= new StaffLog({ db: board.database });
+      return { staff: this.staffLog.view(), maxParallel: this.deps.config.caps?.max_concurrent_claude_sessions };
+    } catch {
+      return undefined;
+    }
   }
 
   /**
