@@ -1,4 +1,5 @@
 import type { WorldCommand, CommandResult } from '@world/commands';
+import type { TownLayout } from '@world/town-layout';
 import { DEFAULT_SERVER, ServerApi, type WorldApi } from './api';
 import { ServerConfigApi, FixtureConfigApi, type ConfigApi } from './config-api';
 import { Connection } from './connection';
@@ -36,6 +37,8 @@ export interface WorldData {
   staff: StaffApi;
   // GET /api/headroom/savings; rejects on any error (and always in fixture mode: no data).
   savings(): Promise<unknown>;
+  // GET /api/town-layout for the given sticky slots; rejects in fixture mode (the client lays the town out itself).
+  townLayout(previous: ReadonlyMap<string, number>): Promise<TownLayout>;
   stop(): void;
 }
 
@@ -92,6 +95,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       board: fixtureBoard,
       staff: fixtureStaff,
       savings: () => Promise.reject(new Error('no savings data in fixture mode')),
+      townLayout: () => Promise.reject(new Error('no town layout endpoint in fixture mode')),
       stop: () => player.stop(),
     };
   };
@@ -108,6 +112,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
   const serverReferences = new ServerReferencesApi({ baseUrl });
   const serverChat = new ServerCeoChatApi({ baseUrl });
   const serverBoard = new ServerBoardApi({ baseUrl });
+  const layoutApi = new ServerApi({ baseUrl });
   const serverStaff = new ServerStaffApi({ baseUrl });
   let fallback: FixturePlayer | null = null;
   const connection = new Connection(server, store, {
@@ -148,6 +153,8 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       if (!res.ok) throw new Error(`savings ${res.status}`);
       return res.json();
     },
+    townLayout: (previous) =>
+      fallback ? Promise.reject(new Error('no town layout endpoint in fixture mode')) : layoutApi.fetchTownLayout(previous),
     stop: () => {
       connection.stop();
       fallback?.stop();

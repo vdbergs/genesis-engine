@@ -11,6 +11,7 @@ import { readFileSync, statSync } from 'node:fs';
 import nodePath from 'node:path';
 import { buildSnapshot, mapEventToWorldEvent } from '../world/snapshot.js';
 import { handleCommand } from '../world/commands.js';
+import { buildTownLayout, parsePreviousSlots, workerSlotIds } from '../world/town-layout.js';
 import type { WorldEvent, WorldCommand } from '../world/index.js';
 import type { ServeConfig, ServeDependencies } from './types.js';
 import {
@@ -285,6 +286,20 @@ export class GenesisServer {
         const snapshot = await this.currentSnapshot();
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(snapshot));
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/town-layout') {
+        // One factory block per worker slot on the snapshot's roster; `?slots=n` swaps in
+        // slot-1..slot-n for tests and tooling. `?prev={"id":slot}` carries a client's sticky slots so
+        // the layout matches a town that has grown or shrunk (bad entries are dropped).
+        const query = new URL(req.url || '/', 'http://localhost').searchParams;
+        const slots = Number(query.get('slots'));
+        const ids = Number.isInteger(slots) && slots > 0
+          ? Array.from({ length: Math.min(slots, 64) }, (_, i) => `slot-${i + 1}`)
+          : workerSlotIds((await this.currentSnapshot()).factories);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(buildTownLayout(ids, parsePreviousSlots(query.get('prev'), ids))));
         return;
       }
 

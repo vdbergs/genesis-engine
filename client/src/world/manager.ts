@@ -13,7 +13,9 @@ import type { VisitState } from './visits';
 import { commuterWants, CommuterTracker, roadGraph, type CommuterState } from './commuters';
 import { CommutersMesh } from './greybox/commuter';
 import { placeFactories, type FactoryPlacement } from './layout';
-import { planTown, townRadius, type Airfield, type TownProp } from './town';
+import { placementsKey, planTown, townRadius, type Airfield, type TownProp } from './town';
+import { townLayoutFor, workerSlotIds, type TownLayout } from '@world/town-layout';
+import { buildTownDecor, type TownDecor } from './greybox/town-decor';
 import { FlightDirector, type FlightView } from './flights';
 import { buildGreyboxStrip } from './greybox/airfield';
 import { tagEntity, type EntityType } from './entities';
@@ -52,6 +54,9 @@ export class WorldManager extends EventTarget {
   private readonly strip = buildGreyboxStrip();
   private airfield: Airfield | null = null;
   private airfieldKey = '';
+  private decor: TownDecor | null = null;
+  private rerouted = new Set<string>();
+  private layoutSource: ((previous: ReadonlyMap<string, number>) => Promise<TownLayout>) | null = null;
   private flightView: FlightView = this.flights.view(0);
   private latest = new Map<string, Factory>();
   private slots = new Map<string, number>();
@@ -103,14 +108,16 @@ export class WorldManager extends EventTarget {
     for (const id of [...this.factories.keys()]) {
       if (!byId.has(id)) this.remove(id);
     }
-    const placements = placeFactories([...byId.keys()], this.slots);
+    // One block per worker slot: a factory's building is its first, further workers get a block each (town-decor).
+    const placements = placeFactories(workerSlotIds(factories), this.slots);
     this.slots = new Map(placements.map((p) => [p.factoryId, p.slot]));
     this.placements = placements;
     this.rebuildProps(placements);
     this.placeAirfield(placements);
     this.syncCommuters();
     for (const { factoryId, position } of placements) {
-      const factory = byId.get(factoryId)!;
+      const factory = byId.get(factoryId);
+      if (!factory) continue;
       const existing = this.factories.get(factoryId)?.mesh;
       if (existing) {
         existing.setFactory(factory);
@@ -129,6 +136,15 @@ export class WorldManager extends EventTarget {
       mesh.group.userData.factoryId = factoryId;
       this.factories.set(factoryId, asset);
       this.scene.add(asset.object);
+    }
+    this.hideReroutedRoads();
+  }
+
+  /** A factory the layout links to a nearer factory shows that road (town-decor), not a straight one to HQ. */
+  private hideReroutedRoads(): void {
+    for (const [id, asset] of this.factories) {
+      const road = asset.mesh.roadMesh;
+      if (road) road.group.visible = !this.rerouted.has(id);
     }
   }
 
@@ -296,10 +312,7 @@ export class WorldManager extends EventTarget {
 
   /** Put the warehouse, strip and parked plane where the town plan leaves room. */
   private placeAirfield(placements: readonly FactoryPlacement[]): void {
-    const key = placements
-      .map((p) => `${p.factoryId}:${p.slot}`)
-      .sort()
-      .join('|');
+    const key = placementsKey(placements);
     if (key === this.airfieldKey) return;
     this.airfieldKey = key;
     const { warehouse, strip, park, heading } = planTown(placements).airfield;
@@ -308,7 +321,47 @@ export class WorldManager extends EventTarget {
     this.warehouseAsset.object.rotation.y = warehouse.yaw;
     this.strip.position.set(strip.centre.x, 0, strip.centre.z);
     this.strip.rotation.y = strip.yaw;
+    this.rebuildDecor(placements);
     this.updateAirfield(performance.now());
+  }
+
+  /** Greybox labels and the warehouse and airstrip roads, redrawn when the layout changes. */
+  private rebuildDecor(placements: readonly FactoryPlacement[]): void {
+    if (this.style !== 'greybox') return;
+    this.showLayout(townLayoutFor(placements));
+    if (!this.layoutSource) return;
+    // The server's layout for the same sticky slots is the shared source; draw it once it answers,
+    // if the town hasn't moved on and it has the same factories (demo padding is client-only).
+    const key = this.airfieldKey;
+    const ids = placements.map((p) => p.factoryId).sort().join('|');
+    this.layoutSource(new Map(this.slots)).then(
+      (layout) => {
+        const served = layout.buildings.filter((b) => b.type === 'factory').map((b) => b.id).sort().join('|');
+        if (this.airfieldKey === key && served === ids) this.showLayout(layout);
+      },
+      () => undefined, // No server (fixture mode): the local layout stays.
+    );
+  }
+
+  private showLayout(layout: TownLayout): void {
+    if (this.decor) {
+      this.scene.remove(this.decor.group);
+      this.decor.dispose();
+    }
+    this.rerouted = new Set(layout.roads.filter((r) => r.to !== 'hq' && r.from !== 'airstrip').map((r) => r.from));
+    this.decor = buildTownDecor(layout, new Set(this.latest.keys()));
+    this.scene.add(this.decor.group);
+    this.hideReroutedRoads();
+  }
+
+  /** Where the greybox town's layout comes from when a server answers (GET /api/town-layout). */
+  setLayoutSource(source: ((previous: ReadonlyMap<string, number>) => Promise<TownLayout>) | null): void {
+    this.layoutSource = source;
+  }
+
+  /** The labels, extra roads and worker slot blocks the greybox town shows, for QA. */
+  get townDecor(): { labels: string[]; roads: number; slots: number } {
+    return { labels: this.decor?.labels ?? [], roads: this.decor?.roads ?? 0, slots: this.decor?.slots ?? 0 };
   }
 
   private updateAirfield(timeMs: number): void {
@@ -343,10 +396,7 @@ export class WorldManager extends EventTarget {
   /** Greybox street furniture: lamps along the roads and trees round the town, rebuilt when a slot changes. */
   private rebuildProps(placements: readonly FactoryPlacement[]): void {
     if (this.style !== 'greybox') return;
-    const key = placements
-      .map((p) => `${p.factoryId}:${p.slot}`)
-      .sort()
-      .join('|');
+    const key = placementsKey(placements);
     if (key === this.propsKey) return;
     this.propsKey = key;
     for (const asset of this.props) {
@@ -368,13 +418,15 @@ export class WorldManager extends EventTarget {
     build('prop.tree', plan.trees);
   }
 
-  /** Radius of the circle round HQ that holds every factory, for camera framing. */
+  /** Radius of the circle round HQ that holds every factory block, for camera framing. */
   get townRadius(): number {
-    return townRadius(placeFactories([...this.factories.keys()], this.slots));
+    return townRadius(placeFactories([...this.slots.keys()], this.slots));
   }
 
   dispose(): void {
     this.detach();
+    this.layoutSource = null;
+    this.airfieldKey = 'disposed'; // A layout still in flight finds the town gone and is dropped.
     this.highlighter.dispose();
     for (const asset of this.props) {
       this.scene.remove(asset.object);
@@ -383,6 +435,11 @@ export class WorldManager extends EventTarget {
     this.props = [];
     this.commutersMesh?.dispose();
     for (const id of [...this.factories.keys()]) this.remove(id);
+    if (this.decor) {
+      this.scene.remove(this.decor.group);
+      this.decor.dispose();
+      this.decor = null;
+    }
     this.scene.remove(this.hqAsset.object, this.strip);
     this.warehouseAsset.dispose();
     this.planeAsset.dispose();

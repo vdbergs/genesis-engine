@@ -252,6 +252,29 @@ describe('WorldManager', () => {
     expect(world.factory(closed.id)!.isOpen).toBe(false);
   });
 
+  it("grows and shrinks the greybox town with a factory's worker slots", () => {
+    const { world } = setup();
+    const workers = (n: number): Factory =>
+      factory('a/one', {
+        zones: [
+          {
+            id: 'main',
+            agents: Array.from({ length: n }, (_, i) => ({ ...busy.zones[0]!.agents[0]!, id: `worker-${i + 1}`, role: 'worker' as const })),
+          },
+        ],
+      });
+    world.sync([workers(3)]);
+    expect(world.factoryIds).toEqual(['a/one']);
+    expect(world.townDecor.slots).toBe(2);
+    expect(world.townDecor.labels).toEqual(expect.arrayContaining(['one worker-2', 'one worker-3']));
+    world.sync([workers(1)]);
+    expect(world.townDecor.slots).toBe(0);
+    world.sync([workers(0)]);
+    expect(world.factoryIds).toEqual(['a/one']);
+    expect(world.townDecor.slots).toBe(0);
+    world.dispose();
+  });
+
   it('lays a road per factory, follows layout changes and drops it with the factory', () => {
     const { world } = setup();
     world.sync([factory('a/one'), factory('a/two')]);

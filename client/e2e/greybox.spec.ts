@@ -15,3 +15,11 @@ test('?fixture=greybox shows HQ and four factories with a clean console', async 
   await page.waitForFunction(() => window.__genesis.hq.gauge === 'amber');
   expect(errors).toEqual([]);
 });
+
+test('?fixture=greybox labels HQ, the warehouse and the airstrip and draws their roads', async ({ page }) => {
+  await page.goto('/?fixture=greybox');
+  await page.waitForFunction(() => window.__genesis?.factories === 4);
+  const town = await page.evaluate(() => window.__genesis.town);
+  expect([...town.labels].sort()).toEqual(['Airstrip', 'HQ', 'Warehouse']);
+  expect(town.roads).toBe(2);
+});

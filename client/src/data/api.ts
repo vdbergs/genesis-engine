@@ -1,4 +1,5 @@
 import type { WorldCommand, CommandResult } from '@world/commands';
+import type { TownLayout } from '@world/town-layout';
 import type { WorldEvent, WorldSnapshot } from '@world/types';
 
 export const DEFAULT_SERVER = 'http://127.0.0.1:8790';
@@ -75,6 +76,14 @@ export class ServerApi implements WorldApi {
     });
     if (res.status >= 500) throw new Error(`command failed: HTTP ${res.status}`);
     return (await res.json()) as CommandResult;
+  }
+
+  /** GET /api/town-layout, sending the client's sticky factory slots so the server lays out the same town. */
+  async fetchTownLayout(previous: ReadonlyMap<string, number>): Promise<TownLayout> {
+    const prev = encodeURIComponent(JSON.stringify(Object.fromEntries(previous)));
+    const res = await this.fetchImpl(`${this.baseUrl}/api/town-layout?prev=${prev}`);
+    if (!res.ok) throw new Error(`town layout failed: HTTP ${res.status}`);
+    return (await res.json()) as TownLayout;
   }
 
   connectEvents(handlers: EventHandlers): () => void {

@@ -64,6 +64,8 @@ export interface GenesisStats {
   readonly hq: { ceo: string; baler: boolean; gauge: string };
   /** The warehouse crates, the plane's phase and its grounded sign, for QA. */
   readonly warehouse: { crates: number; overflow: number; planeCrates: number; plane: string; grounded: boolean };
+  /** The labels and extra roads the greybox town shows, for QA. */
+  readonly town: { labels: string[]; roads: number };
   /** Feed a world event through the store, for QA (a fixture flight, say). */
   applyEvent(event: WorldEvent): void;
 }
@@ -199,6 +201,7 @@ const worldData = startWorldData(window.location.search);
 
 // HQ and the factory buildings follow the store; `?factories=N` pads the town for perf checks.
 const worldManager = new WorldManager(scene, camera, canvas, undefined, style);
+worldManager.setLayoutSource((previous) => worldData.townLayout(previous));
 const demoCount = demoFactoryCount(window.location.search);
 // The camera looks from the south-east, HQ centred, from far enough that every factory fits.
 const HOME_DIRECTION = new THREE.Vector3(1, 0.8, 1).normalize();
@@ -316,6 +319,9 @@ const genesis: GenesisStats = {
   get warehouse() {
     const { crates, overflow, planeCrates, phase, grounded } = worldManager.flight;
     return { crates, overflow, planeCrates, plane: phase, grounded };
+  },
+  get town() {
+    return worldManager.townDecor;
   },
   get hq() {
     const { hq } = worldManager;

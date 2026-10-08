@@ -12,10 +12,8 @@ import type { FigureStyle } from './figures';
 import { makeRoute, type Route } from './visits';
 import { zoneOffset, type Vec2 } from './visuals';
 
-/** The road stops this far from the HQ centre (its plinth) and at the factory's front yard. */
-export const ROAD_HQ_GAP = 8;
-export const ROAD_END_Z = 4.5;
-export const ROAD_WIDTH = 2.4;
+import { ROAD_END_Z, ROAD_HQ_GAP, ROAD_WIDTH } from '@world/road-consts';
+export { ROAD_END_Z, ROAD_HQ_GAP, ROAD_WIDTH };
 /** Where visitors turn off the road to walk round the building, on its side clear of dock and press. */
 const YARD_Z = 6;
 const CORRIDOR_X = 9;

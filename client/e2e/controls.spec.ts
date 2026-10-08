@@ -55,7 +55,7 @@ test('open a factory panel from the list, toggle Close and confirm Close all, ke
   await expect(item).toBeFocused();
 
   const closeAll = page.getByTestId('hq-close-all');
-  await tabTo(page, 'hq-close-all', 'Shift+Tab', 5);
+  await tabTo(page, 'hq-close-all', 'Shift+Tab', 8);
   await page.keyboard.press('Enter');
   const confirm = page.getByTestId('hq-confirm');
   await expect(confirm).toBeVisible();
