@@ -12,6 +12,8 @@ import type { BoardData } from '../data/board-api';
 import type { VisitState } from './visits';
 import { commuterWants, CommuterTracker, roadGraph, type CommuterState } from './commuters';
 import { CommutersMesh } from './greybox/commuter';
+import { MarkersMesh } from './greybox/markers';
+import { activeMarkers, HQ_ANCHOR, type Marker } from './markers';
 import { placeFactories, type FactoryPlacement } from './layout';
 import { placementsKey, planTown, townRadius, type Airfield, type TownProp } from './town';
 import { townLayoutFor, workerSlotIds, type TownLayout } from '@world/town-layout';
@@ -68,6 +70,10 @@ export class WorldManager extends EventTarget {
   /** Greybox only: the painterly town has no commuters. */
   private readonly commutersMesh: CommutersMesh | null;
   private commutersKey = '';
+  /** Greybox only: markers for review, rescue, cleaning, needs-you and limits. */
+  private readonly markersMesh: MarkersMesh | null;
+  private recentEvents: WorldEvent[] = [];
+  private activeMarkerList: Marker[] = [];
   private lastUpdateMs: number | null = null;
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
@@ -97,6 +103,8 @@ export class WorldManager extends EventTarget {
     scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object);
     this.commutersMesh = style === 'greybox' ? new CommutersMesh() : null;
     if (this.commutersMesh) scene.add(this.commutersMesh.group);
+    this.markersMesh = style === 'greybox' ? new MarkersMesh() : null;
+    if (this.markersMesh) scene.add(this.markersMesh.group);
     this.detach = this.listen();
   }
 
@@ -115,6 +123,7 @@ export class WorldManager extends EventTarget {
     this.rebuildProps(placements);
     this.placeAirfield(placements);
     this.syncCommuters();
+    this.refreshMarkers();
     for (const { factoryId, position } of placements) {
       const factory = byId.get(factoryId);
       if (!factory) continue;
@@ -152,6 +161,7 @@ export class WorldManager extends EventTarget {
   setBoard(board: BoardData | null): void {
     this.board = board;
     this.syncCommuters();
+    this.refreshMarkers();
   }
 
   /** Every worker walking between HQ and the factories, for QA. */
@@ -162,6 +172,25 @@ export class WorldManager extends EventTarget {
   setUsage(usage: Usage | null): void {
     this.usage = usage;
     this.hq.setUsage(usage);
+    this.refreshMarkers();
+  }
+
+  /** The markers showing now, for QA. */
+  get markers(): Marker[] {
+    return this.activeMarkerList;
+  }
+
+  private refreshMarkers(): void {
+    this.activeMarkerList = activeMarkers({
+      events: this.recentEvents,
+      factories: [...this.latest.values()],
+      board: this.board,
+      usage: this.usage,
+    });
+    if (!this.markersMesh) return;
+    const anchors = new Map<string, { x: number; z: number }>([[HQ_ANCHOR, { x: 0, z: 0 }]]);
+    for (const p of this.placements) anchors.set(p.factoryId, p.position);
+    this.markersMesh.update(this.activeMarkerList, anchors);
   }
 
   setProxyHealthy(healthy: boolean): void {
@@ -196,6 +225,8 @@ export class WorldManager extends EventTarget {
 
   /** A live world event: `compact` and `clear` send the cleaning crew to the zone; a flight moves the plane. */
   handleEvent(event: WorldEvent, nowMs: number = performance.now()): void {
+    this.recentEvents = [...this.recentEvents, event].slice(-200);
+    this.refreshMarkers();
     if (event.kind === 'flight') {
       this.flights.handleFlight(event.status, nowMs);
       this.updateAirfield(nowMs);
@@ -434,6 +465,10 @@ export class WorldManager extends EventTarget {
     }
     this.props = [];
     this.commutersMesh?.dispose();
+    if (this.markersMesh) {
+      this.scene.remove(this.markersMesh.group);
+      this.markersMesh.dispose();
+    }
     for (const id of [...this.factories.keys()]) this.remove(id);
     if (this.decor) {
       this.scene.remove(this.decor.group);

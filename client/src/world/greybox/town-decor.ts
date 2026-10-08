@@ -19,7 +19,7 @@ const stripGeo = new THREE.BoxGeometry(1, 1, 1);
 const SLOT_HEIGHT = 4;
 const SLOT_LABEL_HEIGHT = 6;
 
-function labelSprite(text: string): THREE.Sprite {
+export function labelSprite(text: string): THREE.Sprite {
   const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
   let map: THREE.CanvasTexture | null = null;
   if (canvas) {
