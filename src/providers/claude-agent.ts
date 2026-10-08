@@ -139,6 +139,17 @@ export function resultUsage(result: SDKResultMessage): { input: number; output: 
   return { input: result.usage?.input_tokens ?? 0, output: result.usage?.output_tokens ?? 0 };
 }
 
+/** A session's prompt-cache reads and writes, and its cost at API prices (cache priced in), from the SDK result. */
+export function resultCacheUsage(result: SDKResultMessage): { cacheRead: number; cacheWrite: number; costUsd: number } {
+  const usage = (result.usage ?? {}) as { cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+  const cost = (result as { total_cost_usd?: unknown }).total_cost_usd;
+  return {
+    cacheRead: usage.cache_read_input_tokens ?? 0,
+    cacheWrite: usage.cache_creation_input_tokens ?? 0,
+    costUsd: typeof cost === 'number' && Number.isFinite(cost) ? cost : 0,
+  };
+}
+
 /** Flatten a request into a system prompt and a single user prompt. */
 function flattenRequest(request: ModelRequest): { system?: string; prompt: string } {
   if (!request.messages) {

@@ -201,6 +201,13 @@ plan_review:
 planner:
   max_turns: 30 # read-only planner session turn limit (default 30)
 
+# Headroom mode test (owner, 2026-10-08): worker sessions of odd-numbered tickets go through a
+# second Headroom in token mode (tools/start-headroom-token-test.ps1, port 8789); even-numbered
+# tickets stay on the normal cache-mode Headroom. Report: node tools/headroom-mode-report.mjs.
+# Set enabled: false (and stop the second Headroom) to end the test.
+experiments:
+  headroom_token_mode: { enabled: true, proxy: http://127.0.0.1:8789, arm: odd }
+
 ceo:
   max_proposals: 8 # the most issue proposals one planning pass keeps (was 5; 10 workers)
   min_queue: 12 # plan when the queue (open + pending) has fewer issues (default 3; 12 keeps 10 workers fed)

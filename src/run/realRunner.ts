@@ -10,6 +10,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { GenesisConfig, RoleName, TierName } from '../config/types.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
@@ -78,8 +79,41 @@ function claudeModels(config: GenesisConfig): Record<string, { id: string }> {
   return models;
 }
 
+/**
+ * Which Headroom a ticket's worker sessions use: the token-mode test proxy for tickets in the
+ * experiment's arm, otherwise the normal (cache-mode) proxy. Both are Headroom (principle 6).
+ */
+export function headroomArm(config: GenesisConfig, issueNumber: number): { arm: 'token' | 'cache'; proxyUrl: string } {
+  const test = config.experiments?.headroom_token_mode;
+  const odd = issueNumber % 2 === 1;
+  if (test?.enabled && (test.arm === 'odd') === odd) return { arm: 'token', proxyUrl: test.proxy };
+  return { arm: 'cache', proxyUrl: config.compression.proxy };
+}
+
+/** True when a Headroom answers its liveness check within 2 s. */
+export async function proxyAlive(proxyUrl: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const res = await fetchImpl(`${proxyUrl.replace(/\/+$/, '')}/livez`, { signal: AbortSignal.timeout(2_000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** One worker session's usage for the Headroom mode test, appended to `<stateDir>/experiments/headroom-mode.jsonl`. */
+function logHeadroomModeSession(stateDir: string | undefined, line: Record<string, unknown>): void {
+  if (!stateDir) return;
+  try {
+    const dir = join(stateDir, 'experiments');
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, 'headroom-mode.jsonl'), `${JSON.stringify(line)}\n`);
+  } catch {
+    // Measuring must never break a run.
+  }
+}
+
 /** Picks the worker implementation for each round's model. */
-export function chooseWorker(config: GenesisConfig, gate?: HeadroomGate): WorkerFn {
+export function chooseWorker(config: GenesisConfig, gate?: HeadroomGate, stateDir?: string): WorkerFn {
   const useAgentSdk = config.claude_auth !== 'api_key';
   const models = claudeModels(config);
   return async (params) => {
@@ -87,11 +121,33 @@ export function chooseWorker(config: GenesisConfig, gate?: HeadroomGate): Worker
     if (isClaude && useAgentSdk) {
       // The Agent SDK session does not go through RoutingProvider, so it is gated here.
       await gate?.ensureHealthy('worker');
-      return runAgentWorker({
+      let { arm, proxyUrl } = headroomArm(config, params.issue.number);
+      let fallback = false;
+      if (arm === 'token' && !(await proxyAlive(proxyUrl))) {
+        // The test Headroom is down: this session uses the normal one rather than failing.
+        ({ arm, proxyUrl } = { arm: 'cache', proxyUrl: config.compression.proxy });
+        fallback = true;
+      }
+      const startedAt = Date.now();
+      const result = await runAgentWorker({
         ...params,
         swarm: config.roles.swarm?.model,
-        config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
+        config: { models, proxyUrl, auth: 'subscription' },
       });
+      if (config.experiments?.headroom_token_mode?.enabled) {
+        logHeadroomModeSession(stateDir, {
+          timestamp: Date.now(),
+          issue: params.issue.number,
+          arm,
+          ...(fallback && { fallback: true }),
+          model: params.roleConfig.model,
+          outcome: result.outcome,
+          turns: result.turns,
+          durationMs: Date.now() - startedAt,
+          ...result.usage,
+        });
+      }
+      return result;
     }
     return runWorker(params);
   };
@@ -193,7 +249,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
     options.workspace ??
     new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees'), local: options.localWorktrees });
   const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config), options.savings, options.gate);
-  const worker = options.worker ?? chooseWorker(config, options.gate);
+  const worker = options.worker ?? chooseWorker(config, options.gate, join(repoRoot, '.state'));
   const run = options.run ?? runIssue;
   const fallback = createLayaFallbackFor(config, { eventLog: options.eventLog, factory: factoryId });
   const triage = createTriage(config, { fallback });

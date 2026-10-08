@@ -361,6 +361,19 @@ const configSchema = z.object({
       max_rounds: positiveInt('plan_review.max_rounds'),
     })
     .optional(),
+  experiments: z
+    .object({
+      headroom_token_mode: z
+        .object({
+          enabled: z.boolean(),
+          proxy: z
+            .string({ error: 'experiments.headroom_token_mode.proxy must be a string' })
+            .regex(/^https?:\/\/\S+$/i, 'experiments.headroom_token_mode.proxy must be an http(s) URL'),
+          arm: z.enum(['odd', 'even'], { error: 'experiments.headroom_token_mode.arm must be odd or even' }),
+        })
+        .optional(),
+    })
+    .optional(),
   planner: z
     .object({
       max_turns: positiveInt('planner.max_turns').optional(),

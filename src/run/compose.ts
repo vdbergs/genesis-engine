@@ -294,7 +294,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
         factoryId,
         local,
         workspace: new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees'), local }),
-        worker: chooseWorker(config, gate),
+        worker: chooseWorker(config, gate, stateDir),
         provider,
         role,
         testCommand: config.tools.verify_command ?? 'test',
