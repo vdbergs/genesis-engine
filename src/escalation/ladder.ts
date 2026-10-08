@@ -4,13 +4,14 @@
  * Pure logic over the `escalation` and `tiers` config types from
  * `src/config/types.ts` (plan sections "Escalation ladder" and
  * "Factory tiers"). An issue climbs one rung each time its current model runs
- * out of attempts; it never starts higher unless the dispatcher flags it as
- * risky (or the tier says so). No model IDs appear here, only config keys.
+ * out of attempts; it never starts higher unless the tier says so (Gold).
+ * Risky work starts on the first rung like everything else: it only skips
+ * the local rung. No model IDs appear here, only config keys.
  *
  * Ladder shape (plan order):
  *  1. local model, only when flagged small: {@link LOCAL_MAX_ROUNDS} attempts;
  *  2. first `escalation` rung (Muse Spark in the default config);
- *  3. next rung (Sonnet in the default config), also the risky-flag start;
+ *  3. next rung (Sonnet in the default config);
  *  4. next rung (Opus in the default config), also the Gold start;
  *  5. `needs_you`.
  *
@@ -19,11 +20,11 @@
  *   sketch, so the ladder synthesises it with {@link LOCAL_MAX_ROUNDS}
  *   attempts. Its model key comes from the `small_edits` role in config
  *   and can be overridden per call via {@link LadderOptions.localModel}.
- * - Risky work starts at escalation index 1 (the second rung by position,
- *   i.e. after the first). If no rung exists at index 1, it starts at
- *   the first available model rung.
+ * - Risky work starts at the first model rung, like normal work. Until
+ *   2026-10-08 it started at index 1 (Opus in the default config) with only
+ *   that rung's rounds, so one turn-limited round sent it to needs_you.
  * - Priority when flags combine: tier `start_rung` (Gold) beats `risky`,
- *   which beats `small` (risky work skips local), which beats the default.
+ *   which beats `small` (risky work skips local but starts on the first rung).
  * - A tier `max_rung` is enforced by position: any rung after the last
  *   `escalation` entry with that model key jumps to `needs_you`. An unknown
  *   `max_rung` (not present in `escalation`) is ignored.
@@ -52,7 +53,7 @@ export const STUCK_TURN_THRESHOLD = 40;
 export interface IssueFlags {
   /** Small chores start on the local rung. Skipped when `risky` or Gold. */
   small?: boolean;
-  /** Risky work (auth, payments, migrations, deletions) starts at Sonnet. */
+  /** Risky work (auth, payments, migrations, deletions) skips the local rung; it starts on the first rung. */
   risky?: boolean;
 }
 
@@ -176,10 +177,10 @@ function advanceIndex(
 }
 
 /**
- * Initial ladder state for an issue. Local only when flagged small, the
- * tier `start_rung` (Gold: Opus) when configured, index 1 when flagged risky,
- * otherwise the first `escalation` rung. A start above the tier `max_rung`
- * normalises to `needs_you`.
+ * Initial ladder state for an issue: the tier `start_rung` (Gold: Opus) when
+ * configured, the local rung when flagged small (and not risky), otherwise
+ * the first `escalation` rung, risky work included. A start above the tier
+ * `max_rung` normalises to `needs_you`.
  */
 export function startRung(tier: TierName, flags: IssueFlags, ladder: LadderConfig): LadderState {
   const { escalation, tiers } = ladder;
@@ -191,9 +192,7 @@ export function startRung(tier: TierName, flags: IssueFlags, ladder: LadderConfi
     rungIndex = at >= 0 ? at : lastModelIndex(escalation, terminal);
   } else if (tier === 'gold') {
     rungIndex = lastModelIndex(escalation, terminal);
-  } else if (flags.risky) {
-    rungIndex = 1 < terminal ? 1 : firstModelIndex(escalation, terminal);
-  } else if (flags.small) {
+  } else if (flags.small && !flags.risky) {
     rungIndex = LOCAL_RUNG_INDEX;
   } else {
     rungIndex = firstModelIndex(escalation, terminal);

@@ -92,6 +92,14 @@ export interface RunIssueParams {
     /** The planner's staff board session, to record what it reads and says. */
     staff?: StaffRecorder;
   }) => Promise<string>;
+  /** Reviews the plan in a read-only session that can open files; see runAgentPlanReviewer. */
+  planReviewer?: (args: {
+    system: string;
+    prompt: string;
+    worktree: string;
+    /** The plan reviewer's staff board session, to record what it reads and says. */
+    staff?: StaffRecorder;
+  }) => Promise<string>;
   /** Write and review a plan before the first worker round (config `plan_review`). */
   planReview?: { maxRounds: number };
   baseBranch?: string;
@@ -195,6 +203,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     checkTimeoutMs = DEFAULT_CHECK_TIMEOUT_MS,
     planReview,
     planWriter,
+    planReviewer,
     worker = runWorker,
     eventLog,
     factory = 'unknown',
@@ -398,6 +407,10 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
                 writer: { model: assignment.model, effort: assignment.effort },
                 staff: writerSession,
               }),
+          }),
+          ...(planReviewer && {
+            review: (system: string, prompt: string) =>
+              planReviewer({ system, prompt, worktree: worktree.path, staff: checkerSession }),
           }),
           onStage: (stage) => {
             if (stage === 'writing') {

@@ -5,11 +5,14 @@ import type { GitHubClient, GitHubIssue } from '../github/types.js';
 import type { Notifier } from '../notify/index.js';
 import { FakeProvider } from '../providers/fake.js';
 import type { IssueWorkspace, RunIssueParams } from '../runner/issueRunner.js';
-import { createRealIssueRunner, choosePlanWriter, chooseWorker, RoutingProvider } from './realRunner.js';
+import { createRealIssueRunner, choosePlanReviewer, choosePlanWriter, chooseWorker, RoutingProvider } from './realRunner.js';
 
 vi.mock('../roles/agentWorker.js', () => ({
   runAgentWorker: vi.fn(async () => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 } })),
   runAgentPlanner: vi.fn(async () => 'the plan'),
+}));
+vi.mock('../roles/agentPlanReviewer.js', () => ({
+  runAgentPlanReviewer: vi.fn(async () => '{"verdict":"approve","notes":[]}'),
 }));
 vi.mock('../roles/worker.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../roles/worker.js')>()),
@@ -18,6 +21,7 @@ vi.mock('../roles/worker.js', async (importOriginal) => ({
 
 const { runAgentPlanner, runAgentWorker } = await import('../roles/agentWorker.js');
 const { runWorker } = await import('../roles/worker.js');
+const { runAgentPlanReviewer } = await import('../roles/agentPlanReviewer.js');
 
 const issue = { number: 12, title: 'Tiny change', body: '', labels: [] } as unknown as GitHubIssue;
 const workerParams = (model: ModelName) => ({ issue, worktree: '/wt', provider: new FakeProvider([]), roleConfig: { model } });
@@ -35,6 +39,34 @@ describe('choosePlanWriter', () => {
     vi.mocked(runAgentPlanner).mockClear();
     await choosePlanWriter(testConfig())!(planParams);
     expect(runAgentPlanner).toHaveBeenCalledWith(expect.objectContaining({ maxTurns: 30 }));
+  });
+});
+
+describe('choosePlanReviewer', () => {
+  it('reviews in a read-only session on the plan_reviewer model with the subscription', async () => {
+    vi.mocked(runAgentPlanReviewer).mockClear();
+    const config = testConfig();
+    const staff = { line: vi.fn(), progress: vi.fn(), end: vi.fn() };
+    const reply = await choosePlanReviewer(config)!({ system: 'S', prompt: 'P', worktree: '/wt', staff });
+    expect(reply).toContain('approve');
+    expect(runAgentPlanReviewer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        worktree: '/wt',
+        system: 'S',
+        prompt: 'P',
+        staff,
+        roleConfig: config.roles.plan_reviewer ?? config.roles.reviewer,
+        config: expect.objectContaining({ proxyUrl: config.compression.proxy, auth: 'subscription' }),
+      }),
+    );
+  });
+
+  it('keeps the single-call reviewer for api_key auth and non-Claude reviewers', () => {
+    expect(choosePlanReviewer(testConfig({ claude_auth: 'api_key' }))).toBeUndefined();
+    const config = testConfig();
+    const local = (Object.keys(config.models) as ModelName[]).find((key) => config.models[key]?.provider !== 'claude')!;
+    config.roles.plan_reviewer = { model: local };
+    expect(choosePlanReviewer(config)).toBeUndefined();
   });
 });
 

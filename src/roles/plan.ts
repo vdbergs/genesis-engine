@@ -1,19 +1,26 @@
 /**
  * Plan review: before any code is written, the model that will do the work writes a
- * short plan, and the plan reviewer (`roles.plan_reviewer`, Sonnet) checks it against
- * the issue. A rejected plan goes back with the notes, up to `plan_review.max_rounds`.
+ * short plan, and the plan reviewer (`roles.plan_reviewer`) checks it against the issue.
+ * A rejected plan goes back with the notes, up to `plan_review.max_rounds`.
  * Most rejected rounds on 2026-10-05 were for missing tests, unmet criteria and
  * out-of-scope changes; a plan that names a test for every acceptance criterion and
  * says what it will not touch catches those before a whole worker round is spent.
  *
  * A plan still rejected after the last round does not block the issue: the worker
  * goes ahead with the reviewer's notes, and the code review decides as before.
+ *
+ * The reviewer (2026-10-08 overhaul, `.genesis/manual/review-contract.md`): with Claude on the
+ * subscription it runs in a read-only session that can open files (runAgentPlanReviewer), so it
+ * checks the repository itself instead of asking for "confirm X exists". It blocks only on a
+ * missed acceptance criterion, a missing test for one, out-of-scope work or a plan that is clearly
+ * wrong in this repo, with at most 3 notes; everything else is a followup, handed to the worker as
+ * optional advice. On round 2+ it sees its own earlier notes and the plan it rejected.
  */
 
 import type { GenesisConfig, RoleAssignment } from '../config/types.js';
 import type { GitHubIssue } from '../github/types.js';
 import { clampClaudeEffort, type ModelProvider } from '../providers/types.js';
-import { MAX_ISSUE_BODY_LENGTH, parseVerdict, type Verdict } from './review.js';
+import { MAX_ISSUE_BODY_LENGTH } from './review.js';
 
 /** Turns the read-only planner session gets when `planner.max_turns` is not set. */
 export const DEFAULT_PLANNER_MAX_TURNS = 30;
@@ -26,17 +33,37 @@ export function plannerMaxTurns(config: GenesisConfig): number {
 /** Most repository paths listed for the planner, so it plans against real files. */
 export const MAX_PLAN_FILES = 400;
 
+/** Turns the read-only plan reviewer session gets. */
+export const PLAN_REVIEWER_MAX_TURNS = 15;
+
+/** Most blocking notes the plan reviewer may give (a prompt rule). */
+export const MAX_PLAN_BLOCKING_NOTES = 3;
+
+/** Characters of the previous plan shown to the reviewer on round 2+. */
+const MAX_PREVIOUS_PLAN_LENGTH = 6000;
+
+/** The plan reviewer's verdict: the same shape as the code reviewers' (`review.ts`). */
+export interface PlanVerdict {
+  verdict: 'approve' | 'reject';
+  /** Blocking problems only (empty on an approve). */
+  notes: string[];
+  /** Non-blocking advice: never a reason to reject; handed to the worker as optional. */
+  followups: string[];
+}
+
 export interface PlanRound {
   plan: string;
-  verdict: Verdict;
+  verdict: PlanVerdict;
 }
 
 export interface PlanResult {
   /** The last plan written (approved or not). */
   plan: string;
   approved: boolean;
-  /** The reviewer's notes on the last plan (empty when approved without notes). */
+  /** The reviewer's blocking notes on the last plan (empty when approved). */
   notes: string[];
+  /** The reviewer's non-blocking advice on the last plan. */
+  followups: string[];
   rounds: PlanRound[];
 }
 
@@ -58,15 +85,21 @@ export interface PlanIssueOptions {
    * Without it the plan is a single model call that sees only the file list.
    */
   write?: (system: string, prompt: string) => Promise<string>;
+  /**
+   * Reviews the plan in a read-only session that can open files (see runAgentPlanReviewer) and
+   * returns the reviewer's reply (the JSON verdict). Without it, or when the session fails, the
+   * review is a single model call (non-Claude and api_key setups).
+   */
+  review?: (system: string, prompt: string) => Promise<string>;
 }
 
-const WRITER_BASE = `You are the engineer about to work on a GitHub issue in a TypeScript repository. \
+const WRITER_BASE = `You are the engineer about to work on a ticket (from the local board) in a TypeScript repository. \
 Before writing any code, write a short implementation plan (at most 40 lines, plain markdown) with these sections:
 1. Files: the files you will create or change, and why.
 2. Approach: how you will do it, naming the real functions and modules you will use or change.
 3. Tests: for every acceptance criterion, the test that proves it (file and what it checks).
 4. Out of scope: what you will not change (no reformatting or tidying of unrelated files).
-Plan only what the issue asks for.`;
+Plan only what the ticket asks for.`;
 
 /** With a read-only session the writer opens the code first; without one it answers directly. */
 export function writerSystemWithTools(maxTurns: number): string {
@@ -79,25 +112,31 @@ If you are in your last 2 turns, stop exploring and reply with the plan using wh
 }
 const WRITER_SYSTEM = `${WRITER_BASE} Reply with the plan as text only: do not use any tools or read files.`;
 
-const REVIEWER_SYSTEM = `You review an implementation plan before any code is written. \
-Approve when it covers every acceptance criterion with a concrete test, stays within the issue's scope, \
-and is feasible in this repository. Reject otherwise, with specific, actionable notes. \
-Respond with a strict JSON object: { "verdict": "approve" | "reject", "notes": ["..."] }.`;
-
 function issueText(issue: GitHubIssue): string {
   return `Issue #${issue.number} "${issue.title}"\n\n${issue.body.slice(0, MAX_ISSUE_BODY_LENGTH)}`;
 }
 
-/** The writer's plan for the issue, taking earlier reviewer notes into account. */
+const bullets = (items: string[]): string => items.map((n) => `- ${n}`).join('\n');
+
+/**
+ * The writer's plan for the issue, taking the reviewer's last verdict into account:
+ * `feedback` is its blocking notes (must address), `advice` its followups (optional).
+ */
 export async function writePlan(
   options: Pick<PlanIssueOptions, 'issue' | 'provider' | 'writer' | 'files' | 'write'> & { maxTurns?: number },
   feedback: string[] = [],
+  advice: string[] = [],
 ): Promise<string> {
   const files = (options.files ?? []).slice(0, MAX_PLAN_FILES);
   const parts = [issueText(options.issue)];
   if (files.length > 0) parts.push(`Repository files:\n${files.join('\n')}`);
   if (feedback.length > 0) {
-    parts.push(`The plan reviewer rejected your last plan:\n${feedback.map((n) => `- ${n}`).join('\n')}\nWrite a new plan that addresses every note.`);
+    parts.push(
+      `The plan reviewer rejected your last plan for these blocking problems:\n${bullets(feedback)}\nWrite a new plan that addresses every one of them.`,
+    );
+    if (advice.length > 0) {
+      parts.push(`Optional advice from the plan reviewer (use it if it helps; it is not required):\n${bullets(advice)}`);
+    }
   }
   if (options.write) return (await options.write(writerSystemWithTools(options.maxTurns ?? DEFAULT_PLANNER_MAX_TURNS), parts.join('\n\n'))).trim();
   const response = await options.provider.complete({
@@ -113,52 +152,164 @@ export async function writePlan(
   return response.text.trim();
 }
 
+const REVIEWER_BAR = `You review an implementation plan for a ticket before any code is written. \
+The bar is: a capable engineer could start work from this plan. \
+Reject ONLY when the plan:
+1. misses an acceptance criterion of the ticket,
+2. has no test for an acceptance criterion,
+3. changes things outside the ticket's scope, or
+4. is clearly infeasible or wrong in this repository (for example it relies on a module or function that does not exist, or contradicts how the code works).
+Give at most ${MAX_PLAN_BLOCKING_NOTES} blocking notes, the most important first; each must be specific and actionable. \
+Everything else (extra edge cases, requests for more detail, style, naming, caveats, docs, "worth considering", questions for the owner) goes in "followups": \
+followups are optional advice for the engineer and never a reason to reject. \
+When a requirement is ambiguous, accept any reasonable reading the plan states and put the question in followups.`;
+
+const REVIEWER_REPLY = `Reply with only a strict JSON object: \
+{ "verdict": "approve" | "reject", "notes": ["blocking problem", ...], "followups": ["optional advice", ...] }. \
+"notes" holds blocking problems only and is empty when you approve.`;
+
+/** The reviewer's system prompt; with a read-only session it checks the repository itself. */
+export function planReviewerSystem(withTools: boolean, maxTurns = PLAN_REVIEWER_MAX_TURNS): string {
+  const access = withTools
+    ? `You are in a read-only session in the repository (Read, Glob, Grep). \
+When the plan names files, functions or modules, open or search for them yourself to check they exist and work as the plan assumes: \
+never ask anyone to "confirm X exists" or "verify Y"; check it yourself, or drop the point. \
+Keep it short: you have ${maxTurns} turns in total; check only what decides the verdict and reply by turn ${Math.ceil((2 * maxTurns) / 3)}.`
+    : `You cannot open files. Never reject because you cannot verify that a file or function exists, \
+and never ask anyone to "confirm X exists": if you doubt it, say so in followups.`;
+  return `${REVIEWER_BAR}\n\n${access}\n\n${REVIEWER_REPLY}`;
+}
+
+/** The reviewer's user prompt: the ticket and plan, and on round 2+ its own earlier review. */
+export function planReviewerPrompt(issue: GitHubIssue, plan: string, previous?: PlanRound): string {
+  const parts = [issueText(issue)];
+  if (previous) {
+    const earlierPlan =
+      previous.plan.length > MAX_PREVIOUS_PLAN_LENGTH ? `${previous.plan.slice(0, MAX_PREVIOUS_PLAN_LENGTH)}\n[...]` : previous.plan;
+    parts.push(
+      `You reviewed an earlier plan for this ticket and rejected it. That plan was:\n${earlierPlan}`,
+      `Your blocking notes on it were:\n${bullets(previous.verdict.notes)}`,
+    );
+    if (previous.verdict.followups.length > 0) {
+      parts.push(`Your followups (optional advice) on it were:\n${bullets(previous.verdict.followups)}`);
+    }
+    parts.push(
+      'Below is the revised plan. Check each of your earlier blocking notes: is it fixed or not? ' +
+        'Put in "notes" only the earlier notes that are still not addressed (say which one and why). ' +
+        'Do not contradict your earlier notes. Do not add new non-blocking points. ' +
+        'Reject only for an earlier note that is still open or a new problem that clearly meets the blocking bar; ' +
+        'if every earlier note is addressed, approve.',
+    );
+  }
+  parts.push(`Plan:\n${plan}`);
+  return parts.join('\n\n');
+}
+
+function stringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || !value.every((n) => typeof n === 'string')) return undefined;
+  return (value as string[]).map((n) => n.trim()).filter((n) => n !== '');
+}
+
+/**
+ * Parse the plan reviewer's JSON reply. `followups` is optional (older replies have none).
+ * A rejection without a blocking note is an approval (a reject needs a reason), and an
+ * approval's notes are kept as followups. Undefined when the reply is not a verdict.
+ */
+export function parsePlanVerdict(text: string): PlanVerdict | undefined {
+  const json = text.match(/\{[\s\S]*\}/);
+  if (!json) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json[0]);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined;
+  const fields = parsed as { verdict?: unknown; notes?: unknown; followups?: unknown };
+  if (fields.verdict !== 'approve' && fields.verdict !== 'reject') return undefined;
+  const notes = stringArray(fields.notes);
+  if (!notes) return undefined;
+  const followups = stringArray(fields.followups) ?? [];
+  if (fields.verdict === 'approve' || notes.length === 0) {
+    return { verdict: 'approve', notes: [], followups: fields.verdict === 'approve' ? [...notes, ...followups] : followups };
+  }
+  return { verdict: 'reject', notes, followups };
+}
+
+export interface ReviewPlanOptions {
+  /** The previous round (the rejected plan and its verdict), so the reviewer stays consistent. */
+  previous?: PlanRound;
+  /** The read-only session reviewer; see {@link PlanIssueOptions.review}. */
+  review?: PlanIssueOptions['review'];
+}
+
 /** The plan reviewer's verdict on a plan; malformed output counts as a rejection. */
 export async function reviewPlan(
   issue: GitHubIssue,
   plan: string,
   provider: ModelProvider,
   config: GenesisConfig,
-): Promise<Verdict> {
-  const role = config.roles.plan_reviewer ?? config.roles.reviewer;
-  const response = await provider.complete({
-    caller: 'reviewer',
-    ticket: issue.number,
-    model: role.model,
-    messages: [
-      { role: 'system', content: REVIEWER_SYSTEM },
-      { role: 'user', content: `${issueText(issue)}\n\nPlan:\n${plan}` },
-    ],
-    effort: clampClaudeEffort(role.effort),
-  });
-  return parseVerdict(response.text) ?? { verdict: 'reject', notes: ['Plan reviewer returned a malformed verdict'] };
+  options: ReviewPlanOptions = {},
+): Promise<PlanVerdict> {
+  const prompt = planReviewerPrompt(issue, plan, options.previous);
+  let text: string | undefined;
+  if (options.review) {
+    try {
+      text = await options.review(planReviewerSystem(true), prompt);
+    } catch (error) {
+      // A failed session (turn limit, crash) must not lose the plan: review with a single call.
+      const reason = error instanceof Error ? error.message : String(error);
+      console.warn(`Issue #${issue.number}: plan reviewer session failed, reviewing with a single call: ${reason}`);
+    }
+  }
+  if (text === undefined) {
+    const role = config.roles.plan_reviewer ?? config.roles.reviewer;
+    const response = await provider.complete({
+      caller: 'reviewer',
+      ticket: issue.number,
+      model: role.model,
+      messages: [
+        { role: 'system', content: planReviewerSystem(false) },
+        { role: 'user', content: prompt },
+      ],
+      effort: clampClaudeEffort(role.effort),
+    });
+    text = response.text;
+  }
+  return parsePlanVerdict(text) ?? { verdict: 'reject', notes: ['Plan reviewer returned a malformed verdict'], followups: [] };
 }
 
 /** Write and review a plan, up to `maxRounds` times. */
 export async function planIssue(options: PlanIssueOptions): Promise<PlanResult> {
   const maxRounds = Math.max(1, options.maxRounds ?? options.config.plan_review?.max_rounds ?? 2);
   const rounds: PlanRound[] = [];
-  let feedback: string[] = [];
   for (let i = 0; i < maxRounds; i++) {
+    const previous = rounds.at(-1);
     await options.onStage?.('writing');
-    const plan = await writePlan({ ...options, maxTurns: plannerMaxTurns(options.config) }, feedback);
+    const plan = await writePlan(
+      { ...options, maxTurns: plannerMaxTurns(options.config) },
+      previous?.verdict.notes ?? [],
+      previous?.verdict.followups ?? [],
+    );
     await options.onStage?.('reviewing');
-    const verdict = await reviewPlan(options.issue, plan, options.provider, options.config);
+    const verdict = await reviewPlan(options.issue, plan, options.provider, options.config, { previous, review: options.review });
     const round = { plan, verdict };
     rounds.push(round);
     options.onVerdict?.(round);
-    if (verdict.verdict === 'approve') return { plan, approved: true, notes: verdict.notes, rounds };
-    feedback = verdict.notes;
+    if (verdict.verdict === 'approve') return { plan, approved: true, notes: [], followups: verdict.followups, rounds };
   }
   const last = rounds[rounds.length - 1]!;
-  return { plan: last.plan, approved: false, notes: last.verdict.notes, rounds };
+  return { plan: last.plan, approved: false, notes: last.verdict.notes, followups: last.verdict.followups, rounds };
 }
 
-/** The brief handed to the worker: the plan, and the reviewer's notes when it was not approved. */
+/**
+ * The brief handed to the worker: the approved plan with the reviewer's optional advice, or a
+ * draft the reviewer did not approve, with its blocking notes to address.
+ */
 export function planBrief(result: PlanResult): string {
+  const advice = result.followups.length > 0 ? `\n\nAdvice from the plan reviewer (optional):\n${bullets(result.followups)}` : '';
   if (result.approved) {
-    return `Approved plan (follow it; if you must deviate, say why in your final message):\n${result.plan}`;
+    return `Approved plan (follow it; if you must deviate, say why in your final message):\n${result.plan}${advice}`;
   }
-  const notes = result.notes.map((n) => `- ${n}`).join('\n');
-  return `Draft plan (the plan reviewer did not approve it; address these notes as you work):\n${notes}\n\nPlan:\n${result.plan}`;
+  return `Draft plan (the plan reviewer did not approve it; you must address these notes as you work):\n${bullets(result.notes)}\n\nPlan:\n${result.plan}${advice}`;
 }
