@@ -2,9 +2,10 @@ name: Visual PR
 
 # A PR ticked "Visual" must show its screenshot next to the reference it targets
 # (see .github/pull_request_template.md). Other PRs pass untouched.
+# Off since 2026-10-08 (local-first): every check runs locally and flights push main.
+# Run by hand from the Actions tab if ever needed.
 on:
-  pull_request:
-    types: [opened, edited, synchronize, reopened]
+  workflow_dispatch:
 
 jobs:
   reference-comparison:

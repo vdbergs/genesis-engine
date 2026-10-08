@@ -1,9 +1,9 @@
 name: CI
 
+# Off since 2026-10-08 (local-first): every check runs locally and flights push main.
+# Run by hand from the Actions tab if ever needed.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   ci:

@@ -55,6 +55,8 @@ Start with Headroom on its own for a week, then the seed factory, then let the f
 
 ## Model roster
 
+> **Update 2026-10-08 (owner):** the roster below is superseded by [local-first-workflow.md](local-first-workflow.md#the-roster): Opus 5.5 for the CEO and every review, Sonnet 5.5 as the lead engineer (ladder: Sonnet, then Opus, then needs-you), Haiku as the parallel scout swarm, Laya (local stand-in for Jev) for quick decisions, Gemma and Qwen for local text jobs. Work is local-first: tickets on a local board, GitHub as the 30-minute backup.
+
 Opus 5.5 costs twice Sonnet 5.5 and four times Haiku 4.5 per token, while Muse Spark 1.3 is currently free on OpenCode Zen and local models cost nothing per token.
 
 | Model | Price per 1M tokens (in / out) | Context | Effort | Best at |
