@@ -13,8 +13,11 @@ const CACHE_MS = 5_000;
 /** Labels the issue runner sets while it works an issue, in the order they mean progress. */
 const STAGE_LABELS: Array<['working' | 'review' | 'approved', string]> = [
   ['approved', 'genesis:approved'],
+  ['review', 'genesis:critic'],
   ['review', 'genesis:review'],
   ['working', 'genesis:working'],
+  ['working', 'genesis:plan-review'],
+  ['working', 'genesis:planning'],
 ];
 
 export interface LiveSourcesOptions {

@@ -55,9 +55,24 @@ describe('mountBoardPanel', () => {
     expect(q('board-panel').hidden).toBe(false);
     expect(q('board-panel').getAttribute('role')).toBe('dialog');
     const lanes = [...root.querySelectorAll('.ge-board-lane')].map((l) => (l as HTMLElement).dataset.column);
-    expect(lanes).toEqual(['ideas', 'backlog', 'in-progress', 'review', 'needs-you', 'parked', 'warehouse', 'shipped']);
+    expect(lanes).toEqual([
+      'ideas',
+      'backlog',
+      'planning',
+      'plan-review',
+      'in-progress',
+      'review',
+      'critic-review',
+      'needs-you',
+      'parked',
+      'shipped',
+      'warehouse',
+      'github-sync',
+    ]);
     expect(laneTitles('review')).toEqual(['#231 CI: time the test step out']);
-    expect(q('board-warehouse').textContent).toBe('Warehouse: 2');
+    expect(laneTitles('critic-review')).toEqual(['#229 Headroom: fail closed when the proxy is down', '#227 CEO: skip work already done']);
+    expect(laneTitles('warehouse')).toEqual(['#220 Switch-over: the factory runs itself']);
+    expect(q('board-warehouse').textContent).toBe('Waiting for GitHub: 2');
     expect(q('board-countdown').textContent).toBe('Next flight in 12:34');
     expect(q('board-last-flight').textContent).toBe('Last flight #7: shipped');
 
@@ -73,6 +88,13 @@ describe('mountBoardPanel', () => {
     expect(chips).toEqual(['client']);
   });
 
+  it('marks a card past the critic as merging', async () => {
+    panel.open();
+    await flush();
+    expect(q('board-card-227').querySelector('[data-testid="board-merging"]')?.textContent).toBe('merging');
+    expect(q('board-card-229').querySelector('[data-testid="board-merging"]')).toBeNull();
+  });
+
   it('switches lanes with the column tabs', async () => {
     panel.open();
     await flush();
@@ -83,7 +105,7 @@ describe('mountBoardPanel', () => {
     expect(q('board-lane-review').dataset.active).toBe('true');
     expect(q('board-lane-ideas').dataset.active).toBe('false');
     q('board-tabs').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    expect(q('board-lane-needs-you').dataset.active).toBe('true');
+    expect(q('board-lane-critic-review').dataset.active).toBe('true');
   });
 
   it("opens a card's detail with its body and notes in order, as plain text", async () => {

@@ -1,10 +1,11 @@
 /**
- * The plane: every `flight.minutes` (30), what is in the warehouse flies to GitHub.
+ * The plane: every `flight.minutes` (30), what was merged locally (Shipped) flies to GitHub.
  *
  * Work merges into the local `main` all day; GitHub is the backup (option C, owner,
  * 2026-10-08). A flight takes the current `main` commit, runs the full verify on it in a
  * temporary checkout (so merges can carry on meanwhile), and when that passes pushes that
- * exact commit to GitHub's `main` and marks the warehouse tickets shipped. A failing verify
+ * exact commit to GitHub's `main`. While it flies its cargo shows in Warehouse; a shipped
+ * flight moves it to GitHub sync, a grounded one back to Shipped. A failing verify
  * grounds the flight: nothing is pushed and the owner is told. Local `main` is the master
  * copy, so the push overwrites GitHub's `main` (with a lease on what was just fetched).
  */
@@ -67,7 +68,9 @@ export async function runFlight(options: FlightOptions): Promise<Flight> {
   } catch {
     remoteSha = null; // no remote branch yet (or offline: the push will say)
   }
-  const cargo = board.warehouse().map((i) => i.number);
+  const cargo = board.awaitingSync().map((i) => i.number);
+  // On the plane: the cargo shows in Warehouse until the flight finishes (finishFlight unloads it).
+  board.loadCargo(flight.id, cargo);
 
   if (remoteSha === sha) {
     // GitHub already has this commit; anything in the warehouse went with an earlier push.

@@ -7,8 +7,10 @@
  * implements the same `GitHubClient` interface the orchestrator already uses, so the run loop,
  * reviewers, CEO, Chief Engineer and web view work unchanged on top of it.
  *
- * Columns (see `boardColumn`): Ideas → Backlog → In progress → Review → Needs you → Warehouse
- * (merged locally, waiting for the next flight) → Shipped (pushed by a flight).
+ * Columns (see `boardColumn`): Ideas → Backlog → Planning → Planning review → In progress →
+ * Review → Critic review → (Needs you, Parked) → Shipped (merged into the local `main`) →
+ * Warehouse (on the plane: the flight in the air is verifying and pushing it) → GitHub sync
+ * (pushed to GitHub by a flight, the last step).
  */
 
 import { execFileSync } from 'node:child_process';
@@ -35,7 +37,20 @@ export const defaultGit: GitRun = (args, cwd) =>
 /** Label that keeps an idea on the board without the run loop picking it up. */
 export const IDEA_LABEL = 'idea';
 
-export type BoardColumn = 'ideas' | 'backlog' | 'in-progress' | 'review' | 'needs-you' | 'parked' | 'warehouse' | 'shipped' | 'closed';
+export type BoardColumn =
+  | 'ideas'
+  | 'backlog'
+  | 'planning'
+  | 'plan-review'
+  | 'in-progress'
+  | 'review'
+  | 'critic-review'
+  | 'needs-you'
+  | 'parked'
+  | 'shipped'
+  | 'warehouse'
+  | 'github-sync'
+  | 'closed';
 
 export interface BoardItem {
   number: number;
@@ -54,6 +69,8 @@ export interface BoardItem {
   source: string;
   /** The flight that shipped it to GitHub, once one has. */
   shippedFlight: number | null;
+  /** The flight carrying it right now (verifying and pushing); null on the ground. */
+  loadedFlight: number | null;
 }
 
 export interface BoardComment {
@@ -99,6 +116,7 @@ interface ItemRow {
   updated_at: number;
   source: string;
   shipped_flight: number | null;
+  loaded_flight: number | null;
 }
 
 const SCHEMA = `
@@ -116,7 +134,8 @@ CREATE TABLE IF NOT EXISTS items (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   source TEXT NOT NULL DEFAULT 'genesis',
-  shipped_flight INTEGER
+  shipped_flight INTEGER,
+  loaded_flight INTEGER
 );
 CREATE TABLE IF NOT EXISTS comments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -154,20 +173,26 @@ function toItem(row: ItemRow): BoardItem {
     updatedAt: row.updated_at,
     source: row.source,
     shippedFlight: row.shipped_flight,
+    loadedFlight: row.loaded_flight ?? null,
   };
 }
 
 /** Which board column an issue belongs in, from its state and labels. */
-export function boardColumn(item: Pick<BoardItem, 'state' | 'labels' | 'shippedFlight'>): BoardColumn {
+export function boardColumn(item: Pick<BoardItem, 'state' | 'labels' | 'shippedFlight'> & { loadedFlight?: number | null }): BoardColumn {
   const has = (label: string): boolean => item.labels.includes(label);
   if (item.state === 'closed') {
     if (!has('genesis:merged')) return 'closed';
-    return item.shippedFlight === null ? 'warehouse' : 'shipped';
+    if (item.shippedFlight !== null) return 'github-sync';
+    return item.loadedFlight != null ? 'warehouse' : 'shipped';
   }
   if (has('genesis:parked')) return 'parked';
   if (has('needs-you')) return 'needs-you';
-  if (has('genesis:review') || has('genesis:approved')) return 'review';
+  // The issue runner's stage labels (src/runner/issueRunner.ts STATE_LABELS).
+  if (has('genesis:critic') || has('genesis:approved')) return 'critic-review';
+  if (has('genesis:review')) return 'review';
   if (has('genesis:working')) return 'in-progress';
+  if (has('genesis:plan-review')) return 'plan-review';
+  if (has('genesis:planning')) return 'planning';
   if (has(IDEA_LABEL)) return 'ideas';
   return 'backlog';
 }
@@ -187,6 +212,8 @@ export class LocalBoard implements GitHubClient {
     // WAL: `genesis run` and `genesis serve` both open the board.
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
     this.db.exec(SCHEMA);
+    const columns = this.db.prepare('PRAGMA table_info(items)').all() as Array<{ name: string }>;
+    if (!columns.some((c) => c.name === 'loaded_flight')) this.db.exec('ALTER TABLE items ADD COLUMN loaded_flight INTEGER');
     this.repoRoot = options.repoRoot;
     this.baseBranch = options.baseBranch ?? 'main';
     this.git = options.git ?? defaultGit;
@@ -295,19 +322,25 @@ export class LocalBoard implements GitHubClient {
     else this.db.prepare("INSERT INTO meta (key, value) VALUES ('next_departure', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(at));
   }
 
-  /** Merged issues waiting for a flight: the warehouse. */
-  warehouse(): BoardItem[] {
-    return this.list('issue').filter((i) => boardColumn(i) === 'warehouse');
+  /** Merged issues not on GitHub yet (Shipped, or Warehouse while a flight carries them): a flight's cargo. */
+  awaitingSync(): BoardItem[] {
+    return this.list('issue').filter((i) => ['shipped', 'warehouse'].includes(boardColumn(i)));
+  }
+
+  /** Put the cargo on the plane: the tickets show in Warehouse until the flight finishes. */
+  loadCargo(flightId: number, numbers: number[]): void {
+    const load = this.db.prepare('UPDATE items SET loaded_flight = ?, updated_at = ? WHERE number = ?');
+    for (const n of numbers) load.run(flightId, this.now(), n);
   }
 
   /**
-   * Titles of tickets closed (warehouse, shipped or closed) in the last `days` days, for
+   * Titles of tickets closed (shipped, warehouse, GitHub sync or closed) in the last `days` days, for
    * the planner. The board keeps no close time; closing sets `updated_at`, which stands in.
    */
   doneTitles(days = 60): string[] {
     const since = this.now() - days * 86_400_000;
     return this.list('issue')
-      .filter((i) => ['warehouse', 'shipped', 'closed'].includes(boardColumn(i)) && (i.mergedAt ?? i.updatedAt) >= since)
+      .filter((i) => ['shipped', 'warehouse', 'github-sync', 'closed'].includes(boardColumn(i)) && (i.mergedAt ?? i.updatedAt) >= since)
       .map((i) => i.title);
   }
 
@@ -324,6 +357,8 @@ export class LocalBoard implements GitHubClient {
       const mark = this.db.prepare('UPDATE items SET shipped_flight = ?, updated_at = ? WHERE number = ?');
       for (const n of outcome.items ?? []) mark.run(id, this.now(), n);
     }
+    // Shipped or not, the plane is back: a grounded flight's cargo returns to Shipped.
+    this.db.prepare('UPDATE items SET loaded_flight = NULL WHERE loaded_flight = ?').run(id);
     return this.flight(id)!;
   }
 

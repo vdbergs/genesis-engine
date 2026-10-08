@@ -9,11 +9,24 @@ test('the Board opens from HQ: lanes, a card with its notes, and adding an idea'
   await expect(panel).toBeVisible();
 
   // Desktop: every lane side by side, no column tabs.
-  for (const lane of ['ideas', 'backlog', 'in-progress', 'review', 'needs-you', 'parked', 'warehouse', 'shipped']) {
+  for (const lane of [
+    'ideas',
+    'backlog',
+    'planning',
+    'plan-review',
+    'in-progress',
+    'review',
+    'critic-review',
+    'needs-you',
+    'parked',
+    'shipped',
+    'warehouse',
+    'github-sync',
+  ]) {
     await expect(page.getByTestId(`board-lane-${lane}`)).toBeVisible();
   }
   await expect(page.getByTestId('board-tabs')).toBeHidden();
-  await expect(page.getByTestId('board-warehouse')).toHaveText('Warehouse: 2');
+  await expect(page.getByTestId('board-warehouse')).toHaveText('Waiting for GitHub: 2');
   await expect(page.getByTestId('board-countdown')).toHaveText(/^Next flight in \d+:\d\d$/);
   await expect(page.getByTestId('board-last-flight')).toContainText('shipped');
 

@@ -45,6 +45,7 @@ import {
   MAX_TICKET_TITLE_LENGTH,
   moveTicket,
   ticketDetail,
+  ticketLine,
 } from '../board/owner.js';
 
 type PathImpl = Pick<typeof nodePath, 'resolve' | 'join' | 'sep'>;
@@ -794,15 +795,16 @@ export class GenesisServer {
     try {
       const answer = await chatStore.exclusive(async () => {
         const snapshot = await this.currentSnapshot();
-        const openIssues = await this.openIssueTitles(snapshot);
+        const open = await this.openTickets(snapshot);
+        const openIssues = open.titles;
         return answerChat({
           provider,
           config: this.deps.config,
           store: chatStore,
-          context: chatContext(snapshot, openIssues, this.deps.proposalStore?.pendingTitles() ?? []),
+          context: chatContext(snapshot, open.lines, this.deps.proposalStore?.pendingTitles() ?? []),
           message,
           proposals: this.deps.proposalStore,
-          planContext: () => this.planContext(snapshot, openIssues),
+          planContext: async () => ({ ...(await this.planContext(snapshot, openIssues)), openTickets: open.lines }),
         });
       });
       this.sendJson(req, res, 200, { ok: true, reply: answer.reply, proposals: answer.proposals, messages: answer.messages });
@@ -936,14 +938,18 @@ export class GenesisServer {
     this.sendJson(req, res, 400, { ok: false, error: "action must be 'add' or 'move'" });
   }
 
-  /** Open issue titles from GitHub; without it (or when it fails), the titles the snapshot knows. */
-  private async openIssueTitles(snapshot: ReturnType<typeof buildSnapshot>): Promise<string[]> {
+  /**
+   * Open tickets from the tracker: titles (for the duplicate check) and lines with their board
+   * column (for the CEO to read). Without a tracker (or when it fails), the titles the snapshot knows.
+   */
+  private async openTickets(snapshot: ReturnType<typeof buildSnapshot>): Promise<{ titles: string[]; lines: string[] }> {
     const fallback = Object.values(snapshot.issueTitles ?? {});
-    if (!this.deps.github) return fallback;
+    if (!this.deps.github) return { titles: fallback, lines: fallback };
     try {
-      return (await this.deps.github.listOpenIssues()).map((issue) => issue.title);
+      const issues = await this.deps.github.listOpenIssues();
+      return { titles: issues.map((issue) => issue.title), lines: issues.map((issue) => ticketLine(issue)) };
     } catch {
-      return fallback;
+      return { titles: fallback, lines: fallback };
     }
   }
 

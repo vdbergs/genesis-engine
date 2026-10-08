@@ -43,6 +43,8 @@ export interface PlanIssueOptions {
   maxRounds?: number;
   /** Called after each review, e.g. to record it in the event log. */
   onVerdict?: (round: PlanRound) => void;
+  /** Called (and awaited) as each step starts, e.g. to move the ticket on the board. */
+  onStage?: (stage: 'writing' | 'reviewing') => Promise<void> | void;
   /**
    * Writes the plan in a read-only session that can open files (see runAgentPlanner).
    * Without it the plan is a single model call that sees only the file list.
@@ -123,7 +125,9 @@ export async function planIssue(options: PlanIssueOptions): Promise<PlanResult> 
   const rounds: PlanRound[] = [];
   let feedback: string[] = [];
   for (let i = 0; i < maxRounds; i++) {
+    await options.onStage?.('writing');
     const plan = await writePlan(options, feedback);
+    await options.onStage?.('reviewing');
     const verdict = await reviewPlan(options.issue, plan, options.provider, options.config);
     const round = { plan, verdict };
     rounds.push(round);

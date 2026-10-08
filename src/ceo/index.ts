@@ -35,6 +35,8 @@ export interface PlanContext {
   /** Text of docs/roadmap.md. */
   roadmap: string;
   openIssueTitles: string[];
+  /** Open tickets with their board column (`#241 Title [In progress]`); the prompt shows these when given. */
+  openTickets?: string[];
   /** Titles of the last 20 merged PRs. */
   mergedPrTitles: string[];
   /** Current needs-you summaries. */
@@ -91,8 +93,8 @@ export function buildPrompt(context: PlanContext, max: number): string {
     '## Roadmap (owner goals)',
     context.roadmap.trim() || '(empty)',
     '',
-    '## Open issues',
-    list(context.openIssueTitles),
+    '## Open tickets, with their board column',
+    list(context.openTickets ?? context.openIssueTitles),
     '',
     '## Recently merged PRs',
     list(context.mergedPrTitles),

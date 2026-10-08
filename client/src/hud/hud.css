@@ -1767,6 +1767,13 @@
 .ge-board-count {
   color: var(--ge-ink-soft);
 }
+.ge-board-merging {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--ge-ink-soft);
+}
 .ge-board-cards {
   list-style: none;
   margin: 0;

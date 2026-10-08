@@ -71,7 +71,9 @@ describe('/api/board', () => {
   it('lists tickets by column, with the warehouse, next flight and last flights', async () => {
     board.addTicket({ title: 'An idea', labels: ['idea'], source: 'owner' });
     board.addTicket({ title: 'Next up' });
+    board.addTicket({ title: 'Being planned', labels: ['genesis:planning'] });
     board.addTicket({ title: 'Being built', labels: ['genesis:working'] });
+    board.addTicket({ title: 'With the critic', labels: ['genesis:critic'] });
     board.addTicket({ title: 'Merged', labels: ['genesis:merged'], state: 'closed' });
     board.addTicket({ title: 'Rejected', state: 'closed' });
     const shipped = board.addTicket({ title: 'Flown', labels: ['genesis:merged'], state: 'closed' });
@@ -89,9 +91,30 @@ describe('/api/board', () => {
       flightMinutes: number | null;
       flights: Array<{ id: number; status: string; items: number[]; message: string }>;
     };
-    expect(view.columns.map((c) => c.id)).toEqual(['ideas', 'backlog', 'in-progress', 'review', 'needs-you', 'parked', 'warehouse', 'shipped']);
+    expect(view.columns.map((c) => c.id)).toEqual([
+      'ideas',
+      'backlog',
+      'planning',
+      'plan-review',
+      'in-progress',
+      'review',
+      'critic-review',
+      'needs-you',
+      'parked',
+      'shipped',
+      'warehouse',
+      'github-sync',
+    ]);
     const titles = Object.fromEntries(view.columns.map((c) => [c.id, c.items.map((i) => i.title)]));
-    expect(titles).toMatchObject({ ideas: ['An idea'], backlog: ['Next up'], 'in-progress': ['Being built'], warehouse: ['Merged'], shipped: ['Flown'] });
+    expect(titles).toMatchObject({
+      ideas: ['An idea'],
+      backlog: ['Next up'],
+      planning: ['Being planned'],
+      'in-progress': ['Being built'],
+      'critic-review': ['With the critic'],
+      shipped: ['Merged'],
+      'github-sync': ['Flown'],
+    });
     expect(JSON.stringify(view)).not.toContain('Rejected');
     expect(view.columns[0]!.items[0]).toMatchObject({ number: 1, column: 'ideas', source: 'owner' });
     expect(view.warehouse).toBe(1);
@@ -100,7 +123,7 @@ describe('/api/board', () => {
     expect(view.flights).toEqual([expect.objectContaining({ id: flight.id, status: 'shipped', items: [shipped.number], message: 'Shipped 1 ticket(s)' })]);
   });
 
-  it('leaves pull requests off the board and keeps only the latest shipped', async () => {
+  it('leaves pull requests off the board and keeps only the latest in GitHub sync', async () => {
     board.addTicket({ title: 'Old', labels: ['genesis:merged'], state: 'closed' });
     for (let i = 0; i < 25; i += 1) board.addTicket({ title: `Shipped ${i}`, labels: ['genesis:merged'], state: 'closed' });
     const all = board.list('issue').map((t) => t.number);
@@ -108,7 +131,7 @@ describe('/api/board', () => {
     board.finishFlight(flight.id, { status: 'shipped', items: all });
     await start(true);
     const view = (await (await fetch(url())).json()) as { columns: Array<{ id: string; items: unknown[] }> };
-    expect(view.columns.find((c) => c.id === 'shipped')!.items).toHaveLength(20);
+    expect(view.columns.find((c) => c.id === 'github-sync')!.items).toHaveLength(20);
   });
 
   it('shows a ticket with its comments in order, and 404s for an unknown one', async () => {

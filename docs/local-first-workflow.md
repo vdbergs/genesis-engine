@@ -10,16 +10,24 @@ Working through GitHub issues and pull requests was slow and confusing, and ever
 
 Tickets live in a local SQLite database, `.state/board.db` (`src/board/index.ts`). The models read and write it; the owner sees it as a Kanban board in HQ in the web view, and from the terminal with `genesis board`.
 
-| Column | What it means |
-|---|---|
-| **Ideas** | Owner ideas and requests not ready to build; Genesis never picks these. Move one to the backlog to start it. |
-| **Backlog** | Ready to build. The run loop picks from here (issues that unblock others first). |
-| **In progress** | A worker (the lead engineer) is on it. |
-| **Review** | The plan reviewer, reviewer and critic (the review panel) are checking it. Their notes are the ticket's comments. |
-| **Needs you** | The ladder ran out; the owner decides (retry at a rung, or park). |
-| **Parked** | The owner put it aside; nothing picks it up. |
-| **Warehouse** | Done: reviewed, checked and merged into the local `main`, waiting for the next flight. |
-| **Shipped** | Flown to GitHub. |
+The columns, in order (owner, 2026-10-08):
+
+| Column | What it means | Set by |
+|---|---|---|
+| **Ideas** | Owner ideas and requests not ready to build; Genesis never picks these. Move one to the backlog to start it. | label `idea` |
+| **Backlog** | Ready to build. The run loop picks from here (issues that unblock others first). | no stage label |
+| **Planning** | The lead engineer writes the plan in a read-only session. | `genesis:planning` |
+| **Planning review** | Opus (the plan reviewer) checks the plan; a rejected plan goes back to Planning with the notes. | `genesis:plan-review` |
+| **In progress** | The lead engineer builds and runs the tests. | `genesis:working` |
+| **Review** | The reviewer checks the diff. | `genesis:review` |
+| **Critic review** | The critic checks it; once approved the card says "merging" while the merge check and merge run. | `genesis:critic`, `genesis:approved` |
+| **Needs you** | The ladder ran out; the owner decides (retry at a rung, or park). | `needs-you` |
+| **Parked** | The owner put it aside; nothing picks it up. | `genesis:parked` |
+| **Shipped** | Done on this PC: merged into the local `main`, waiting for the next flight. | closed and merged |
+| **Warehouse** | On the plane: the flight in the air is verifying and pushing it. | loaded on a flight |
+| **GitHub sync** | Pushed to GitHub by a flight. The last step. | shipped by a flight |
+
+Genesis's own code moves a ticket as each step starts (`STATE_LABELS` in `src/runner/issueRunner.ts`), so the board always shows where the work is; no model has to remember to move a card. A rejection by the reviewer or the critic sends the card back to In progress for the next round. The CEO and the CEO chat see each open ticket with its column (`#241 Title [In progress]`).
 
 `genesis board list | show <n> | add <title> [--idea] | move <n> ideas|backlog|parked|rejected | fly`.
 
@@ -30,10 +38,11 @@ Pull requests are local too: a worker's branch (`genesis/issue-N`) in its own wo
 Every **30 minutes** (`flight.minutes`) the plane leaves:
 
 1. It takes the current local `main` commit and runs the full check (`npm run verify`: typecheck, lint, tests, build) on it in a separate checkout, so work carries on meanwhile.
-2. If that passes, it pushes that commit to GitHub's `main` (local `main` is the master copy and overwrites GitHub) and marks the warehouse tickets **shipped**.
-3. If it fails, the flight is **grounded**: nothing is pushed, the warehouse stays as it is, and the owner gets a needs-you notice.
+   Everything in **Shipped** is loaded on the plane and shows in **Warehouse** while it flies.
+2. If that passes, it pushes that commit to GitHub's `main` (local `main` is the master copy and overwrites GitHub) and the cargo moves to **GitHub sync**.
+3. If it fails, the flight is **grounded**: nothing is pushed, the cargo goes back to **Shipped** for the next flight, and the owner gets a needs-you notice.
 
-Flights are recorded on the board and appear in the event feed ("Flight 12 took 6 tickets to GitHub"). `genesis board fly` sends one now. In the 3D view this is a warehouse next to HQ that fills with crates as tickets finish, and a plane that takes off every half hour.
+Flights are recorded on the board and appear in the event feed ("Flight 12 took 6 tickets to GitHub"). `genesis board fly` sends one now. In the 3D view this is a warehouse next to HQ that fills with crates as tickets finish (everything not on GitHub yet), and a plane that takes off every half hour.
 
 GitHub Actions is switched off (the workflows only run when started by hand); every check runs locally. Nothing else talks to GitHub: no issues, no pull requests, no per-issue pushes.
 

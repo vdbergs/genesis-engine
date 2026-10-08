@@ -4,7 +4,7 @@
  * the {@link Snapshot} one wake-up decides on.
  *
  * Genesis reviews inside the issue run, so a review is "interrupted" when a
- * PR's issue still carries `genesis:review` or `genesis:approved` but no run
+ * PR's issue still carries `genesis:review`, `genesis:critic` or `genesis:approved` but no run
  * is working it (the process restarted or crashed mid-review). The older
  * `qa:*` labels on a PR are still honoured. PRs whose issue the run loop is
  * working are left to the loop, and anything labelled `needs-you` (on the PR
@@ -26,7 +26,7 @@ export const QA_LABELS: Record<Exclude<QaState, 'passed'>, string> = {
 };
 
 /** Issue labels that mean a review was under way. */
-const REVIEW_LABELS: string[] = [STATE_LABELS.review, STATE_LABELS.approved];
+const REVIEW_LABELS: string[] = [STATE_LABELS.review, STATE_LABELS.critic, STATE_LABELS.approved];
 
 /**
  * Classify a failed check from its log text. A merge conflict is `other`:
