@@ -36,6 +36,16 @@ import { savingsReport } from '../savings/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
 import { answerChat, MAX_CHAT_MESSAGE_LENGTH, type ChatContext } from '../ceo/chat.js';
 import type { PlanContext } from '../ceo/index.js';
+import { GitHubNotFoundError, GitHubValidationError } from '../github/types.js';
+import {
+  addOwnerTicket,
+  boardView,
+  isMoveTarget,
+  MAX_TICKET_BODY_LENGTH,
+  MAX_TICKET_TITLE_LENGTH,
+  moveTicket,
+  ticketDetail,
+} from '../board/owner.js';
 
 type PathImpl = Pick<typeof nodePath, 'resolve' | 'join' | 'sep'>;
 
@@ -260,6 +270,11 @@ export class GenesisServer {
 
       if (req.method === 'POST' && pathname === '/api/commands') {
         await this.handleCommand(req, res);
+        return;
+      }
+
+      if (pathname === '/api/board' || pathname.startsWith('/api/board/')) {
+        await this.handleBoard(req, res, pathname);
         return;
       }
 
@@ -793,6 +808,130 @@ export class GenesisServer {
       const text = error instanceof Error ? error.message : String(error);
       this.sendJson(req, res, 502, { ok: false, error: `The CEO could not answer: ${text}` });
     }
+  }
+
+  /**
+   * The local board: GET /api/board (columns, warehouse, next flight), GET /api/board/<n>
+   * (a ticket with its comments), POST /api/board {action: 'add', title, body?, idea?} or
+   * {action: 'move', number, to}. Same origin rules as the CEO chat: a loopback Host and a
+   * loopback Origin, which a POST must send. 404 when the server has no board.
+   */
+  private async handleBoard(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
+    const board = this.deps.board;
+    if (!board) {
+      this.sendJson(req, res, 404, { ok: false, error: 'This server has no local board' });
+      return;
+    }
+    const origin = req.headers.origin;
+    if (
+      !this.isAllowedHost(req.headers.host) ||
+      (origin !== undefined && !this.isAllowedOrigin(origin)) ||
+      (req.method === 'POST' && origin === undefined)
+    ) {
+      this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': origin ?? '',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Max-Age': '600',
+        Vary: 'Origin',
+      });
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/board') {
+      this.sendJson(req, res, 200, boardView(board, { flightMinutes: this.deps.flightMinutes ?? null }));
+      return;
+    }
+
+    if (req.method === 'GET') {
+      const match = /^\/api\/board\/(\d+)$/.exec(pathname);
+      const ticket = match ? ticketDetail(board, Number(match[1])) : undefined;
+      if (!ticket) {
+        this.sendJson(req, res, 404, { ok: false, error: 'Not found' });
+        return;
+      }
+      this.sendJson(req, res, 200, ticket);
+      return;
+    }
+
+    if (req.method !== 'POST' || pathname !== '/api/board') {
+      this.sendJson(req, res, 405, { ok: false, error: 'Method not allowed' });
+      return;
+    }
+
+    // A title and details at their longest; allow for UTF-8 and the JSON around them.
+    const maxBody = (MAX_TICKET_TITLE_LENGTH + MAX_TICKET_BODY_LENGTH) * 4 + 1024;
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > maxBody) {
+        this.sendJson(req, res, 413, { ok: false, error: 'Request body too large' });
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    }
+
+    let body: { action?: unknown; title?: unknown; body?: unknown; idea?: unknown; number?: unknown; to?: unknown };
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+    } catch {
+      this.sendJson(req, res, 400, { ok: false, error: 'Invalid JSON' });
+      return;
+    }
+    if (typeof body !== 'object' || body === null) {
+      this.sendJson(req, res, 400, { ok: false, error: 'action is required' });
+      return;
+    }
+
+    if (body.action === 'add') {
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      if (!title) {
+        this.sendJson(req, res, 400, { ok: false, error: 'title is required' });
+        return;
+      }
+      if (title.length > MAX_TICKET_TITLE_LENGTH) {
+        this.sendJson(req, res, 400, { ok: false, error: `title is longer than ${MAX_TICKET_TITLE_LENGTH} characters` });
+        return;
+      }
+      if (body.body !== undefined && typeof body.body !== 'string') {
+        this.sendJson(req, res, 400, { ok: false, error: 'body must be a string' });
+        return;
+      }
+      const details = (body.body ?? '').trim();
+      if (details.length > MAX_TICKET_BODY_LENGTH) {
+        this.sendJson(req, res, 400, { ok: false, error: `details are longer than ${MAX_TICKET_BODY_LENGTH} characters` });
+        return;
+      }
+      const ticket = addOwnerTicket(board, { title, body: details, idea: body.idea === true });
+      this.sendJson(req, res, 200, { ok: true, ticket: ticketDetail(board, ticket.number) });
+      return;
+    }
+
+    if (body.action === 'move') {
+      if (typeof body.number !== 'number' || !Number.isInteger(body.number) || !isMoveTarget(body.to)) {
+        this.sendJson(req, res, 400, { ok: false, error: 'move needs a ticket number and to: ideas, backlog, parked or rejected' });
+        return;
+      }
+      try {
+        moveTicket(board, body.number, body.to);
+      } catch (error) {
+        const status = error instanceof GitHubNotFoundError ? 404 : error instanceof GitHubValidationError ? 400 : 500;
+        this.sendJson(req, res, status, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        return;
+      }
+      this.sendJson(req, res, 200, { ok: true, ticket: ticketDetail(board, body.number) });
+      return;
+    }
+
+    this.sendJson(req, res, 400, { ok: false, error: "action must be 'add' or 'move'" });
   }
 
   /** Open issue titles from GitHub; without it (or when it fails), the titles the snapshot knows. */

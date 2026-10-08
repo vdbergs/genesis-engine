@@ -1,0 +1,158 @@
+/**
+ * What the owner does to the board, from `genesis board` or the web view's Board panel:
+ * add a ticket, move one between Ideas, Backlog and Parked, or reject it. Plus the board
+ * as the web view shows it (`boardView`). One place, so the CLI and the server agree.
+ */
+
+import { GitHubNotFoundError, GitHubValidationError } from '../github/types.js';
+import { boardColumn, IDEA_LABEL, type BoardColumn, type BoardItem, type Flight, type LocalBoard } from './index.js';
+
+/** Where the owner can move a ticket. */
+export const MOVE_TARGETS = ['ideas', 'backlog', 'parked', 'rejected'] as const;
+export type MoveTarget = (typeof MOVE_TARGETS)[number];
+
+export function isMoveTarget(value: unknown): value is MoveTarget {
+  return typeof value === 'string' && (MOVE_TARGETS as readonly string[]).includes(value);
+}
+
+/** The columns the board shows, in order (closed-unmerged tickets are not shown). */
+export const BOARD_COLUMNS: Array<Exclude<BoardColumn, 'closed'>> = [
+  'ideas',
+  'backlog',
+  'in-progress',
+  'review',
+  'needs-you',
+  'parked',
+  'warehouse',
+  'shipped',
+];
+
+const COLUMN_TITLES: Record<Exclude<BoardColumn, 'closed'>, string> = {
+  ideas: 'Ideas',
+  backlog: 'Backlog',
+  'in-progress': 'In progress',
+  review: 'Review',
+  'needs-you': 'Needs you',
+  parked: 'Parked',
+  warehouse: 'Warehouse',
+  shipped: 'Shipped',
+};
+
+/** Add a ticket from the owner: to Ideas with `idea`, else to the Backlog. */
+export function addOwnerTicket(board: LocalBoard, options: { title: string; body?: string; idea?: boolean }): BoardItem {
+  return board.addTicket({
+    title: options.title.trim(),
+    body: options.body ?? '',
+    labels: options.idea ? [IDEA_LABEL] : [],
+    source: 'owner',
+  });
+}
+
+/**
+ * Move a ticket to Ideas, Backlog or Parked, or reject it (closed with a note). Returns the
+ * column it is in now. Throws GitHubNotFoundError for an unknown ticket (or a pull request)
+ * and GitHubValidationError for an unknown target.
+ */
+export function moveTicket(board: LocalBoard, number: number, to: string): BoardColumn {
+  if (!isMoveTarget(to)) throw new GitHubValidationError('move to ideas, backlog, parked or rejected');
+  const t = board.get(number);
+  if (!t || t.kind !== 'issue') throw new GitHubNotFoundError(`#${number} is not on the board`);
+  const without = (labels: string[]): string[] => t.labels.filter((l) => !labels.includes(l));
+  switch (to) {
+    case 'ideas':
+      board.setLabels(number, [...without(['needs-you', 'genesis:parked']), IDEA_LABEL]);
+      break;
+    case 'backlog':
+      board.setLabels(number, without([IDEA_LABEL, 'needs-you', 'genesis:parked']));
+      board.setState(number, 'open');
+      break;
+    case 'parked':
+      board.setLabels(number, [...without([]), 'needs-you', 'genesis:parked']);
+      break;
+    case 'rejected':
+      board.setState(number, 'closed');
+      board.addComment(number, 'owner', 'Rejected.');
+      break;
+  }
+  return boardColumn(board.get(number)!);
+}
+
+export interface BoardCard {
+  number: number;
+  title: string;
+  labels: string[];
+  column: BoardColumn;
+  updatedAt: number;
+  source: string;
+}
+
+export interface BoardView {
+  columns: Array<{ id: Exclude<BoardColumn, 'closed'>; title: string; items: BoardCard[] }>;
+  /** Tickets merged locally, waiting for the next flight. */
+  warehouse: number;
+  /** Epoch ms of the next flight, or null when none is scheduled. */
+  nextDeparture: number | null;
+  flightMinutes: number | null;
+  /** The last few flights, newest first. */
+  flights: Array<Pick<Flight, 'id' | 'status' | 'items' | 'finishedAt' | 'message'>>;
+}
+
+/** The board for the web view: tickets by column (only the latest shipped), the warehouse and flights. */
+export function boardView(board: LocalBoard, options: { flightMinutes?: number | null; shippedLimit?: number; flightLimit?: number } = {}): BoardView {
+  const shippedLimit = options.shippedLimit ?? 20;
+  const byColumn = new Map<BoardColumn, BoardCard[]>();
+  for (const t of board.list('issue')) {
+    const column = boardColumn(t);
+    const cards = byColumn.get(column) ?? [];
+    cards.push({ number: t.number, title: t.title, labels: t.labels, column, updatedAt: t.updatedAt, source: t.source });
+    byColumn.set(column, cards);
+  }
+  const columns = BOARD_COLUMNS.map((id) => {
+    let items = byColumn.get(id) ?? [];
+    if (id === 'shipped') items = [...items].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, shippedLimit);
+    return { id, title: COLUMN_TITLES[id], items };
+  });
+  return {
+    columns,
+    warehouse: byColumn.get('warehouse')?.length ?? 0,
+    nextDeparture: board.nextDeparture(),
+    flightMinutes: options.flightMinutes ?? null,
+    flights: board.flights(options.flightLimit ?? 5).map((f) => ({
+      id: f.id,
+      status: f.status,
+      items: f.items,
+      finishedAt: f.finishedAt,
+      message: f.message,
+    })),
+  };
+}
+
+/** Longest title and details the web view accepts for a new ticket. */
+export const MAX_TICKET_TITLE_LENGTH = 200;
+export const MAX_TICKET_BODY_LENGTH = 10_000;
+
+export interface TicketDetail extends BoardCard {
+  body: string;
+  state: 'open' | 'closed';
+  createdAt: number;
+  /** Reviewer, critic and plan-reviewer notes, oldest first. */
+  comments: Array<{ id: number; author: string; body: string; createdAt: number }>;
+}
+
+/** One ticket with its comments, or undefined when there is no such ticket (pull requests are not tickets). */
+export function ticketDetail(board: LocalBoard, number: number): TicketDetail | undefined {
+  const t = board.get(number);
+  if (!t || t.kind !== 'issue') return undefined;
+  return {
+    number: t.number,
+    title: t.title,
+    labels: t.labels,
+    column: boardColumn(t),
+    updatedAt: t.updatedAt,
+    source: t.source,
+    body: t.body,
+    state: t.state,
+    createdAt: t.createdAt,
+    comments: board.comments(number).map((c) => ({ id: c.id, author: c.author, body: c.body, createdAt: c.createdAt })),
+  };
+}
