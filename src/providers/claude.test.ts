@@ -80,13 +80,21 @@ describe('ClaudeProvider', () => {
     }
   });
 
-  it('sends no effort for Haiku, which rejects the parameter', async () => {
+  it('sends no effort for Haiku 4.5, which rejects the parameter', async () => {
     const { client, create } = fakeClient();
     await new ClaudeProvider(client, createTestConfig()).complete({ model: 'haiku', prompt: 'test', effort: 'medium' });
 
     const params = create.mock.calls[0]?.[0];
     expect(params).not.toHaveProperty('output_config');
     expect(params).not.toHaveProperty('thinking');
+  });
+
+  it('sends effort, clamped to medium, for Haiku 5.5', async () => {
+    const { client, create } = fakeClient();
+    const config = { models: { ...createTestConfig().models, haiku: { id: 'claude-haiku-5-5' } } };
+    await new ClaudeProvider(client, config).complete({ model: 'haiku', prompt: 'test', effort: 'high' });
+
+    expect(create.mock.calls[0]?.[0]).toMatchObject({ model: 'claude-haiku-5-5', output_config: { effort: 'medium' } });
   });
 
   it('maps SDK rate-limit errors to RateLimited with retry-after', async () => {

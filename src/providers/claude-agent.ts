@@ -16,7 +16,7 @@ import { query, type Options, type SDKMessage, type SDKResultMessage } from '@an
 import type { ClaudeAuth, CompressionConfig } from '../config/types.js';
 import { createModelClient, DEFAULT_CALLER, mergeCustomHeaders } from './client-factory.js';
 import type { ModelProvider, ModelRequest, ModelResponse, StopReason } from './types.js';
-import { clampClaudeEffort, ProviderError } from './types.js';
+import { clampClaudeEffort, ProviderError, rejectsEffort } from './types.js';
 
 /** The slice of the Agent SDK's `query()` the adapters use; injected for tests. */
 export type AgentQuery = (params: { prompt: string; options?: Options }) => AsyncIterable<SDKMessage>;
@@ -43,21 +43,16 @@ export interface ClaudeAgentProviderOptions {
 /** Env vars that would switch Claude Code from the login to pay-per-token billing. */
 const API_CREDENTIAL_VARS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
 
-/** Haiku 4.5 rejects the effort parameter. */
-export function isHaikuModel(modelId: string): boolean {
-  return /haiku/i.test(modelId);
-}
-
 /**
  * Effort option for a model: explicit and clamped to medium for every Claude
- * model except Haiku, which gets none. Omitted, Sonnet 5.5 would run at its
- * default of high.
+ * model except Haiku 4.5 and older, which get none (see {@link rejectsEffort}).
+ * Omitted, Sonnet 5.5 would run at its default of high.
  */
 export function agentEffortOption(
   modelId: string,
   requested: string | undefined,
 ): Pick<Options, 'effort'> {
-  return isHaikuModel(modelId) ? {} : { effort: clampClaudeEffort(requested) };
+  return rejectsEffort(modelId) ? {} : { effort: clampClaudeEffort(requested) };
 }
 
 /**

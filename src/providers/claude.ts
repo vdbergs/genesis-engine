@@ -11,7 +11,7 @@ import Anthropic, { APIConnectionError, APIError, RateLimitError } from '@anthro
 import type { Message, Tool } from '@anthropic-ai/sdk/resources/messages.mjs';
 import { assertProxyBaseUrl, callerHeaders, DEFAULT_CALLER } from './client-factory.js';
 import type { ModelProvider, ModelRequest, ModelResponse, StopReason, ToolCall } from './types.js';
-import { clampClaudeEffort, ProviderError } from './types.js';
+import { clampClaudeEffort, ProviderError, rejectsEffort } from './types.js';
 
 export interface ClaudeProviderOptions {
   /** Anthropic SDK client, injected for testing. */
@@ -84,11 +84,11 @@ export class ClaudeProvider implements ModelProvider {
     });
 
     const model = modelEntry.id;
-    // Haiku 4.5 rejects the effort parameter. Every other Claude model gets an
+    // Haiku 4.5 and older reject the effort parameter. Every other Claude model gets an
     // explicit effort, clamped to medium: omitted, Sonnet 5.5 would run at its
     // API default of high. Thinking is left adaptive (the default); fixed
     // budget_tokens is rejected by Opus 5.5 and Sonnet 5.5.
-    const isHaiku = /haiku/i.test(model);
+    const noEffort = rejectsEffort(model);
 
     try {
       const response = await this.client.messages.create({
@@ -96,7 +96,7 @@ export class ClaudeProvider implements ModelProvider {
         max_tokens: 16000,
         messages: messages as Parameters<typeof this.client.messages.create>[0]['messages'],
         ...(tools && { tools }),
-        ...(!isHaiku && { output_config: { effort: clampClaudeEffort(request.effort) } }),
+        ...(!noEffort && { output_config: { effort: clampClaudeEffort(request.effort) } }),
       }, { headers: callerHeaders(request.caller) });
 
       return this.mapResponse(response);

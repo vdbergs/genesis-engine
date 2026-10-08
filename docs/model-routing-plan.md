@@ -55,7 +55,7 @@ Start with Headroom on its own for a week, then the seed factory, then let the f
 
 ## Model roster
 
-> **Update 2026-10-08 (owner):** the roster below is superseded by [local-first-workflow.md](local-first-workflow.md#the-roster): Opus 5.5 for the CEO and every review, Sonnet 5.5 as the lead engineer (ladder: Sonnet, then Opus, then needs-you), Haiku as the parallel scout swarm, Laya (local stand-in for Jev) for quick decisions, Gemma and Qwen for local text jobs. Work is local-first: tickets on a local board, GitHub as the 30-minute backup.
+> **Update 2026-10-08 (owner):** the roster below is superseded by [local-first-workflow.md](local-first-workflow.md#the-roster): Opus 5.5 for the CEO and every review, Sonnet 5.5 as the lead engineer (ladder: Sonnet, then Opus, then needs-you), Haiku 5.5 (since 2026-10-08, replacing Haiku 4.5) as the parallel scout swarm, Laya (local stand-in for Jev) for quick decisions, Gemma and Qwen for local text jobs. Work is local-first: tickets on a local board, GitHub as the 30-minute backup.
 
 Opus 5.5 costs twice Sonnet 5.5 and four times Haiku 4.5 per token, while Muse Spark 1.3 is currently free on OpenCode Zen and local models cost nothing per token.
 
@@ -150,7 +150,7 @@ compression:
 models:
   opus:    { provider: claude,   id: claude-opus-5-5 }
   sonnet:  { provider: claude,   id: claude-sonnet-5-5 }
-  haiku:   { provider: claude,   id: claude-haiku-4-5-20251001 }
+  haiku:   { provider: claude,   id: claude-haiku-5-5 }   # was claude-haiku-4-5-20251001 until 2026-10-08
   muse:    { provider: opencode, id: opencode/muse-spark-1-3-contributor-free }
   gemma:   { provider: ollama,   id: gemma4:12b, num_ctx: 65536 }
   qwen:    { provider: ollama,   id: qwen3.5:9b, num_ctx: 131072 }
@@ -259,4 +259,4 @@ Claude Code and OpenCode compact on their own, but Ollama does not, so the orche
 - **Set effort explicitly.** Sonnet 5.5 defaults to high on the API, which breaks the medium cap if left unset; the orchestrator should always send effort and clamp anything above medium. The trade-off of the cap: the hardest bugs may reach Needs you more often, which the two-week review will show.
 - **Caps:** a per-factory daily token budget, a global limit on concurrent Claude sessions, and the weekly limit and 5-hour guard from the usage section.
 - **Watch the numbers for two weeks,** then tune: if Muse Spark rarely reaches rung 3, keep it; if Sonnet rescues often, move risky issue types to start on Sonnet.
-- **Haiku 5.5** is expected soon; it is a candidate to replace Haiku 4.5 and possibly take Bronze-tier reviews.
+- **Haiku 5.5** replaced Haiku 4.5 on 2026-10-08 (`haiku` in the config). Unlike 4.5 it takes the effort parameter, so it gets an explicit effort capped at medium like the other Claude models. It is a candidate for Bronze-tier reviews.

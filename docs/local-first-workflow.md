@@ -52,7 +52,7 @@ GitHub Actions is switched off (the workflows only run when started by hand); ev
 |---|---|---|
 | CEO, and every review | **Opus 5.5** | Planning, CEO chat, plan reviewer, code reviewer, critic, Chief Engineer |
 | Lead engineer | **Sonnet 5.5** | Edits, code logic, writing and running the test harnesses. The ladder: Sonnet, then Opus as the rescue, then needs-you. |
-| Swarm | **Haiku** (4.5 now; 5.5 when it ships) | "Scouts" the lead engineer launches in parallel through the Agent tool: AST and structure mapping, grep scans, reading API docs and types. Read-only. |
+| Swarm | **Haiku 5.5** (since 2026-10-08) | "Scouts" the lead engineer launches in parallel through the Agent tool: AST and structure mapping, grep scans, reading API docs and types. Read-only. |
 | Quick decisions | **Laya** (local stand-in for TypeSafe's Jev) | Triage, routing, pass/fail and safety checks: decisions with probabilities, no text. Not wired yet. |
 | Local text jobs | **Gemma 4 and Qwen 3.5** (Ollama) | Summaries, commit messages, chores. |
 

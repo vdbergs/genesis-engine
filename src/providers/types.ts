@@ -111,6 +111,14 @@ export interface ModelProvider {
 export type ClaudeEffort = 'low' | 'medium';
 
 /**
+ * Claude models that reject the effort parameter: Haiku 4.5 and older. Haiku 5.5 takes it
+ * (checked through Headroom on 2026-10-08), so it gets an explicit effort like the rest.
+ */
+export function rejectsEffort(modelId: string): boolean {
+  return /haiku-4|haiku-3|3-5-haiku|3-haiku/i.test(modelId);
+}
+
+/**
  * Clamp a requested effort to the Claude cap (plan principle 3: never above
  * medium). Missing effort defaults to `medium` so Claude requests always
  * carry an explicit effort; anything above `medium` (e.g. `high`) is clamped
