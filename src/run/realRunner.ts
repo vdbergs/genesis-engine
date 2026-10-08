@@ -229,6 +229,10 @@ export interface RealIssueRunnerOptions {
   run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
   /** Branch checked out in the main checkout; defaults to asking git. */
   mainBranch?: () => Promise<string>;
+  /** Config file the run loaded; live Laya triage switches back to shadow there on drift. */
+  configPath?: string;
+  /** Laya shadow database the run uses. */
+  shadowDbPath?: string;
 }
 
 /** The main checkout must stay on the default branch: the view and dist are built from it. */
@@ -252,7 +256,15 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
   const worker = options.worker ?? chooseWorker(config, options.gate, join(repoRoot, '.state'));
   const run = options.run ?? runIssue;
   const fallback = createLayaFallbackFor(config, { eventLog: options.eventLog, factory: factoryId });
-  const triage = createTriage(config, { fallback });
+  const triage = createTriage(config, {
+    fallback,
+    configPath: options.configPath,
+    shadowDbPath: options.shadowDbPath,
+    notify: (summary) =>
+      notifier.send({ type: 'needs_you', factory: factoryId, summary }).catch((error: unknown) => {
+        console.warn(`Laya drift: could not send the needs-you event (${error instanceof Error ? error.message : String(error)}): ${summary}`);
+      }),
+  });
   // Each Laya role is built only when its switch is on, so with both off Laya is never called.
   const laya = config.local.laya;
   const decider =

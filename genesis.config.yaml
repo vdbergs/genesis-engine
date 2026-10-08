@@ -40,6 +40,11 @@ local:
     fallback: { enabled: true }
     live_min_agreement: 0.9 # triage agreement needed before live
     live_min_samples: 50 # triage samples needed before live
+    # In live mode, this share of Laya's decisions is also asked of the cloud and saved for the report;
+    # when agreement over the last live_drift_window samples falls below live_drift_min_agreement, triage goes back to shadow.
+    live_sample_rate: 0.05
+    live_drift_window: 50
+    live_drift_min_agreement: 0.85
     thresholds:
       small_below: 0.33 # difficulty score under this is small
       large_at_or_above: 0.67 # difficulty score at or above this is large

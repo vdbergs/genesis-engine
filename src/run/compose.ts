@@ -75,6 +75,10 @@ export interface BuildRunLoopOptions {
   runner?: IssueRunner;
   /** Headroom health probe override (tests). Real GitHub runs probe compression.proxy; fake runs skip it. */
   healthCheck?: () => Promise<boolean>;
+  /** Config file the run loaded; live Laya triage switches back to shadow there on drift. */
+  configPath?: string;
+  /** Laya shadow database the run uses. */
+  shadowDbPath?: string;
 }
 
 export interface BuildRunLoopResult {
@@ -255,6 +259,8 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             savings,
             gate,
             localWorktrees: local,
+            configPath: options.configPath,
+            shadowDbPath: options.shadowDbPath,
           })
         : new FakeIssueRunner('success')),
     canStartNewIssue,

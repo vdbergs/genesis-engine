@@ -147,6 +147,23 @@ describe('loadConfig', () => {
     expect(() => loadConfig(withLaya({ live_min_samples: 0 }))).toThrowError(/local\.laya\.live_min_samples/);
   });
 
+  it('Laya drift watch defaults to a 5% sample, a window of 50 and 85% agreement, and rejects bad values', () => {
+    expect(loadConfig(DEFAULT_PATH).local.laya).toMatchObject({
+      live_sample_rate: 0.05,
+      live_drift_window: 50,
+      live_drift_min_agreement: 0.85,
+    });
+    const withLaya = (extra: Record<string, unknown>) =>
+      writeVariant((cfg) => {
+        cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, ...extra } };
+      });
+    expect(() => loadConfig(withLaya({ live_sample_rate: 1.5 }))).toThrowError(/local\.laya\.live_sample_rate/);
+    expect(() => loadConfig(withLaya({ live_drift_window: 0 }))).toThrowError(/local\.laya\.live_drift_window/);
+    expect(() => loadConfig(withLaya({ live_drift_min_agreement: -0.1 }))).toThrowError(
+      /local\.laya\.live_drift_min_agreement/,
+    );
+  });
+
   it('rejects a Laya URL that is not http(s), an empty model, and a bad threshold', () => {
     const badUrl = writeVariant((cfg) => {
       cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, url: 'localhost:8790' } };

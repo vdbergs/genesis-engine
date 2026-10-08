@@ -1,8 +1,8 @@
-/** Tests for the gate on switching triage to live: rate and sample limits, boundaries and the no-data cases. */
+/** Tests for the gate on switching triage to live: rate and sample limits, boundaries, the no-data cases and the rows it reads. */
 
 import { describe, expect, it } from 'vitest';
 import { buildLayaReport } from '../commands/laya.js';
-import { checkLiveGate } from './live-gate.js';
+import { checkLiveGate, gateRows } from './live-gate.js';
 import type { ShadowRow } from './shadow.js';
 
 const limits = { min_agreement: 0.9, min_samples: 50 };
@@ -53,5 +53,16 @@ describe('checkLiveGate', () => {
 
     const noKind = { ...buildLayaReport([]), kinds: {} } as unknown as Parameters<typeof checkLiveGate>[0];
     expect(checkLiveGate(noKind, limits).ok).toBe(false);
+  });
+});
+
+describe('gateRows', () => {
+  it('keeps shadow-mode rows and drops live samples, so drift neither blocks nor props up going live', () => {
+    const shadow = rows(50, 45);
+    const samples = rows(50, 0).map((row) => ({ ...row, source: 'live-sample' as const }));
+    expect(checkLiveGate(buildLayaReport(gateRows([...shadow, ...samples])), limits)).toEqual({ ok: true });
+
+    const healthySamples = rows(50, 50).map((row) => ({ ...row, source: 'live-sample' as const }));
+    expect(checkLiveGate(buildLayaReport(gateRows([...rows(10, 10), ...healthySamples])), limits).ok).toBe(false);
   });
 });

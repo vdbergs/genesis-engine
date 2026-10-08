@@ -2,7 +2,7 @@
 
 import { existsSync } from 'node:fs';
 import { loadConfig, saveConfigPatch } from '../config/index.js';
-import { checkLiveGate, DEFAULT_LIVE_MIN_AGREEMENT, DEFAULT_LIVE_MIN_SAMPLES } from '../dispatcher/live-gate.js';
+import { checkLiveGate, DEFAULT_LIVE_MIN_AGREEMENT, DEFAULT_LIVE_MIN_SAMPLES, gateRows } from '../dispatcher/live-gate.js';
 import { ShadowStore, type ShadowKind, type ShadowRow } from '../dispatcher/shadow.js';
 
 const KINDS: ShadowKind[] = ['triage', 'routing', 'pass_fail'];
@@ -228,7 +228,7 @@ export function runLayaMode(
         store.close();
       }
     }
-    const gate = checkLiveGate(buildLayaReport(rows), {
+    const gate = checkLiveGate(buildLayaReport(gateRows(rows)), {
       min_agreement: config.local.laya.live_min_agreement ?? DEFAULT_LIVE_MIN_AGREEMENT,
       min_samples: config.local.laya.live_min_samples ?? DEFAULT_LIVE_MIN_SAMPLES,
     });
@@ -239,11 +239,20 @@ export function runLayaMode(
     }
   }
 
-  const result = saveConfigPatch(configPath, { changes: { local: { laya: { triage_mode: mode } } } });
+  const result = saveLayaMode(configPath, mode);
   if (!result.ok) {
-    out(`Could not save the config: ${result.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`);
+    out(`Could not save the config: ${result.message}`);
     process.exitCode = 1;
     return;
   }
   out(`Triage mode is now ${mode}`);
+}
+
+/** Writes `local.laya.triage_mode`; no gate check, so callers going live must check it first. */
+export function saveLayaMode(configPath: string, mode: 'shadow' | 'live'): { ok: true } | { ok: false; message: string } {
+  const result = saveConfigPatch(configPath, { changes: { local: { laya: { triage_mode: mode } } } });
+  if (!result.ok) {
+    return { ok: false, message: result.errors.map((e) => `${e.path}: ${e.message}`).join('; ') };
+  }
+  return { ok: true };
 }

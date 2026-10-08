@@ -165,6 +165,8 @@ async function main(): Promise<void> {
         factoryId: `${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,
         stateDir,
         useRealGitHub: !fakeGitHub,
+        configPath: resolveConfigPath(configPath),
+        shadowDbPath: defaultShadowDbPath(),
         issueFilter: (issue) =>
           (onlyIssues.size === 0 || onlyIssues.has(issue.number)) &&
           (onlyLabel === undefined || issue.labels.includes(onlyLabel)),

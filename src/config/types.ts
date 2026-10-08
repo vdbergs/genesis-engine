@@ -282,6 +282,12 @@ export interface LayaConfig {
   live_min_agreement?: number;
   /** Triage samples the shadow report must hold before `live` is allowed; default 50. */
   live_min_samples?: number;
+  /** Share (0 to 1) of live Laya triage decisions also asked of the cloud model and saved as shadow rows; default 0.05. */
+  live_sample_rate?: number;
+  /** How many of the latest sampled live decisions the drift watch looks at; default 50. */
+  live_drift_window?: number;
+  /** Agreement (0 to 1) below which live triage drops back to shadow; default 0.85. */
+  live_drift_min_agreement?: number;
   /** Routing and pass/fail decisions, each behind its own switch; both off by default. */
   roles?: { routing: boolean; pass_fail: boolean };
   /** When Ollama is unreachable or a Laya call fails, the cloud model (via Headroom) decides; on by default. */

@@ -25,9 +25,14 @@ export interface CloudDecider {
 
 export type ShadowKind = 'triage' | 'routing' | 'pass_fail';
 
+/** `shadow` for shadow-mode pairs, `live-sample` for live Laya decisions sampled by the drift watch. */
+export type ShadowSource = 'shadow' | 'live-sample';
+
 export interface ShadowRow {
   /** Which decision this compares; rows saved without one are triage. */
   kind?: ShadowKind;
+  /** Where the pair came from; rows saved without one are shadow. */
+  source?: ShadowSource;
   /** ISO time the row was saved; the store sets it when left out. */
   createdAt?: string;
   ticketId: number;
@@ -122,6 +127,7 @@ interface ShadowDbRow {
   cloud_status: 'answered' | 'missing';
   agreed: number | null;
   kind: ShadowKind;
+  source: ShadowSource;
   created_at: string;
 }
 
@@ -154,6 +160,9 @@ export class ShadowStore implements ShadowSink, LiveSink {
     if (!columns.some((column) => column.name === 'kind')) {
       this.db.exec(`ALTER TABLE laya_shadow ADD COLUMN kind TEXT NOT NULL DEFAULT 'triage'`);
     }
+    if (!columns.some((column) => column.name === 'source')) {
+      this.db.exec(`ALTER TABLE laya_shadow ADD COLUMN source TEXT NOT NULL DEFAULT 'shadow'`);
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS laya_live (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -176,8 +185,8 @@ export class ShadowStore implements ShadowSink, LiveSink {
     this.db
       .prepare(
         `INSERT INTO laya_shadow (ticket_id, laya_size, laya_risky, laya_latency_ms, cloud_size, cloud_risky,
-          cloud_latency_ms, cloud_status, agreed, created_at, kind)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          cloud_latency_ms, cloud_status, agreed, created_at, kind, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.ticketId,
@@ -191,6 +200,7 @@ export class ShadowStore implements ShadowSink, LiveSink {
         row.agreed === null ? null : Number(row.agreed),
         row.createdAt ?? new Date().toISOString(),
         row.kind ?? 'triage',
+        row.source ?? 'shadow',
       );
   }
 
@@ -242,7 +252,7 @@ export class ShadowStore implements ShadowSink, LiveSink {
     const found = this.db
       .prepare(
         `SELECT ticket_id, laya_size, laya_risky, laya_latency_ms, cloud_size, cloud_risky, cloud_latency_ms,
-          cloud_status, agreed, kind, created_at FROM laya_shadow ORDER BY id`,
+          cloud_status, agreed, kind, source, created_at FROM laya_shadow ORDER BY id`,
       )
       .all() as unknown as ShadowDbRow[];
     return found.map((row) => ({
@@ -256,8 +266,27 @@ export class ShadowStore implements ShadowSink, LiveSink {
       cloudStatus: row.cloud_status,
       agreed: row.agreed === null ? null : row.agreed === 1,
       kind: row.kind,
+      source: row.source,
       createdAt: row.created_at,
     }));
+  }
+
+  /**
+   * The last `limit` sampled live triage pairs with an agreement, oldest first; `seq` is the row id.
+   * Only samples saved after the latest shadow-mode triage row count: older ones belong to an earlier live spell.
+   * So after a drift trip, going live again with no new shadow-mode rows keeps the drifted window, and the watch
+   * trips again on its next sample; new shadow-mode rows are the fresh evidence that clears it.
+   */
+  liveSamples(limit: number): { seq: number; agreed: boolean }[] {
+    const found = this.db
+      .prepare(
+        `SELECT id, agreed FROM laya_shadow
+         WHERE kind = 'triage' AND source = 'live-sample' AND agreed IS NOT NULL
+           AND id > COALESCE((SELECT MAX(id) FROM laya_shadow WHERE kind = 'triage' AND source = 'shadow'), 0)
+         ORDER BY id DESC LIMIT ?`,
+      )
+      .all(limit) as unknown as { id: number; agreed: number }[];
+    return found.reverse().map((row) => ({ seq: row.id, agreed: row.agreed === 1 }));
   }
 
   close(): void {

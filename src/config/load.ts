@@ -204,6 +204,9 @@ const layaSchema = z.object({
   triage_mode: z.enum(['shadow', 'live'], { error: 'local.laya.triage_mode must be "shadow" or "live"' }).default('shadow'),
   live_min_agreement: fractionSchema('local.laya.live_min_agreement').default(0.9),
   live_min_samples: positiveInt('local.laya.live_min_samples').default(50),
+  live_sample_rate: fractionSchema('local.laya.live_sample_rate').default(0.05),
+  live_drift_window: positiveInt('local.laya.live_drift_window').default(50),
+  live_drift_min_agreement: fractionSchema('local.laya.live_drift_min_agreement').default(0.85),
   fallback: z
     .object({ enabled: z.boolean({ error: 'local.laya.fallback.enabled must be true or false' }) })
     .strict()

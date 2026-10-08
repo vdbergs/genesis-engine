@@ -9,9 +9,10 @@ import type { GitHubIssue } from '../github/types.js';
 import { LocalSystemOneProvider, type LayaDecider } from '../providers/local-systemone.js';
 import { createModelClient } from '../providers/client-factory.js';
 import { ProviderError } from '../providers/types.js';
-import { buildLayaReport } from '../commands/laya.js';
+import { buildLayaReport, saveLayaMode } from '../commands/laya.js';
+import { LayaDriftWatch } from './drift.js';
 import { createLayaFallbackFor, type LayaFallbackGuard } from './fallback.js';
-import { checkLiveGate, DEFAULT_LIVE_MIN_AGREEMENT, DEFAULT_LIVE_MIN_SAMPLES } from './live-gate.js';
+import { checkLiveGate, DEFAULT_LIVE_MIN_AGREEMENT, DEFAULT_LIVE_MIN_SAMPLES, gateRows } from './live-gate.js';
 import { RuleClassifier, type IssueClassification, type IssueClassifier } from './classify.js';
 import {
   CloudShadowDecider,
@@ -46,10 +47,10 @@ export interface TriageOptions {
   laya?: { decider: LayaDecider; settings: LayaConfig };
   shadow?: { cloud: CloudDecider; sink: ShadowSink };
   /** Live mode: Laya's answer decides, the cloud is the fallback, and each decision is logged. */
-  live?: { cloud: CloudDecider; log: LiveSink };
+  live?: { cloud: CloudDecider; log: LiveSink; drift?: LayaDriftWatch };
 }
 
-interface TimedCloud {
+export interface TimedCloud {
   answer?: CloudAnswer;
   latencyMs: number;
 }
@@ -104,7 +105,9 @@ export async function triageIssue(issue: GitHubIssue, options: TriageOptions): P
   const layaLatencyMs = performance.now() - layaStart;
 
   if (options.live) {
-    return liveOutcome(issue, laya, ruleAnswer, settings, options.live);
+    const result = await liveOutcome(issue, laya, ruleAnswer, settings, options.live);
+    if (result.decidedBy === 'laya') options.live.drift?.sample(issue, laya, layaLatencyMs);
+    return result;
   }
 
   const outcome: TriageResult =
@@ -191,7 +194,7 @@ async function liveOutcome(
 }
 
 /** Never rejects: a failed cloud call is recorded as missing rather than failing triage. */
-async function askCloud(cloud: CloudDecider, ticket: string): Promise<TimedCloud> {
+export async function askCloud(cloud: CloudDecider, ticket: string): Promise<TimedCloud> {
   const start = performance.now();
   try {
     const answer = await cloud.decide(ticket);
@@ -202,7 +205,7 @@ async function askCloud(cloud: CloudDecider, ticket: string): Promise<TimedCloud
   }
 }
 
-function shadowRow(
+export function shadowRow(
   issue: GitHubIssue,
   laya: LayaReading,
   layaLatencyMs: number,
@@ -229,7 +232,7 @@ function shadowRow(
   };
 }
 
-function saveShadowRow(sink: ShadowSink, row: ShadowRow): void {
+export function saveShadowRow(sink: ShadowSink, row: ShadowRow): void {
   try {
     sink.save(row);
   } catch (error) {
@@ -237,15 +240,28 @@ function saveShadowRow(sink: ShadowSink, row: ShadowRow): void {
   }
 }
 
+const DEFAULT_LIVE_SAMPLE_RATE = 0.05;
+const DEFAULT_LIVE_DRIFT_WINDOW = 50;
+const DEFAULT_LIVE_DRIFT_MIN_AGREEMENT = 0.85;
+
 export interface CreateTriageOptions {
   /** Where shadow rows are saved when `local.laya.shadow` is on. */
   shadowDbPath?: string;
   /** Guards the Laya decider with the Ollama probe; build one per process and share it with routing and pass/fail. */
   fallback?: LayaFallbackGuard;
+  /** Config file the run loaded; the drift watch writes `triage_mode: shadow` there. Without it, live triage is not watched. */
+  configPath?: string;
+  /** Sends the drift watch's needs-you event. */
+  notify?: (summary: string) => Promise<void> | void;
+  /** Test override for the cloud model used for fallback, shadow rows and drift samples. */
+  cloud?: CloudDecider;
 }
 
+/** Triage plus, in live mode with a config path, the drift watch that can switch it back to shadow. */
+export type Triage = TriageFn & { drift?: LayaDriftWatch };
+
 /** Triage from the shipped config: Laya is asked when `local.laya` is set up. */
-export function createTriage(config: GenesisConfig, options: CreateTriageOptions = {}): TriageFn {
+export function createTriage(config: GenesisConfig, options: CreateTriageOptions = {}): Triage {
   const classifier = new RuleClassifier(
     config.dispatcher.rules ?? { risk_keywords: [], risk_labels: [], small_keywords: [] },
   );
@@ -255,16 +271,47 @@ export function createTriage(config: GenesisConfig, options: CreateTriageOptions
     ? { decider: guard.wrap(new LocalSystemOneProvider(layaSettings)), settings: layaSettings }
     : undefined;
   const dbPath = options.shadowDbPath ?? defaultShadowDbPath();
-  const live = layaSettings?.triage_mode === 'live' ? openLive(config, layaSettings, dbPath) : undefined;
-  const shadow = layaSettings?.shadow === true && !live ? openShadow(config, layaSettings, dbPath) : undefined;
-  return (issue) => triageIssue(issue, { classifier, laya, shadow, live });
+  const live = layaSettings?.triage_mode === 'live' ? openLive(config, layaSettings, dbPath, options.cloud) : undefined;
+  const shadow =
+    layaSettings?.shadow === true && !live ? openShadow(config, layaSettings, dbPath, options.cloud) : undefined;
+  if (!live || !layaSettings) return (issue) => triageIssue(issue, { classifier, laya, shadow, live });
+
+  const { configPath } = options;
+  if (configPath === undefined) {
+    console.warn('Laya live triage is not watched for drift: no config path to switch it back to shadow');
+    return (issue) => triageIssue(issue, { classifier, laya, live });
+  }
+  const drift = new LayaDriftWatch({
+    cloud: live.cloud,
+    sink: live.log,
+    settings: layaSettings,
+    rate: layaSettings.live_sample_rate ?? DEFAULT_LIVE_SAMPLE_RATE,
+    window: layaSettings.live_drift_window ?? DEFAULT_LIVE_DRIFT_WINDOW,
+    minAgreement: layaSettings.live_drift_min_agreement ?? DEFAULT_LIVE_DRIFT_MIN_AGREEMENT,
+    // The same write `genesis laya mode shadow` makes; the gate only guards going live, so going back needs no check.
+    revert: () => saveLayaMode(configPath, 'shadow'),
+    notify: (summary) => options.notify?.(summary),
+    seed: live.log.liveSamples(layaSettings.live_drift_window ?? DEFAULT_LIVE_DRIFT_WINDOW),
+  });
+  // After the watch trips, triage runs as shadow mode would after a restart.
+  const afterDrift = layaSettings.shadow === true ? { cloud: live.cloud, sink: live.log } : undefined;
+  const triage = (issue: GitHubIssue): Promise<TriageResult> =>
+    drift.tripped
+      ? triageIssue(issue, { classifier, laya, shadow: afterDrift })
+      : triageIssue(issue, { classifier, laya, live: { ...live, drift } });
+  return Object.assign(triage, { drift });
 }
 
 /**
  * Live triage, if the gate still holds. Config can be edited by hand or in the config panel, so the gate is
  * checked here too; when it fails, triage stays in shadow mode. The cloud decider is always built: it is the fallback.
  */
-function openLive(config: GenesisConfig, settings: LayaConfig, dbPath: string): TriageOptions['live'] | undefined {
+function openLive(
+  config: GenesisConfig,
+  settings: LayaConfig,
+  dbPath: string,
+  cloud?: CloudDecider,
+): { cloud: CloudDecider; log: ShadowStore } | undefined {
   let store: ShadowStore;
   try {
     store = new ShadowStore(dbPath);
@@ -272,7 +319,7 @@ function openLive(config: GenesisConfig, settings: LayaConfig, dbPath: string): 
     console.warn(`Laya triage stays in shadow mode: cannot open ${dbPath} (${error instanceof Error ? error.message : String(error)})`);
     return undefined;
   }
-  const gate = checkLiveGate(buildLayaReport(store.rows()), {
+  const gate = checkLiveGate(buildLayaReport(gateRows(store.rows())), {
     min_agreement: settings.live_min_agreement ?? DEFAULT_LIVE_MIN_AGREEMENT,
     min_samples: settings.live_min_samples ?? DEFAULT_LIVE_MIN_SAMPLES,
   });
@@ -281,6 +328,7 @@ function openLive(config: GenesisConfig, settings: LayaConfig, dbPath: string): 
     console.warn(`Laya triage stays in shadow mode: ${gate.message}`);
     return undefined;
   }
+  if (cloud) return { cloud, log: store };
   const client = createModelClient('claude', config.compression);
   return { cloud: new CloudShadowDecider(client, config.models.sonnet.id, settings.timeout_ms), log: store };
 }
@@ -289,6 +337,7 @@ function openShadow(
   config: GenesisConfig,
   settings: LayaConfig,
   dbPath: string,
+  cloud?: CloudDecider,
 ): TriageOptions['shadow'] | undefined {
   let sink: ShadowStore;
   try {
@@ -297,6 +346,7 @@ function openShadow(
     console.warn(`Laya shadow mode is off: cannot open ${dbPath} (${error instanceof Error ? error.message : String(error)})`);
     return undefined;
   }
+  if (cloud) return { cloud, sink };
   const client = createModelClient('claude', config.compression);
   return {
     cloud: new CloudShadowDecider(client, config.models.sonnet.id, settings.timeout_ms),

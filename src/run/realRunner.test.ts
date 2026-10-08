@@ -1,6 +1,13 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
+import { loadConfig } from '../config/load.js';
 import { testConfig } from '../config/test-config.js';
 import type { ModelName } from '../config/types.js';
+import { ShadowStore } from '../dispatcher/shadow.js';
+import type { Triage } from '../dispatcher/triage.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
 import type { Notifier } from '../notify/index.js';
 import { FakeProvider } from '../providers/fake.js';
@@ -22,6 +29,8 @@ vi.mock('../roles/worker.js', async (importOriginal) => ({
 const { runAgentPlanner, runAgentWorker } = await import('../roles/agentWorker.js');
 const { runWorker } = await import('../roles/worker.js');
 const { runAgentPlanReviewer } = await import('../roles/agentPlanReviewer.js');
+
+const SHIPPED_CONFIG = fileURLToPath(new URL('../../genesis.config.yaml', import.meta.url));
 
 const issue = { number: 12, title: 'Tiny change', body: '', labels: [] } as unknown as GitHubIssue;
 const workerParams = (model: ModelName) => ({ issue, worktree: '/wt', provider: new FakeProvider([]), roleConfig: { model } });
@@ -227,6 +236,72 @@ describe('createRealIssueRunner', () => {
     });
     await runner.run(issue, new AbortController().signal);
     expect(notifier.send).toHaveBeenCalledWith({ type: 'needs_you', factory: 'default', issue: 12, summary: 'stuck after Opus' });
+  });
+
+  it('sends one board needs-you event when live Laya triage drifts back to shadow', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'runner-drift-'));
+    const shadowDbPath = join(dir, 'laya-shadow.db');
+    const store = new ShadowStore(shadowDbPath);
+    for (let i = 0; i < 10; i++) {
+      store.save({
+        kind: 'triage', ticketId: 1000 + i, layaSize: 'small', layaRisky: false, layaLatencyMs: 10,
+        cloudSize: 'small', cloudRisky: false, cloudLatencyMs: 10, cloudStatus: 'answered', agreed: true,
+      });
+    }
+    store.close();
+    const configPath = join(dir, 'genesis.config.yaml');
+    writeFileSync(configPath, readFileSync(SHIPPED_CONFIG, 'utf8').replace(/triage_mode: shadow/, 'triage_mode: live'));
+
+    // Laya says large and risky; the cloud says trivial and safe, so every sample disagrees.
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const target = String(url);
+        if (target.endsWith('/api/tags')) return json({ models: [] });
+        if (target.endsWith('/v1/messages')) return json({ content: [{ type: 'text', text: '{"score": 0.1, "risky": false}' }] });
+        if (!target.includes('/v1/systemone')) throw new Error(`unexpected fetch to ${target}`);
+        const question = JSON.parse(String(init?.body)) as { kind: string };
+        return question.kind === 'score'
+          ? json({ kind: 'score', score: 0.9, probability: 0.9 })
+          : json({ kind: 'noul', probability: 0.8 });
+      }),
+    );
+    const config = testConfig();
+    config.local.laya = {
+      ...config.local.laya!,
+      triage_mode: 'live',
+      authoritative: false,
+      shadow: false,
+      live_min_agreement: 0.9,
+      live_min_samples: 5,
+      live_sample_rate: 1,
+      live_drift_window: 4,
+      live_drift_min_agreement: 0.75,
+      thresholds: { small_below: 0.3, large_at_or_above: 0.7, risk_at_or_above: 0.5 },
+    };
+    const send = vi.fn(async () => {});
+    const run = vi.fn(async (p: RunIssueParams) => {
+      for (let i = 1; i <= 6; i++) await p.triage!({ ...issue, number: i });
+      await (p.triage as Triage).drift!.idle();
+      return { outcome: 'merged' as const, prNumber: 5, message: 'ok' };
+    });
+    const runner = createRealIssueRunner({
+      config, github, notifier: { send }, factoryId: 'default', repoRoot: '.', shouldPause: () => false,
+      workspace, provider: new FakeProvider([]), worker: vi.fn(), run, mainBranch: async () => 'main',
+      configPath, shadowDbPath,
+    });
+
+    try {
+      await runner.run(issue, new AbortController().signal);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(loadConfig(configPath).local.laya?.triage_mode).toBe('shadow');
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({ type: 'needs_you', factory: 'default', summary: expect.stringContaining('0.0%') });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ summary: expect.stringContaining('75.0%') }));
   });
 });
 
