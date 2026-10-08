@@ -29,6 +29,8 @@ export interface ServeConfig {
 
 /** Dependencies for the server. */
 export interface ServeDependencies {
+  /** Fetch for the Headroom proxy's `/stats-history` (today's savings); tests inject a fake. */
+  headroomFetch?: typeof fetch;
   config: GenesisConfig;
   factoryStore: FactoryStore;
   eventLog: EventLog;

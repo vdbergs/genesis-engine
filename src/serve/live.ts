@@ -126,8 +126,12 @@ export class LiveSources {
     try {
       const res = await fetchImpl(`${headroomUrl.replace(/\/+$/, '')}/stats`, { signal: AbortSignal.timeout(2_000) });
       if (!res.ok) throw new Error(`stats ${res.status}`);
-      const body = (await res.json()) as { compression?: { total_tokens_removed?: unknown } };
-      const total = body.compression?.total_tokens_removed;
+      // Headroom 0.39 reports it under `summary.compression`; older builds at the top level.
+      const body = (await res.json()) as {
+        summary?: { compression?: { total_tokens_removed?: unknown } };
+        compression?: { total_tokens_removed?: unknown };
+      };
+      const total = body.summary?.compression?.total_tokens_removed ?? body.compression?.total_tokens_removed;
       if (typeof total === 'number' && Number.isFinite(total)) tokens = this.savedToday(total, now);
     } catch {
       healthy = false;
