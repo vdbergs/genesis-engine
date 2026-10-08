@@ -694,6 +694,28 @@ describe('runIssue', () => {
     expect(systemPrompt(workerRequests(fixture.provider)[1])).toContain('git merge origin/main');
   });
 
+  it('on the local board, a conflict tells the worker to merge the local main, not GitHub\'s', async () => {
+    const fixture = setupFixture();
+    fixture.github.checkStates.push('pending');
+    fixture.github.conflictedPolls = 1;
+    fixture.provider.enqueueMany([
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+
+    const result = await fixture.run({ checkTimeoutMs: 60_000, localBase: true });
+
+    expect(result.outcome).toBe('merged');
+    const prompt = systemPrompt(workerRequests(fixture.provider)[1]);
+    expect(prompt).toContain('git merge main');
+    expect(prompt).not.toContain('git fetch origin');
+    expect(prompt).toContain('npm run inventory:legacy');
+  });
+
   it('a retried issue reuses its open PR instead of opening a second one', async () => {
     const fixture = setupFixture();
     const existing = await fixture.github.openPullRequest({ title: 'Earlier run', head: 'genesis/issue-1', base: 'main' });

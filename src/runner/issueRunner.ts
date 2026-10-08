@@ -87,6 +87,11 @@ export interface RunIssueParams {
   /** Write and review a plan before the first worker round (config `plan_review`). */
   planReview?: { maxRounds: number };
   baseBranch?: string;
+  /**
+   * The base branch lives in this checkout (local tracker, docs/local-first-workflow.md):
+   * a conflicting branch merges the local base, which is ahead of GitHub between flights.
+   */
+  localBase?: boolean;
   mergeMethod?: MergeMethod;
   checkPollMs?: number;
   checkTimeoutMs?: number;
@@ -482,7 +487,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
             assignment.model,
             `PR #${prNumber} conflicts with ${baseBranch}`,
             [
-              `PR #${prNumber} has merge conflicts with ${baseBranch}, so CI cannot run. Run \`git fetch origin ${baseBranch} && git merge origin/${baseBranch}\`, resolve the conflicts keeping both sides' intent, then run the tests.`,
+              conflictNote(prNumber, baseBranch, params.localBase === true),
             ],
             workerResult.turns,
           );
@@ -550,6 +555,17 @@ export async function waitForChecks(
     }
     await new Promise((resolve) => setTimeout(resolve, options.pollMs));
   }
+}
+
+/** What a worker is told when its branch conflicts with the base. */
+export function conflictNote(prNumber: number | undefined, baseBranch: string, local: boolean): string {
+  const merge = local
+    ? `Run \`git merge ${baseBranch}\` (the local ${baseBranch} branch, which is ahead of GitHub; do not fetch or merge origin/${baseBranch})`
+    : `Run \`git fetch origin ${baseBranch} && git merge origin/${baseBranch}\``;
+  return (
+    `PR #${prNumber} has merge conflicts with ${baseBranch}, so it cannot be merged. ${merge}, resolve the conflicts keeping both sides' intent, then run the tests. ` +
+    'docs/legacy-inventory.md is generated: take either side, then rebuild it with `npm run inventory:legacy`; do not merge it by hand.'
+  );
 }
 
 async function setStateLabel(github: GitHubClient, issueNumber: number, label: string): Promise<void> {
