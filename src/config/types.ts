@@ -271,6 +271,13 @@ export interface GenesisConfig {
   ceo?: CeoConfig;
   /** Plan review before coding (see src/roles/plan.ts). Off when absent. */
   plan_review?: PlanReviewConfig;
+  /**
+   * Where tickets and pull requests live: `local` (the SQLite board, GitHub only as the
+   * flight's backup; docs/local-first-workflow.md) or `github`. Defaults to github.
+   */
+  tracker?: 'local' | 'github';
+  /** Flights: how often the warehouse flies to GitHub (local tracker only). */
+  flight?: FlightConfig;
   /** Internal scheduler settings; defaults to cubefarm trigger when absent. */
   scheduler?: SchedulerConfig;
 }
@@ -288,4 +295,13 @@ export interface SchedulerConfig {
   trigger: 'cubefarm' | 'internal';
   /** Interval in minutes to start a new run (only used when trigger is 'internal'). */
   interval_minutes?: number;
+}
+
+/** The plane: every `minutes`, verify local main and push it to `remote`/`branch`. */
+export interface FlightConfig {
+  minutes: number;
+  remote: string;
+  branch: string;
+  /** npm script run on the flight's commit before it is pushed. */
+  verify_command: string;
 }

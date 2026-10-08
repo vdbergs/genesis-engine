@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { BoardCommand } from './commands/board.js';
+import { LocalBoard } from './board/index.js';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -141,7 +143,7 @@ async function main(): Promise<void> {
     try {
       const config = loadConfig(configPath);
 
-      const { runLoop, poller, chiefEngineer, ceo, cleanup } = await buildRunLoop({
+      const { runLoop, poller, chiefEngineer, ceo, flights, cleanup } = await buildRunLoop({
         config,
         // The same id `genesis serve` shows, so the view matches the run's events.
         factoryId: `${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,
@@ -170,6 +172,8 @@ async function main(): Promise<void> {
 
         chiefEngineer?.start();
         ceo?.start();
+        flights?.start();
+        if (flights) console.log(`Flights: every ${(flights.nextDeparture() - Date.now()) / 60_000 | 0} minutes the warehouse flies to GitHub`);
         // Check for new work every 10 s: issues take minutes, and each check calls GitHub.
         await runLoop.start(10_000);
       }
@@ -250,7 +254,9 @@ async function main(): Promise<void> {
       const owner = process.env.GITHUB_OWNER || 'vdbergs';
       const repo = process.env.GITHUB_REPO || 'genesis-engine';
       const factoryId = `${owner}/${repo}`;
-      const github = process.env.GITHUB_TOKEN ? new OctokitGitHubClient({ owner, repo }) : undefined;
+      // The same board `genesis run` works from (local-first), or GitHub.
+      const board = config.tracker === 'local' ? new LocalBoard({ dbPath: join(stateDir, 'board.db'), repoRoot: process.cwd() }) : undefined;
+      const github = board ?? (process.env.GITHUB_TOKEN ? new OctokitGitHubClient({ owner, repo }) : undefined);
       if (!github) {
         console.warn(`GITHUB_TOKEN is not set: ${factoryId} shows no in-flight issue or open PRs.`);
       }
@@ -351,9 +357,34 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (args[0] === 'board') {
+    const boardConfig = loadConfig(resolveConfigPath(undefined));
+    const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+    const board = new LocalBoard({ dbPath: join(stateDir, 'board.db'), repoRoot: process.cwd() });
+    const flight = boardConfig.flight;
+    const command = new BoardCommand({
+      board,
+      flight: flight
+        ? {
+            repoRoot: process.cwd(),
+            remote: flight.remote,
+            branch: flight.branch,
+            verifyCommand: flight.verify_command,
+            verifyTimeoutMs: boardConfig.tools.verify_timeout_ms,
+          }
+        : undefined,
+    });
+    process.exitCode = await command.execute(args.slice(1));
+    board.close();
+    return;
+  }
+
   if (args[0] === 'ceo') {
+    const ceoConfig = loadConfig(resolveConfigPath(undefined));
     const ceo = new CeoCommand({
-      github: process.env.GITHUB_TOKEN
+      github: ceoConfig.tracker === 'local'
+        ? new LocalBoard({ dbPath: join(dirname(fileURLToPath(import.meta.url)), '..', '.state', 'board.db'), repoRoot: process.cwd() })
+        : process.env.GITHUB_TOKEN
         ? new OctokitGitHubClient({
             owner: process.env.GITHUB_OWNER || 'vdbergs',
             repo: process.env.GITHUB_REPO || 'genesis-engine',

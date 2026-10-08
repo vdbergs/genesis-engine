@@ -128,6 +128,16 @@ chief_engineer:
 # Before coding, the worker's model writes a plan (files, approach, a test per
 # acceptance criterion, what is out of scope) and the plan reviewer approves it.
 # A plan still rejected after max_rounds goes ahead with the reviewer's notes.
+# Local-first (owner, 2026-10-08; docs/local-first-workflow.md): tickets and pull requests
+# live on the local SQLite board (.state/board.db) and merge into the local main. GitHub is
+# the backup: every flight.minutes the plane verifies main and pushes it there.
+tracker: local
+flight:
+  minutes: 30
+  remote: origin
+  branch: main
+  verify_command: verify # the full check (typecheck, lint, tests, build) before anything flies
+
 plan_review:
   enabled: true
   max_rounds: 2

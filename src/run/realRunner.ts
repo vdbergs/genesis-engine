@@ -96,6 +96,8 @@ export function choosePlanWriter(config: GenesisConfig): RunIssueParams['planWri
 }
 
 export interface RealIssueRunnerOptions {
+  /** Local-first: worktrees start from local main and never push (see WorktreeManager). */
+  localWorktrees?: boolean;
   config: GenesisConfig;
   github: GitHubClient;
   notifier: Notifier;
@@ -139,7 +141,8 @@ function currentBranch(repoRoot: string): Promise<string> {
 export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRunner {
   const { config, github, notifier, factoryId, repoRoot, shouldPause, tier = 'silver' } = options;
   const workspace =
-    options.workspace ?? new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees') });
+    options.workspace ??
+    new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees'), local: options.localWorktrees });
   const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config), options.savings);
   const worker = options.worker ?? chooseWorker(config);
   const run = options.run ?? runIssue;

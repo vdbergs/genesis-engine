@@ -3,6 +3,8 @@
  * Every dependency is injectable for testing with fakes.
  */
 
+import { LocalBoard } from '../board/index.js';
+import { createFlightSchedule, type FlightSchedule } from '../board/flight.js';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -80,6 +82,10 @@ export interface BuildRunLoopResult {
   chiefEngineer?: ChiefEngineerSchedule;
   /** The CEO's schedule; start it with the loop. Absent on fake GitHub. */
   ceo?: CeoSchedule;
+  /** The local board, when `tracker: local`. */
+  board?: LocalBoard;
+  /** The plane's schedule; start it with the loop (local tracker only). */
+  flights?: FlightSchedule;
   cleanup: () => Promise<void>;
 }
 
@@ -104,13 +110,18 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     runner: injectedRunner,
   } = options;
 
-  // GitHub client
-  const github: GitHubClient = useRealGitHub
-    ? new OctokitGitHubClient({
-        owner: githubOwner,
-        repo: githubRepo,
-      })
-    : new FakeGitHub();
+  // Tickets and pull requests: the local board (local-first; GitHub is the flight's backup)
+  // or GitHub itself.
+  const local = useRealGitHub && config.tracker === 'local';
+  const board = local ? new LocalBoard({ dbPath: join(stateDir, 'board.db'), repoRoot }) : undefined;
+  const github: GitHubClient = board
+    ? board
+    : useRealGitHub
+      ? new OctokitGitHubClient({
+          owner: githubOwner,
+          repo: githubRepo,
+        })
+      : new FakeGitHub();
 
   // Factory store for canStartNewIssue checks
   const factoryStore = new FactoryStore({
@@ -230,6 +241,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             eventLog,
             activity,
             savings,
+            localWorktrees: local,
           })
         : new FakeIssueRunner('success')),
     canStartNewIssue,
@@ -267,7 +279,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
         github,
         notifier,
         factoryId,
-        workspace: new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees') }),
+        workspace: new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees'), local }),
         worker: chooseWorker(config),
         provider,
         role,
@@ -326,8 +338,40 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     });
   }
 
+  // The plane: every flight.minutes the warehouse (merged locally) flies to GitHub.
+  const flights =
+    board && config.flight
+      ? createFlightSchedule({
+          board,
+          repoRoot,
+          minutes: config.flight.minutes,
+          remote: config.flight.remote,
+          branch: config.flight.branch,
+          verifyCommand: config.flight.verify_command,
+          verifyTimeoutMs: config.tools.verify_timeout_ms,
+          onFlight: (flight) => {
+            eventLog.record({
+              kind: 'flight',
+              factory: factoryId,
+              flight: flight.id,
+              status: flight.status === 'boarding' ? 'grounded' : flight.status,
+              items: flight.items,
+              ...(flight.commit ? { commit: flight.commit } : {}),
+              message: flight.message,
+              timestamp: Date.now(),
+            });
+            if (flight.status === 'grounded') {
+              void notifier
+                .send({ type: 'needs_you', factory: factoryId, summary: `Flight ${flight.id} grounded. ${flight.message.split('\n')[0]}` })
+                .catch(() => undefined);
+            }
+          },
+        })
+      : undefined;
+
   // Cleanup: stop poller, flush event log
   const cleanup = async () => {
+    flights?.stop();
     poller.stop();
     await chiefEngineer?.stop();
     await ceo?.stop();
@@ -343,6 +387,8 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     factoryStore,
     chiefEngineer,
     ceo,
+    board,
+    flights,
     cleanup,
   };
 }

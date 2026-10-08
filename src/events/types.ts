@@ -151,6 +151,19 @@ export interface RunScheduledEvent {
   timestamp: number;
 }
 
+/** A flight: the warehouse flew to GitHub (shipped), could not (grounded), or had nothing to take. */
+export interface FlightEvent {
+  kind: 'flight';
+  factory: string;
+  flight: number;
+  status: 'shipped' | 'grounded' | 'empty';
+  /** Ticket numbers on board. */
+  items: number[];
+  commit?: string;
+  message: string;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -164,4 +177,5 @@ export type Event =
   | PollerAlertEvent
   | HeadroomDownEvent
   | RunProgressEvent
-  | RunScheduledEvent;
+  | RunScheduledEvent
+  | FlightEvent;

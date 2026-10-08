@@ -180,7 +180,16 @@ export type WorldEvent =
       timestamp: number;
     }
   | { kind: 'needs_you'; factory: string; issue: number; timestamp: number }
-  | { kind: 'proxy_down'; message: string; timestamp: number };
+  | { kind: 'proxy_down'; message: string; timestamp: number }
+  | {
+      kind: 'flight';
+      factory: string;
+      flight: number;
+      status: 'shipped' | 'grounded' | 'empty';
+      /** How many tickets were on board. */
+      items: number;
+      timestamp: number;
+    };
 
 /** Snapshot of the factory state at a point in time. */
 export interface WorldSnapshot {

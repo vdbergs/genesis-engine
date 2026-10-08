@@ -303,6 +303,15 @@ const configSchema = z.object({
   approvals: approvalsSchema.optional(),
   chief_engineer: chiefEngineerSchema.optional(),
   ceo: ceoSchema.optional(),
+  tracker: z.enum(['local', 'github'], { error: 'tracker must be "local" or "github"' }).optional(),
+  flight: z
+    .object({
+      minutes: positiveInt('flight.minutes'),
+      remote: z.string({ error: 'flight.remote must be a string' }).min(1),
+      branch: z.string({ error: 'flight.branch must be a string' }).min(1),
+      verify_command: z.string({ error: 'flight.verify_command must be a string' }).min(1),
+    })
+    .optional(),
   plan_review: z
     .object({
       enabled: z.boolean({ error: 'plan_review.enabled must be a boolean' }),
