@@ -389,6 +389,16 @@ const proposalsPanel = mountProposalsPanel(hudRoot, worldData.store, sink);
 const ceoChatPanel = mountCeoChatPanel(hudRoot, worldData.ceoChat);
 // The local board: tickets by column, the warehouse and the next flight.
 const boardPanel = mountBoardPanel(hudRoot, worldData.board);
+// Live events (a pick, a verdict, a merge, a flight) move cards: an open board re-reads at once.
+// Moves without an event (e.g. Planning to Planning review) show on its 5-second re-read.
+let boardNudge: ReturnType<typeof setTimeout> | null = null;
+const unsubscribeBoard = worldData.store.subscribe('events', () => {
+  if (boardNudge || !boardPanel.isOpen()) return;
+  boardNudge = setTimeout(() => {
+    boardNudge = null;
+    boardPanel.refresh();
+  }, 300);
+});
 const hqPanel = mountHqPanel(
   hudRoot,
   worldData.store,
@@ -524,6 +534,8 @@ import.meta.hot?.dispose(() => {
   hqPanel.destroy();
   proposalsPanel.destroy();
   ceoChatPanel.destroy();
+  unsubscribeBoard();
+  if (boardNudge) clearTimeout(boardNudge);
   boardPanel.destroy();
   limitPrompt.destroy();
   needsYouPrompt.destroy();

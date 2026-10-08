@@ -7,8 +7,15 @@ export interface BoardPanel {
   open(): void;
   close(): void;
   isOpen(): boolean;
+  /** Re-read the board now (e.g. on a live event); does nothing while the board is closed. */
+  refresh(): void;
   destroy(): void;
 }
+
+/** How often an open board re-reads itself, so cards move as Genesis moves them. */
+export const BOARD_REFRESH_MS = 5_000;
+/** How long a card that just moved stays highlighted. */
+const MOVED_HIGHLIGHT_MS = 2_500;
 
 /** "12:34" for twelve and a half minutes; "1:02:03" past an hour; never negative. */
 export function formatCountdown(ms: number): string {
@@ -64,14 +71,31 @@ const MOVABLE: Array<BoardCard['column']> = ['ideas', 'backlog', 'needs-you', 'p
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** Where each ticket sits: number to column. */
+function placements(data: BoardData): Map<number, BoardColumnId> {
+  const at = new Map<number, BoardColumnId>();
+  for (const column of data.columns) for (const item of column.items) at.set(item.number, column.id);
+  return at;
+}
+
+export interface BoardPanelOptions {
+  now?: () => number;
+  /** Re-read interval while open; defaults to {@link BOARD_REFRESH_MS}. */
+  refreshMs?: number;
+  /** False while the page is hidden (a background tab): the board then skips its re-reads. */
+  visible?: () => boolean;
+}
+
 /**
  * The Board: the local board's columns as lanes of ticket cards, the warehouse and a
  * countdown to the next flight. A card opens its detail (body and the reviewer, critic and
  * plan-reviewer notes) with the owner's moves. Lanes sit side by side on desktop; on the
  * phone the panel is a bottom sheet showing one lane at a time behind column tabs.
  */
-export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: { now?: () => number } = {}): BoardPanel {
+export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: BoardPanelOptions = {}): BoardPanel {
   const now = options.now ?? Date.now;
+  const refreshMs = options.refreshMs ?? BOARD_REFRESH_MS;
+  const visible = options.visible ?? (() => typeof document === 'undefined' || document.visibilityState !== 'hidden');
 
   // ---- the board ----
   const { backdrop, dialog } = modalShell(root, { cls: 'ge-board-dialog', testid: 'board-panel', titleId: 'ge-board-title' });
@@ -156,6 +180,11 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: { now
   let busy = false;
   let loadToken = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
+  /** When the board was last read (epoch ms), and whether a read is in flight. */
+  let lastLoad = 0;
+  let loading = false;
+  /** Tickets that just changed column, highlighted on the next render. */
+  let moved = new Set<number>();
 
   const renderCountdown = (): void => {
     countdown.textContent = data ? countdownText(data.nextDeparture, now()) : '';
@@ -176,6 +205,10 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: { now
     const li = el('li');
     const btn = el('button', { cls: 'ge-board-card', testid: `board-card-${item.number}` });
     btn.dataset.number = String(item.number);
+    if (moved.has(item.number)) {
+      btn.classList.add('ge-board-card-moved');
+      btn.dataset.moved = 'true';
+    }
     btn.append(el('span', { cls: 'ge-board-card-title', text: `#${item.number} ${item.title}` }));
     const chips = item.labels.filter((l) => !COLUMN_LABELS.has(l)).slice(0, MAX_CHIPS);
     // Past the critic: the merge check and the merge into the local main are running.
@@ -197,6 +230,18 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: { now
     const last = data.flights[0];
     lastFlight.textContent = last ? `Last flight #${last.id}: ${FLIGHT_STATUS[last.status]}` : 'No flights yet';
     lastFlight.title = last?.message ?? '';
+    // A redraw keeps the owner's place: sideways and per-lane scroll, and the focused card or tab.
+    const scrollLeft = lanes.scrollLeft;
+    const laneScroll = new Map<string, number>();
+    for (const lane of lanes.querySelectorAll<HTMLElement>('.ge-board-lane')) {
+      laneScroll.set(lane.dataset.column ?? '', lane.querySelector<HTMLElement>('.ge-board-cards')?.scrollTop ?? 0);
+    }
+    const focused = (dialog.ownerDocument.activeElement as HTMLElement | null)?.closest<HTMLElement>('.ge-board-card, .ge-board-tab');
+    const refocus = focused
+      ? focused.dataset.number
+        ? `.ge-board-card[data-number="${focused.dataset.number}"]`
+        : `.ge-board-tab[data-column="${focused.dataset.column}"]`
+      : null;
     tabs.replaceChildren();
     lanes.replaceChildren();
     for (const column of data.columns) {
@@ -219,8 +264,11 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: { now
       for (const item of column.items) list.append(card(item));
       lane.append(laneHead, list);
       lanes.append(lane);
+      list.scrollTop = laneScroll.get(column.id) ?? 0;
     }
+    lanes.scrollLeft = scrollLeft;
     selectLane(active);
+    if (refocus) dialog.querySelector<HTMLElement>(refocus)?.focus();
   };
 
   // Arrow keys move between tabs (the phone's column picker).
@@ -235,16 +283,59 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: { now
 
   async function load(): Promise<void> {
     const token = ++loadToken;
+    loading = true;
+    lastLoad = now();
     try {
       const fresh = await api.board();
       if (token !== loadToken) return;
-      data = fresh;
       loadError.textContent = '';
+      // Unchanged: no redraw, so nothing flickers or loses its place.
+      if (data && JSON.stringify(fresh) === JSON.stringify(data)) return;
+      const before = data ? placements(data) : null;
+      moved = new Set();
+      if (before) for (const [number, column] of placements(fresh)) if (before.get(number) !== column) moved.add(number);
+      data = fresh;
       render();
+      if (moved.size > 0) {
+        const glowing = moved;
+        setTimeout(() => {
+          for (const n of glowing) {
+            const btn = lanes.querySelector<HTMLElement>(`.ge-board-card[data-number="${n}"]`);
+            if (!btn) continue;
+            btn.classList.remove('ge-board-card-moved');
+            delete btn.dataset.moved;
+          }
+        }, MOVED_HIGHLIGHT_MS);
+      }
     } catch (error) {
       if (token !== loadToken) return;
       loadError.textContent = `Could not load the board: ${errorText(error)}`;
+    } finally {
+      if (token === loadToken) loading = false;
     }
+  }
+
+  /** The open ticket, re-read quietly: its column and notes stay current while it is open. */
+  async function refreshTicket(): Promise<void> {
+    if (!current || !detailModal.isOpen() || busy || !rejectConfirm.hidden) return;
+    const number = current.number;
+    try {
+      const t = await api.ticket(number);
+      if (!detailModal.isOpen() || busy || current?.number !== number || !rejectConfirm.hidden) return;
+      if (JSON.stringify(t) === JSON.stringify(current)) return;
+      const top = detailScroll.scrollTop;
+      showTicket(t);
+      detailScroll.scrollTop = top;
+    } catch {
+      // A failed quiet re-read keeps what is shown; opening the ticket again reports errors.
+    }
+  }
+
+  /** A quiet re-read of the board and the open ticket; skipped while closed, hidden or busy. */
+  function refresh(): void {
+    if (!modal.isOpen() || !visible() || busy || loading) return;
+    void load();
+    void refreshTicket();
   }
 
   async function add(idea: boolean): Promise<void> {
@@ -363,7 +454,12 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: { now
     modal.open();
     addError.textContent = '';
     void load();
-    if (!timer) timer = setInterval(renderCountdown, 1000);
+    if (!timer) {
+      timer = setInterval(() => {
+        renderCountdown();
+        if (now() - lastLoad >= refreshMs) refresh();
+      }, 1000);
+    }
     closeBtn.focus();
   }
 
@@ -379,6 +475,7 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: { now
     open,
     close,
     isOpen: () => modal.isOpen(),
+    refresh,
     destroy() {
       close();
       backdrop.remove();
