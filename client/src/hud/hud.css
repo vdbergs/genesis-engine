@@ -1968,6 +1968,311 @@
   }
 }
 
+/* Staff: every agent at work as a card, and a member's live terminal. Same shell as the board. */
+:root {
+  --ge-term-bg: #1e1a17;
+  --ge-term-ink: #ece3d0;
+  --ge-term-dim: #a99c88;
+  --ge-term-tool: #f0c674;
+  --ge-term-pass: #8fd18a;
+  --ge-term-fail: #ff8a7a;
+}
+.ge-modal-backdrop:has(.ge-staff-dialog),
+.ge-modal-backdrop:has(.ge-staff-detail-dialog) {
+  z-index: 100;
+  pointer-events: auto;
+}
+.ge-staff-dialog,
+.ge-staff-detail-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  box-sizing: border-box;
+}
+.ge-staff-dialog {
+  width: min(760px, 100%);
+  max-height: min(760px, 100%);
+}
+.ge-staff-detail-dialog {
+  width: min(900px, 100%);
+  height: min(760px, 100%);
+}
+.ge-staff-dialog[hidden],
+.ge-staff-detail-dialog[hidden],
+.ge-staff-cards[hidden],
+.ge-staff-jump[hidden],
+.ge-staff-finished[hidden] {
+  display: none;
+}
+.ge-staff-dialog > .ge-confirm-error:empty,
+.ge-staff-detail-dialog > .ge-confirm-error:empty {
+  display: none;
+}
+.ge-staff-counts {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+.ge-staff-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ge-staff-section + .ge-staff-section {
+  margin-top: 12px;
+}
+.ge-staff-section-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+.ge-staff-recent-toggle {
+  font: inherit;
+  font-weight: 700;
+  color: var(--ge-ink);
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  cursor: pointer;
+}
+.ge-staff-recent-toggle::before {
+  content: '\25B8\00a0';
+}
+.ge-staff-recent-toggle[aria-expanded='true']::before {
+  content: '\25BE\00a0';
+}
+.ge-staff-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ge-staff-card {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ge-ink);
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-left-width: 6px;
+  border-radius: 4px;
+  padding: 6px 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.ge-staff-card:hover {
+  background: #fbf3e2;
+}
+/* The left edge tells the stages apart at a glance; the role is also written on the card. */
+.ge-staff-card[data-role='planner'],
+.ge-staff-card[data-role='plan_reviewer'] {
+  border-left-color: var(--ge-paused);
+}
+.ge-staff-card[data-role='worker'] {
+  border-left-color: var(--ge-brass);
+}
+.ge-staff-card[data-role='reviewer'],
+.ge-staff-card[data-role='critic'] {
+  border-left-color: var(--ge-tidy);
+}
+.ge-staff-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ge-staff-role {
+  font-weight: 700;
+}
+.ge-staff-model,
+.ge-staff-round {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 6px;
+  border: 1px solid var(--ge-ink);
+  border-radius: 8px;
+  background: var(--ge-brass);
+}
+.ge-staff-round {
+  background: var(--ge-paper-shadow);
+}
+.ge-staff-time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--ge-ink-soft);
+}
+.ge-staff-card-title {
+  overflow-wrap: anywhere;
+}
+.ge-staff-stats {
+  font-size: 12px;
+  color: var(--ge-ink-soft);
+}
+.ge-staff-outcome {
+  font-weight: 700;
+}
+.ge-staff-outcome[data-tone='good'] {
+  color: #2f6d2c;
+}
+.ge-staff-outcome[data-tone='bad'] {
+  color: #9c2a1f;
+}
+.ge-staff-last {
+  display: block;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  color: var(--ge-ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ge-staff-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 12px;
+  font-size: 13px;
+}
+.ge-staff-facts dt {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ge-ink-soft);
+}
+.ge-staff-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ge-staff-term-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 180px;
+  display: flex;
+}
+.ge-staff-term {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--ge-term-bg);
+  color: var(--ge-term-ink);
+  border: 2px solid var(--ge-ink);
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.ge-term-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ge-term-tool {
+  color: var(--ge-term-tool);
+  margin-top: 4px;
+}
+.ge-term-prompt {
+  user-select: none;
+}
+.ge-term-output {
+  color: var(--ge-term-dim);
+}
+.ge-term-test[data-tone='pass'] {
+  color: var(--ge-term-pass);
+}
+.ge-term-test[data-tone='fail'] {
+  color: var(--ge-term-fail);
+}
+.ge-term-status {
+  font-style: italic;
+  color: var(--ge-term-dim);
+}
+.ge-term-verdict {
+  font-weight: 700;
+  margin-top: 4px;
+}
+.ge-term-verdict-head[data-tone='good'] {
+  color: var(--ge-term-pass);
+}
+.ge-term-verdict-head[data-tone='bad'] {
+  color: var(--ge-term-fail);
+}
+.ge-staff-jump {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ge-ink);
+  background: var(--ge-brass);
+  border: 2px solid var(--ge-ink);
+  border-radius: 14px;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+.ge-staff-finished {
+  margin: 0;
+  font-weight: 700;
+}
+
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
+  .ge-modal-backdrop:has(.ge-staff-dialog),
+  .ge-modal-backdrop:has(.ge-staff-detail-dialog) {
+    align-items: flex-end;
+    padding: 0;
+    overflow: hidden;
+  }
+  .ge-staff-dialog,
+  .ge-staff-detail-dialog {
+    width: 100%;
+    max-height: min(85vh, 100%);
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(12px + var(--ge-safe-bottom));
+  }
+  .ge-staff-dialog {
+    min-height: min(60vh, 100%);
+  }
+  .ge-staff-detail-dialog {
+    height: min(85vh, 100%);
+  }
+  /* Three narrow columns keep the facts short, so the terminal gets the room; the ticket spans them. */
+  .ge-staff-facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    font-size: 12px;
+  }
+  .ge-staff-fact:first-child {
+    grid-column: 1 / -1;
+  }
+  .ge-staff-term {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  .ge-staff-dialog .ge-hq-btn,
+  .ge-staff-detail-dialog .ge-hq-btn,
+  .ge-staff-card,
+  .ge-staff-recent-toggle,
+  .ge-staff-jump {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+}
+@media (pointer: coarse) {
+  .ge-staff-card,
+  .ge-staff-recent-toggle {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+}
+
 /* Legend: a narrow, see-through column down the left edge so the town stays in view. */
 .ge-legend-panel {
   position: absolute;
