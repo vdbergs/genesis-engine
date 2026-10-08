@@ -258,7 +258,7 @@ describe('shouldPlanNow', () => {
   });
 
   it('does not plan when the queue is full', () => {
-    const fullQueue: QueueInfo = { availableCount: 9, pendingProposalCount: 0 };
+    const fullQueue: QueueInfo = { availableCount: 50, pendingProposalCount: 0 };
     const decision = shouldPlanNow(fullQueue, testConfig().ceo!, false, null);
     expect(decision.shouldPlan).toBe(false);
   });
@@ -269,22 +269,22 @@ describe('shouldPlanNow', () => {
   });
 
   it('does not plan within plan_minutes of the last run', () => {
-    const planMinutes = 60;
-    const msAgo = planMinutes * 60_000 - 1000; // 59m 59s ago
+    const planMinutes = testConfig().ceo!.plan_minutes!;
+    const msAgo = planMinutes * 60_000 - 1000; // one second short
     const decision = shouldPlanNow(queue, testConfig().ceo!, false, msAgo);
     expect(decision.shouldPlan).toBe(false);
   });
 
   it('plans after plan_minutes have elapsed', () => {
-    const planMinutes = 60;
-    const msAgo = planMinutes * 60_000 + 1000; // 60m 1s ago
+    const planMinutes = testConfig().ceo!.plan_minutes!;
+    const msAgo = planMinutes * 60_000 + 1000; // one second past
     const lowQueue: QueueInfo = { availableCount: 1, pendingProposalCount: 0 };
     const decision = shouldPlanNow(lowQueue, testConfig().ceo!, false, msAgo);
     expect(decision.shouldPlan).toBe(true);
   });
 
   it('does not plan when pending proposals reach max_pending', () => {
-    const fullQueue: QueueInfo = { availableCount: 1, pendingProposalCount: 8 };
+    const fullQueue: QueueInfo = { availableCount: 1, pendingProposalCount: testConfig().ceo!.max_pending! };
     const decision = shouldPlanNow(fullQueue, testConfig().ceo!, false, null);
     expect(decision.shouldPlan).toBe(false);
   });
@@ -327,7 +327,7 @@ describe('CeoSchedule', () => {
   it('does not plan when the queue is full', async () => {
     const store = new ProposalStore({ stateDir: dir });
     const github = new FakeGitHub();
-    const queue: QueueInfo = { availableCount: 9, pendingProposalCount: 0 };
+    const queue: QueueInfo = { availableCount: 50, pendingProposalCount: 0 };
     const state = { queue, context };
     const config = testConfig();
     const provider = new FakeProvider([]);
@@ -404,12 +404,13 @@ describe('CeoSchedule', () => {
     expect(provider.requests.length).toBe(1);
 
     // Try again less than plan_minutes later
-    now += 30 * 60_000;
+    const planMs = config.ceo!.plan_minutes! * 60_000;
+    now += planMs - 60_000;
     await schedule.wake();
     expect(provider.requests.length).toBe(1); // No new request
 
     // Try again after plan_minutes
-    now += 31 * 60_000;
+    now += 2 * 60_000;
     await schedule.wake();
     expect(provider.requests.length).toBe(2); // Now it plans
   });
@@ -417,9 +418,9 @@ describe('CeoSchedule', () => {
   it('does not plan when pending proposals reach max_pending', async () => {
     const store = new ProposalStore({ stateDir: dir });
     const github = new FakeGitHub();
-    const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 8 };
-    const state = { queue, context };
     const config = testConfig();
+    const queue: QueueInfo = { availableCount: 1, pendingProposalCount: config.ceo!.max_pending! };
+    const state = { queue, context };
     const provider = new FakeProvider([]);
     const notifier = { send: vi.fn() };
 
@@ -571,7 +572,7 @@ describe('CeoSchedule', () => {
     const logs: string[] = [];
     const schedule = createCeoSchedule({
       ...base(),
-      getState: async () => ({ queue: { availableCount: 9, pendingProposalCount: 0 }, context }),
+      getState: async () => ({ queue: { availableCount: 50, pendingProposalCount: 0 }, context }),
       provider: new FakeProvider([]),
       notifier: { send: vi.fn() },
       log: (line) => logs.push(line),

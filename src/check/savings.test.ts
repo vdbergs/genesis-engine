@@ -109,6 +109,7 @@ describe('headroom savings', () => {
   it('gives a passing check run no data from a missing ledger', async () => {
     vi.stubEnv('GITHUB_OWNER', 'test-owner');
     vi.stubEnv('GITHUB_REPO', 'test-repo');
+    vi.stubEnv('GITHUB_TOKEN', 'test-token');
     const healthyFetch: typeof fetch = async (input: string | URL | Request) =>
       String(input).includes('/repos/')
         ? new Response(JSON.stringify([]), { status: 200 })
