@@ -1,14 +1,20 @@
 /** Issue #227: the parity manifest and the report that gates retiring the seed factory. */
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/parity/cli.js';
-import { loadManifest, parseManifest } from '../src/parity/index.js';
+import { checkParity, loadManifest, parseManifest } from '../src/parity/index.js';
 
 const root = resolve(import.meta.dirname, '..');
 const fixture = (name: string) => resolve(root, 'tests/fixtures/parity', name);
 
+// Every run saves a report under its root, so the tests keep it out of the real .state.
+const scratch = mkdtempSync(resolve(tmpdir(), 'genesis-parity-'));
+
 afterEach(() => vi.restoreAllMocks());
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 function run(argv: string[]): { code: number; out: string } {
   let out = '';
@@ -19,7 +25,7 @@ function run(argv: string[]): { code: number; out: string } {
   vi.spyOn(console, 'error').mockImplementation((...args) => {
     out += args.join(' ') + '\n';
   });
-  return { code: main(argv), out };
+  return { code: main(argv.includes('--root') ? argv : ['--root', scratch, ...argv]), out };
 }
 
 describe('parseManifest', () => {
@@ -63,6 +69,29 @@ describe('parity report', () => {
 
   it('exits non-zero on a rejected manifest', () => {
     expect(run(['--manifest', fixture('missing.yaml')]).code).not.toBe(0);
+  });
+});
+
+describe('saved parity report', () => {
+  it('records ok, gaps and a parseable generatedAt under .state for the switch-over gate', () => {
+    const dir = mkdtempSync(resolve(tmpdir(), 'genesis-parity-'));
+    try {
+      const { code } = run(['--root', dir, '--manifest', fixture('one-gap.yaml')]);
+      const saved = JSON.parse(readFileSync(resolve(dir, '.state/parity-report.json'), 'utf8')) as {
+        ok: boolean;
+        gaps: unknown[];
+        generatedAt: string;
+        manifestSha256: string;
+      };
+      const expected = checkParity(loadManifest(fixture('one-gap.yaml')));
+      expect(code).toBe(1);
+      expect(saved.ok).toBe(expected.ok);
+      expect(saved.gaps).toEqual(expected.gaps);
+      expect(Number.isNaN(Date.parse(saved.generatedAt))).toBe(false);
+      expect(saved.manifestSha256).toBe(createHash('sha256').update(readFileSync(fixture('one-gap.yaml'))).digest('hex'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

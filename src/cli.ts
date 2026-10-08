@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { BoardCommand } from './commands/board.js';
+import { SwitchoverCommand } from './commands/switchover.js';
 import { LocalBoard } from './board/index.js';
 import { describeNextFlight } from './board/flight.js';
 import { readFileSync, mkdirSync } from 'node:fs';
@@ -379,6 +380,26 @@ async function main(): Promise<void> {
     });
     process.exitCode = await command.execute(args.slice(1));
     board.close();
+    return;
+  }
+
+  if (args[0] === 'switchover') {
+    const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+    // The board opens only when a command writes to it, so --dry-run never creates or migrates board.db.
+    const opened: LocalBoard[] = [];
+    const command = new SwitchoverCommand({
+      board: () => {
+        const board = new LocalBoard({ dbPath: join(stateDir, 'board.db'), repoRoot: process.cwd() });
+        opened.push(board);
+        return board;
+      },
+      configPath: resolveConfigPath(undefined),
+      reportPath: join(stateDir, 'parity-report.json'),
+      manifestPath: join(stateDir, '..', 'docs', 'parity-manifest.yaml'),
+      backupPath: join(stateDir, 'cubefarm-backup.json'),
+    });
+    process.exitCode = await command.execute(args.slice(1));
+    for (const board of opened) board.close();
     return;
   }
 

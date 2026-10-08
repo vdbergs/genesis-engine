@@ -23,8 +23,12 @@
 - {file: tools/usage-guard.py, match: "keeps cubefarm inside", reason: "Live dependency: guard exists to steer the seed factory"}
 - {file: tools/usage-guard.py, match: "steers cubefarm through", reason: "Live dependency: guard calls the seed factory API"}
 - {file: genesis.config.yaml, match: "trigger: cubefarm", reason: "Live dependency: scheduler trigger value that leaves run starts to the seed factory"}
+- {file: src/cli.ts, match: "cubefarm-backup.json", reason: "Live dependency: where switchover keeps the config backup that restore reads"}
 - {file: src/cli.ts, match: "cubefarm", reason: "Live dependency: schedule command honours the cubefarm trigger"}
 - {file: src/config/load.ts, match: "cubefarm", reason: "Live dependency: validates the cubefarm trigger value"}
 - {file: src/config/types.ts, match: "cubefarm", reason: "Live dependency: type of the cubefarm trigger value"}
 - {file: src/run/scheduler.ts, match: "cubefarm", reason: "Live dependency: scheduler stays off under the cubefarm trigger"}
 - {file: src/run/scheduler.test.ts, match: "cubefarm", reason: "Test: scheduler stays off under the cubefarm trigger"}
+- {file: src/commands/switchover.ts, match: "cubefarm", reason: "Live dependency: the command that retires the seed factory"}
+- {file: src/commands/switchover.test.ts, match: "cubefarm", reason: "Test: retiring and restoring the seed factory"}
+- {file: src/switchover/index.ts, match: "cubefarm", reason: "Live dependency: the gate and config change that retire the seed factory"}

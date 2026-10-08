@@ -5,3 +5,8 @@ export function renderParityReport(result: ParityResult): string {
   const lines = result.gaps.map((g) => `  ${g.duty} [${g.status}] replacement: ${g.replacement}`);
   return [`${result.gaps.length} gaps:`, ...lines, ''].join('\n');
 }
+
+/** The saved report `genesis switchover` checks before it retires the seed factory. The hash ties it to the manifest it was made from. */
+export function parityReportJson(result: ParityResult, generatedAt: Date, manifestSha256: string): string {
+  return `${JSON.stringify({ generatedAt: generatedAt.toISOString(), ok: result.ok, manifestSha256, gaps: result.gaps }, null, 2)}\n`;
+}
