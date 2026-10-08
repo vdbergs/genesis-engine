@@ -9,6 +9,7 @@
 import { query, type AccountInfo, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { checkHealth, normalizeProxyUrl } from '../providers/headroom.js';
 import { buildAgentEnv } from '../providers/claude-agent.js';
+import { createLocalModelClient } from '../providers/client-factory.js';
 import { loadConfig } from '../config/index.js';
 import type { GenesisConfig } from '../config/index.js';
 import { OctokitGitHubClient } from '../github/index.js';
@@ -16,11 +17,14 @@ import { OctokitGitHubClient } from '../github/index.js';
 export interface CheckResult {
   ok: boolean;
   message: string;
+  /** Set when the result is a non-fatal warning; `ok` stays true. */
+  warn?: boolean;
 }
 
 export interface CheckReport {
   config: CheckResult;
   headroom: CheckResult;
+  local: CheckResult;
   claude: CheckResult;
   github: CheckResult;
   all_ok: boolean;
@@ -29,7 +33,7 @@ export interface CheckReport {
 
 /** Format a result line for CLI output. */
 function formatResult(name: string, result: CheckResult): string {
-  const status = result.ok ? 'ok' : 'fail';
+  const status = result.warn ? 'warn' : result.ok ? 'ok' : 'fail';
   return `${name.padEnd(20)} ${status.padEnd(4)}  ${result.message}`;
 }
 
@@ -65,6 +69,37 @@ export async function checkHeadroom(config: GenesisConfig, fetchFn?: typeof fetc
     const detail = error instanceof Error ? error.message : String(error);
     return { ok: false, message: detail };
   }
+}
+
+const OLLAMA_TIMEOUT_MS = 2000;
+
+/**
+ * Check the local Ollama server and that every configured ollama model id is pulled.
+ * Down or missing models are warnings: the overall result stays ok.
+ * @param config parsed config with local.ollama and the ollama models
+ * @param fetchFn optional fetch implementation (injected for tests)
+ */
+export async function checkLocalModels(config: GenesisConfig, fetchFn: typeof fetch = fetch): Promise<CheckResult> {
+  const { ollamaUrl } = createLocalModelClient(config.local);
+  const ids = Object.values(config.models)
+    .filter((model) => model.provider === 'ollama')
+    .map((model) => model.id);
+  let pulled: Set<string>;
+  try {
+    const response = await fetchFn(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS) });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const body = (await response.json()) as { models?: { name: string }[] };
+    pulled = new Set((body.models ?? []).map((model) => model.name));
+  } catch {
+    return { ok: true, warn: true, message: `ollama not responding: ${ollamaUrl}` };
+  }
+  const missing = ids.filter((id) => !pulled.has(id));
+  if (missing.length > 0) {
+    return { ok: true, warn: true, message: `ollama models missing: ${missing.join(', ')} (run ollama pull)` };
+  }
+  return { ok: true, message: `ollama reachable: ${ollamaUrl}, models present: ${ids.join(', ')}` };
 }
 
 /** Ask Claude Code who is logged in, without sending a model request. */
@@ -169,12 +204,14 @@ export async function checkGitHub(token?: string, fetchImpl?: typeof fetch): Pro
  * @param headroomFetch optional fetch for Headroom (injected for tests)
  * @param githubFetch optional fetch for GitHub (injected for tests)
  * @param claudeCheck optional Claude auth check (injected for tests)
+ * @param localFetch optional fetch for Ollama (injected for tests)
  */
 export async function runChecks(
   configPath?: string,
   headroomFetch?: typeof fetch,
   githubFetch?: typeof fetch,
   claudeCheck: (config: GenesisConfig) => Promise<CheckResult> = checkClaudeAuth,
+  localFetch?: typeof fetch,
 ): Promise<CheckReport> {
   const config_result = checkConfig(configPath);
   let config: GenesisConfig | null = null;
@@ -188,6 +225,10 @@ export async function runChecks(
     ? await checkHeadroom(config, headroomFetch)
     : { ok: false, message: 'skipped: config failed to load' };
 
+  const local_result = config
+    ? await checkLocalModels(config, localFetch)
+    : { ok: false, message: 'skipped: config failed to load' };
+
   const claude_result = config
     ? await claudeCheck(config)
     : { ok: false, message: 'skipped: config failed to load' };
@@ -198,6 +239,7 @@ export async function runChecks(
   return {
     config: config_result,
     headroom: headroom_result,
+    local: local_result,
     claude: claude_result,
     github: github_result,
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
@@ -228,6 +270,7 @@ function printConfigTable(config: GenesisConfig): void {
 export function printChecks(report: CheckReport): number {
   process.stdout.write(formatResult('config', report.config) + '\n');
   process.stdout.write(formatResult('headroom', report.headroom) + '\n');
+  process.stdout.write(formatResult('local models', report.local) + '\n');
   process.stdout.write(formatResult('claude', report.claude) + '\n');
   process.stdout.write(formatResult('github', report.github) + '\n');
 

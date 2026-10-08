@@ -2,12 +2,38 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkClaudeAuth, checkConfig, checkGitHub, checkHeadroom, runChecks } from './index.js';
+import { checkClaudeAuth, checkConfig, checkGitHub, checkHeadroom, checkLocalModels, printChecks, runChecks } from './index.js';
 import { loadConfig } from '../config/index.js';
+import { testConfig } from '../config/test-config.js';
 
 const DEFAULT_CONFIG_PATH = join(process.cwd(), 'genesis.config.yaml');
 
 const okClaude = async (): Promise<{ ok: boolean; message: string }> => ({ ok: true, message: 'claude ok' });
+
+const ollamaWith =
+  (names: string[]): typeof fetch =>
+  async () =>
+    new Response(JSON.stringify({ models: names.map((name) => ({ name })) }), { status: 200 });
+
+const ollamaAllPresent = ollamaWith(['gemma4:e4b', 'qwen3.5:9b']);
+
+const ollamaDown: typeof fetch = async () => {
+  throw new Error('connect ECONNREFUSED 127.0.0.1:11434');
+};
+
+function captureStdout(run: () => number): { code: number; output: string } {
+  const chunks: string[] = [];
+  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+    chunks.push(String(chunk));
+    return true;
+  });
+  try {
+    const code = run();
+    return { code, output: chunks.join('') };
+  } finally {
+    spy.mockRestore();
+  }
+}
 
 describe('check', () => {
   afterEach(() => {
@@ -152,7 +178,7 @@ describe('check', () => {
         // Headroom health check
         return new Response('ok', { status: 200 });
       };
-      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude);
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent);
       expect(report.all_ok).toBe(true);
       expect(report.config.ok).toBe(true);
       expect(report.headroom.ok).toBe(true);
@@ -180,7 +206,7 @@ describe('check', () => {
         }
         throw new Error('Headroom proxy down');
       };
-      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude);
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent);
       expect(report.all_ok).toBe(false);
       expect(report.config.ok).toBe(true);
       expect(report.headroom.ok).toBe(false);
@@ -196,7 +222,7 @@ describe('check', () => {
         // Headroom is up
         return new Response('ok', { status: 200 });
       };
-      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude);
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent);
       expect(report.all_ok).toBe(false);
       expect(report.config.ok).toBe(true);
       expect(report.headroom.ok).toBe(true);
@@ -212,10 +238,73 @@ describe('check', () => {
         }
         return new Response('ok', { status: 200 });
       };
-      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude);
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent);
       expect(report.all_ok).toBe(false);
       expect(report.github.ok).toBe(false);
       expect(report.github.message).toContain('GITHUB_OWNER');
+    });
+  });
+
+  describe('checkLocalModels', () => {
+    it('warns, without failing, when Ollama is down', async () => {
+      const result = await checkLocalModels(testConfig(), ollamaDown);
+      expect(result.ok).toBe(true);
+      expect(result.warn).toBe(true);
+      expect(result.message).toContain('not responding');
+      expect(result.message).toContain('http://127.0.0.1:11434');
+    });
+
+    it('reports no warning when every configured ollama model is present', async () => {
+      const result = await checkLocalModels(testConfig(), ollamaAllPresent);
+      expect(result.ok).toBe(true);
+      expect(result.warn).toBeUndefined();
+      expect(result.message).toContain('gemma4:e4b');
+      expect(result.message).toContain('qwen3.5:9b');
+    });
+
+    it('warns and names the missing model id', async () => {
+      const result = await checkLocalModels(testConfig(), ollamaWith(['gemma4:e4b']));
+      expect(result.ok).toBe(true);
+      expect(result.warn).toBe(true);
+      expect(result.message).toContain('qwen3.5:9b');
+      expect(result.message).not.toContain('gemma4:e4b');
+    });
+  });
+
+  describe('local models report', () => {
+    beforeEach(() => {
+      vi.stubEnv('GITHUB_OWNER', 'test-owner');
+      vi.stubEnv('GITHUB_REPO', 'test-repo');
+      vi.stubEnv('GITHUB_TOKEN', 'test-token');
+    });
+
+    const healthyFetch: typeof fetch = async (input: string | URL | Request) =>
+      String(input).includes('/repos/')
+        ? new Response(JSON.stringify([]), { status: 200 })
+        : new Response('ok', { status: 200 });
+
+    it('prints a warning line and keeps the exit code 0 when Ollama is down', async () => {
+      const report = await runChecks(DEFAULT_CONFIG_PATH, healthyFetch, healthyFetch, okClaude, ollamaDown);
+      const { code, output } = captureStdout(() => printChecks(report));
+      expect(report.all_ok).toBe(true);
+      expect(code).toBe(0);
+      expect(output).toMatch(/local models\s+warn\s+ollama not responding: http:\/\/127\.0\.0\.1:11434/);
+    });
+
+    it('prints an ok line listing both models when all are present', async () => {
+      const report = await runChecks(DEFAULT_CONFIG_PATH, healthyFetch, healthyFetch, okClaude, ollamaAllPresent);
+      const { code, output } = captureStdout(() => printChecks(report));
+      expect(code).toBe(0);
+      expect(output).toMatch(/local models\s+ok\s+.*gemma4:e4b.*qwen3\.5:9b/);
+      expect(output).not.toContain('warn');
+    });
+
+    it('prints a warning naming the missing model and keeps the exit code 0', async () => {
+      const report = await runChecks(DEFAULT_CONFIG_PATH, healthyFetch, healthyFetch, okClaude, ollamaWith(['gemma4:e4b']));
+      const { code, output } = captureStdout(() => printChecks(report));
+      expect(report.all_ok).toBe(true);
+      expect(code).toBe(0);
+      expect(output).toMatch(/local models\s+warn\s+ollama models missing: qwen3\.5:9b/);
     });
   });
 
@@ -260,10 +349,13 @@ describe('check', () => {
         String(input).includes('/repos/')
           ? new Response(JSON.stringify([]), { status: 200 })
           : new Response('ok', { status: 200 });
-      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, async () => ({
-        ok: false,
-        message: 'not logged in',
-      }));
+      const report = await runChecks(
+        DEFAULT_CONFIG_PATH,
+        fakeFetch,
+        fakeFetch,
+        async () => ({ ok: false, message: 'not logged in' }),
+        ollamaAllPresent,
+      );
       expect(report.claude.ok).toBe(false);
       expect(report.all_ok).toBe(false);
     });
