@@ -1650,3 +1650,293 @@
     font-size: 16px;
   }
 }
+
+/* Board: the local board's lanes; a wide card on desktop, a bottom sheet with column tabs on the phone. */
+/* The board covers most of the screen, so it sits above the HUD panels and takes the clicks. */
+.ge-modal-backdrop:has(.ge-board-dialog),
+.ge-modal-backdrop:has(.ge-board-detail-dialog) {
+  z-index: 100;
+  pointer-events: auto;
+}
+.ge-board-dialog,
+.ge-board-detail-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  box-sizing: border-box;
+}
+.ge-board-dialog {
+  width: min(1200px, 100%);
+  height: min(760px, 100%);
+}
+.ge-board-detail-dialog {
+  width: min(620px, 100%);
+  max-height: min(700px, 100%);
+}
+.ge-board-dialog[hidden],
+.ge-board-detail-dialog[hidden],
+.ge-board-reject[hidden],
+.ge-board-actions[hidden],
+.ge-board-actions .ge-hq-btn[hidden] {
+  display: none;
+}
+.ge-board-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.ge-board-head .ge-confirm-title {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ge-board-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.ge-board-countdown {
+  font-variant-numeric: tabular-nums;
+}
+.ge-board-last-flight {
+  color: var(--ge-ink-soft);
+}
+.ge-board-add {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  gap: 8px;
+  align-items: start;
+  margin: 0;
+}
+.ge-board-input {
+  font: inherit;
+  color: var(--ge-ink);
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 4px;
+  padding: 6px 8px;
+  min-width: 0;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.ge-board-add-buttons {
+  display: flex;
+  gap: 8px;
+}
+.ge-board-add .ge-confirm-error {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.ge-board-add .ge-confirm-error:empty,
+.ge-board-dialog > .ge-confirm-error:empty,
+.ge-board-detail-dialog > .ge-confirm-error:empty {
+  display: none;
+}
+/* Column tabs are the phone's picker; desktop shows every lane. */
+.ge-board-tabs {
+  display: none;
+}
+.ge-board-lanes {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 4px;
+}
+.ge-board-lane {
+  flex: 0 0 220px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--ge-paper-shadow);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  padding: 6px;
+  box-sizing: border-box;
+}
+.ge-board-lane-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+.ge-board-count {
+  color: var(--ge-ink-soft);
+}
+.ge-board-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.ge-board-card {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ge-ink);
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 4px;
+  padding: 6px 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.ge-board-card:hover {
+  background: #fbf3e2;
+}
+.ge-board-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ge-board-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 6px;
+  border: 1px solid var(--ge-ink);
+  border-radius: 8px;
+  background: var(--ge-brass);
+}
+.ge-board-empty {
+  color: var(--ge-ink-soft);
+  font-size: 13px;
+  font-style: italic;
+}
+.ge-board-detail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ge-board-detail-meta {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--ge-ink-soft);
+}
+.ge-board-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ge-board-notes-title {
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+.ge-board-comments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ge-board-comment {
+  padding: 6px 10px;
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  background: var(--ge-paper-shadow);
+}
+.ge-board-comment-head {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+.ge-board-actions,
+.ge-board-reject {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
+  .ge-modal-backdrop:has(.ge-board-dialog),
+  .ge-modal-backdrop:has(.ge-board-detail-dialog) {
+    align-items: flex-end;
+    padding: 0;
+    overflow: hidden;
+  }
+  .ge-board-dialog,
+  .ge-board-detail-dialog {
+    width: 100%;
+    height: auto;
+    max-height: min(85vh, 100%);
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(12px + var(--ge-safe-bottom));
+  }
+  .ge-board-dialog {
+    min-height: min(70vh, 100%);
+  }
+  .ge-board-add {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ge-board-add-buttons .ge-hq-btn {
+    flex: 1 1 0;
+  }
+  /* 16px stops iOS zooming the page when an input takes focus. */
+  .ge-board-input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .ge-board-tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    overscroll-behavior: contain;
+    flex: 0 0 auto;
+    padding-bottom: 2px;
+  }
+  .ge-board-tab {
+    flex: 0 0 auto;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ge-ink);
+    background: var(--ge-paper-shadow);
+    border: 2px solid var(--ge-ink);
+    border-radius: 4px;
+    padding: 4px 10px;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+  .ge-board-tab[aria-selected='true'] {
+    background: var(--ge-brass);
+  }
+  .ge-board-lanes {
+    overflow-x: hidden;
+  }
+  .ge-board-lane {
+    flex: 1 1 auto;
+  }
+  .ge-board-lane[data-active='false'] {
+    display: none;
+  }
+  .ge-board-dialog .ge-hq-btn,
+  .ge-board-detail-dialog .ge-hq-btn,
+  .ge-board-detail-dialog .ge-confirm-yes,
+  .ge-board-detail-dialog .ge-confirm-no,
+  .ge-board-card {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+}
+@media (pointer: coarse) {
+  .ge-board-card,
+  .ge-board-tab {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+}

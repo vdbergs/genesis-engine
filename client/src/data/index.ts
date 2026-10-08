@@ -4,6 +4,7 @@ import { ServerConfigApi, FixtureConfigApi, type ConfigApi } from './config-api'
 import { Connection } from './connection';
 import { FixtureReferencesApi, ServerReferencesApi, type ReferencesApi } from './references-api';
 import { FixtureCeoChatApi, ServerCeoChatApi, type CeoChatApi } from './ceo-chat-api';
+import { FixtureBoardApi, ServerBoardApi, type BoardApi } from './board-api';
 import { FixturePlayer, isFixtureName, type FixtureName } from './fixture';
 import { WorldStore } from './store';
 
@@ -15,6 +16,7 @@ export * from './config-api';
 export * from './config-diff';
 export * from './references-api';
 export * from './ceo-chat-api';
+export * from './board-api';
 
 export interface WorldData {
   store: WorldStore;
@@ -26,6 +28,8 @@ export interface WorldData {
   references: ReferencesApi;
   /** The CEO chat (a stand-in that explains itself in fixture mode). */
   ceoChat: CeoChatApi;
+  /** The local board's tickets and flights (kept in memory in fixture mode). */
+  board: BoardApi;
   // GET /api/headroom/savings; rejects on any error (and always in fixture mode: no data).
   savings(): Promise<unknown>;
   stop(): void;
@@ -70,6 +74,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
   const fixtureConfig = new FixtureConfigApi(browserStorage());
   const fixtureReferences = new FixtureReferencesApi();
   const fixtureChat = new FixtureCeoChatApi();
+  const fixtureBoard = new FixtureBoardApi();
   const playFixture = (name: FixtureName): WorldData => {
     const player = new FixturePlayer(name, store);
     player.start();
@@ -79,6 +84,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       config: fixtureConfig,
       references: fixtureReferences,
       ceoChat: fixtureChat,
+      board: fixtureBoard,
       savings: () => Promise.reject(new Error('no savings data in fixture mode')),
       stop: () => player.stop(),
     };
@@ -95,6 +101,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
   const serverConfig = new ServerConfigApi({ baseUrl });
   const serverReferences = new ServerReferencesApi({ baseUrl });
   const serverChat = new ServerCeoChatApi({ baseUrl });
+  const serverBoard = new ServerBoardApi({ baseUrl });
   let fallback: FixturePlayer | null = null;
   const connection = new Connection(server, store, {
     onInitialFailure: () => {
@@ -113,6 +120,12 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
     ceoChat: {
       history: () => (fallback ? fixtureChat : serverChat).history(),
       send: (m) => (fallback ? fixtureChat : serverChat).send(m),
+    },
+    board: {
+      board: () => (fallback ? fixtureBoard : serverBoard).board(),
+      ticket: (n) => (fallback ? fixtureBoard : serverBoard).ticket(n),
+      add: (r) => (fallback ? fixtureBoard : serverBoard).add(r),
+      move: (n, to) => (fallback ? fixtureBoard : serverBoard).move(n, to),
     },
     references: {
       list: () => (fallback ? fixtureReferences : serverReferences).list(),

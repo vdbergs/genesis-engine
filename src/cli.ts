@@ -306,6 +306,8 @@ async function main(): Promise<void> {
           // Built on the first chat message, so a server without Headroom settings still starts.
           provider: lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings))),
           configPath: resolveConfigPath(configPath),
+          board,
+          flightMinutes: config.flight?.minutes,
           references: {
             repoRoot: process.cwd(),
             repoUrl: `https://github.com/${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,

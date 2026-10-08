@@ -13,7 +13,8 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { boardColumn, IDEA_LABEL, type BoardColumn, type LocalBoard } from '../board/index.js';
+import { boardColumn, type BoardColumn, type LocalBoard } from '../board/index.js';
+import { addOwnerTicket, BOARD_COLUMNS, isMoveTarget, moveTicket } from '../board/owner.js';
 import { runFlight, type FlightOptions } from '../board/flight.js';
 
 export interface BoardCommandOptions {
@@ -24,7 +25,7 @@ export interface BoardCommandOptions {
   err?: (text: string) => void;
 }
 
-const COLUMNS: BoardColumn[] = ['ideas', 'backlog', 'in-progress', 'review', 'needs-you', 'parked', 'warehouse', 'shipped'];
+const COLUMNS: BoardColumn[] = BOARD_COLUMNS;
 
 interface GhIssue {
   number: number;
@@ -100,38 +101,21 @@ export class BoardCommand {
       return at >= 0 ? args[at + 1] : undefined;
     };
     const title = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--body').join(' ').trim();
-    const t = this.board.addTicket({ title, body: flag('--body') ?? '', labels: args.includes('--idea') ? [IDEA_LABEL] : [], source: 'owner' });
+    const t = addOwnerTicket(this.board, { title, body: flag('--body') ?? '', idea: args.includes('--idea') });
     this.out(`Added #${t.number} to ${boardColumn(t)}\n`);
     return 0;
   }
 
   private async move(number: number, to: string | undefined): Promise<number> {
-    const t = this.board.get(number);
-    if (!t) {
+    if (!this.board.get(number)) {
       this.err(`board: #${number} is not on the board\n`);
       return 1;
     }
-    const without = (labels: string[]) => t.labels.filter((l) => !labels.includes(l));
-    switch (to) {
-      case 'ideas':
-        this.board.setLabels(number, [...without(['needs-you', 'genesis:parked']), IDEA_LABEL]);
-        break;
-      case 'backlog':
-        this.board.setLabels(number, without([IDEA_LABEL, 'needs-you', 'genesis:parked']));
-        this.board.setState(number, 'open');
-        break;
-      case 'parked':
-        this.board.setLabels(number, [...without([]), 'needs-you', 'genesis:parked']);
-        break;
-      case 'rejected':
-        this.board.setState(number, 'closed');
-        this.board.addComment(number, 'owner', 'Rejected.');
-        break;
-      default:
-        this.err('board: move to ideas, backlog, parked or rejected\n');
-        return 2;
+    if (!isMoveTarget(to)) {
+      this.err('board: move to ideas, backlog, parked or rejected\n');
+      return 2;
     }
-    this.out(`#${number} is now in ${boardColumn(this.board.get(number)!)}\n`);
+    this.out(`#${number} is now in ${moveTicket(this.board, number, to)}\n`);
     return 0;
   }
 

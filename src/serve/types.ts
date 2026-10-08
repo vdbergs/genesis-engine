@@ -18,6 +18,7 @@ import type { ProposalStore } from '../ceo/index.js';
 import type { ChatStore } from '../ceo/chat.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { SavingsStore } from '../savings/index.js';
+import type { LocalBoard } from '../board/index.js';
 
 /** Server configuration. */
 export interface ServeConfig {
@@ -70,4 +71,8 @@ export interface ServeDependencies {
   configPath?: string;
   /** Called after a save with the new config and the sections the server applied live. */
   onConfigReload?: (config: GenesisConfig, applied: string[]) => void;
+  /** The local board (tracker: local); without it the /api/board routes answer 404. */
+  board?: LocalBoard;
+  /** How often a flight leaves (`flight.minutes`), shown with the board. */
+  flightMinutes?: number;
 }
