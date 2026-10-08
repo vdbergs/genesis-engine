@@ -9,6 +9,7 @@
 
 import { appendFileSync, closeSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { LedgerSink } from './ledger.js';
 
 export type SavingsLocation = 'cloud' | 'local';
 
@@ -51,6 +52,8 @@ export interface SavingsCall {
   shaped?: boolean;
   /** Epoch ms; defaults to now. */
   timestamp?: number;
+  /** Issue number the call worked on, when there is one. */
+  ticket?: number;
 }
 
 /** Tokens saved and percent saved over some set of records. */
@@ -311,9 +314,16 @@ function parseRecord(line: string): SavingsRecord | undefined {
   return r as SavingsRecord;
 }
 
-/** Records savings for each call into a store. */
+/**
+ * Records savings for each call into a store and, for cloud calls Headroom reported counts for,
+ * a row in the ledger.
+ */
 export class SavingsRecorder {
-  constructor(private readonly store: Pick<SavingsStore, 'append'>) {}
+  constructor(
+    private readonly store: Pick<SavingsStore, 'append'>,
+    private readonly ledger?: LedgerSink,
+    private readonly logger: { warn: (message: string) => void } = console,
+  ) {}
 
   /** Record one call and return the record; never throws, with or without Headroom stats. */
   record(call: SavingsCall): SavingsRecord {
@@ -322,6 +332,22 @@ export class SavingsRecorder {
       this.store.append(record);
     } catch {
       // Measuring must never break a model call.
+    }
+    const known = call.stats?.tokensBefore !== undefined && call.stats.tokensAfter !== undefined;
+    if (this.ledger && call.location === 'cloud' && known) {
+      try {
+        this.ledger.insert({
+          model: record.model,
+          ticket: call.ticket ?? null,
+          stage: record.caller,
+          tokensBefore: record.tokensBefore,
+          tokensAfter: record.tokensAfter,
+          saved: record.tokensSaved,
+          createdAt: new Date(record.timestamp).toISOString(),
+        });
+      } catch (error) {
+        this.logger.warn(`Could not write Headroom ledger row: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     return record;
   }

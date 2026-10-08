@@ -20,6 +20,7 @@ import { UsagePoller } from '../usage/poller.js';
 import { StatusLineFileSource } from '../usage/readings.js';
 import { EventLog } from '../events/index.js';
 import { SavingsRecorder, SavingsStore } from '../savings/index.js';
+import { openLedger } from '../savings/ledger.js';
 import { ConsoleNotifier, type Notifier } from '../notify/index.js';
 import { RunLoop, type CanStartNewIssueFn, type IsClaudePausedFn, FakeIssueRunner, type IssueRunner } from './loop.js';
 import { chooseWorker, createRealIssueRunner, RoutingProvider } from './realRunner.js';
@@ -214,7 +215,8 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   });
 
   // Every model call is recorded here; `genesis serve` reads the same file for /api/headroom/savings.
-  const savings = new SavingsRecorder(new SavingsStore({ stateDir }));
+  // Cloud calls with Headroom counts also get a ledger row, for `genesis headroom savings`.
+  const savings = new SavingsRecorder(new SavingsStore({ stateDir }), openLedger());
   const gate = headroomGateFromConfig(config.compression, eventLog);
 
   // Predicates for the RunLoop

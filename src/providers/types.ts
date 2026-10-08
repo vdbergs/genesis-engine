@@ -58,6 +58,8 @@ export interface ModelRequest {
   signal?: AbortSignal;
   /** Who is calling (ceo, engineer, reviewer...); sent as x-genesis-caller so the proxy can attribute traffic. */
   caller?: string;
+  /** Issue number the call works on, when there is one; stored in the Headroom savings ledger. */
+  ticket?: number;
 }
 
 /** Response returned by a model provider. */

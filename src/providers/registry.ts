@@ -119,6 +119,7 @@ export class SavingsRecordingProvider implements ModelProvider {
     this.recorder.record({
       caller: request.caller,
       model: request.model,
+      ticket: request.ticket,
       location: this.location,
       stats: response.headroom,
       shaped,

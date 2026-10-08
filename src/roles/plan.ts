@@ -102,6 +102,7 @@ export async function writePlan(
   if (options.write) return (await options.write(writerSystemWithTools(options.maxTurns ?? DEFAULT_PLANNER_MAX_TURNS), parts.join('\n\n'))).trim();
   const response = await options.provider.complete({
     caller: 'worker',
+    ticket: options.issue.number,
     model: options.writer.model,
     messages: [
       { role: 'system', content: WRITER_SYSTEM },
@@ -122,6 +123,7 @@ export async function reviewPlan(
   const role = config.roles.plan_reviewer ?? config.roles.reviewer;
   const response = await provider.complete({
     caller: 'reviewer',
+    ticket: issue.number,
     model: role.model,
     messages: [
       { role: 'system', content: REVIEWER_SYSTEM },

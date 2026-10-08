@@ -21,6 +21,8 @@ import { EventLog } from './events/index.js';
 import { FactoryCommand } from './commands/factory.js';
 import { parseLayaReportArgs, runLayaMode, runLayaReport } from './commands/laya.js';
 import { defaultShadowDbPath } from './dispatcher/shadow.js';
+import { parseHeadroomSavingsArgs, runHeadroomSavings } from './commands/headroom.js';
+import { defaultLedgerDbPath, openLedger } from './savings/ledger.js';
 import { EventsCommand } from './commands/events.js';
 import { ApprovalsCommand } from './commands/approvals.js';
 import { OctokitGitHubClient } from './github/octokit.js';
@@ -308,7 +310,7 @@ async function main(): Promise<void> {
           proposalStore: new ProposalStore({ stateDir }),
           chatStore: new ChatStore({ stateDir }),
           // Built on the first chat message, so a server without Headroom settings still starts.
-          provider: lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings))),
+          provider: lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings, openLedger()))),
           configPath: resolveConfigPath(configPath),
           board,
           flightMinutes: config.flight?.minutes,
@@ -350,6 +352,17 @@ async function main(): Promise<void> {
       return;
     }
     runLayaReport(defaultShadowDbPath(), options, (line) => process.stdout.write(`${line}\n`));
+    return;
+  }
+
+  if (args[0] === 'headroom') {
+    const options = args[1] === 'savings' ? parseHeadroomSavingsArgs(args.slice(2)) : undefined;
+    if (!options) {
+      process.stderr.write('usage: genesis headroom savings [--since <date>] [--json]\n');
+      process.exitCode = 1;
+      return;
+    }
+    runHeadroomSavings(defaultLedgerDbPath(), options, (line) => process.stdout.write(`${line}\n`));
     return;
   }
 

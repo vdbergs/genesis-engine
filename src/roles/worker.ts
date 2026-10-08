@@ -108,6 +108,7 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
       const tools = createToolDefinitions();
       response = await provider.complete({
         caller: 'engineer',
+        ticket: issue.number,
         model: modelName,
         messages,
         effort,
