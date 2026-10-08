@@ -454,7 +454,9 @@ export function shouldPlanNow(
     const minutesRemaining = Math.ceil(
       ((config.plan_minutes ?? DEFAULT_CEO_CONFIG.plan_minutes!) * 60_000 - timeSinceLastPlan) / 60_000,
     );
-    return { shouldPlan: false, reason: `planned ${minutesRemaining} minute${minutesRemaining !== 1 ? 's' : ''} ago, waiting` };
+    const minutesAgo = Math.floor(timeSinceLastPlan / 60_000);
+    const plural = (n: number): string => `${n} minute${n !== 1 ? 's' : ''}`;
+    return { shouldPlan: false, reason: `planned ${plural(minutesAgo)} ago, next planning in ${plural(minutesRemaining)}` };
   }
   const minQueue = config.min_queue ?? DEFAULT_CEO_CONFIG.min_queue!;
   const totalQueueSize = queue.availableCount + queue.pendingProposalCount;

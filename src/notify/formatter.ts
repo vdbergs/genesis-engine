@@ -19,10 +19,25 @@ export interface Clock {
   formatDate(epochMs: number): string;
 }
 
-/** Default clock: uses system time. */
+/**
+ * A time as the owner reads it: this PC's local time with its UTC offset,
+ * e.g. "2026-10-08 18:52 (UTC+02:00)". Never bare UTC: the owner is two hours ahead of it.
+ */
+export function localStamp(epochMs: number): string {
+  const d = new Date(epochMs);
+  const pad = (n: number): string => String(Math.abs(n)).padStart(2, '0');
+  const offset = -d.getTimezoneOffset();
+  const sign = offset >= 0 ? '+' : '-';
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} ` +
+    `(UTC${sign}${pad(Math.trunc(offset / 60))}:${pad(offset % 60)})`
+  );
+}
+
+/** Default clock: uses system time, shown as local time. */
 export const systemClock: Clock = {
   now: () => Date.now(),
-  formatDate: (epochMs) => new Date(epochMs).toISOString(),
+  formatDate: (epochMs) => localStamp(epochMs),
 };
 
 /** Format a usage alert: "Tuesday, 40% used". */

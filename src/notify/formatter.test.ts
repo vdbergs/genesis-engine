@@ -12,6 +12,8 @@ import {
   formatNotification,
   formatProxyDown,
   formatUsageAlert,
+  localStamp,
+  systemClock,
 } from './formatter.js';
 import type {
   FiveHourPauseNotification,
@@ -186,5 +188,15 @@ describe('formatter', () => {
       };
       expect(formatNotification(msg)).toBe('Headroom proxy down: Port 8787 in use');
     });
+  });
+});
+
+describe('localStamp', () => {
+  it('shows local wall-clock time with the UTC offset, never bare UTC', () => {
+    const at = new Date(2026, 9, 8, 18, 52).getTime();
+    const stamp = localStamp(at);
+    expect(stamp.startsWith('2026-10-08 18:52 (UTC')).toBe(true);
+    expect(stamp).toMatch(/\(UTC[+-]\d{2}:\d{2}\)$/);
+    expect(systemClock.formatDate(at)).toBe(stamp);
   });
 });

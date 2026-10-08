@@ -36,6 +36,7 @@ import { savingsReport } from '../savings/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
 import { answerChat, MAX_CHAT_MESSAGE_LENGTH, type ChatContext } from '../ceo/chat.js';
 import type { PlanContext } from '../ceo/index.js';
+import { localStamp } from '../notify/formatter.js';
 import { factoryHealthLines } from '../ceo/factory-stats.js';
 import { GitHubNotFoundError, GitHubValidationError } from '../github/types.js';
 import {
@@ -62,6 +63,7 @@ export function chatContext(
   const issue = (n: number): string => (titles[String(n)] ? `#${n} (${titles[String(n)]})` : `#${n}`);
   const pct = (f: number): string => `${Math.round(f * 100)}%`;
   const lines = [
+    `Now: ${localStamp(Date.now())}. Every time below is the owner's local time.`,
     `Usage: weekly ${pct(usage.weeklyFraction)} of a ${pct(usage.currentLimit)} limit, 5-hour window ${pct(usage.fiveHourFraction)}, alert ${usage.alertLevel}${usage.awaitingCEO ? ', paused waiting for the owner' : ''}.`,
     `Headroom proxy ${snapshot.hq.proxyHealthy ? 'healthy' : 'DOWN'}.`,
     ...snapshot.factories.map((f) => {
@@ -83,7 +85,7 @@ export function chatContext(
     recentEvents: snapshot.events.slice(0, 20).map((e) => {
       const { kind, timestamp, ...rest } = e;
       const about = 'issue' in e && typeof e.issue === 'number' ? ` ${issue(e.issue)}` : '';
-      return `${new Date(timestamp).toISOString()} ${kind}${about} ${JSON.stringify(rest)}`;
+      return `${localStamp(timestamp)} ${kind}${about} ${JSON.stringify(rest)}`;
     }),
     openIssueTitles,
     pendingProposalTitles,

@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { boardColumn, type BoardColumn, type LocalBoard } from '../board/index.js';
 import { addOwnerTicket, BOARD_COLUMNS, isMoveTarget, moveTicket } from '../board/owner.js';
 import { runFlight, type FlightOptions } from '../board/flight.js';
+import { localStamp } from '../notify/formatter.js';
 
 export interface BoardCommandOptions {
   board: LocalBoard;
@@ -92,7 +93,7 @@ export class BoardCommand {
       return 1;
     }
     this.out(`#${t.number} ${t.title}  [${boardColumn(t)}]  labels: ${t.labels.join(', ') || '-'}\n\n${t.body}\n`);
-    for (const c of this.board.comments(number)) this.out(`\n--- ${c.author}, ${new Date(c.createdAt).toISOString()}\n${c.body}\n`);
+    for (const c of this.board.comments(number)) this.out(`\n--- ${c.author}, ${localStamp(c.createdAt)}\n${c.body}\n`);
     return 0;
   }
 

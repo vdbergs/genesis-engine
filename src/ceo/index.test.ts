@@ -276,6 +276,12 @@ describe('shouldPlanNow', () => {
     expect(decision.shouldPlan).toBe(false);
   });
 
+  it('says how long ago it planned and when it plans next', () => {
+    const planMinutes = testConfig().ceo!.plan_minutes!;
+    const decision = shouldPlanNow(queue, testConfig().ceo!, false, 10 * 60_000);
+    expect(decision.reason).toBe(`planned 10 minutes ago, next planning in ${planMinutes - 10} minutes`);
+  });
+
   it('plans after plan_minutes have elapsed', () => {
     const planMinutes = testConfig().ceo!.plan_minutes!;
     const msAgo = planMinutes * 60_000 + 1000; // one second past
