@@ -13,7 +13,8 @@
 
 import type { DatabaseSync } from 'node:sqlite';
 
-export type StaffRole = 'planner' | 'plan_reviewer' | 'worker' | 'reviewer' | 'critic';
+/** `checks`: a test run Genesis does itself (browser tests, the verify after merging main). */
+export type StaffRole = 'planner' | 'plan_reviewer' | 'worker' | 'checks' | 'reviewer' | 'critic';
 export type StaffStatus = 'working' | 'done' | 'failed' | 'stopped';
 export type StaffLineKind = 'say' | 'tool' | 'output' | 'test' | 'status' | 'verdict';
 

@@ -362,13 +362,24 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   /** Run the verify (the worker's test command) in the worktree, e.g. after merging the base. */
   const runVerify = async (): Promise<{ ok: boolean; output: string }> => {
     const command = testCommand ?? 'test';
+    // Genesis's own run after merging main: a 'checks' card on the staff board.
+    const checks = startStaff('checks', 'tests');
+    checks?.line('status', 'Merged main into the branch; checking the result');
     try {
-      return {
-        ok: true,
-        output: await withCheckSlot(() => executeToolAsync({ name: 'run_command', input: { command } }, worktree.path, verifyToolsConfig(config.tools, command))),
-      };
+      const output = await withCheckSlot(
+        () => executeToolAsync({ name: 'run_command', input: { command } }, worktree.path, verifyToolsConfig(config.tools, command)),
+        ({ running }) => checks?.line('status', `Waiting for a test slot (${running} checks running)`),
+        () => checks?.line('status', `Running the full tests (${command}) after merging main`),
+      );
+      checks?.line('test', 'Tests passed');
+      checks?.end('done', 'tests passed');
+      return { ok: true, output };
     } catch (error) {
-      return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
+      const output = error instanceof ToolError ? error.message : String(error);
+      checks?.line('test', `Tests failed: ${firstFailure(output)}
+${tail(output, 1500)}`);
+      checks?.end('failed', 'tests failed');
+      return { ok: false, output };
     }
   };
 
@@ -584,7 +595,22 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (round ${round})`);
       const diff = await worktreeManager.diff(issue.number);
-      const uiCheck = await runUiCheck(config.tools, diff, worktree.path);
+      // The browser tests are Genesis's own step: a 'checks' card on the staff board shows them.
+      let uiSession: StaffRecorder | undefined;
+      const uiCheck = await runUiCheck(config.tools, diff, worktree.path, {
+        onWait: ({ running }) => {
+          uiSession ??= startStaff('checks', 'tests', round);
+          uiSession?.line('status', `Waiting for a test slot (${running} checks running)`);
+        },
+        onStart: () => {
+          uiSession ??= startStaff('checks', 'tests', round);
+          uiSession?.line('status', `Running the browser tests (${config.tools.ui_verify_command}) for round ${round}`);
+        },
+      });
+      if (uiSession && uiCheck) {
+        uiSession.line('test', uiCheck.ok ? 'Browser tests passed' : `Browser tests failed: ${firstFailure(uiCheck.output)}\n${tail(uiCheck.output, 1500)}`);
+        uiSession.end(uiCheck.ok ? 'done' : 'failed', uiCheck.ok ? 'tests passed' : 'tests failed');
+      }
       if (uiCheck) {
         // A visible step: the browser tests take minutes and a failure sends the ticket back
         // without a review, which looked like nothing happening (2026-10-08).
@@ -884,14 +910,23 @@ export function changedFiles(diff: string): string[] {
 }
 
 /** Run the browser tests when the change touches a UI path; null when they do not apply. */
-export async function runUiCheck(tools: ToolsConfig, diff: string, worktree: string): Promise<{ ok: boolean; output: string } | null> {
+export async function runUiCheck(
+  tools: ToolsConfig,
+  diff: string,
+  worktree: string,
+  hooks: { onWait?: (state: { running: number }) => void; onStart?: () => void } = {},
+): Promise<{ ok: boolean; output: string } | null> {
   const command = tools.ui_verify_command;
   const paths = tools.ui_paths ?? [];
   if (!command || !changedFiles(diff).some((f) => paths.some((p) => f.startsWith(p)))) return null;
   try {
     return {
       ok: true,
-      output: await withCheckSlot(() => executeToolAsync({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command))),
+      output: await withCheckSlot(
+        () => executeToolAsync({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command)),
+        hooks.onWait,
+        hooks.onStart,
+      ),
     };
   } catch (error) {
     return { ok: false, output: error instanceof ToolError ? error.message : String(error) };

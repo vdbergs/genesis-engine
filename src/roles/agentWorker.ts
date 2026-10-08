@@ -386,6 +386,7 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
             verifyToolsConfig(toolsConfig, testCommand),
           ),
         ({ running }) => params.staff?.line('status', `Waiting for a test slot (${running} checks running)`),
+        () => params.staff?.line('status', `Running the full tests (${testCommand})`),
       );
       params.staff?.line('test', `Tests passed
 ${outputTail(testOutput)}`.trim());

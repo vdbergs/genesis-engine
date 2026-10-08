@@ -62,7 +62,7 @@ class FakeStaff implements StaffApi {
 describe('staff panel helpers', () => {
   it('counts roles in pipeline order, in plain words', () => {
     const crew = [member('a'), member('b'), member('c', { role: 'critic' }), member('d', { role: 'plan_reviewer' }), member('e', { role: 'reviewer' })];
-    expect(roleCounts(crew)).toBe('1 plan reviewer · 2 workers · 1 reviewer · 1 critic');
+    expect(roleCounts(crew)).toBe('1 ticket: 1 plan reviewer · 2 workers · 1 reviewer · 1 critic');
     expect(roleCounts([])).toBe('');
   });
 
@@ -124,7 +124,7 @@ describe('mountStaffPanel', () => {
     await flush();
     expect(q('staff-panel').hidden).toBe(false);
     expect(q('staff-panel').getAttribute('role')).toBe('dialog');
-    expect(q('staff-counts').textContent).toBe('1 worker · 1 reviewer');
+    expect(q('staff-counts').textContent).toBe('2 tickets: 1 worker · 1 reviewer');
     const cards = all('staff-card-s-1').concat(all('staff-card-s-2'));
     expect(cards).toHaveLength(2);
     const order = [...q('staff-working').querySelectorAll<HTMLElement>('.ge-staff-card')].map((c) => c.dataset.id);
@@ -181,7 +181,7 @@ describe('mountStaffPanel', () => {
     await tick(3_000);
     expect(api.views).toBe(3);
     expect(q('staff-card-s-1')).not.toBe(before);
-    expect(q('staff-counts').textContent).toBe('1 worker · 1 reviewer · 1 critic');
+    expect(q('staff-counts').textContent).toBe('3 tickets: 1 worker · 1 reviewer · 1 critic');
     expect(document.activeElement).toBe(q('staff-card-s-2'));
     expect(q('staff-recent-list').hidden).toBe(false);
   });
@@ -387,7 +387,7 @@ describe('mountStaffPanel', () => {
     panel = mountStaffPanel(root, fixture, { now: () => now });
     panel.open();
     await flush();
-    expect(q('staff-counts').textContent).toBe('1 planner · 1 plan reviewer · 4 workers · 1 reviewer · 1 critic');
+    expect(q('staff-counts').textContent).toBe('8 tickets: 1 planner · 1 plan reviewer · 4 workers · 1 reviewer · 1 critic');
     q('staff-card-s-102').click();
     await flush();
     const count = all('staff-line').length;

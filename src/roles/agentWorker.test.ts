@@ -400,11 +400,13 @@ describe('runAgentWorker on the staff board', () => {
     const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, staff });
 
     expect(result.outcome).toBe('done');
-    expect(staff.lines.map(([kind]) => kind)).toEqual(['say', 'tool', 'output', 'test', 'say', 'test']);
+    // Each test run is announced ("Running the full tests") before its result.
+    expect(staff.lines.map(([kind]) => kind)).toEqual(['say', 'tool', 'output', 'status', 'test', 'say', 'status', 'test']);
     expect(staff.lines[1]).toEqual(['tool', 'Read: src/a.ts']);
     expect(staff.lines[2]).toEqual(['output', 'export const a = 1;']);
-    expect(staff.lines[3]![1]).toMatch(/^Tests failed/);
-    expect(staff.lines[5]![1]).toMatch(/^Tests passed/);
+    expect(staff.lines[3]![1]).toMatch(/^Running the full tests/);
+    expect(staff.lines[4]![1]).toMatch(/^Tests failed/);
+    expect(staff.lines[7]![1]).toMatch(/^Tests passed/);
     expect(staff.progressed).toContainEqual({ turns: 1 });
     expect(staff.progressed.at(-1)).toEqual({ turns: 2, tokens: { input: 200, output: 40 } });
     expect(staff.ended).toEqual([['done', 'tests passed']]);

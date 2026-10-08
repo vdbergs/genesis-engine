@@ -35,13 +35,19 @@ function drain(): void {
  * Run `fn` once a slot is free. `onWait` is called (once) when the check has to queue, e.g.
  * to tell the staff board "Waiting for a test slot".
  */
-export async function withCheckSlot<T>(fn: () => Promise<T>, onWait?: (state: { running: number; waiting: number }) => void): Promise<T> {
+export async function withCheckSlot<T>(
+  fn: () => Promise<T>,
+  onWait?: (state: { running: number; waiting: number }) => void,
+  onStart?: () => void,
+): Promise<T> {
   if (running < limit) {
     running += 1;
   } else {
     onWait?.({ running, waiting: waiting.length + 1 });
     await new Promise<void>((resolve) => waiting.push(resolve));
   }
+  // Said every time, so a "waiting" line on the staff board is always followed by "running".
+  onStart?.();
   try {
     return await fn();
   } finally {
