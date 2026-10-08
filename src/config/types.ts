@@ -176,6 +176,8 @@ export interface ToolsConfig {
   verify_command?: string;
   /** Timeout for the verify command, which takes minutes, not the 30 s of other commands. */
   verify_timeout_ms?: number;
+  /** Full checks (verify, browser tests, flight verify) allowed at once on this PC (default 3). */
+  max_parallel_checks?: number;
   /**
    * Browser tests run after the worker's verify when its change touches `ui_paths`;
    * a failure goes back to the worker like any other rejected round.

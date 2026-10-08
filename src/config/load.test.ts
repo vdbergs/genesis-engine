@@ -109,7 +109,7 @@ describe('loadConfig', () => {
 
   it('ships the Laya block, and a config without it still loads', () => {
     expect(loadConfig(DEFAULT_PATH).local.laya).toMatchObject({
-      url: 'http://127.0.0.1:8790',
+      url: 'http://127.0.0.1:8792',
       authoritative: false,
       thresholds: { small_below: 0.33, large_at_or_above: 0.67, risk_at_or_above: 0.5 },
     });

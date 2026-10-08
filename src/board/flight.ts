@@ -12,6 +12,7 @@
 
 import { join } from 'node:path';
 import { npmRunAsync } from '../tools/index.js';
+import { withCheckSlot } from '../tools/check-slots.js';
 import { defaultGit, type Flight, type GitRun, type LocalBoard } from './index.js';
 
 export interface FlightOptions {
@@ -34,7 +35,7 @@ export interface FlightOptions {
  * Without blocking: a flight's verify takes minutes, and `genesis run` serves every ticket.
  */
 export function npmVerify(dir: string, script: string, timeoutMs: number): Promise<{ ok: boolean; output: string }> {
-  return npmRunAsync(dir, script, timeoutMs);
+  return withCheckSlot(() => npmRunAsync(dir, script, timeoutMs));
 }
 
 function tail(text: string, max = 4000): string {

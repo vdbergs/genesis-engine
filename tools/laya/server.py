@@ -9,7 +9,7 @@ Responses:
   score  -> {"kind": "score", "score": float in 0..1, "probability": float}
   noul   -> {"kind": "noul", "probability": float}  (probability the answer is yes)
 
-Usage: python server.py --model <hf-repo-or-path> --port 8790 --cache-dir .state/laya
+Usage: python server.py --model <hf-repo-or-path> --port 8792 --cache-dir .state/laya
 """
 
 import argparse
