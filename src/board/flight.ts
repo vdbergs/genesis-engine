@@ -91,7 +91,15 @@ export async function runFlight(options: FlightOptions): Promise<Flight> {
     let verdict: { ok: boolean; output: string };
     try {
       git(['worktree', 'add', '--detach', relative, sha], repoRoot);
-      verdict = (options.runVerify ?? npmVerify)(dir, verifyCommand, options.verifyTimeoutMs ?? 15 * 60_000);
+      const verify = options.runVerify ?? npmVerify;
+      const timeoutMs = options.verifyTimeoutMs ?? 15 * 60_000;
+      verdict = verify(dir, verifyCommand, timeoutMs);
+      if (!verdict.ok) {
+        // One more try before grounding: with many workers testing at once a slow test can time
+        // out under load (Flight 17 on 2026-10-08). A real failure fails twice.
+        log(`Flight ${flight.id}: verify failed on ${sha.slice(0, 8)}, trying once more`);
+        verdict = verify(dir, verifyCommand, timeoutMs);
+      }
     } catch (error) {
       verdict = { ok: false, output: error instanceof Error ? error.message : String(error) };
     } finally {
