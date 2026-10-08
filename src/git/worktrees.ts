@@ -475,17 +475,6 @@ export class WorktreeManager {
   }
 
   /**
-   * Merge the default branch into an issue's branch, in its worktree (an approved branch
-   * that conflicts with the base: docs/local-first-workflow.md). Local mode merges the
-   * local default branch (ahead of GitHub between flights), never the remote; GitHub mode
-   * fetches and merges the remote tracking ref when it exists.
-   *
-   * A conflict only in the generated {@link LEGACY_INVENTORY_PATH} is resolved by taking
-   * the base's side and regenerating it (`npm run inventory:legacy`), then committing.
-   * Any other conflict (or a failed regeneration) aborts the merge, leaving the branch as
-   * it was, and reports the conflicted files. The worktree must have no uncommitted changes.
-   */
-  /**
    * Bring the issue's branch up to date with the base before work starts: commit anything left
    * uncommitted (kept as a commit), then {@link mergeBase}. A ticket picked again otherwise
    * continued on a branch days behind main (2026-10-08).
@@ -495,10 +484,37 @@ export class WorktreeManager {
     return this.mergeBase(issueNumber);
   }
 
+  /**
+   * Merge the default branch into an issue's branch, in its worktree (an approved branch
+   * that conflicts with the base: docs/local-first-workflow.md). Local mode merges the
+   * local default branch (ahead of GitHub between flights), never the remote; GitHub mode
+   * fetches and merges the remote tracking ref when it exists.
+   *
+   * Changes left uncommitted in the worktree (a regenerated doc, files written by the
+   * verify) are committed first so the merge starts from a clean tree; gitignored files
+   * stay untouched. If that commit fails, no merge is attempted and a `conflict` result
+   * with `conflicted: []` reports it (the files stay staged, HEAD is unchanged).
+   *
+   * A conflict only in the generated {@link LEGACY_INVENTORY_PATH} is resolved by taking
+   * the base's side and regenerating it (`npm run inventory:legacy`), then committing.
+   * Any other conflict (or a failed regeneration) aborts the merge, leaving the branch as
+   * it was, and reports the conflicted files.
+   */
   async mergeBase(issueNumber: number): Promise<BaseMergeResult> {
     assertValidIssueNumber(issueNumber);
     const target = this.worktreePath(issueNumber);
     await this.requireRegistered(target);
+    try {
+      await this.commitAll(issueNumber, `Genesis: work on #${issueNumber} (kept before merging ${this.defaultBranch})`);
+    } catch (error) {
+      const reason = (error instanceof Error ? error.message : String(error)).trim().split(/\r?\n/)[0]?.slice(0, 200) ?? '';
+      return {
+        status: 'conflict',
+        conflicted: [],
+        regenerated: [],
+        detail: `could not commit uncommitted changes in the worktree before merging ${this.defaultBranch}; no merge was attempted: ${reason}`,
+      };
+    }
     let base = this.defaultBranch;
     if (!this.local) {
       await this.tryExec(['fetch', this.remote, this.defaultBranch], target);

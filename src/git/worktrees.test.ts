@@ -439,7 +439,45 @@ describe.concurrent('mergeBase: merging local main into an approved branch (inte
     expect(git(['rev-list', '--parents', '-n', '1', 'HEAD'], wt).trim().split(' ')).toHaveLength(3);
   });
 
-  it('resolves a conflict only in docs/legacy-inventory.md by regenerating it', { timeout: 60_000 }, async () => {
+  it('commits leftover changes to a tracked file, then merges cleanly and keeps them', { timeout: 60_000 }, async () => {
+    const { manager, wt } = await diverged(45, { branch: { 'work.txt': 'w\n' }, main: { 'other.txt': 'o\n' } });
+    writeFileSync(path.join(wt, 'code.txt'), 'line 1 edited\n');
+    // Ignored through the repo's exclude file, so main need not carry the rule.
+    const exclude = path.resolve(wt, git(['rev-parse', '--git-path', 'info/exclude'], wt).trim());
+    mkdirSync(path.dirname(exclude), { recursive: true });
+    writeFileSync(exclude, 'build/\n');
+    mkdirSync(path.join(wt, 'build'));
+    writeFileSync(path.join(wt, 'build', 'out.js'), 'x\n');
+
+    const result = await manager.mergeBase(45);
+
+    expect(result).toMatchObject({ status: 'clean', conflicted: [], regenerated: [] });
+    expect(git(['status', '--porcelain'], wt).trim()).toBe('');
+    expect(git(['show', 'HEAD^1:code.txt'], wt)).toMatch(/^line 1 edited\r?\n$/);
+    expect(git(['log', '-1', '--format=%s', 'HEAD^1'], wt).trim()).toBe('Genesis: work on #45 (kept before merging main)');
+    expect(existsSync(path.join(wt, 'other.txt'))).toBe(true);
+    expect(existsSync(path.join(wt, 'build', 'out.js'))).toBe(true);
+    expect(git(['ls-files', 'build'], wt).trim()).toBe('');
+  });
+
+  it('reports a failed commit of leftover changes as the detail and does not merge', { timeout: 60_000 }, async () => {
+    const { fx, manager, wt } = await diverged(46, { branch: { 'work.txt': 'w\n' }, main: { 'other.txt': 'o\n' } });
+    // Hooks of a linked worktree live in the seed repo, which belongs to this test only.
+    writeFileSync(path.join(fx.seedDir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho hook says no >&2\nexit 1\n', { mode: 0o755 });
+    writeFileSync(path.join(wt, 'code.txt'), 'line 1 edited\n');
+    const before = git(['rev-parse', 'HEAD'], wt).trim();
+
+    const result = await manager.mergeBase(46);
+
+    expect(result.status).toBe('conflict');
+    expect(result.conflicted).toEqual([]);
+    expect(result.detail).toContain('could not commit');
+    expect(result.detail).toContain('no merge was attempted');
+    expect(git(['rev-parse', 'HEAD'], wt).trim()).toBe(before);
+    expect(existsSync(path.join(wt, 'other.txt'))).toBe(false);
+  });
+
+  it('resolves a conflict only in docs/legacy-inventory.md by regenerating it',{ timeout: 60_000 }, async () => {
     const calls: Array<[string, string]> = [];
     const { manager, wt } = await diverged(
       42,
