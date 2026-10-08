@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { clampEffort, loadConfig } from './load.js';
+import { testConfig } from './test-config.js';
 
 const DEFAULT_PATH = join(process.cwd(), 'genesis.config.yaml');
 
@@ -16,6 +17,7 @@ interface MutableAssignment {
 interface MutableConfig {
   roles: Record<string, MutableAssignment>;
   compression: { proxy: string };
+  local?: { ollama?: string };
   usage: { weekly_alerts: number[] };
   escalation: Array<MutableAssignment | string>;
   context: { compact_at: number };
@@ -98,6 +100,22 @@ describe('loadConfig', () => {
       cfg.escalation[0] = { model: 'ghost', effort: 'medium', max_rounds: 3 };
     });
     expect(() => loadConfig(file)).toThrowError(/escalation\.0\.model/);
+  });
+
+  it('ships the Ollama address, which testConfig() picks up', () => {
+    expect(loadConfig(DEFAULT_PATH).local.ollama).toBe('http://127.0.0.1:11434');
+    expect(testConfig().local.ollama).toBe('http://127.0.0.1:11434');
+  });
+
+  it('rejects a missing or non-URL local.ollama', () => {
+    const missing = writeVariant((cfg) => {
+      delete cfg.local;
+    });
+    expect(() => loadConfig(missing)).toThrowError(/local/);
+    const bad = writeVariant((cfg) => {
+      cfg.local = { ollama: 'localhost:11434' };
+    });
+    expect(() => loadConfig(bad)).toThrowError(/local\.ollama/);
   });
 
   it('rejects a non-loopback proxy', () => {

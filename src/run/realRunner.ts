@@ -51,6 +51,7 @@ export class RoutingProvider implements ModelProvider {
     if (provider === undefined) {
       provider = createProvider(request.model, this.config, this.backends, {
         compression: this.config.compression,
+        local: this.config.local,
         savings: this.savings,
         gate: this.gate,
       });

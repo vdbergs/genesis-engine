@@ -5,19 +5,17 @@
  * scripted. No network access, no real token usage.
  */
 
-import { describe, expect, it, beforeEach, vi } from 'vitest';
-import type { CompressionConfig, ModelDefinition } from '../config/types.js';
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
+import { testConfig } from '../config/test-config.js';
+import type { LocalConfig, ModelDefinition } from '../config/types.js';
 import { ContextManager } from './context.js';
 import { ContextTracker, OllamaProvider, type OllamaResponse } from './ollama.js';
 import { ProviderError } from './types.js';
 
-function makeCompressionConfig(): CompressionConfig {
-  return {
-    proxy: 'http://127.0.0.1:8787',
-    route: 'all',
-    output_shaper: false,
-    on_proxy_down: 'restart_then_pause',
-  };
+function makeLocalConfig(): LocalConfig {
+  return testConfig().local;
 }
 
 function makeModelDef(id: string, num_ctx: number): ModelDefinition {
@@ -27,44 +25,21 @@ function makeModelDef(id: string, num_ctx: number): ModelDefinition {
 describe('OllamaProvider', () => {
   let mockFetch: ReturnType<typeof vi.fn>;
 
+  const realFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
   beforeEach(() => {
     mockFetch = vi.fn();
     (globalThis as unknown as { fetch: typeof mockFetch }).fetch = mockFetch;
   });
 
-  it('sends requests to the proxy base URL', async () => {
-    const compression = makeCompressionConfig();
-    const modelDef = makeModelDef('qwen3.5:9b', 131072);
-    const provider = new OllamaProvider(compression, modelDef);
-
-    const response: OllamaResponse = {
-      message: { content: 'hello' },
-      prompt_eval_count: 10,
-      eval_count: 5,
-    };
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: vi.fn().mockResolvedValueOnce(response),
-    });
-
-    await provider.complete({
-      model: 'qwen',
-      messages: [{ role: 'user', content: 'hi' }],
-    });
-
-    expect(mockFetch).toHaveBeenCalledWith(
-      'http://127.0.0.1:8787/api/chat',
-      expect.objectContaining({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-genesis-caller': 'unknown' },
-      }),
-    );
-  });
-
   it('sends the model ID from config', async () => {
-    const compression = makeCompressionConfig();
+    const local = makeLocalConfig();
     const modelDef = makeModelDef('gemma4:12b', 65536);
-    const provider = new OllamaProvider(compression, modelDef);
+    const provider = new OllamaProvider(local, modelDef);
 
     const response: OllamaResponse = { message: { content: 'ok' } };
     mockFetch.mockResolvedValueOnce({
@@ -82,9 +57,9 @@ describe('OllamaProvider', () => {
   });
 
   it('sends num_ctx from config in options', async () => {
-    const compression = makeCompressionConfig();
+    const local = makeLocalConfig();
     const modelDef = makeModelDef('qwen3.5:9b', 131072);
-    const provider = new OllamaProvider(compression, modelDef);
+    const provider = new OllamaProvider(local, modelDef);
 
     const response: OllamaResponse = { message: { content: 'ok' } };
     mockFetch.mockResolvedValueOnce({
@@ -102,9 +77,9 @@ describe('OllamaProvider', () => {
   });
 
   it('extracts prompt and completion token counts from the response', async () => {
-    const compression = makeCompressionConfig();
+    const local = makeLocalConfig();
     const modelDef = makeModelDef('qwen3.5:9b', 131072);
-    const provider = new OllamaProvider(compression, modelDef);
+    const provider = new OllamaProvider(local, modelDef);
 
     const response: OllamaResponse = {
       message: { content: 'response text' },
@@ -126,9 +101,9 @@ describe('OllamaProvider', () => {
   });
 
   it('defaults token counts to 0 when omitted from response', async () => {
-    const compression = makeCompressionConfig();
+    const local = makeLocalConfig();
     const modelDef = makeModelDef('qwen3.5:9b', 131072);
-    const provider = new OllamaProvider(compression, modelDef);
+    const provider = new OllamaProvider(local, modelDef);
 
     const response: OllamaResponse = {
       message: { content: 'ok' },
@@ -148,9 +123,9 @@ describe('OllamaProvider', () => {
   });
 
   it('converts a prompt to a user message', async () => {
-    const compression = makeCompressionConfig();
+    const local = makeLocalConfig();
     const modelDef = makeModelDef('gemma4:12b', 65536);
-    const provider = new OllamaProvider(compression, modelDef);
+    const provider = new OllamaProvider(local, modelDef);
 
     const response: OllamaResponse = { message: { content: 'sure' } };
     mockFetch.mockResolvedValueOnce({
@@ -171,9 +146,9 @@ describe('OllamaProvider', () => {
   });
 
   it('respects AbortSignal', async () => {
-    const compression = makeCompressionConfig();
+    const local = makeLocalConfig();
     const modelDef = makeModelDef('qwen3.5:9b', 131072);
-    const provider = new OllamaProvider(compression, modelDef);
+    const provider = new OllamaProvider(local, modelDef);
 
     const controller = new AbortController();
     controller.abort();
@@ -188,9 +163,9 @@ describe('OllamaProvider', () => {
   });
 
   it('throws RateLimited on 429', async () => {
-    const compression = makeCompressionConfig();
+    const local = makeLocalConfig();
     const modelDef = makeModelDef('qwen3.5:9b', 131072);
-    const provider = new OllamaProvider(compression, modelDef);
+    const provider = new OllamaProvider(local, modelDef);
 
     mockFetch.mockResolvedValueOnce({
       ok: false,
@@ -210,9 +185,9 @@ describe('OllamaProvider', () => {
   });
 
   it('throws ProviderError on other HTTP errors', async () => {
-    const compression = makeCompressionConfig();
+    const local = makeLocalConfig();
     const modelDef = makeModelDef('qwen3.5:9b', 131072);
-    const provider = new OllamaProvider(compression, modelDef);
+    const provider = new OllamaProvider(local, modelDef);
 
     mockFetch.mockResolvedValueOnce({
       ok: false,
@@ -232,9 +207,9 @@ describe('OllamaProvider', () => {
   });
 
   it('throws ProviderError when fetch fails', async () => {
-    const compression = makeCompressionConfig();
+    const local = makeLocalConfig();
     const modelDef = makeModelDef('qwen3.5:9b', 131072);
-    const provider = new OllamaProvider(compression, modelDef);
+    const provider = new OllamaProvider(local, modelDef);
 
     mockFetch.mockRejectedValueOnce(new Error('connection failed'));
 
@@ -250,13 +225,13 @@ describe('OllamaProvider', () => {
   });
 
   it('throws ProviderError when num_ctx is missing from model config', async () => {
-    const compression = makeCompressionConfig();
+    const local = makeLocalConfig();
     const modelDef: ModelDefinition = {
       provider: 'ollama',
       id: 'some-model:7b',
       // num_ctx intentionally omitted
     };
-    const provider = new OllamaProvider(compression, modelDef);
+    const provider = new OllamaProvider(local, modelDef);
 
     const response: OllamaResponse = { message: { content: 'ok' } };
     mockFetch.mockResolvedValueOnce({
@@ -274,6 +249,51 @@ describe('OllamaProvider', () => {
     expect(error).toBeInstanceOf(ProviderError);
     expect((error as ProviderError).code).toBe('ProviderError');
     expect((error as ProviderError).message).toContain('num_ctx');
+  });
+});
+
+describe('OllamaProvider against a fake Ollama server', () => {
+  let server: Server;
+  let url: string;
+  let seen: Array<{ url: string | undefined; headers: IncomingHttpHeaders }>;
+
+  beforeEach(async () => {
+    seen = [];
+    server = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        seen.push({ url: req.url, headers: req.headers });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ message: { content: 'hello' }, done: true, prompt_eval_count: 12, eval_count: 7 }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it('shipped config names the Ollama address', () => {
+    expect(makeLocalConfig().ollama).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  });
+
+  it('returns text and token counts, sending to /api/chat with no caller header', async () => {
+    const provider = new OllamaProvider({ ollama: url }, makeModelDef('qwen3.5:9b', 131072));
+    const result = await provider.complete({ model: 'qwen', prompt: 'hi', caller: 'chores' });
+
+    expect(result.text).toBe('hello');
+    expect(result.usage).toEqual({ input: 12, output: 7 });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe('/api/chat');
+    expect(seen[0]?.headers['x-genesis-caller']).toBeUndefined();
+  });
+
+  it.each(['/', '//'])('gives a single /api/chat when the address ends in %s', async (suffix) => {
+    const provider = new OllamaProvider({ ollama: `${url}${suffix}` }, makeModelDef('qwen3.5:9b', 131072));
+    await provider.complete({ model: 'qwen', prompt: 'hi' });
+    expect(seen.map((r) => r.url)).toEqual(['/api/chat']);
   });
 });
 

@@ -106,6 +106,24 @@ describe('clampClaudeEffort', () => {
   });
 });
 
+describe('createProvider with a local model', () => {
+  it('builds an Ollama provider that calls local.ollama directly', async () => {
+    const fetchFn = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ message: { content: 'hi' }, prompt_eval_count: 3, eval_count: 2 }),
+    });
+    vi.stubGlobal('fetch', fetchFn);
+    try {
+      const provider = createProvider('qwen', makeConfig(), {}, { local: { ollama: 'http://127.0.0.1:11434/' } });
+      const result = await provider.complete({ model: 'qwen', prompt: 'hello' });
+      expect(result.text).toBe('hi');
+      expect(fetchFn.mock.calls[0]?.[0]).toBe('http://127.0.0.1:11434/api/chat');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('createProvider', () => {
   it('sends an explicit medium effort for Claude requests with no effort', async () => {
     const claude = new FakeProvider([createFakeResponse()]);

@@ -252,6 +252,11 @@ const configSchema = z.object({
       })
       .optional(),
   }),
+  local: z.object({
+    ollama: z
+      .string({ error: 'local.ollama must be a string' })
+      .regex(/^https?:\/\/\S+$/i, 'local.ollama must be an http(s) URL'),
+  }),
   models: modelsSchema,
   roles: rolesSchema,
   escalation: escalationSchema,

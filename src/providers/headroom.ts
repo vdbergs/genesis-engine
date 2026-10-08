@@ -1,5 +1,5 @@
 /**
- * Headroom proxy client (principle 6: every model call goes through Headroom).
+ * Headroom proxy client (principle 6: every cloud model call goes through Headroom).
  *
  * Routing today (from `tools/start-headroom.ps1`, which runs a single
  * `headroom proxy --port 8787`):
@@ -10,16 +10,13 @@
  *   by the same proxy process, which forwards upstream to the OpenCode Zen
  *   endpoint configured via `--openai-api-url`; OpenCode points
  *   `provider.opencode.options.baseURL` at the proxy.
- * - Ollama: the start script currently defines NO Ollama upstream route. Per
- *   the plan ("local models in Ollama connect to it directly rather than
- *   through a wrapper"), local models still point at the proxy base URL and
- *   the proxy handles them; adding an explicit Ollama upstream to the start
- *   script is future work. Until then the base URL below is the proxy itself,
- *   so no caller needs a direct Ollama address.
+ *
+ * Local models (Ollama) cost nothing per token and skip Headroom; they are
+ * called directly at `local.ollama` (see `createLocalModelClient`).
  *
  * The one rule this module enforces: every base URL returned here is derived
  * from `compression.proxy`. There is no code path that returns a direct
- * provider address, and `ProxyGuard` pauses instead of falling back to one.
+ * cloud provider address, and `ProxyGuard` pauses instead of falling back to one.
  */
 
 import type { CompressionConfig, ModelProvider } from '../config/types.js';
@@ -33,13 +30,8 @@ export const HEALTH_TIMEOUT_MS = 2000;
 /** Default bound for a single restart attempt, in milliseconds. */
 export const RESTART_TIMEOUT_MS = 30000;
 
-/** All provider kinds known to the orchestrator; each routes via the proxy. */
-export const PROXY_PROVIDERS: readonly ModelProvider[] = [
-  'claude',
-  'opencode',
-  'ollama',
-  'local-systemone',
-];
+/** Cloud provider kinds; each routes via the proxy. Local models skip it. */
+export const PROXY_PROVIDERS: readonly ModelProvider[] = ['claude', 'opencode'];
 
 /**
  * Normalise a proxy URL: trim whitespace, drop trailing slashes, reject
@@ -65,9 +57,6 @@ export function normalizeProxyUrl(raw: string): string {
  * - `opencode`: OpenCode sets `provider.opencode.options.baseURL` to this
  *   (proxy serves the OpenAI-compatible shape and forwards to its configured
  *   Zen upstream).
- * - `ollama`: local models connect to this directly instead of a wrapper; no
- *   separate Ollama route exists in the start script yet (see module docs).
- * - `local-systemone`: same proxy base; `route: all` leaves no direct path.
  *
  * `provider` is accepted so callers route explicitly per model, and so tests
  * can prove every provider kind resolves under the proxy. It never changes

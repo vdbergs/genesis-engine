@@ -14,7 +14,7 @@ import { createClaudeProvider } from './claude.js';
 import { createClaudeAgentProvider } from './claude-agent.js';
 import { createModelClient } from './client-factory.js';
 import { HeadroomGateProvider, type HeadroomGate } from './headroom-gate.js';
-import type { ClaudeAuth, CompressionConfig } from '../config/types.js';
+import type { ClaudeAuth, CompressionConfig, LocalConfig } from '../config/types.js';
 import { OllamaProvider } from './ollama.js';
 import { OpenCodeProvider } from './opencode.js';
 import { shapedFromTransforms, type SavingsLocation, type SavingsRecorder } from '../savings/index.js';
@@ -144,8 +144,10 @@ class UnimplementedAdapter implements ModelProvider {
 }
 
 export interface CreateProviderOptions {
-  /** Compression config for Ollama and other local providers (optional for testing). */
+  /** Compression config for the cloud providers (optional for testing). */
   compression?: CompressionConfig;
+  /** Where local models (Ollama) are called directly (optional for testing). */
+  local?: LocalConfig;
   /** When set, every call through the returned provider is recorded for Headroom savings. */
   savings?: SavingsRecorder;
   /** When set, every call first checks Headroom health and fails closed while it is down. */
@@ -220,10 +222,10 @@ export function createProvider(
 
   let backend = backends[entry.provider];
   if (backend === undefined) {
-    if (entry.provider === 'ollama' && options.compression) {
+    if (entry.provider === 'ollama' && options.local) {
       const ollamaEntry = entry as RegistryModelEntry & { provider: 'ollama' };
       backend = new OllamaProvider(
-        options.compression,
+        options.local,
         {
           provider: 'ollama',
           id: ollamaEntry.id,
@@ -244,11 +246,12 @@ export function createProvider(
     }
   }
 
-  if (options.gate) {
+  // Local models skip Headroom, so a Headroom outage must not block them.
+  const local = entry.provider === 'ollama' || entry.provider === 'local-systemone';
+  if (options.gate && !local) {
     backend = new HeadroomGateProvider(backend, options.gate);
   }
   if (options.savings) {
-    const local = entry.provider === 'ollama' || entry.provider === 'local-systemone';
     const shaper = options.compression?.output_shaper ? (options.shaperStep ?? headerShaperStep()) : undefined;
     backend = new SavingsRecordingProvider(backend, options.savings, local ? 'local' : 'cloud', shaper);
   }

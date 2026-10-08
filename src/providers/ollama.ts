@@ -3,14 +3,14 @@
  *
  * Ollama runs on a configured context size and silently cuts old tokens when
  * full, so the harness tracks context usage from every response and compacts
- * at 70% via {@link ContextManager}. Every request routes through the
- * Headroom proxy (plan principle 6); the base URL comes from config, never
- * hard-coded.
+ * at 70% via {@link ContextManager}. Local models cost nothing per
+ * token, so requests go straight to Ollama, skipping Headroom; the base URL
+ * comes from `local.ollama`, never hard-coded.
  */
 
-import type { CompressionConfig, ModelDefinition } from '../config/types.js';
-import { parseHeadroomHeaders, type HeadroomStats } from '../savings/index.js';
-import { assertProxyBaseUrl, createModelClient, DEFAULT_CALLER, type ModelClientSettings } from './client-factory.js';
+import type { LocalConfig, ModelDefinition } from '../config/types.js';
+import type { HeadroomStats } from '../savings/index.js';
+import { createLocalModelClient } from './client-factory.js';
 import {
   type ModelProvider,
   type ModelRequest,
@@ -47,25 +47,20 @@ interface OllamaChatRequest {
 }
 
 /**
- * Ollama adapter. Routes every request through the Headroom proxy and extracts
+ * Ollama adapter. Calls Ollama directly and extracts
  * token counts from each response so {@link ContextManager} knows when to compact.
  */
 export class OllamaProvider implements ModelProvider {
-  private readonly client: ModelClientSettings;
-  private readonly compression: CompressionConfig;
   private readonly baseUrl: string;
 
   constructor(
-    compression: CompressionConfig,
+    local: LocalConfig,
     private readonly modelDef: ModelDefinition,
   ) {
-    this.compression = compression;
-    this.client = createModelClient('ollama', compression);
-    this.baseUrl = this.client.baseUrl;
+    this.baseUrl = createLocalModelClient(local).ollamaUrl;
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
-    assertProxyBaseUrl(request.caller?.trim() || DEFAULT_CALLER, this.baseUrl, this.compression);
     const modelId = this.modelDef.id;
     const messages = request.messages || [];
     if (messages.length === 0 && request.prompt) {
@@ -93,11 +88,11 @@ export class OllamaProvider implements ModelProvider {
     };
 
     let response: OllamaResponse | undefined;
-    let headroom: HeadroomStats = {};
+    const headroom: HeadroomStats = {};
     try {
       const raw = await fetch(`${this.baseUrl}/api/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...this.client.headers(request.caller) },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(ollamaRequest),
         signal: request.signal,
       });
@@ -114,7 +109,6 @@ export class OllamaProvider implements ModelProvider {
         );
       }
 
-      headroom = parseHeadroomHeaders(raw.headers);
       response = (await raw.json()) as OllamaResponse;
     } catch (error) {
       if (error instanceof ProviderError) {

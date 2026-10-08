@@ -18,10 +18,13 @@ caps:
 
 compression:
   proxy: http://127.0.0.1:8787 # Headroom, started with the factory
-  route: all # every provider in models:, cloud and local; no direct calls
+  route: all # every cloud provider in models: (claude, opencode); no direct calls
   outputShaper:
     enabled: false # Headroom's output shaper (HEADROOM_OUTPUT_SHAPER); off until the owner has trialled it
   on_proxy_down: restart_then_pause # restart once; if still down, pause and alert you
+
+local:
+  ollama: http://127.0.0.1:11434 # local models cost nothing per token, so they skip Headroom
 
 models:
   opus: { provider: claude, id: claude-opus-5-5 }
@@ -43,7 +46,7 @@ roles:
   manager: { model: haiku }
   worker: { model: sonnet, effort: medium } # lead engineer: edits, code logic, test harnesses
   chores: { model: qwen }
-  small_edits: { model: haiku }   # was gemma; local models aren't routed through Headroom yet
+  small_edits: { model: haiku }   # was gemma; local models skip Headroom by design
   reviewer: { model: opus, effort: medium }
   critic: { model: opus, effort: medium }
   qa_report: { model: haiku }

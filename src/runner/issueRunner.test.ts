@@ -31,6 +31,7 @@ function createTestConfig(): GenesisConfig {
       output_shaper: false,
       on_proxy_down: 'restart_then_pause',
     },
+    local: { ollama: 'http://127.0.0.1:11434' },
     models: {
       opus: { provider: 'claude', id: 'claude-opus-5-5' },
       sonnet: { provider: 'claude', id: 'claude-sonnet-5-5' },

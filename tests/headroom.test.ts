@@ -30,7 +30,7 @@ const compression: CompressionConfig = {
   on_proxy_down: 'restart_then_pause',
 };
 
-const ALL_PROVIDERS: readonly ModelProvider[] = ['claude', 'opencode', 'ollama', 'local-systemone'];
+const ALL_PROVIDERS: readonly ModelProvider[] = ['claude', 'opencode'];
 
 describe('proxyBaseUrl', () => {
   it('routes every provider kind through the configured proxy', () => {

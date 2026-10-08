@@ -36,6 +36,7 @@ const mockConfig: GenesisConfig = {
     output_shaper: false,
     on_proxy_down: 'restart_then_pause',
   },
+  local: { ollama: 'http://127.0.0.1:11434' },
   models: {
     muse: { provider: 'opencode', id: 'muse-id' },
     sonnet: { provider: 'claude', id: 'claude-sonnet-5-5' },

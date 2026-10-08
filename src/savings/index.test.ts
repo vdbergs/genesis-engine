@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -150,11 +150,12 @@ describe('output shaper on the model-call path', () => {
 
   beforeEach(async () => {
     headers = {};
+    vi.stubEnv('OPENCODE_API_KEY', 'test-key');
     server = createServer((req, res) => {
       req.resume();
       req.on('end', () => {
         res.writeHead(200, { 'content-type': 'application/json', ...headers });
-        res.end(JSON.stringify({ message: { role: 'assistant', content: TEXT }, done: true, prompt_eval_count: 3, eval_count: 9 }));
+        res.end(JSON.stringify({ parts: [{ type: 'text', text: TEXT }], stop_reason: 'stop', usage: { input_tokens: 3, output_tokens: 9 } }));
       });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -162,10 +163,11 @@ describe('output shaper on the model-call path', () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await new Promise((resolve) => server.close(resolve));
   });
 
-  const config = { models: { qwen: { provider: 'ollama', id: 'q' } } };
+  const config = { models: { muse: { provider: 'opencode', id: 'm' } } };
   const logger = () => {
     const warnings: string[] = [];
     return { warnings, warn: (m: string) => void warnings.push(m) };
@@ -173,8 +175,8 @@ describe('output shaper on the model-call path', () => {
   const call = async (shaper: boolean, options: { shaperStep?: OutputShaperStep } = {}) => {
     const store = memoryStore();
     const compression = { proxy, route: 'all' as const, on_proxy_down: 'restart_then_pause' as const, output_shaper: shaper };
-    const provider = createProvider('qwen', config, {}, { savings: new SavingsRecorder(store), compression, ...options });
-    const response = await provider.complete({ model: 'qwen', prompt: 'hi', caller: 'worker' });
+    const provider = createProvider('muse', config, {}, { savings: new SavingsRecorder(store), compression, ...options });
+    const response = await provider.complete({ model: 'muse', prompt: 'hi', caller: 'worker' });
     return { response, record: store.records[0] };
   };
 

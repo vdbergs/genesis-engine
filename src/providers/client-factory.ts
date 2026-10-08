@@ -1,13 +1,13 @@
 /**
  * The one place model clients get their base URL and attribution headers
- * (plan principle 6: every model call goes through Headroom).
+ * (plan principle 6: every cloud model call goes through Headroom).
  *
- * Every provider (cloud and local) builds its connection details here, from
- * `compression.proxy`. Direct provider hostnames must not appear anywhere else
+ * Cloud providers build their connection details here, from `compression.proxy`;
+ * local models are called directly at `local.ollama`. Direct provider hostnames must not appear anywhere else
  * in `src`; `tests/no-direct-provider-hosts.test.ts` enforces that.
  */
 
-import type { CompressionConfig, ModelProvider } from '../config/types.js';
+import type { CompressionConfig, LocalConfig, ModelProvider } from '../config/types.js';
 import { normalizeProxyUrl, proxyBaseUrl } from './headroom.js';
 
 /** Request header that names the caller so the proxy can attribute traffic. */
@@ -75,8 +75,7 @@ export function assertProxyBaseUrl(agent: string, baseUrl: string, compression: 
 }
 
 /**
- * Build client settings for a provider kind. Cloud and local kinds alike get
- * the configured proxy URL.
+ * Build client settings for a cloud provider kind: the configured proxy URL.
  *
  * @throws Error when `resolvedBaseUrl` bypasses the proxy or the proxy URL is invalid.
  */
@@ -90,4 +89,15 @@ export function createModelClient(
     assertProxyBaseUrl(options.agent ?? kind, options.resolvedBaseUrl, compression);
   }
   return { baseUrl, headers: callerHeaders };
+}
+
+/** Connection details for local models, which skip Headroom. */
+export interface LocalModelClient {
+  /** The Ollama base URL, without a trailing slash. */
+  ollamaUrl: string;
+}
+
+/** Build the client settings for local models from `local.ollama`. */
+export function createLocalModelClient(local: LocalConfig): LocalModelClient {
+  return { ollamaUrl: local.ollama.trim().replace(/\/+$/, '') };
 }

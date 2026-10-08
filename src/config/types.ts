@@ -256,6 +256,12 @@ export interface FactorySettings {
   tier: TierName;
 }
 
+/** Local models (Ollama) are called directly; they cost nothing per token, so they skip Headroom. */
+export interface LocalConfig {
+  /** Ollama address, e.g. `http://127.0.0.1:11434`. */
+  ollama: string;
+}
+
 /** Root orchestrator config: one file holds every model/role/tier/limit assignment. */
 export interface GenesisConfig {
   /** Claude auth mode; the loader fills in `subscription` when omitted. */
@@ -263,6 +269,7 @@ export interface GenesisConfig {
   limits: LimitsConfig;
   caps?: CapsConfig;
   compression: CompressionConfig;
+  local: LocalConfig;
   models: ModelsConfig;
   roles: RolesConfig;
   escalation: EscalationConfig;

@@ -6,12 +6,11 @@ import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import Anthropic from '@anthropic-ai/sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CompressionConfig } from '../src/config/types.js';
-import { buildAgentEnv } from '../src/providers/claude-agent.js';
-import { createClaudeProvider } from '../src/providers/claude.js';
-import { assertProxyBaseUrl, CALLER_HEADER, createModelClient } from '../src/providers/client-factory.js';
-import { OllamaProvider } from '../src/providers/ollama.js';
-import { OpenCodeProvider } from '../src/providers/opencode.js';
+import type { CompressionConfig } from '../config/types.js';
+import { buildAgentEnv } from './claude-agent.js';
+import { createClaudeProvider } from './claude.js';
+import { assertProxyBaseUrl, CALLER_HEADER, createModelClient } from './client-factory.js';
+import { OpenCodeProvider } from './opencode.js';
 
 const PROXY = 'http://127.0.0.1:8787';
 
@@ -20,7 +19,7 @@ function compression(proxy = PROXY): CompressionConfig {
 }
 
 describe('createModelClient', () => {
-  it.each(['claude', 'opencode', 'ollama', 'local-systemone'] as const)(
+  it.each(['claude', 'opencode'] as const)(
     'returns the configured proxy URL for %s',
     (kind) => {
       expect(createModelClient(kind, compression()).baseUrl).toBe(PROXY);
@@ -28,15 +27,13 @@ describe('createModelClient', () => {
     },
   );
 
-  it('gives the Claude and local clients a base URL equal to the proxy', () => {
+  it('gives the Claude client a base URL equal to the proxy', () => {
     const claude = createClaudeProvider({ models: {} }, createModelClient('claude', compression()).baseUrl);
     expect((claude as unknown as { client: { baseURL: string } }).client.baseURL).toBe(PROXY);
-    const ollama = new OllamaProvider(compression(), { provider: 'ollama', id: 'q', num_ctx: 1024 });
-    expect((ollama as unknown as { baseUrl: string }).baseUrl).toBe(PROXY);
   });
 
   it('always supplies a non-empty caller header', () => {
-    const client = createModelClient('ollama', compression());
+    const client = createModelClient('claude', compression());
     expect(client.headers('ceo')[CALLER_HEADER]).toBe('ceo');
     expect(client.headers()[CALLER_HEADER]).toBeTruthy();
     expect(client.headers('  ')[CALLER_HEADER]).toBeTruthy();
@@ -108,21 +105,19 @@ describe('x-genesis-caller against a stub proxy', () => {
     const claude = createClaudeProvider({ models: { sonnet: { id: 'claude-sonnet-5-5' } } }, proxy, {
       client: new Anthropic({ baseURL: proxy, apiKey: 'test-key', maxRetries: 0 }),
     });
-    const ollama = new OllamaProvider(compression(proxy), { provider: 'ollama', id: 'q', num_ctx: 1024 });
     const opencode = new OpenCodeProvider(compression(proxy), { provider: 'opencode', id: 'm' }, 'key');
 
     await claude.complete({ model: 'sonnet', prompt: 'hi', caller: 'ceo' });
-    await ollama.complete({ model: 'q', prompt: 'hi', caller: 'engineer' });
     await opencode.complete({ model: 'm', prompt: 'hi', caller: 'reviewer' });
-    await ollama.complete({ model: 'q', prompt: 'hi' });
+    await opencode.complete({ model: 'm', prompt: 'hi' });
 
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(3);
     for (const request of seen) {
       const value = request.headers[CALLER_HEADER];
       expect(typeof value === 'string' && value.length > 0).toBe(true);
     }
-    expect(seen.map((r) => r.headers[CALLER_HEADER]).slice(0, 3)).toEqual(['ceo', 'engineer', 'reviewer']);
-    expect(seen[3]?.headers[CALLER_HEADER]).toBe('unknown');
+    expect(seen.map((r) => r.headers[CALLER_HEADER]).slice(0, 2)).toEqual(['ceo', 'reviewer']);
+    expect(seen[2]?.headers[CALLER_HEADER]).toBe('unknown');
   });
 });
 
@@ -142,6 +137,14 @@ describe('agent startup enforcement', () => {
     const env = buildAgentEnv(PROXY, 'subscription', { ANTHROPIC_CUSTOM_HEADERS: 'x-team: core' }, 'ceo');
     expect(env.ANTHROPIC_BASE_URL).toBe(PROXY);
     expect(env.ANTHROPIC_CUSTOM_HEADERS?.split('\n')).toEqual(['x-team: core', `${CALLER_HEADER}: ceo`]);
+  });
+
+  it('refuses an OpenCode call whose base URL bypasses the proxy', async () => {
+    const opencode = new OpenCodeProvider(compression(), { provider: 'opencode', id: 'm' }, 'key');
+    (opencode as unknown as { baseUrl: string }).baseUrl = 'https://api.example-provider.test';
+    await expect(opencode.complete({ model: 'm', prompt: 'hi', caller: 'reviewer' })).rejects.toThrow(
+      /Agent "reviewer" refused to start/,
+    );
   });
 
   it('refuses a Claude call from a client that bypasses the proxy', async () => {
