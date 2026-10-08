@@ -14,7 +14,7 @@ caps:
   daily_tokens_per_factory:
     claude: 500000 # tokens per factory per day for Claude models
     opencode: 300000 # tokens per factory per day for OpenCode models
-  max_concurrent_claude_sessions: 4 # global limit across all factories: tickets worked at once (owner, 2026-10-08; was 2)
+  max_concurrent_claude_sessions: 10 # global limit across all factories: tickets worked at once (owner, 2026-10-08; was 2, then 4)
 
 compression:
   proxy: http://127.0.0.1:8787 # Headroom, started with the factory
@@ -171,10 +171,10 @@ planner:
   max_turns: 30 # read-only planner session turn limit (default 30)
 
 ceo:
-  max_proposals: 5            # the most issue proposals one planning pass keeps
-  min_queue: 6                # plan when the queue (open + pending) has fewer issues (default 3; 6 keeps 4 workers fed)
-  plan_minutes: 60            # at most once per this many minutes, prevents spam (default 60)
-  max_pending: 8              # pending proposals cap; planning pauses when reached (default 8)
+  max_proposals: 8            # the most issue proposals one planning pass keeps (was 5; 10 workers)
+  min_queue: 12               # plan when the queue (open + pending) has fewer issues (default 3; 12 keeps 10 workers fed)
+  plan_minutes: 30            # at most once per this many minutes, prevents spam (default 60; 30 for 10 workers)
+  max_pending: 12             # pending proposals cap; planning pauses when reached (default 8; 12 for 10 workers)
   auto_approve: false         # when true, approved proposals file immediately (default false)
 
 scheduler:
