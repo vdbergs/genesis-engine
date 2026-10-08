@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { boardColumn, LocalBoard } from './index.js';
@@ -51,6 +51,18 @@ afterEach(() => {
 });
 
 describe('runFlight', () => {
+  it('takes exactly one board snapshot per departure, and none without a snapshot folder', async () => {
+    const { repo, board } = setup();
+    const snapshotDir = path.join(path.dirname(repo), 'snapshots');
+    const snapshots = () => (existsSync(snapshotDir) ? readdirSync(snapshotDir).filter((n) => /^board-.*\.db$/.test(n)) : []);
+
+    await runFlight({ board, repoRoot: repo, verifyCommand: null, ...quiet });
+    expect(snapshots()).toHaveLength(0);
+
+    await runFlight({ board, repoRoot: repo, verifyCommand: null, snapshotDir, ...quiet });
+    expect(snapshots()).toHaveLength(1);
+  });
+
   it('verifies main in its own checkout, pushes it, and ships the warehouse', async () => {
     const { repo, remote, board } = setup();
     const a = mergeLocally(repo, board, 'b.txt');

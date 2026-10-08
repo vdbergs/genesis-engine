@@ -401,6 +401,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
           branch: config.flight.branch,
           verifyCommand: config.flight.verify_command,
           verifyTimeoutMs: config.tools.verify_timeout_ms,
+          snapshotDir: join(stateDir, 'snapshots'),
           onFlight: (flight) => {
             eventLog.record({
               kind: 'flight',

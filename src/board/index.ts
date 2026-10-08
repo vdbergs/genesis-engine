@@ -16,7 +16,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { backup, DatabaseSync } from 'node:sqlite';
 import {
   GitHubNotFoundError,
   GitHubValidationError,
@@ -259,6 +259,14 @@ export class LocalBoard implements GitHubClient {
 
   close(): void {
     this.db.close();
+  }
+
+  /** A consistent copy of the database at `dest` (SQLite online backup; writers may carry on). */
+  async backupTo(dest: string, options: { rate?: number; onStep?: () => void } = {}): Promise<void> {
+    await backup(this.db, dest, {
+      rate: options.rate,
+      progress: options.onStep ? () => options.onStep?.() : undefined,
+    });
   }
 
   // ---- numbering ----

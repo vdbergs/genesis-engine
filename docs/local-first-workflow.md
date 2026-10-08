@@ -86,3 +86,13 @@ The open GitHub issues were imported onto the board with their numbers (`genesis
 ```
 
 `kind` is `triage`, `routing` or `pass_fail`; `disagreements` is newest first. `medianLatencyMs` values are `null` when there is no data.
+
+## Snapshots and restore
+
+The board is the source of truth, so `board.db` can be copied and put back locally.
+
+- `genesis board snapshot [--keep <n>]` writes a consistent copy (SQLite online backup, safe while the factory runs) to `.state/snapshots/board-<UTC timestamp>.db` and keeps the newest `n` (default 48).
+- Every flight takes one snapshot just before it departs.
+- `genesis board restore <snapshot>` checks the snapshot with `PRAGMA integrity_check`, saves the current board to `.state/snapshots/pre-restore/` (never pruned), then puts the snapshot back. It exits 1 with "already running" while a factory loop holds the run lock.
+
+Known limitation: restore checks the lock and then copies, so a loop started in between is not stopped. Do not start the factory while a restore runs.

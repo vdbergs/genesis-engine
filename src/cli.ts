@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { BoardCommand } from './commands/board.js';
+import { BoardCommand, restoreCommand } from './commands/board.js';
 import { GreyboxCommand } from './commands/greybox.js';
 import { GreyboxSignoffStore } from './greybox/index.js';
 import { SwitchoverCommand } from './commands/switchover.js';
@@ -443,11 +443,16 @@ async function main(): Promise<void> {
   if (args[0] === 'board') {
     const boardConfig = loadConfig(resolveConfigPath(undefined));
     const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+    if (args[1] === 'restore') {
+      process.exitCode = await restoreCommand({ stateDir, snapshot: args[2] });
+      return;
+    }
     const board = new LocalBoard({ dbPath: join(stateDir, 'board.db'), repoRoot: process.cwd() });
     const flight = boardConfig.flight;
     const greybox = new GreyboxSignoffStore({ stateDir });
     const command = new BoardCommand({
       board,
+      snapshotDir: join(stateDir, 'snapshots'),
       greyboxSignedOff: () => greybox.signedOff(),
       flight: flight
         ? {

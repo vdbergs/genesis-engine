@@ -10,19 +10,24 @@
  * `genesis board import <issues.json> [--reserve <n>]`
  *                                        import `gh issue list --json number,title,body,labels,state`
  *                                        output, keeping the numbers; --reserve continues numbering after n
- * `genesis board fly`                    fly the plane now (verify main, push it to GitHub)
+ * `genesis board snapshot [--keep <n>]`  write a consistent copy of the board (keeps the newest 48)
+ * `genesis board restore <snapshot>`     put a snapshot back; refuses while a factory loop runs
+ * `genesis board fly`                   fly the plane now (verify main, push it to GitHub)
  */
 
 import { readFileSync } from 'node:fs';
 import { boardColumn, type BoardColumn, type LocalBoard } from '../board/index.js';
 import { addOwnerTicket, BOARD_COLUMNS, isMoveTarget, moveTicket } from '../board/owner.js';
 import { runFlight, type FlightOptions } from '../board/flight.js';
+import { DEFAULT_SNAPSHOT_KEEP, restoreBoard, snapshotBoard } from '../board/snapshot.js';
 import { localStamp } from '../notify/formatter.js';
 
 export interface BoardCommandOptions {
   board: LocalBoard;
   /** For `fly`. */
   flight?: Omit<FlightOptions, 'board'>;
+  /** For `snapshot` and `fly`: where snapshots are written (`<stateDir>/snapshots`). */
+  snapshotDir?: string;
   /** Whether the owner signed off the greybox (painterly tickets stay Parked until then); default no. */
   greyboxSignedOff?: () => boolean;
   out?: (text: string) => void;
@@ -66,6 +71,8 @@ export class BoardCommand {
           return this.importIssues(rest);
         case 'fly':
           return await this.fly();
+        case 'snapshot':
+          return await this.snapshot(rest);
         default:
           this.err(`board: unknown subcommand "${sub}"\n`);
           return 2;
@@ -150,13 +157,64 @@ export class BoardCommand {
     return 0;
   }
 
+  private async snapshot(args: string[]): Promise<number> {
+    if (!this.options.snapshotDir) {
+      this.err('board: no snapshot folder configured\n');
+      return 1;
+    }
+    const at = args.indexOf('--keep');
+    const keep = at >= 0 ? Number(args[at + 1]) : DEFAULT_SNAPSHOT_KEEP;
+    if (!Number.isInteger(keep) || keep < 1) {
+      this.err('board: --keep needs a whole number of at least 1\n');
+      return 2;
+    }
+    const path = await snapshotBoard(this.board, this.options.snapshotDir, { keep });
+    this.out(`Snapshot written: ${path}\n`);
+    return 0;
+  }
+
   private async fly(): Promise<number> {
     if (!this.options.flight) {
       this.err('board: flights need the local tracker and flight settings in genesis.config.yaml\n');
       return 1;
     }
-    const flight = await runFlight({ ...this.options.flight, board: this.board });
+    const flight = await runFlight({
+      snapshotDir: this.options.snapshotDir,
+      ...this.options.flight,
+      board: this.board,
+    });
     this.out(`Flight ${flight.id}: ${flight.status}. ${flight.message}\n`);
     return flight.status === 'grounded' ? 1 : 0;
+  }
+}
+
+export interface RestoreCommandOptions {
+  stateDir: string;
+  snapshot?: string;
+  isAlive?: (pid: number) => boolean;
+  out?: (text: string) => void;
+  err?: (text: string) => void;
+}
+
+// `genesis board restore <snapshot>`: runs with no board open, so no handle is held on board.db.
+export async function restoreCommand(options: RestoreCommandOptions): Promise<number> {
+  const out = options.out ?? ((t) => process.stdout.write(t));
+  const err = options.err ?? ((t) => process.stderr.write(t));
+  if (!options.snapshot) {
+    err('board: restore needs a snapshot file\n');
+    return 2;
+  }
+  try {
+    const { preRestore } = await restoreBoard({
+      stateDir: options.stateDir,
+      snapshot: options.snapshot,
+      isAlive: options.isAlive,
+    });
+    out(`Board restored from ${options.snapshot}.\n`);
+    if (preRestore) out(`The previous board was saved to ${preRestore}\n`);
+    return 0;
+  } catch (error) {
+    err(`board error: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
   }
 }

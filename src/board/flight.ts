@@ -12,6 +12,7 @@
 
 import { join } from 'node:path';
 import { npmRunAsync } from '../tools/index.js';
+import { snapshotBoard } from './snapshot.js';
 import { withCheckSlot } from '../tools/check-slots.js';
 import { defaultGit, type Flight, type GitRun, type LocalBoard } from './index.js';
 
@@ -28,6 +29,10 @@ export interface FlightOptions {
   /** Runs the verify script in a directory; injectable for tests. */
   runVerify?: (dir: string, script: string, timeoutMs: number) => { ok: boolean; output: string } | Promise<{ ok: boolean; output: string }>;
   log?: (line: string) => void;
+  /** When set, a snapshot of the board is taken here before each departure. */
+  snapshotDir?: string;
+  /** Snapshots kept in `snapshotDir` (default 48). */
+  snapshotKeep?: number;
 }
 
 /**
@@ -50,6 +55,15 @@ export async function runFlight(options: FlightOptions): Promise<Flight> {
   const git = options.git ?? defaultGit;
   const log = options.log ?? console.log;
   const verifyCommand = options.verifyCommand === undefined ? 'verify' : options.verifyCommand;
+
+  if (options.snapshotDir) {
+    try {
+      await snapshotBoard(board, options.snapshotDir, { keep: options.snapshotKeep });
+    } catch (error) {
+      // GitHub is the backup; a failed snapshot does not hold the flight.
+      log(`Snapshot failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   const flight = board.startFlight();
   const sha = git(['rev-parse', branch], repoRoot).trim();
