@@ -15,6 +15,7 @@ import { mountLegendPanel } from './hud/legend-panel';
 import { mountProposalsPanel } from './hud/proposals-panel';
 import { mountCeoChatPanel } from './hud/ceo-chat-panel';
 import { mountBoardPanel } from './hud/board-panel';
+import { mountStaffPanel } from './hud/staff-panel';
 import type { CommandSink } from './hud/controls';
 import { mountLimitPrompt } from './hud/limit-prompt';
 import { mountNeedsYouPrompt } from './hud/needs-you-prompt';
@@ -422,6 +423,17 @@ const unsubscribeBoard = worldData.store.subscribe('events', () => {
     boardPanel.refresh();
   }, 300);
 });
+// Staff: every agent at work and its live terminal. A live event (a pick, a verdict) changes
+// who is working, so an open list re-reads at once; it also re-reads every 3 seconds.
+const staffPanel = mountStaffPanel(hudRoot, worldData.staff);
+let staffNudge: ReturnType<typeof setTimeout> | null = null;
+const unsubscribeStaff = worldData.store.subscribe('events', () => {
+  if (staffNudge || !staffPanel.isOpen()) return;
+  staffNudge = setTimeout(() => {
+    staffNudge = null;
+    staffPanel.refresh();
+  }, 300);
+});
 const hqPanel = mountHqPanel(
   hudRoot,
   worldData.store,
@@ -433,6 +445,7 @@ const hqPanel = mountHqPanel(
   () => proposalsPanel.open(),
   () => ceoChatPanel.open(),
   () => boardPanel.open(),
+  () => staffPanel.open(),
 );
 const legendPanel = mountLegendPanel(hudRoot, worldData.store, worldManager);
 const limitPrompt = mountLimitPrompt(hudRoot, worldData.store, sink);
@@ -562,6 +575,9 @@ import.meta.hot?.dispose(() => {
   unsubscribeBoard();
   if (boardNudge) clearTimeout(boardNudge);
   boardPanel.destroy();
+  unsubscribeStaff();
+  if (staffNudge) clearTimeout(staffNudge);
+  staffPanel.destroy();
   limitPrompt.destroy();
   needsYouPrompt.destroy();
 });
