@@ -131,6 +131,22 @@ describe('loadConfig', () => {
     expect(() => loadConfig(bad)).toThrowError(/local\.laya\.roles\.routing/);
   });
 
+  it('Laya triage mode defaults to shadow, loads live, and rejects a bad mode or limit', () => {
+    expect(loadConfig(DEFAULT_PATH).local.laya).toMatchObject({
+      triage_mode: 'shadow',
+      live_min_agreement: 0.9,
+      live_min_samples: 50,
+    });
+    const withLaya = (extra: Record<string, unknown>) =>
+      writeVariant((cfg) => {
+        cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, ...extra } };
+      });
+    expect(loadConfig(withLaya({ triage_mode: 'live' })).local.laya?.triage_mode).toBe('live');
+    expect(() => loadConfig(withLaya({ triage_mode: 'on' }))).toThrowError(/local\.laya\.triage_mode/);
+    expect(() => loadConfig(withLaya({ live_min_agreement: 1.5 }))).toThrowError(/local\.laya\.live_min_agreement/);
+    expect(() => loadConfig(withLaya({ live_min_samples: 0 }))).toThrowError(/local\.laya\.live_min_samples/);
+  });
+
   it('rejects a Laya URL that is not http(s), an empty model, and a bad threshold', () => {
     const badUrl = writeVariant((cfg) => {
       cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, url: 'localhost:8790' } };

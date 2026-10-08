@@ -262,6 +262,20 @@ describe('check', () => {
       expect(result.message).toContain('qwen3.5:9b');
     });
 
+    it('shows the triage mode on every outcome, shadow when local.laya is absent', async () => {
+      expect((await checkLocalModels(testConfig(), ollamaAllPresent)).message).toContain('triage: shadow');
+      expect((await checkLocalModels(testConfig(), ollamaDown)).message).toContain('triage: shadow');
+      expect((await checkLocalModels(testConfig(), ollamaWith(['gemma4:e4b']))).message).toContain('triage: shadow');
+
+      const noLaya = testConfig();
+      delete noLaya.local.laya;
+      expect((await checkLocalModels(noLaya, ollamaAllPresent)).message).toContain('triage: shadow');
+
+      const live = testConfig();
+      live.local.laya = { ...live.local.laya!, triage_mode: 'live' };
+      expect((await checkLocalModels(live, ollamaAllPresent)).message).toContain('triage: live');
+    });
+
     it('warns and names the missing model id', async () => {
       const result = await checkLocalModels(testConfig(), ollamaWith(['gemma4:e4b']));
       expect(result.ok).toBe(true);

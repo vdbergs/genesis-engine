@@ -32,6 +32,11 @@ local:
     # false (default): rules decide, Laya's answers are logged for review.
     # true: Laya decides while it is up; the rules decide when it is down.
     authoritative: false
+    # shadow (default): the cloud model's triage counts. live: Laya's counts, the cloud is the fallback.
+    # Switch with `genesis laya mode live`; it is refused until the shadow report clears the two limits below.
+    triage_mode: shadow
+    live_min_agreement: 0.9  # triage agreement needed before live
+    live_min_samples: 50     # triage samples needed before live
     thresholds:
       small_below: 0.33        # difficulty score under this is small
       large_at_or_above: 0.67  # difficulty score at or above this is large

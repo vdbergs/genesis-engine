@@ -1,6 +1,8 @@
 /** `genesis laya report`: agreement between Laya and the cloud shadow, per decision kind, from the saved rows. */
 
 import { existsSync } from 'node:fs';
+import { loadConfig, saveConfigPatch } from '../config/index.js';
+import { checkLiveGate, DEFAULT_LIVE_MIN_AGREEMENT, DEFAULT_LIVE_MIN_SAMPLES } from '../dispatcher/live-gate.js';
 import { ShadowStore, type ShadowKind, type ShadowRow } from '../dispatcher/shadow.js';
 
 const KINDS: ShadowKind[] = ['triage', 'routing', 'pass_fail'];
@@ -187,4 +189,61 @@ export function runLayaReport(
   } else {
     printLayaReport(report, out);
   }
+}
+
+/** `genesis laya mode <shadow|live>`; going live is refused unless the shadow report clears the gate. */
+export function runLayaMode(
+  mode: string | undefined,
+  configPath: string,
+  dbPath: string,
+  out: (line: string) => void,
+): void {
+  if (mode !== 'shadow' && mode !== 'live') {
+    out('usage: genesis laya mode <shadow|live>');
+    process.exitCode = 1;
+    return;
+  }
+
+  let config;
+  try {
+    config = loadConfig(configPath);
+  } catch (error) {
+    out(`Cannot read the config: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (!config.local.laya) {
+    out('local.laya is not set up in the config');
+    process.exitCode = 1;
+    return;
+  }
+
+  if (mode === 'live') {
+    let rows: ShadowRow[] = [];
+    if (existsSync(dbPath)) {
+      const store = new ShadowStore(dbPath);
+      try {
+        rows = store.rows();
+      } finally {
+        store.close();
+      }
+    }
+    const gate = checkLiveGate(buildLayaReport(rows), {
+      min_agreement: config.local.laya.live_min_agreement ?? DEFAULT_LIVE_MIN_AGREEMENT,
+      min_samples: config.local.laya.live_min_samples ?? DEFAULT_LIVE_MIN_SAMPLES,
+    });
+    if (!gate.ok) {
+      out(`Not switching triage to live: ${gate.message}`);
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  const result = saveConfigPatch(configPath, { changes: { local: { laya: { triage_mode: mode } } } });
+  if (!result.ok) {
+    out(`Could not save the config: ${result.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`);
+    process.exitCode = 1;
+    return;
+  }
+  out(`Triage mode is now ${mode}`);
 }

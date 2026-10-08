@@ -9,6 +9,8 @@ import type { GitHubIssue } from '../github/types.js';
 import { LocalSystemOneProvider, type LayaDecider } from '../providers/local-systemone.js';
 import { createModelClient } from '../providers/client-factory.js';
 import { ProviderError } from '../providers/types.js';
+import { buildLayaReport } from '../commands/laya.js';
+import { checkLiveGate, DEFAULT_LIVE_MIN_AGREEMENT, DEFAULT_LIVE_MIN_SAMPLES } from './live-gate.js';
 import { RuleClassifier, type IssueClassification, type IssueClassifier } from './classify.js';
 import {
   CloudShadowDecider,
@@ -16,6 +18,7 @@ import {
   ShadowStore,
   type CloudAnswer,
   type CloudDecider,
+  type LiveSink,
   type ShadowRow,
   type ShadowSink,
 } from './shadow.js';
@@ -32,7 +35,7 @@ export type LayaReading =
 export interface TriageResult {
   size: IssueClassification['size'];
   risky: boolean;
-  decidedBy: 'laya' | 'rules';
+  decidedBy: 'laya' | 'rules' | 'cloud';
   rules: { size: IssueClassification['size']; risky: boolean };
   laya: LayaReading;
 }
@@ -41,6 +44,8 @@ export interface TriageOptions {
   classifier: IssueClassifier;
   laya?: { decider: LayaDecider; settings: LayaConfig };
   shadow?: { cloud: CloudDecider; sink: ShadowSink };
+  /** Live mode: Laya's answer decides, the cloud is the fallback, and each decision is logged. */
+  live?: { cloud: CloudDecider; log: LiveSink };
 }
 
 interface TimedCloud {
@@ -69,7 +74,7 @@ export async function triageIssue(issue: GitHubIssue, options: TriageOptions): P
   }
 
   const { decider, settings } = options.laya;
-  const cloudRun = options.shadow ? askCloud(options.shadow.cloud, ticketText(issue)) : undefined;
+  const cloudRun = options.shadow && !options.live ? askCloud(options.shadow.cloud, ticketText(issue)) : undefined;
   const layaStart = performance.now();
   let laya: LayaReading;
   try {
@@ -97,6 +102,10 @@ export async function triageIssue(issue: GitHubIssue, options: TriageOptions): P
   }
   const layaLatencyMs = performance.now() - layaStart;
 
+  if (options.live) {
+    return liveOutcome(issue, laya, ruleAnswer, settings, options.live);
+  }
+
   const outcome: TriageResult =
     laya.status === 'answered' && settings.authoritative
       ? {
@@ -115,6 +124,65 @@ export async function triageIssue(issue: GitHubIssue, options: TriageOptions): P
     });
   }
   return outcome;
+}
+
+async function liveOutcome(
+  issue: GitHubIssue,
+  laya: LayaReading,
+  ruleAnswer: TriageResult['rules'],
+  settings: LayaConfig,
+  live: NonNullable<TriageOptions['live']>,
+): Promise<TriageResult> {
+  const record = (result: TriageResult, reason: string | null): TriageResult => {
+    try {
+      live.log.saveLive({
+        ticketId: issue.number,
+        decidedBy: result.decidedBy,
+        fallback: reason !== null,
+        reason,
+        size: result.size,
+        risky: result.risky,
+      });
+    } catch (error) {
+      console.warn(`Laya live: could not save the decision (${error instanceof Error ? error.message : String(error)})`);
+    }
+    return result;
+  };
+
+  if (laya.status === 'answered') {
+    return record(
+      {
+        size: sizeFromDifficulty(laya.difficulty.score, settings.thresholds),
+        risky: laya.risk.probability >= settings.thresholds.risk_at_or_above,
+        decidedBy: 'laya',
+        rules: ruleAnswer,
+        laya,
+      },
+      null,
+    );
+  }
+
+  const reason = laya.status === 'unavailable' ? laya.reason : 'Laya is not configured';
+  try {
+    const cloud = await live.cloud.decide(ticketText(issue));
+    return record(
+      {
+        size: sizeFromDifficulty(cloud.score, settings.thresholds),
+        risky: cloud.risky,
+        decidedBy: 'cloud',
+        rules: ruleAnswer,
+        laya,
+      },
+      reason,
+    );
+  } catch (error) {
+    const cloudError = error instanceof Error ? error.message : String(error);
+    console.warn(`Laya live: cloud fallback failed (${cloudError}); the rules decide`);
+    return record(
+      { ...ruleAnswer, decidedBy: 'rules', rules: ruleAnswer, laya },
+      `${reason}; cloud failed: ${cloudError}`,
+    );
+  }
 }
 
 /** Never rejects: a failed cloud call is recorded as missing rather than failing triage. */
@@ -176,11 +244,35 @@ export function createTriage(config: GenesisConfig, options: CreateTriageOptions
   );
   const layaSettings = config.local.laya;
   const laya = layaSettings ? { decider: new LocalSystemOneProvider(layaSettings), settings: layaSettings } : undefined;
-  const shadow =
-    layaSettings?.shadow === true
-      ? openShadow(config, layaSettings, options.shadowDbPath ?? defaultShadowDbPath())
-      : undefined;
-  return (issue) => triageIssue(issue, { classifier, laya, shadow });
+  const dbPath = options.shadowDbPath ?? defaultShadowDbPath();
+  const live = layaSettings?.triage_mode === 'live' ? openLive(config, layaSettings, dbPath) : undefined;
+  const shadow = layaSettings?.shadow === true && !live ? openShadow(config, layaSettings, dbPath) : undefined;
+  return (issue) => triageIssue(issue, { classifier, laya, shadow, live });
+}
+
+/**
+ * Live triage, if the gate still holds. Config can be edited by hand or in the config panel, so the gate is
+ * checked here too; when it fails, triage stays in shadow mode. The cloud decider is always built: it is the fallback.
+ */
+function openLive(config: GenesisConfig, settings: LayaConfig, dbPath: string): TriageOptions['live'] | undefined {
+  let store: ShadowStore;
+  try {
+    store = new ShadowStore(dbPath);
+  } catch (error) {
+    console.warn(`Laya triage stays in shadow mode: cannot open ${dbPath} (${error instanceof Error ? error.message : String(error)})`);
+    return undefined;
+  }
+  const gate = checkLiveGate(buildLayaReport(store.rows()), {
+    min_agreement: settings.live_min_agreement ?? DEFAULT_LIVE_MIN_AGREEMENT,
+    min_samples: settings.live_min_samples ?? DEFAULT_LIVE_MIN_SAMPLES,
+  });
+  if (!gate.ok) {
+    store.close();
+    console.warn(`Laya triage stays in shadow mode: ${gate.message}`);
+    return undefined;
+  }
+  const client = createModelClient('claude', config.compression);
+  return { cloud: new CloudShadowDecider(client, config.models.sonnet.id, settings.timeout_ms), log: store };
 }
 
 function openShadow(

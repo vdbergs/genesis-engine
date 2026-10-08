@@ -1,13 +1,13 @@
 /** Tests for `genesis laya report`: per-kind agreement rates, disagreements, filters and JSON from a seeded table. */
 
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as clientFactory from '../providers/client-factory.js';
 import { ShadowStore, type ShadowKind, type ShadowRow } from '../dispatcher/shadow.js';
-import { parseLayaReportArgs, runLayaReport, type LayaReportOptions } from './laya.js';
+import { parseLayaReportArgs, runLayaMode, runLayaReport, type LayaReportOptions } from './laya.js';
 
 vi.mock('../providers/client-factory.js', () => ({
   createLocalModelClient: vi.fn(),
@@ -209,5 +209,53 @@ describe('genesis laya report', () => {
     expect(parseLayaReportArgs(['--last', 'x'])).toBeUndefined();
     expect(parseLayaReportArgs(['--since'])).toBeUndefined();
     expect(parseLayaReportArgs(['--bogus'])).toBeUndefined();
+  });
+});
+
+describe('runLayaMode', () => {
+  const shipped = readFileSync(join(process.cwd(), 'genesis.config.yaml'), 'utf8');
+
+  function setup(samples: number, agreed: number): { configPath: string; dbPath: string; lines: string[] } {
+    const rows = Array.from({ length: samples }, (_, i) => row(i + 1, i < agreed, 'triage', '2026-10-01T00:00:00Z'));
+    const configPath = join(mkdtempSync(join(tmpdir(), 'laya-mode-')), 'genesis.config.yaml');
+    writeFileSync(configPath, shipped);
+    return { configPath, dbPath: seed(rows), lines: [] };
+  }
+
+  afterEach(() => {
+    process.exitCode = undefined;
+  });
+
+  it('refuses live below the agreement threshold, giving the rate and the threshold', () => {
+    const { configPath, dbPath, lines } = setup(100, 80);
+    runLayaMode('live', configPath, dbPath, (line) => lines.push(line));
+    expect(lines.join(' ')).toMatch(/80\.0%.*90\.0%/);
+    expect(process.exitCode).toBe(1);
+    expect(readFileSync(configPath, 'utf8')).toBe(shipped);
+  });
+
+  it('refuses live with too few samples even at 100% agreement', () => {
+    const { configPath, dbPath, lines } = setup(10, 10);
+    runLayaMode('live', configPath, dbPath, (line) => lines.push(line));
+    expect(lines.join(' ')).toMatch(/10 samples.*50/);
+    expect(process.exitCode).toBe(1);
+    expect(readFileSync(configPath, 'utf8')).toBe(shipped);
+  });
+
+  it('writes live when the gate passes, and shadow always switches back', () => {
+    const { configPath, dbPath, lines } = setup(50, 50);
+    runLayaMode('live', configPath, dbPath, (line) => lines.push(line));
+    expect(process.exitCode).toBeUndefined();
+    expect(readFileSync(configPath, 'utf8')).toMatch(/triage_mode: live/);
+
+    runLayaMode('shadow', configPath, join(tmpdir(), 'no-such-laya.db'), (line) => lines.push(line));
+    expect(readFileSync(configPath, 'utf8')).toMatch(/triage_mode: shadow/);
+  });
+
+  it('rejects an unknown mode', () => {
+    const { configPath, dbPath, lines } = setup(1, 1);
+    runLayaMode('maybe', configPath, dbPath, (line) => lines.push(line));
+    expect(lines[0]).toMatch(/usage/);
+    expect(process.exitCode).toBe(1);
   });
 });

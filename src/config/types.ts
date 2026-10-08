@@ -276,6 +276,12 @@ export interface LayaConfig {
   authoritative: boolean;
   /** When true, each triage also asks the cloud model via Headroom and saves both answers; informational only. */
   shadow?: boolean;
+  /** `shadow` (default): the cloud model's triage counts. `live`: Laya's counts, and the cloud is the fallback. */
+  triage_mode?: 'shadow' | 'live';
+  /** Triage agreement (0 to 1) the shadow report must show before `live` is allowed; default 0.9. */
+  live_min_agreement?: number;
+  /** Triage samples the shadow report must hold before `live` is allowed; default 50. */
+  live_min_samples?: number;
   /** Routing and pass/fail decisions, each behind its own switch; both off by default. */
   roles?: { routing: boolean; pass_fail: boolean };
   thresholds: LayaThresholds;

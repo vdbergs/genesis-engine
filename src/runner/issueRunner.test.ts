@@ -12,7 +12,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { FakeGitHub, type FakeGitHubSeed } from '../github/fake.js';
+import { testConfig } from '../config/test-config.js';
+import { ShadowStore } from '../dispatcher/shadow.js';
+import { createTriage } from '../dispatcher/triage.js';
+import { FakeGitHub,type FakeGitHubSeed } from '../github/fake.js';
 import type { CheckState, GitHubIssue, PullRequestChecksStatus } from '../github/types.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import type { ModelRequest, ModelResponse } from '../providers/types.js';
@@ -231,6 +234,7 @@ function setupFixture(issue: { title: string; body: string; labels?: string[] } 
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   for (const fixture of fixtures.splice(0)) {
     rmSync(fixture.workspace.root, { recursive: true, force: true });
   }
@@ -421,6 +425,57 @@ describe('runIssue', () => {
         laya: expect.objectContaining({ status: 'answered' }),
       }),
     );
+  });
+
+  it('in live triage mode, starts from Laya\'s size and risk and never calls the cloud', async () => {
+    const dbPath = path.join(mkdtempSync(path.join(tmpdir(), 'laya-live-run-')), 'laya-shadow.db');
+    const store = new ShadowStore(dbPath);
+    for (let i = 1; i <= 5; i++) {
+      store.save({
+        ticketId: i, layaSize: 'small', layaRisky: false, layaLatencyMs: 1,
+        cloudSize: 'small', cloudRisky: false, cloudLatencyMs: 1, cloudStatus: 'answered', agreed: true,
+      });
+    }
+    store.close();
+    const layaConfig = testConfig();
+    layaConfig.local.laya = {
+      ...layaConfig.local.laya!,
+      triage_mode: 'live',
+      live_min_samples: 5,
+      thresholds: { small_below: 0.3, large_at_or_above: 0.7, risk_at_or_above: 0.5 },
+    };
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        urls.push(String(url));
+        const kind = (JSON.parse(String(init?.body)) as { kind: string }).kind;
+        return new Response(
+          JSON.stringify(kind === 'score' ? { kind: 'score', score: 0.9, probability: 0.9 } : { kind: 'noul', probability: 0.8 }),
+          { status: 200 },
+        );
+      }),
+    );
+    const fixture = setupFixture({ title: 'Tidy a comment', body: 'Fix a typo in a comment' });
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const events: Event[] = [];
+
+    await fixture.run({
+      triage: createTriage(layaConfig, { shadowDbPath: dbPath }),
+      eventLog: { record: (event) => events.push(event) },
+      factory: 'test/repo',
+    });
+
+    expect(events).toContainEqual(
+      expect.objectContaining({ kind: 'dispatch_decision', issue: 1, size: 'large', risky: true, decidedBy: 'laya' }),
+    );
+    expect(workerRequests(fixture.provider)[0]?.model).not.toBe('gemma');
+    expect(urls.every((url) => url.includes('/v1/systemone'))).toBe(true);
+    const check = new ShadowStore(dbPath);
+    expect(check.liveDecisions()).toEqual([
+      expect.objectContaining({ ticketId: 1, decidedBy: 'laya', fallback: false, size: 'large', risky: true }),
+    ]);
+    check.close();
   });
 
   describe('Laya routing and pass/fail', () => {

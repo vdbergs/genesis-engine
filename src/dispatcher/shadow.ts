@@ -45,6 +45,22 @@ export interface ShadowSink {
   save(row: ShadowRow): void;
 }
 
+/** One live triage decision; `fallback` is true when Laya failed and the cloud (or the rules) decided. */
+export interface LiveRecord {
+  ticketId: number;
+  decidedBy: 'laya' | 'cloud' | 'rules';
+  fallback: boolean;
+  /** Why Laya was passed over; null when Laya decided. */
+  reason: string | null;
+  size: Size;
+  risky: boolean;
+  createdAt?: string;
+}
+
+export interface LiveSink {
+  saveLive(record: LiveRecord): void;
+}
+
 const QUESTION =
   'Answer with only JSON and no other text: {"score": <number from 0 (trivial) to 1 (very hard) for how hard this change is to make>, "risky": <true if the change touches authentication, payments, data migrations or deleting data, otherwise false>}';
 
@@ -111,7 +127,7 @@ export function defaultShadowDbPath(): string {
   return join(homedir(), '.genesis', 'state', 'laya-shadow.db');
 }
 
-export class ShadowStore implements ShadowSink {
+export class ShadowStore implements ShadowSink, LiveSink {
   private readonly db: DatabaseSync;
 
   constructor(dbPath: string) {
@@ -136,6 +152,18 @@ export class ShadowStore implements ShadowSink {
     if (!columns.some((column) => column.name === 'kind')) {
       this.db.exec(`ALTER TABLE laya_shadow ADD COLUMN kind TEXT NOT NULL DEFAULT 'triage'`);
     }
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS laya_live (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ticket_id INTEGER NOT NULL,
+        decided_by TEXT NOT NULL CHECK (decided_by IN ('laya', 'cloud', 'rules')),
+        fallback INTEGER NOT NULL,
+        reason TEXT,
+        size TEXT NOT NULL,
+        risky INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    `);
   }
 
   save(row: ShadowRow): void {
@@ -158,6 +186,47 @@ export class ShadowStore implements ShadowSink {
         row.createdAt ?? new Date().toISOString(),
         row.kind ?? 'triage',
       );
+  }
+
+  saveLive(record: LiveRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO laya_live (ticket_id, decided_by, fallback, reason, size, risky, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        record.ticketId,
+        record.decidedBy,
+        Number(record.fallback),
+        record.reason,
+        record.size,
+        Number(record.risky),
+        record.createdAt ?? new Date().toISOString(),
+      );
+  }
+
+  /** Live decisions in the order saved, fallbacks included. */
+  liveDecisions(): LiveRecord[] {
+    const found = this.db
+      .prepare('SELECT ticket_id, decided_by, fallback, reason, size, risky, created_at FROM laya_live ORDER BY id')
+      .all() as unknown as {
+      ticket_id: number;
+      decided_by: LiveRecord['decidedBy'];
+      fallback: number;
+      reason: string | null;
+      size: Size;
+      risky: number;
+      created_at: string;
+    }[];
+    return found.map((row) => ({
+      ticketId: row.ticket_id,
+      decidedBy: row.decided_by,
+      fallback: row.fallback === 1,
+      reason: row.reason,
+      size: row.size,
+      risky: row.risky === 1,
+      createdAt: row.created_at,
+    }));
   }
 
   rows(): ShadowRow[] {

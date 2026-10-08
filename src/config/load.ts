@@ -201,6 +201,9 @@ const layaSchema = z.object({
   timeout_ms: positiveInt('local.laya.timeout_ms'),
   authoritative: z.boolean({ error: 'local.laya.authoritative must be true or false' }),
   shadow: z.boolean({ error: 'local.laya.shadow must be true or false' }).default(false),
+  triage_mode: z.enum(['shadow', 'live'], { error: 'local.laya.triage_mode must be "shadow" or "live"' }).default('shadow'),
+  live_min_agreement: fractionSchema('local.laya.live_min_agreement').default(0.9),
+  live_min_samples: positiveInt('local.laya.live_min_samples').default(50),
   roles: z
     .object({
       routing: z.boolean({ error: 'local.laya.roles.routing must be true or false' }),

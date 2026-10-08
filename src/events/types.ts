@@ -184,7 +184,7 @@ export interface DispatchDecisionEvent {
   issue: number;
   size: 'small' | 'normal' | 'large';
   risky: boolean;
-  decidedBy: 'laya' | 'rules';
+  decidedBy: 'laya' | 'rules' | 'cloud';
   rules: { size: 'small' | 'normal' | 'large'; risky: boolean };
   laya: LayaReading;
   timestamp: number;

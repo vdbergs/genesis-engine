@@ -81,6 +81,7 @@ const OLLAMA_TIMEOUT_MS = 2000;
  */
 export async function checkLocalModels(config: GenesisConfig, fetchFn: typeof fetch = fetch): Promise<CheckResult> {
   const { ollamaUrl } = createLocalModelClient(config.local);
+  const triage = `triage: ${config.local.laya?.triage_mode ?? 'shadow'}`;
   const ids = Object.values(config.models)
     .filter((model) => model.provider === 'ollama')
     .map((model) => model.id);
@@ -93,13 +94,13 @@ export async function checkLocalModels(config: GenesisConfig, fetchFn: typeof fe
     const body = (await response.json()) as { models?: { name: string }[] };
     pulled = new Set((body.models ?? []).map((model) => model.name));
   } catch {
-    return { ok: true, warn: true, message: `ollama not responding: ${ollamaUrl}` };
+    return { ok: true, warn: true, message: `ollama not responding: ${ollamaUrl}, ${triage}` };
   }
   const missing = ids.filter((id) => !pulled.has(id));
   if (missing.length > 0) {
-    return { ok: true, warn: true, message: `ollama models missing: ${missing.join(', ')} (run ollama pull)` };
+    return { ok: true, warn: true, message: `ollama models missing: ${missing.join(', ')} (run ollama pull), ${triage}` };
   }
-  return { ok: true, message: `ollama reachable: ${ollamaUrl}, models present: ${ids.join(', ')}` };
+  return { ok: true, message: `ollama reachable: ${ollamaUrl}, models present: ${ids.join(', ')}, ${triage}` };
 }
 
 /** Ask Claude Code who is logged in, without sending a model request. */
