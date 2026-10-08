@@ -50,7 +50,8 @@ GitHub Actions is switched off (the workflows only run when started by hand); ev
 
 | Role | Model | Jobs |
 |---|---|---|
-| CEO, and every review | **Opus 5.5** | Planning, CEO chat, plan reviewer, code reviewer, critic, Chief Engineer |
+| CEO and plan review | **Opus 5.5** | Planning, CEO chat, plan reviewer, Chief Engineer |
+| Code review | **Sonnet 5.5** | Code reviewer and critic (owner, 2026-10-08: Sonnet reviews while 4 tickets run at once) |
 | Lead engineer | **Sonnet 5.5** | Edits, code logic, writing and running the test harnesses. The ladder: Sonnet, then Opus as the rescue, then needs-you. |
 | Swarm | **Haiku 5.5** (since 2026-10-08) | "Scouts" the lead engineer launches in parallel through the Agent tool: AST and structure mapping, grep scans, reading API docs and types. Read-only. |
 | Quick decisions | **Laya** (local stand-in for TypeSafe's Jev) | Triage, routing, pass/fail and safety checks: decisions with probabilities, no text. Not wired yet. |
