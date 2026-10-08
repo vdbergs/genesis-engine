@@ -8,7 +8,10 @@
 
 import * as THREE from 'three';
 import type { Factory, Usage, WorldEvent } from '@world/types';
+import type { BoardData } from '../data/board-api';
 import type { VisitState } from './visits';
+import { commuterWants, CommuterTracker, roadGraph, type CommuterState } from './commuters';
+import { CommutersMesh } from './greybox/commuter';
 import { placeFactories, type FactoryPlacement } from './layout';
 import { planTown, townRadius, type Airfield, type TownProp } from './town';
 import { FlightDirector, type FlightView } from './flights';
@@ -49,6 +52,13 @@ export class WorldManager extends EventTarget {
   private flightView: FlightView = this.flights.view(0);
   private latest = new Map<string, Factory>();
   private slots = new Map<string, number>();
+  private placements: FactoryPlacement[] = [];
+  private board: BoardData | null = null;
+  private readonly commuters = new CommuterTracker(roadGraph({ roads: [] }));
+  /** Greybox only: the painterly town has no commuters. */
+  private readonly commutersMesh: CommutersMesh | null;
+  private commutersKey = '';
+  private lastUpdateMs: number | null = null;
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
   private readonly plateWorld = new THREE.Vector3();
@@ -71,6 +81,8 @@ export class WorldManager extends EventTarget {
     this.warehouseAsset = getSlot('warehouse', style)({});
     this.planeAsset = getSlot('vehicle.plane', style)({});
     scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object);
+    this.commutersMesh = style === 'greybox' ? new CommutersMesh() : null;
+    if (this.commutersMesh) scene.add(this.commutersMesh.group);
     this.detach = this.listen();
   }
 
@@ -84,8 +96,10 @@ export class WorldManager extends EventTarget {
     }
     const placements = placeFactories([...byId.keys()], this.slots);
     this.slots = new Map(placements.map((p) => [p.factoryId, p.slot]));
+    this.placements = placements;
     this.rebuildProps(placements);
     this.placeAirfield(placements);
+    this.syncCommuters();
     for (const { factoryId, position } of placements) {
       const factory = byId.get(factoryId)!;
       const existing = this.factories.get(factoryId)?.mesh;
@@ -107,6 +121,17 @@ export class WorldManager extends EventTarget {
       this.factories.set(factoryId, asset);
       this.scene.add(asset.object);
     }
+  }
+
+  /** The local board: a worker heads back to HQ once its ticket leaves In progress. */
+  setBoard(board: BoardData | null): void {
+    this.board = board;
+    this.syncCommuters();
+  }
+
+  /** Every worker walking between HQ and the factories, for QA. */
+  get commuterStates(): CommuterState[] {
+    return this.commuters.states();
   }
 
   setUsage(usage: Usage | null): void {
@@ -147,6 +172,11 @@ export class WorldManager extends EventTarget {
   update(timeMs: number): void {
     this.hqAsset.update([...this.latest.values()], timeMs);
     this.updateAirfield(timeMs);
+    // A long pause (a hidden tab) should not teleport anyone.
+    const dt = this.lastUpdateMs === null ? 0 : Math.min(Math.max(timeMs - this.lastUpdateMs, 0), 250);
+    this.lastUpdateMs = timeMs;
+    this.commuters.step(dt);
+    this.commutersMesh?.update(this.commuters.states(), timeMs);
     for (const [id, { mesh, update }] of this.factories) {
       update(this.latest.get(id), timeMs);
       mesh.setPlateDistance(
@@ -267,6 +297,22 @@ export class WorldManager extends EventTarget {
     plane.rotation.set(-0.3 * Math.min(1, view.altitude / 10), strip.yaw, 0, 'YXZ');
   }
 
+  /** Workers for the active build sessions, on roads rebuilt when a slot changes. */
+  private syncCommuters(): void {
+    if (!this.commutersMesh) return;
+    const key = this.placements
+      .map((p) => `${p.factoryId}:${p.slot}`)
+      .sort()
+      .join('|');
+    if (key !== this.commutersKey) {
+      this.commutersKey = key;
+      this.commuters.graph = roadGraph(planTown(this.placements));
+    }
+    const wants = commuterWants([...this.latest.values()], this.board, this.placements, this.commuters.graph);
+    this.commuters.sync(wants);
+    this.commutersMesh.update(this.commuters.states());
+  }
+
   /** Greybox street furniture: lamps along the roads and trees round the town, rebuilt when a slot changes. */
   private rebuildProps(placements: readonly FactoryPlacement[]): void {
     if (this.style !== 'greybox') return;
@@ -307,6 +353,7 @@ export class WorldManager extends EventTarget {
       asset.dispose();
     }
     this.props = [];
+    this.commutersMesh?.dispose();
     for (const id of [...this.factories.keys()]) this.remove(id);
     this.scene.remove(this.hqAsset.object, this.strip);
     this.warehouseAsset.dispose();

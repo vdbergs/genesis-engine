@@ -361,6 +361,25 @@ describe('WorldManager', () => {
     expect(world.factory('a/one')!.highlight.level).toBe(HIGHLIGHT.none);
   });
 
+  it('adds a capsule per active worker, drops it when the session ends and on dispose', () => {
+    const { scene, world } = setup();
+    const worker = { ...busy.zones[0]!.agents[0]!, id: 'w1', role: 'worker' as const, currentIssue: 7 };
+    world.sync([factory('a/one', { zones: [{ id: 'main', agents: [worker] }] })]);
+    world.update(0);
+    world.update(500);
+    const group = scene.getObjectByName('commuters')!;
+    expect(world.commuterStates.map((s) => s.key)).toEqual(['a/one:w1']);
+    expect(group.children).toHaveLength(1);
+    expect(Math.hypot(world.commuterStates[0]!.x, world.commuterStates[0]!.z)).toBeGreaterThan(0);
+
+    world.sync([factory('a/one', { zones: [{ id: 'main', agents: [] }] })]);
+    world.update(516);
+    expect(world.commuterStates).toEqual([]);
+    expect(group.children).toHaveLength(0);
+    world.dispose();
+    expect(group.parent).toBeNull();
+  });
+
   it('removes everything on dispose', () => {
     const { scene, world } = setup();
     world.sync([factory('a/one'), factory('a/two')]);

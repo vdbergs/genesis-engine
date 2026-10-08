@@ -262,9 +262,29 @@ const unsubscribeWorld = [
   worldData.store.subscribe('events', ringOnAlert),
   worldData.store.subscribe('events', sendCrew),
 ];
+// The board says which tickets are still being built: their workers stay at the factory.
+// Re-read it every few seconds and soon after a live event (a pick, a verdict) moves a card.
+const syncBoard = (): void => {
+  worldData.board.board().then(
+    (board) => worldManager.setBoard(board),
+    () => {},
+  );
+};
+const boardTimer = setInterval(syncBoard, 5000);
+let worldBoardNudge: ReturnType<typeof setTimeout> | null = null;
+unsubscribeWorld.push(
+  worldData.store.subscribe('events', () => {
+    if (worldBoardNudge) return;
+    worldBoardNudge = setTimeout(() => {
+      worldBoardNudge = null;
+      syncBoard();
+    }, 300);
+  }),
+);
 syncFactories();
 syncUsage();
 syncProxy();
+syncBoard();
 
 const genesis: GenesisStats = {
   frames: 0,
@@ -338,6 +358,8 @@ import.meta.hot?.dispose(() => {
   renderer.setAnimationLoop(null);
   document.removeEventListener('visibilitychange', onVisibility);
   unsubscribeWorld.forEach((off) => off());
+  clearInterval(boardTimer);
+  if (worldBoardNudge) clearTimeout(worldBoardNudge);
   worldData.stop();
   window.removeEventListener('resize', resize);
   controls.dispose();
