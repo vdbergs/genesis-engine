@@ -9,7 +9,7 @@ import type { Notifier } from '../notify/index.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { RoleAssignment } from '../config/types.js';
 import type { WorkerFn, IssueWorkspace } from '../runner/issueRunner.js';
-import { STATE_LABELS } from '../runner/issueRunner.js';
+import { conflictNote, STATE_LABELS } from '../runner/issueRunner.js';
 import { MAX_FIX_FILES, type ChiefEngineerActions, type PrState } from './index.js';
 import { issueOfPr, NEEDS_YOU_LABEL, QA_LABELS } from './snapshot.js';
 
@@ -35,6 +35,8 @@ export interface ChiefEngineerActionsOptions {
   reserved: Set<number>;
   /** Where advisory lines go; defaults to the console like the rest of `genesis run`. */
   log?: (line: string) => void;
+  /** True on the local board: the branch is brought up to date by the worker merging the local main. */
+  local?: boolean;
 }
 
 /** Labels that mean Genesis is working an issue; clearing them requeues it. */
@@ -82,6 +84,7 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
     isActive,
     reserved,
     log = console.log,
+    local = false,
   } = options;
 
   /**
@@ -159,6 +162,19 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
     },
 
     async updateBranch(pr) {
+      if (local) {
+        // The local board cannot update a branch; the worker merges the local main. Hand the issue
+        // back to the run loop so a worker runs again, as requeueQa does; the cooldown stops repeats.
+        const open = (await github.listOpenPullRequests()).find((candidate) => candidate.number === pr);
+        const target = open === undefined ? undefined : issueOfPr(open);
+        if (open === undefined || target === undefined) throw new Error(`PR #${pr} has no issue to send back`);
+        if (isActive(target)) throw new Error(`issue #${target} is being worked by the run loop; not requeueing it`);
+        if (reserved.has(target)) throw new Error(`issue #${target} is being fixed; not requeueing it`);
+        await github.comment(pr, `**Chief Engineer:** ${conflictNote(pr,open.base || 'main', true)}`);
+        for (const label of Object.values(QA_LABELS)) await github.removeLabel(pr, label);
+        await requeue(target);
+        return;
+      }
       await github.updatePullRequestBranch(pr);
     },
 

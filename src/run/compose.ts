@@ -283,6 +283,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
         github,
         notifier,
         factoryId,
+        local,
         workspace: new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees'), local }),
         worker: chooseWorker(config, gate),
         provider,
@@ -298,7 +299,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     });
     chiefEngineer = createChiefEngineerSchedule({
       engineer,
-      snapshot: () => buildSnapshot({ github, inFlight: () => runLoop.inFlight(), activity }),
+      snapshot: () => buildSnapshot({ github, inFlight: () => runLoop.inFlight(), activity, local }),
     });
 
     // CEO: plans automatically when the queue runs low (real runs only)

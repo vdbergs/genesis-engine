@@ -28,7 +28,7 @@ let notifier: FakeNotifier;
 let approvals: Approvals;
 let logs: string[];
 
-function setup(policy: ApprovalsConfig = DEFAULT_APPROVALS) {
+function setup(policy: ApprovalsConfig = DEFAULT_APPROVALS, local = false) {
   approvals = new Approvals({
     policy: new ApprovalPolicy(policy, ['test']),
     store: new ApprovalStore({ stateDir: dir }),
@@ -57,12 +57,13 @@ function setup(policy: ApprovalsConfig = DEFAULT_APPROVALS) {
       role: { model: 'opus', effort: 'medium' },
       isActive: () => false,
       reserved: new Set(),
+      local,
     }),
     ledger: new TokenLedger(),
   });
   return createChiefEngineerSchedule({
     engineer,
-    snapshot: () => buildSnapshot({ github, inFlight: () => [] }),
+    snapshot: () => buildSnapshot({ github, inFlight: () => [], local }),
     log: (line) => logs.push(line),
   });
 }
@@ -175,6 +176,32 @@ describe('Chief Engineer wiring', () => {
     const snapshot = await buildSnapshot({ github, inFlight: () => [] });
 
     expect(snapshot.prs).toMatchObject([{ number: pr, ci: 'failure', ciCause: 'other' }]);
+  });
+
+  it('treats a conflicting local PR as branch drift, not red CI', async () => {
+    const pr = await openPr([], []);
+    github.setPullRequestChecks(pr, { state: 'pending', total: 0, succeeded: 0, failed: 0, pending: 0, conflicted: true });
+
+    const snapshot = await buildSnapshot({ github, inFlight: () => [], local: true });
+
+    expect(snapshot.prs).toMatchObject([{ number: pr, ci: 'failure', ciCause: 'drift' }]);
+  });
+
+  it('tells the worker of a conflicting local PR to merge the local main, never updating the branch', async () => {
+    const pr = await openPr();
+    github.setPullRequestChecks(pr, { state: 'pending', total: 0, succeeded: 0, failed: 0, pending: 0, conflicted: true });
+    const schedule = setup(DEFAULT_APPROVALS, true);
+
+    await schedule.wake();
+
+    expect(logs[0]).toContain('update_branch [done]');
+    expect(await issueLabels()).toEqual([]);
+    const comments = github.getComments(pr);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toContain(`PR #${pr} has merge conflicts with main`);
+    expect(comments[0]).toContain('git merge main');
+    expect(comments[0]).not.toContain('git fetch origin');
+    expect(github.getUpdatedBranches()).toEqual([]);
   });
 
   it('leaves a PR alone when its issue is with the owner', async () => {

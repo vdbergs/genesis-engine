@@ -76,11 +76,13 @@ export interface SnapshotSourceOptions {
   inFlight: () => Array<{ issue: number; startedAt: number }>;
   /** Last progress (epoch ms) per running issue; falls back to the run's start. */
   activity?: ReadonlyMap<number, number>;
+  /** True on the local board, where a conflict means the base moved on, not that CI failed. */
+  local?: boolean;
 }
 
 /** Build the snapshot for one wake-up. */
 export async function buildSnapshot(options: SnapshotSourceOptions): Promise<Snapshot> {
-  const { github, inFlight, activity } = options;
+  const { github, inFlight, activity, local = false } = options;
   const running = inFlight();
   const busy = new Set(running.map((run) => run.issue));
   const issues = await github.listOpenIssues();
@@ -96,9 +98,10 @@ export async function buildSnapshot(options: SnapshotSourceOptions): Promise<Sna
     const checks = await github.getPullRequestChecks(pr.number);
     const state: PrState = { number: pr.number, branch: pr.head, issue, qa: qaOf(pr.labels, issueLabels), ci: checks.state };
     if (checks.conflicted) {
-      // GitHub runs no CI on a conflicting PR; only the author can resolve it.
+      // GitHub runs no CI on a conflicting PR; only the author can resolve it. On the
+      // local board the base is stale, so the worker merges the local main.
       state.ci = 'failure';
-      state.ciCause = 'other';
+      state.ciCause = local ? 'drift' : 'other';
     } else if (checks.state === 'failure') {
       state.ciCause = classifyCiFailure(await github.getFailedCheckLog(pr.number));
     }
