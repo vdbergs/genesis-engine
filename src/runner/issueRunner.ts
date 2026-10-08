@@ -10,6 +10,17 @@
  * and merges; failing or never-resolving checks count as a rejected round.
  * Stop requests and usage caps come in through `stop` and `guard`.
  *
+ * Notes: each judge (reviewer, critic) has its own open blocking notes, the notes of
+ * its last reject; its next verdict replaces them (an approve clears them). A judge
+ * sees only its own open notes. Process reasons (turn limit, no changes, browser tests,
+ * verify, conflict) go to the worker for the next round only. Followups (non-blocking)
+ * go to the worker as optional advice and are posted once on the ticket when it merges.
+ *
+ * Merge conflicts after both approvals are Genesis's job: it merges the base into the
+ * branch itself (regenerating a conflicting docs/legacy-inventory.md), runs the verify
+ * and merges without a new review. Only a real code conflict goes back to the worker,
+ * in a round that does not count on the ladder (at most {@link MAX_CONFLICT_ROUNDS}).
+ *
  * Assumptions (recorded for review):
  * - The worker's test step runs `testCommand` (default: the worker's `test`,
  *   i.e. `npm run test`), which must be in `config.tools.allowed_commands`.
@@ -26,7 +37,7 @@ import { planBrief, planIssue } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
 import type { ModelProvider } from '../providers/types.js';
-import type { CreatedWorktree } from '../git/worktrees.js';
+import type { BaseMergeResult, CreatedWorktree } from '../git/worktrees.js';
 import { RuleClassifier } from '../dispatcher/classify.js';
 import { triageIssue, type TriageFn } from '../dispatcher/triage.js';
 import type { RouteResult } from '../dispatcher/routing.js';
@@ -42,7 +53,7 @@ import {
   type LadderState,
 } from '../escalation/ladder.js';
 import { runWorker, type RunWorkerParams, type WorkerResult } from '../roles/worker.js';
-import { reviewDiff, critique, getEffectiveRole, type Verdict } from '../roles/review.js';
+import { reviewDiff, critique, getEffectiveRole } from '../roles/review.js';
 import { verdictText, type StaffRecorder, type StaffRole, type StaffStarter } from '../staff/index.js';
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
 import { trimNotes } from '../needs-you/trim.js';
@@ -60,7 +71,18 @@ export interface IssueWorkspace {
   push(issueNumber: number): Promise<unknown>;
   diff(issueNumber: number): Promise<string>;
   remove(issueNumber: number, options?: { force?: boolean }): Promise<unknown>;
+  /**
+   * Merge the base branch into the issue's branch (see WorktreeManager.mergeBase).
+   * Absent: a conflicting approved branch goes back to the worker as a counted round.
+   */
+  mergeBase?(issueNumber: number): Promise<BaseMergeResult>;
 }
+
+/**
+ * A reviewer or critic verdict. Derived from the review call so it follows the shape
+ * src/roles/review.ts returns; `followups` (non-blocking advice) may be absent on older replies.
+ */
+type Verdict = Awaited<ReturnType<typeof reviewDiff>> & { followups?: string[] };
 
 /**
  * Runs one worker round. Defaults to {@link runWorker} (tool loop through the
@@ -143,11 +165,11 @@ export interface IssueRunnerResult {
   message: string;
 }
 
-/** Issue state labels the runner moves through. */
-/** Marks a note carried over from an earlier rejected round. */
-const EARLIER_PREFIX = 'Earlier round: ';
-/** Most notes carried into the next round, newest first. */
-const MAX_CARRIED_NOTES = 25;
+/**
+ * Most worker rounds per pick that only fix a merge conflict with the base after both
+ * judges approved; they do not count on the ladder. After that a conflict counts again.
+ */
+export const MAX_CONFLICT_ROUNDS = 3;
 
 /** `genesis:rung-<n>` on an issue: the owner asked to retry it from rung n. */
 export const RETRY_RUNG_LABEL_PREFIX = 'genesis:rung-';
@@ -280,21 +302,51 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   }
 
   let prNumber: number | undefined;
-  let rejectionNotes: string[] = [];
+  // Open blocking notes per judge: the notes of its last reject (an approve clears them).
+  // Each judge sees only its own; the worker sees both.
+  let reviewerOpen: string[] = [];
+  let criticOpen: string[] = [];
+  // Non-blocking followups from each judge's latest verdict: optional advice to the worker.
+  let reviewerFollowups: string[] = [];
+  let criticFollowups: string[] = [];
+  // Followups from approving verdicts, posted once on the ticket when it merges.
+  const approvedFollowups: string[] = [];
+  // Why the last round failed for a process reason (turn limit, no changes, browser tests,
+  // verify, conflict): for the next worker round only, never for the judges.
+  let processNotes: string[] = [];
+  // Worker rounds this pick that only fixed a conflict with the base (not on the ladder).
+  let conflictRounds = 0;
   // The approved plan (or the draft and the reviewer's notes) goes to every worker round.
   let planNote: string | undefined;
 
-  /** Count a failed round on the ladder and carry its notes to the next worker round. */
-  const rejectRound = (model: string, reason: string, notes: string[], turns: number): void => {
+  /** Count a failed round on the ladder (the escalation summary keeps its notes). */
+  const countRound = (model: string, reason: string, notes: string[], turns: number): void => {
     ladderState = onRoundResult(ladderState, { rejected: true, turnsWithoutPass: turns }, ladderConfig);
     recordAttempt(escalationHistory, model, reason, notes);
-    // Keep earlier rounds' notes (marked) after the new ones, so a point raised by the
-    // reviewer is not dropped when the critic rejects the next round for something else.
-    const fresh = notes.length > 0 ? notes : [reason];
-    const earlier = rejectionNotes
-      .map((n) => (n.startsWith(EARLIER_PREFIX) ? n : `${EARLIER_PREFIX}${n}`))
-      .filter((n) => !fresh.includes(n.slice(EARLIER_PREFIX.length)));
-    rejectionNotes = [...fresh, ...earlier].slice(0, MAX_CARRIED_NOTES);
+  };
+
+  /** A round failed for a process reason: count it, and tell only the next worker round why. */
+  const rejectRound = (model: string, reason: string, notes: string[], turns: number): void => {
+    countRound(model, reason, notes, turns);
+    processNotes = notes.length > 0 ? notes : [reason];
+  };
+
+  /** Followups on a verdict (absent on replies that predate them). */
+  const followupsOf = (verdict: Verdict): string[] => (Array.isArray(verdict.followups) ? verdict.followups : []);
+
+  /** Remember an approving verdict's followups for the ticket comment, once each. */
+  const keepFollowups = (verdict: Verdict): void => {
+    for (const f of followupsOf(verdict)) if (!approvedFollowups.includes(f)) approvedFollowups.push(f);
+  };
+
+  /** Run the verify (the worker's test command) in the worktree, e.g. after merging the base. */
+  const runVerify = (): { ok: boolean; output: string } => {
+    const command = testCommand ?? 'test';
+    try {
+      return { ok: true, output: executeTool({ name: 'run_command', input: { command } }, worktree.path, verifyToolsConfig(config.tools, command)) };
+    } catch (error) {
+      return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
+    }
   };
 
   /** Record a verdict event to the event log. */
@@ -304,6 +356,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     verdict: 'approve' | 'reject',
     notes: string[],
     rung: number,
+    followups: string[] = [],
   ): void => {
     if (!eventLog) return;
     eventLog.record({
@@ -316,14 +369,15 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       pass: verdict === 'approve',
       verdict,
       notes: notes.length > 0 ? notes : undefined,
+      followups: followups.length > 0 ? followups : undefined,
       timestamp: Date.now(),
     });
   };
 
   /** Record a progress step (worker round, PR opened, merged, needs-you) to the event log. */
   const recordProgress = (
-    stage: 'worker_round' | 'pr_opened' | 'merged' | 'needs_you',
-    extra: { round?: number; model?: string; pr?: number } = {},
+    stage: 'worker_round' | 'pr_opened' | 'main_merged' | 'merged' | 'needs_you',
+    extra: { round?: number; model?: string; pr?: number; detail?: string } = {},
   ): void => {
     eventLog?.record({ kind: 'run_progress', factory, issue: issue.number, stage, ...extra, timestamp: Date.now() });
   };
@@ -353,6 +407,14 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     }
   };
 
+  /** Comment on the ticket (best effort): what Genesis did that the owner should see. */
+  const comment = async (body: string): Promise<void> => {
+    console.log(`Issue #${issue.number}: ${body.split('\n')[0]}`);
+    await github.comment(issue.number, body).catch((error: unknown) => {
+      console.warn(`Issue #${issue.number}: could not comment on the ticket: ${errorText(error)}`);
+    });
+  };
+
   /** Post a rejection comment on the PR if it exists. */
   const postRejectionComment = async (reason: string, notes: string[]): Promise<void> => {
     if (!prNumber) return;
@@ -371,7 +433,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   };
 
   try {
-    for (let round = 1; round <= MAX_ROUNDS; round++) {
+    rounds: for (let round = 1; round <= MAX_ROUNDS; round++) {
       if (await shouldStop()) {
         return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} stopped before round ${round}` };
       }
@@ -444,6 +506,10 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       const workerSession = startStaff('worker', assignment.model, round);
       workerSession?.line('status', `Started round ${round} on ${assignment.model}`);
+      // Must fix: this round's process reason and both judges' open notes. Followups are optional.
+      const rejectionNotes = [...processNotes, ...prefixNotes('Reviewer', reviewerOpen), ...prefixNotes('Critic', criticOpen)];
+      const followups = [...new Set([...reviewerFollowups, ...criticFollowups])];
+      processNotes = [];
       const workerResult = await worker({
         staff: workerSession,
         issue,
@@ -451,6 +517,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         provider,
         roleConfig: { model: assignment.model, effort: assignment.effort },
         rejectionNotes,
+        ...(followups.length > 0 && { followups }),
         handoffNote: planNote || undefined,
         stop,
         toolsConfig: config.tools,
@@ -543,38 +610,82 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         'reviewer',
         getEffectiveRole(config, 'reviewer', tier).model,
         `Reviewing the diff for #${issue.number} (round ${round})`,
-        () => reviewDiff(issue, diff, provider, config, tier, rejectionNotes),
+        () => reviewDiff(issue, diff, provider, config, tier, reviewerOpen, workerResult.testOutput ?? ''),
       );
-      recordVerdict('reviewer', config.roles.reviewer.model, reviewVerdict.verdict, reviewVerdict.notes, ladderState.rungIndex);
+      recordVerdict('reviewer', config.roles.reviewer.model, reviewVerdict.verdict, reviewVerdict.notes, ladderState.rungIndex, followupsOf(reviewVerdict));
+      // The latest verdict replaces this judge's open notes and followups.
+      reviewerFollowups = followupsOf(reviewVerdict);
       if (reviewVerdict.verdict === 'reject') {
-        const notes = prefixNotes('Reviewer', reviewVerdict.notes);
-        rejectRound(assignment.model, 'reviewer rejected', notes, workerResult.turns);
+        reviewerOpen = reviewVerdict.notes.length > 0 ? [...reviewVerdict.notes] : ['rejected without a reason'];
+        countRound(assignment.model, 'reviewer rejected', prefixNotes('Reviewer', reviewerOpen), workerResult.turns);
         await postRejectionComment('Reviewer rejected the changes', reviewVerdict.notes);
         continue;
       }
+      reviewerOpen = [];
+      keepFollowups(reviewVerdict);
 
       await setStateLabel(github, issue.number, STATE_LABELS.critic);
       const criticVerdict = await judged(
         'critic',
         getEffectiveRole(config, 'critic', tier).model,
         `Checking the diff and test results for #${issue.number} (round ${round})`,
-        () => critique(issue, diff, workerResult.testOutput ?? '', provider, config, tier, rejectionNotes),
+        () => critique(issue, diff, workerResult.testOutput ?? '', provider, config, tier, criticOpen),
       );
-      recordVerdict('critic', config.tiers[tier]?.critic?.model ?? config.roles.critic.model, criticVerdict.verdict, criticVerdict.notes, ladderState.rungIndex);
+      recordVerdict('critic', config.tiers[tier]?.critic?.model ?? config.roles.critic.model, criticVerdict.verdict, criticVerdict.notes, ladderState.rungIndex, followupsOf(criticVerdict));
+      criticFollowups = followupsOf(criticVerdict);
       if (criticVerdict.verdict === 'reject') {
-        const notes = prefixNotes('Critic', criticVerdict.notes);
-        rejectRound(assignment.model, 'critic rejected', notes, workerResult.turns);
+        criticOpen = criticVerdict.notes.length > 0 ? [...criticVerdict.notes] : ['rejected without a reason'];
+        countRound(assignment.model, 'critic rejected', prefixNotes('Critic', criticOpen), workerResult.turns);
         await postRejectionComment('Critic rejected the changes', criticVerdict.notes);
         continue;
       }
+      criticOpen = [];
+      keepFollowups(criticVerdict);
 
       await setStateLabel(github, issue.number, STATE_LABELS.approved);
 
-      const checks = await waitForChecks(github, prNumber, {
-        pollMs: checkPollMs,
-        timeoutMs: checkTimeoutMs,
-        shouldStop,
-      });
+      // Both judges approved: from here a conflict with the base is Genesis's to merge,
+      // once per approval (a clean merge that still reports a conflict falls through).
+      let mergedBase = false;
+      let checks: ChecksResult;
+      for (;;) {
+        checks = await waitForChecks(github, prNumber, {
+          pollMs: checkPollMs,
+          timeoutMs: checkTimeoutMs,
+          shouldStop,
+        });
+        if (checks !== 'conflict' || mergedBase || !worktreeManager.mergeBase) break;
+        mergedBase = true;
+        const merge = await worktreeManager.mergeBase(issue.number).catch(
+          (error: unknown): BaseMergeResult => ({ status: 'conflict', conflicted: [], regenerated: [], detail: `merge failed: ${errorText(error)}` }),
+        );
+        if (merge.status === 'conflict') {
+          if (conflictRounds >= MAX_CONFLICT_ROUNDS) break; // out of conflict rounds: it counts like before
+          // A real conflict: the worker merges, without counting the round on the ladder;
+          // the judges then review that round as usual.
+          conflictRounds++;
+          processNotes = [conflictNote(prNumber, baseBranch, params.localBase === true)];
+          await comment(
+            `Merging ${baseBranch} into the branch needs the worker (${merge.detail}); conflict round ${conflictRounds} of ${MAX_CONFLICT_ROUNDS}, not counted on the ladder.`,
+          );
+          continue rounds;
+        }
+        // Merged cleanly: verify the combined result, then re-check and merge without a new review.
+        const verify = runVerify();
+        if (!verify.ok) {
+          await comment(`Merged ${baseBranch} into the branch automatically (${merge.detail}), but the verify failed; back to the worker.`);
+          rejectRound(
+            assignment.model,
+            `verify failed after merging ${baseBranch}`,
+            [`Genesis merged ${baseBranch} into this branch and the verify (${testCommand ?? 'test'}) now fails. Fix what fails:\n${tail(verify.output)}`],
+            workerResult.turns,
+          );
+          continue rounds;
+        }
+        await worktreeManager.push(issue.number);
+        recordProgress('main_merged', { pr: prNumber, detail: merge.detail });
+        await comment(`Merged ${baseBranch} into the branch automatically (${merge.detail}); the verify passed, merging without a new review.`);
+      }
       if (checks === 'stopped') {
         return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} stopped while waiting for checks` };
       }
@@ -606,6 +717,9 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       await github.closeIssue(issue.number).catch(() => undefined);
       await setStateLabel(github, issue.number, STATE_LABELS.merged);
       recordProgress('merged', { pr: prNumber });
+      if (approvedFollowups.length > 0) {
+        await comment(['Follow-ups from review', '', ...approvedFollowups.map((f) => `- ${f}`)].join('\n'));
+      }
 
       return { outcome: 'merged', prNumber, message: `Issue #${issue.number} merged as PR #${prNumber}` };
     }

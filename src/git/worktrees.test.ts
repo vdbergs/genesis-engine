@@ -404,3 +404,98 @@ describe('helpers', () => {
     expect(infos[2]?.bare).toBe(true);
   });
 });
+
+describe.concurrent('mergeBase: merging local main into an approved branch (integration)', GIT_TIMEOUT, () => {
+  /** A local-mode manager whose issue branch and local main both changed since the branch left main. */
+  async function diverged(
+    issue: number,
+    files: { branch: Record<string, string>; main: Record<string, string> },
+    scriptRunner?: (dir: string, script: string) => { ok: boolean; output: string },
+  ): Promise<{ fx: Fixture; manager: WorktreeManager; wt: string }> {
+    const fx = makeFixture();
+    mkdirSync(path.join(fx.seedDir, 'docs'), { recursive: true });
+    writeFileSync(path.join(fx.seedDir, 'docs', 'legacy-inventory.md'), 'inventory v1\n');
+    writeFileSync(path.join(fx.seedDir, 'code.txt'), 'line 1\n');
+    git(['add', '-A'], fx.seedDir);
+    git(['commit', '-m', 'base'], fx.seedDir);
+    const manager = new WorktreeManager({ repoRoot: fx.seedDir, worktreesDir: fx.worktreesDir, local: true, scriptRunner });
+    const wt = (await manager.create(issue)).path;
+    for (const [file, text] of Object.entries(files.branch)) writeFileSync(path.join(wt, file), text);
+    await manager.commitAll(issue, 'branch work');
+    for (const [file, text] of Object.entries(files.main)) writeFileSync(path.join(fx.seedDir, file), text);
+    git(['add', '-A'], fx.seedDir);
+    git(['commit', '-m', 'main moved on'], fx.seedDir);
+    return { fx, manager, wt };
+  }
+
+  it('merges a local main that moved on cleanly and commits the merge', { timeout: 60_000 }, async () => {
+    const { manager, wt } = await diverged(41, { branch: { 'work.txt': 'w\n' }, main: { 'other.txt': 'o\n' } });
+
+    const result = await manager.mergeBase(41);
+
+    expect(result).toMatchObject({ status: 'clean', conflicted: [], regenerated: [] });
+    expect(existsSync(path.join(wt, 'other.txt'))).toBe(true);
+    expect(git(['status', '--porcelain'], wt).trim()).toBe('');
+    expect(git(['rev-list', '--parents', '-n', '1', 'HEAD'], wt).trim().split(' ')).toHaveLength(3);
+  });
+
+  it('resolves a conflict only in docs/legacy-inventory.md by regenerating it', { timeout: 60_000 }, async () => {
+    const calls: Array<[string, string]> = [];
+    const { manager, wt } = await diverged(
+      42,
+      { branch: { 'docs/legacy-inventory.md': 'inventory branch\n', 'work.txt': 'w\n' }, main: { 'docs/legacy-inventory.md': 'inventory main\n' } },
+      (dir, script) => {
+        calls.push([dir, script]);
+        writeFileSync(path.join(dir, 'docs', 'legacy-inventory.md'), 'inventory regenerated\n');
+        return { ok: true, output: '' };
+      },
+    );
+
+    const result = await manager.mergeBase(42);
+
+    expect(result).toMatchObject({ status: 'clean', conflicted: [], regenerated: ['docs/legacy-inventory.md'] });
+    expect(calls).toEqual([[wt, 'inventory:legacy']]);
+    expect(readFileSync(path.join(wt, 'docs', 'legacy-inventory.md'), 'utf8')).toBe('inventory regenerated\n');
+    expect(git(['status', '--porcelain'], wt).trim()).toBe('');
+    expect(git(['show', 'HEAD:docs/legacy-inventory.md'], wt)).toBe('inventory regenerated\n');
+  });
+
+  it('aborts a real conflict, leaving the branch as it was, and names the files', { timeout: 60_000 }, async () => {
+    const calls: string[] = [];
+    const { manager, wt } = await diverged(
+      43,
+      { branch: { 'code.txt': 'branch line\n', 'docs/legacy-inventory.md': 'inventory branch\n' }, main: { 'code.txt': 'main line\n', 'docs/legacy-inventory.md': 'inventory main\n' } },
+      (_dir, script) => {
+        calls.push(script);
+        return { ok: true, output: '' };
+      },
+    );
+    const before = git(['rev-parse', 'HEAD'], wt).trim();
+
+    const result = await manager.mergeBase(43);
+
+    expect(result.status).toBe('conflict');
+    expect(result.conflicted.sort()).toEqual(['code.txt', 'docs/legacy-inventory.md']);
+    expect(result.detail).toContain('code.txt');
+    expect(calls).toEqual([]);
+    expect(git(['rev-parse', 'HEAD'], wt).trim()).toBe(before);
+    expect(git(['status', '--porcelain'], wt).trim()).toBe('');
+    expect(readFileSync(path.join(wt, 'code.txt'), 'utf8')).toMatch(/^branch line\r?\n$/); // autocrlf may check it out with CRLF
+  });
+
+  it('aborts when regenerating the inventory fails', { timeout: 60_000 }, async () => {
+    const { manager, wt } = await diverged(
+      44,
+      { branch: { 'docs/legacy-inventory.md': 'inventory branch\n' }, main: { 'docs/legacy-inventory.md': 'inventory main\n' } },
+      () => ({ ok: false, output: 'boom' }),
+    );
+    const before = git(['rev-parse', 'HEAD'], wt).trim();
+
+    const result = await manager.mergeBase(44);
+
+    expect(result).toMatchObject({ status: 'conflict', conflicted: ['docs/legacy-inventory.md'] });
+    expect(result.detail).toContain('boom');
+    expect(git(['rev-parse', 'HEAD'], wt).trim()).toBe(before);
+    expect(git(['status', '--porcelain'], wt).trim()).toBe('');
+  });
+});
