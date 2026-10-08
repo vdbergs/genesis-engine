@@ -1767,6 +1767,25 @@
 .ge-board-count {
   color: var(--ge-ink-soft);
 }
+/* A card that just changed column glows for a moment, so the owner sees what moved. */
+.ge-board-card-moved {
+  animation: ge-board-moved 2.5s ease-out;
+}
+@keyframes ge-board-moved {
+  0%,
+  40% {
+    box-shadow: 0 0 0 3px var(--ge-brass);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ge-board-card-moved {
+    animation: none;
+    outline: 3px solid var(--ge-brass);
+  }
+}
 .ge-board-merging {
   display: block;
   margin-top: 4px;

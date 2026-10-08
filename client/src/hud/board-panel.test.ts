@@ -186,6 +186,120 @@ describe('mountBoardPanel', () => {
     expect(root.querySelector('[data-testid="board-card-240"]')).toBeNull();
   });
 
+  describe('live updates', () => {
+    /** The fixture board, with #236 moved from Backlog to Planning once Genesis "picks" it. */
+    let picked: boolean;
+    let reads: number;
+    const live = (): BoardApi => ({
+      board: async () => {
+        reads += 1;
+        const data = await api.board();
+        if (!picked) return data;
+        const backlog = data.columns.find((c) => c.id === 'backlog')!;
+        const card = backlog.items.find((i) => i.number === 236)!;
+        backlog.items = backlog.items.filter((i) => i !== card);
+        data.columns.find((c) => c.id === 'planning')!.items.unshift({ ...card, column: 'planning', labels: ['genesis:planning', 'bug'] });
+        return data;
+      },
+      ticket: async (n) => {
+        const t = await api.ticket(n);
+        return picked && n === 236 ? { ...t, column: 'planning', labels: ['genesis:planning', 'bug'] } : t;
+      },
+      add: (r) => api.add(r),
+      move: (n, t) => api.move(n, t),
+    });
+    let hidden: boolean;
+
+    beforeEach(() => {
+      picked = false;
+      reads = 0;
+      hidden = false;
+      panel.destroy();
+      panel = mountBoardPanel(root, live(), { now: () => now, visible: () => !hidden });
+    });
+
+    const tick = async (ms: number): Promise<void> => {
+      now += ms;
+      vi.advanceTimersByTime(ms);
+      await flush();
+    };
+
+    it('re-reads the open board every 5 seconds and highlights a card that moved', async () => {
+      panel.open();
+      await flush();
+      expect(laneTitles('backlog')).toContain('#236 Gauge reads 110% after a raise');
+      picked = true;
+
+      await tick(4_000);
+      expect(laneTitles('planning')).not.toContain('#236 Gauge reads 110% after a raise');
+      await tick(1_000);
+
+      expect(laneTitles('planning')).toContain('#236 Gauge reads 110% after a raise');
+      expect(laneTitles('backlog')).not.toContain('#236 Gauge reads 110% after a raise');
+      expect(q('board-card-236').dataset.moved).toBe('true');
+      expect(q('board-card-235').dataset.moved).toBeUndefined();
+    });
+
+    it('does not redraw when nothing changed, so the lanes keep their place', async () => {
+      panel.open();
+      await flush();
+      const before = q('board-card-236');
+      q<HTMLElement>('board-lanes').scrollLeft = 120;
+      await tick(5_000);
+      expect(reads).toBe(2);
+      expect(q('board-card-236')).toBe(before);
+    });
+
+    it('keeps the sideways scroll, the chosen lane and the focused card across a redraw', async () => {
+      panel.open();
+      await flush();
+      q('board-tab-review').click();
+      q<HTMLElement>('board-lanes').scrollLeft = 120;
+      q('board-card-235').focus();
+      picked = true;
+      await tick(5_000);
+      expect(q('board-card-236').dataset.moved).toBe('true');
+      expect(q<HTMLElement>('board-lanes').scrollLeft).toBe(120);
+      expect(q('board-lane-review').dataset.active).toBe('true');
+      expect(document.activeElement).toBe(q('board-card-235'));
+    });
+
+    it('re-reads at once when nudged by a live event, and not while closed', async () => {
+      panel.refresh();
+      await flush();
+      expect(reads).toBe(0);
+      panel.open();
+      await flush();
+      picked = true;
+      panel.refresh();
+      await flush();
+      expect(laneTitles('planning')).toContain('#236 Gauge reads 110% after a raise');
+    });
+
+    it('skips its re-reads while the page is hidden', async () => {
+      panel.open();
+      await flush();
+      hidden = true;
+      await tick(15_000);
+      expect(reads).toBe(1);
+      hidden = false;
+      await tick(5_000);
+      expect(reads).toBe(2);
+    });
+
+    it("keeps an open card's detail current: its column follows the move", async () => {
+      panel.open();
+      await flush();
+      q('board-card-236').click();
+      await flush();
+      expect(q('board-detail-meta').textContent).toContain('Backlog');
+      picked = true;
+      await tick(5_000);
+      expect(q('board-detail-meta').textContent).toContain('Planning');
+      expect(q('board-detail').hidden).toBe(false);
+    });
+  });
+
   it('shows a move error inline in the detail', async () => {
     const failing: BoardApi = {
       board: () => api.board(),
