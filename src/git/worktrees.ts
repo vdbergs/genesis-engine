@@ -485,6 +485,16 @@ export class WorktreeManager {
    * Any other conflict (or a failed regeneration) aborts the merge, leaving the branch as
    * it was, and reports the conflicted files. The worktree must have no uncommitted changes.
    */
+  /**
+   * Bring the issue's branch up to date with the base before work starts: commit anything left
+   * uncommitted (kept as a commit), then {@link mergeBase}. A ticket picked again otherwise
+   * continued on a branch days behind main (2026-10-08).
+   */
+  async updateFromBase(issueNumber: number): Promise<BaseMergeResult> {
+    await this.commitAll(issueNumber, `Genesis: work in progress on #${issueNumber} (kept before updating from main)`);
+    return this.mergeBase(issueNumber);
+  }
+
   async mergeBase(issueNumber: number): Promise<BaseMergeResult> {
     assertValidIssueNumber(issueNumber);
     const target = this.worktreePath(issueNumber);

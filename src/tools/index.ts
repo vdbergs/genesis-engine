@@ -134,8 +134,11 @@ function limitOutput(content: string, maxBytes: number): string {
   if (bytes <= maxBytes) {
     return content;
   }
-  const truncated = content.slice(0, maxBytes);
-  return truncated + `\n\n[... output truncated (${bytes} > ${maxBytes} bytes) ...]`;
+  // Keep a little of the start and most of the end: a test run's failures and summary come
+  // last, and cutting them off left workers fixing blind (2026-10-08).
+  const head = Math.floor(maxBytes * 0.1);
+  const keepTail = maxBytes - head;
+  return `${content.slice(0, head)}\n\n[... ${bytes - maxBytes} bytes of output left out ...]\n\n${content.slice(-keepTail)}`;
 }
 
 /**
@@ -392,16 +395,15 @@ function interpretCommand(input: RunCommandInput, config: ToolsConfig, outcome: 
     throw new ToolError('ExecutionFailed', `Command failed: ${outcome.error.message}`);
   }
   const output = outcome.stdout || '';
+  // Warnings (stderr) first and the command's own output last, so a test run ends with its
+  // failures and summary, which is the part a reader (and the tail kept below) needs.
+  const combined = outcome.stderr ? `Stderr:\n${outcome.stderr}\n\nOutput:\n${output}` : output;
   if (outcome.status !== null && outcome.status !== 0) {
     // A failing command must not look like a pass: the worker's test step relies on this.
-    const stderr = outcome.stderr ? '\nStderr:\n' + outcome.stderr : '';
-    const detail = limitOutput(output + stderr, config.max_output_bytes);
+    const detail = limitOutput(combined, config.max_output_bytes);
     throw new ToolError('ExecutionFailed', `Command "${input.command}" exited with code ${outcome.status}:\n${detail}`);
   }
-  if (outcome.stderr) {
-    return limitOutput(output + '\nStderr:\n' + outcome.stderr, config.max_output_bytes);
-  }
-  return limitOutput(output, config.max_output_bytes);
+  return limitOutput(combined, config.max_output_bytes);
 }
 
 function asToolError(error: unknown): ToolError {

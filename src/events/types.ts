@@ -147,7 +147,7 @@ export interface RunProgressEvent {
   kind: 'run_progress';
   factory: string;
   issue: number;
-  stage: 'picked' | 'worker_round' | 'pr_opened' | 'main_merged' | 'merged' | 'needs_you';
+  stage: 'picked' | 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'merged' | 'needs_you';
   /** Worker round number, for `worker_round`. */
   round?: number;
   /** Model on the ladder rung, for `worker_round`. */

@@ -77,6 +77,11 @@ export interface IssueWorkspace {
    * Absent: a conflicting approved branch goes back to the worker as a counted round.
    */
   mergeBase?(issueNumber: number): Promise<BaseMergeResult>;
+  /**
+   * Bring the issue's branch up to date with the base before work starts: commit leftovers,
+   * then merge the base (see WorktreeManager.updateFromBase). Absent: the branch is used as is.
+   */
+  updateFromBase?(issueNumber: number): Promise<BaseMergeResult>;
 }
 
 /**
@@ -302,6 +307,19 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     return { outcome: 'error', message: `Issue #${issue.number} worktree setup failed: ${errorText(error)}` };
   }
 
+  // A ticket picked again continues on its old branch, which can be days behind main (#206 was
+  // 103 commits behind on 2026-10-08): its worker then coded and tested an outdated copy. Bring
+  // the branch up to date before any planning; a real conflict becomes the worker's first job.
+  let startNote: string | undefined;
+  if (worktreeManager.updateFromBase) {
+    try {
+      const refresh = await worktreeManager.updateFromBase(issue.number);
+      if (refresh.status === 'conflict') startNote = refresh.detail;
+    } catch (error) {
+      startNote = `updating the branch from main failed: ${errorText(error)}`;
+    }
+  }
+
   let prNumber: number | undefined;
   // Open blocking notes per judge: the notes of its last reject (an approve clears them).
   // Each judge sees only its own; the worker sees both.
@@ -315,6 +333,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   // Why the last round failed for a process reason (turn limit, no changes, browser tests,
   // verify, conflict): for the next worker round only, never for the judges.
   let processNotes: string[] = [];
+  let pendingStartNote = startNote;
   // Worker rounds this pick that only fixed a conflict with the base (not on the ladder).
   let conflictRounds = 0;
   // The approved plan (or the draft and the reviewer's notes) goes to every worker round.
@@ -380,7 +399,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
   /** Record a progress step (worker round, PR opened, merged, needs-you) to the event log. */
   const recordProgress = (
-    stage: 'worker_round' | 'pr_opened' | 'main_merged' | 'merged' | 'needs_you',
+    stage: 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'merged' | 'needs_you',
     extra: { round?: number; model?: string; pr?: number; detail?: string } = {},
   ): void => {
     eventLog?.record({ kind: 'run_progress', factory, issue: issue.number, stage, ...extra, timestamp: Date.now() });
@@ -511,6 +530,11 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       const workerSession = startStaff('worker', assignment.model, round);
       workerSession?.line('status', `Started round ${round} on ${assignment.model}`);
       // Must fix: this round's process reason and both judges' open notes. Followups are optional.
+      if (pendingStartNote) {
+        // The branch could not take main cleanly when the ticket was picked: merge it first.
+        processNotes = [conflictNote(prNumber, baseBranch, params.localBase === true), ...processNotes];
+        pendingStartNote = undefined;
+      }
       const rejectionNotes = [...processNotes, ...prefixNotes('Reviewer', reviewerOpen), ...prefixNotes('Critic', criticOpen)];
       const followups = [...new Set([...reviewerFollowups, ...criticFollowups])];
       processNotes = [];
@@ -561,6 +585,14 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (round ${round})`);
       const diff = await worktreeManager.diff(issue.number);
       const uiCheck = await runUiCheck(config.tools, diff, worktree.path);
+      if (uiCheck) {
+        // A visible step: the browser tests take minutes and a failure sends the ticket back
+        // without a review, which looked like nothing happening (2026-10-08).
+        recordProgress('browser_tests', { detail: uiCheck.ok ? 'passed' : `failed: ${firstFailure(uiCheck.output)}` });
+        if (!uiCheck.ok) {
+          await github.comment(issue.number, `Browser tests failed (round ${round}), so the change goes back to the worker before review:\n${tail(uiCheck.output, 1500)}`).catch(() => undefined);
+        }
+      }
       if (uiCheck && !uiCheck.ok) {
         rejectRound(
           assignment.model,
@@ -660,6 +692,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         });
         if (checks !== 'conflict' || mergedBase || !worktreeManager.mergeBase) break;
         mergedBase = true;
+        await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (kept before merging main)`).catch(() => undefined);
         const merge = await worktreeManager.mergeBase(issue.number).catch(
           (error: unknown): BaseMergeResult => ({ status: 'conflict', conflicted: [], regenerated: [], detail: `merge failed: ${errorText(error)}` }),
         );
@@ -868,4 +901,12 @@ export async function runUiCheck(tools: ToolsConfig, diff: string, worktree: str
 /** The last part of long command output, where test failures are reported. */
 function tail(text: string, max = 6000): string {
   return text.length > max ? `...${text.slice(-max)}` : text;
+}
+
+/** The first failing test named in a test run's output, for a one-line note (or a short tail). */
+export function firstFailure(output: string): string {
+  // eslint-disable-next-line no-control-regex -- strips terminal colour codes
+  const plain = output.replace(/\u001b\[[0-9;]*m/g, '');
+  const line = plain.split('\n').find((l) => /(^|\s)(✘|×|FAIL|\d+\) \[)/.test(l) && l.trim().length > 4);
+  return (line ?? plain.trim().split('\n').slice(-1)[0] ?? 'no output').trim().slice(0, 200);
 }
