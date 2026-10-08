@@ -186,6 +186,14 @@ describe('/api/board', () => {
     expect((await post({ action: 'move', number: 999, to: 'backlog' })).status).toBe(404);
   });
 
+  it('refuses to move a painterly ticket out of Parked with no greybox sign-off', async () => {
+    const t = board.addTicket({ title: 'Paint HQ', labels: ['painterly', 'needs-you', 'genesis:parked'] });
+    await start(true);
+    const res = await post({ action: 'move', number: t.number, to: 'backlog' });
+    expect(res.status).toBe(400);
+    expect(board.get(t.number)?.labels).toContain('genesis:parked');
+  });
+
   it('follows the origin rules: loopback Host, a POST needs a loopback Origin', async () => {
     await start(true);
     expect((await fetch(url(), { headers: { Origin: 'http://evil.example' } })).status).toBe(403);

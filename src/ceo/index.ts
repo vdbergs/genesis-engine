@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import type { CeoConfig, GenesisConfig } from '../config/types.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { GitHubClient } from '../github/types.js';
+import { isGated } from '../greybox/index.js';
 
 export const DEFAULT_CEO_CONFIG: CeoConfig = {
   max_proposals: 5,
@@ -213,10 +214,25 @@ export interface PlanOptions {
   context: PlanContext;
   /** When given, its rejected titles are added to the context. */
   store?: ProposalStore;
+  /**
+   * The greybox gate, read on every plan: while it is not signed off, painterly and
+   * final-art proposals are dropped and logged.
+   */
+  greybox?: { signedOff: () => boolean; log?: (line: string) => void };
+}
+
+/** Drop the proposals the greybox gate holds back, logging each one. */
+export function greyboxFilter(proposals: Proposal[], signedOff: boolean, log: (line: string) => void = console.log): Proposal[] {
+  if (signedOff) return proposals;
+  return proposals.filter((p) => {
+    if (!isGated(p.labels)) return true;
+    log(`CEO: dropped "${p.title}": painterly/final-art waits for greybox sign-off`);
+    return false;
+  });
 }
 
 /** Ask the CEO for the next issue proposals; returns only the valid ones. */
-export async function planProposals({ provider, config, context: base, store }: PlanOptions): Promise<Proposal[]> {
+export async function planProposals({ provider, config, context: base, store, greybox }: PlanOptions): Promise<Proposal[]> {
   const context: PlanContext = store
     ? {
         ...base,
@@ -232,7 +248,7 @@ export async function planProposals({ provider, config, context: base, store }: 
     effort: role.effort ?? 'medium',
     prompt: buildPrompt(context, max),
   });
-  return validateProposals(
+  const proposals = validateProposals(
     response.text,
     [
       ...context.openIssueTitles,
@@ -242,6 +258,7 @@ export async function planProposals({ provider, config, context: base, store }: 
     ],
     max,
   );
+  return greybox ? greyboxFilter(proposals, greybox.signedOff(), greybox.log) : proposals;
 }
 
 export type ProposalStatus = 'proposed' | 'approved' | 'rejected' | 'filed';

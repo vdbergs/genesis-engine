@@ -874,6 +874,7 @@ export class GenesisServer {
           message,
           proposals: this.deps.proposalStore,
           planContext: async () => ({ ...(await this.planContext(snapshot, openIssues)), openTickets: open.lines }),
+          greybox: this.deps.greybox,
         });
       });
       this.sendJson(req, res, 200, { ok: true, reply: answer.reply, proposals: answer.proposals, messages: answer.messages });
@@ -1030,7 +1031,7 @@ export class GenesisServer {
         return;
       }
       try {
-        moveTicket(board, body.number, body.to);
+        moveTicket(board, body.number, body.to, { signedOff: this.deps.greybox?.signedOff() ?? false });
       } catch (error) {
         const status = error instanceof GitHubNotFoundError ? 404 : error instanceof GitHubValidationError ? 400 : 500;
         this.sendJson(req, res, status, { ok: false, error: error instanceof Error ? error.message : String(error) });

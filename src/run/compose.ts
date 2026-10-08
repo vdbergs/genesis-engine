@@ -39,6 +39,7 @@ import type { GitHubIssue } from '../github/types.js';
 import type { PollerEvent } from '../usage/poller.js';
 import { ProposalStore } from '../ceo/index.js';
 import { createCeoSchedule, type CeoSchedule } from '../ceo/schedule.js';
+import { GreyboxSignoffStore, greyboxIssueFilter } from '../greybox/index.js';
 import { NEEDS_YOU_LABEL } from './loop.js';
 import { checkHealth } from '../providers/headroom.js';
 import { headroomGateFromConfig } from '../providers/headroom-gate.js';
@@ -241,6 +242,11 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   const fixing = new Set<number>();
   // Last progress per running issue, written by the runner and read by the Chief Engineer.
   const activity = new Map<number, number>();
+  // Painterly and final-art work waits for the greybox sign-off, then runs one at a time.
+  const greybox = new GreyboxSignoffStore({ stateDir });
+  const greyboxGate: ((issue: GitHubIssue) => boolean) | undefined = board
+    ? greyboxIssueFilter(board, (): Array<{ issue: number }> => runLoop.inFlight(), greybox)
+    : undefined;
 
   // Build the RunLoop
   const runLoop = new RunLoop({
@@ -269,7 +275,8 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     canStartNewIssue,
     isClaudePaused,
     maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
-    issueFilter: (issue) => !fixing.has(issue.number) && (issueFilter?.(issue) ?? true),
+    issueFilter: (issue) =>
+      !fixing.has(issue.number) && (issueFilter?.(issue) ?? true) && (greyboxGate?.(issue) ?? true),
     eventLog,
     healthCheck: injectedHealthCheck ?? (useRealGitHub ? () => checkHealth(config.compression.proxy) : undefined),
   });
@@ -367,6 +374,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
       config,
       github,
       store: proposalStore,
+      greybox,
       notifier,
       factoryId,
       isPaused: isClaudePaused,

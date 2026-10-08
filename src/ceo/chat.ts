@@ -145,6 +145,8 @@ export interface AnswerChatOptions {
   proposals?: ProposalStore;
   /** The planner's context (roadmap, issues, recent work); built only for a planning request. */
   planContext?: () => Promise<PlanContext>;
+  /** The greybox sign-off; while it is missing, painterly and final-art proposals are dropped. */
+  greybox?: { signedOff: () => boolean };
   now?: () => number;
 }
 
@@ -185,6 +187,7 @@ export async function answerChat(options: AnswerChatOptions): Promise<ChatAnswer
         config,
         context: { ...base, request: request || message },
         store: proposals,
+        greybox: options.greybox,
       });
       titles = planned.length ? proposals.add(planned).map((p) => p.proposal.title) : [];
       reply = titles.length

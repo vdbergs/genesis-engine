@@ -6,6 +6,7 @@
 
 import { GitHubNotFoundError, GitHubValidationError } from '../github/types.js';
 import { boardColumn, IDEA_LABEL, type BoardColumn, type BoardItem, type Flight, type LocalBoard } from './index.js';
+import { isGated, parkedMessage } from '../greybox/index.js';
 
 /** Where the owner can move a ticket. */
 export const MOVE_TARGETS = ['ideas', 'backlog', 'parked', 'rejected'] as const;
@@ -65,12 +66,16 @@ export function addOwnerTicket(board: LocalBoard, options: { title: string; body
 /**
  * Move a ticket to Ideas, Backlog or Parked, or reject it (closed with a note). Returns the
  * column it is in now. Throws GitHubNotFoundError for an unknown ticket (or a pull request)
- * and GitHubValidationError for an unknown target.
+ * and GitHubValidationError for an unknown target. Without the greybox sign-off, a
+ * painterly or final-art ticket stays Parked (GitHubValidationError); it can still be rejected.
  */
-export function moveTicket(board: LocalBoard, number: number, to: string): BoardColumn {
+export function moveTicket(board: LocalBoard, number: number, to: string, greybox: { signedOff: boolean }): BoardColumn {
   if (!isMoveTarget(to)) throw new GitHubValidationError('move to ideas, backlog, parked or rejected');
   const t = board.get(number);
   if (!t || t.kind !== 'issue') throw new GitHubNotFoundError(`#${number} is not on the board`);
+  if (!greybox.signedOff && isGated(t.labels) && boardColumn(t) === 'parked' && (to === 'ideas' || to === 'backlog')) {
+    throw new GitHubValidationError(parkedMessage(number));
+  }
   const without = (labels: string[]): string[] => t.labels.filter((l) => !labels.includes(l));
   switch (to) {
     case 'ideas':

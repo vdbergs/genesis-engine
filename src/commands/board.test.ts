@@ -55,4 +55,17 @@ describe('genesis board', () => {
     expect(board.get(t.number)!.state).toBe('closed');
     expect(await command.execute(['move', String(t.number), 'nowhere'])).toBe(2);
   });
+
+  it('keeps a painterly ticket Parked until the greybox is signed off', async () => {
+    const { board, out, command } = setup();
+    const t = board.addTicket({ title: 'Paint the HQ', labels: ['painterly', 'needs-you', 'genesis:parked'] });
+
+    expect(await command.execute(['move', String(t.number), 'backlog'])).toBe(1);
+    expect(out.join('')).toContain(`painterly/final-art ticket #${t.number} stays Parked until greybox sign-off`);
+    expect(boardColumn(board.get(t.number)!)).toBe('parked');
+
+    const signedOff = new BoardCommand({ board, greyboxSignedOff: () => true, out: () => {}, err: () => {} });
+    expect(await signedOff.execute(['move', String(t.number), 'backlog'])).toBe(0);
+    expect(boardColumn(board.get(t.number)!)).toBe('backlog');
+  });
 });

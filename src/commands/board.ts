@@ -23,6 +23,8 @@ export interface BoardCommandOptions {
   board: LocalBoard;
   /** For `fly`. */
   flight?: Omit<FlightOptions, 'board'>;
+  /** Whether the owner signed off the greybox (painterly tickets stay Parked until then); default no. */
+  greyboxSignedOff?: () => boolean;
   out?: (text: string) => void;
   err?: (text: string) => void;
 }
@@ -117,7 +119,7 @@ export class BoardCommand {
       this.err('board: move to ideas, backlog, parked or rejected\n');
       return 2;
     }
-    this.out(`#${number} is now in ${moveTicket(this.board, number, to)}\n`);
+    this.out(`#${number} is now in ${moveTicket(this.board, number, to, { signedOff: this.options.greyboxSignedOff?.() ?? false })}\n`);
     return 0;
   }
 

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { GenesisConfig } from '../config/types.js';
 import { buildRunLoop } from './compose.js';
 import { FakeNotifier } from '../notify/fake.js';
+import { GreyboxSignoffStore } from '../greybox/index.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -380,6 +381,46 @@ describe('buildRunLoop (compose)', () => {
 
     expect(result.runLoop['options'].maxConcurrent).toBe(1);
 
+    await result.cleanup();
+  });
+
+  it('runs one painterly ticket at a time after the greybox sign-off; greybox work still runs', async () => {
+    const started: number[] = [];
+    // Holds each issue until the loop stops, so a started issue stays in flight.
+    const runner = {
+      run: (issue: { number: number }, signal: AbortSignal) => {
+        started.push(issue.number);
+        return new Promise<'success'>((resolve) => signal.addEventListener('abort', () => resolve('success')));
+      },
+    };
+    const result = await buildRunLoop({
+      config: { ...minimalConfig, tracker: 'local', caps: { max_concurrent_claude_sessions: 3 } },
+      factoryId: 'test-factory',
+      stateDir,
+      useRealGitHub: true,
+      notifier: fakeNotifier,
+      repoRoot: stateDir,
+      runner,
+      healthCheck: async () => true,
+    });
+    const board = result.board!;
+    const first = board.addTicket({ title: 'Paint the HQ', labels: ['painterly'] });
+    const second = board.addTicket({ title: 'Paint the plaza', labels: ['final-art'] });
+    const greybox = board.addTicket({ title: 'Greybox the plaza', labels: ['greybox', 'painterly'] });
+
+    // No sign-off yet: only the greybox ticket may start.
+    await result.runLoop.tickOnce();
+    await result.runLoop.tickOnce();
+    expect(started).toEqual([greybox.number]);
+
+    new GreyboxSignoffStore({ stateDir }).record('owner', '', new Date('2026-10-08T09:00:00.000Z'));
+    await result.runLoop.tickOnce();
+    await result.runLoop.tickOnce();
+    const painterly = started.filter((n) => n === first.number || n === second.number);
+    expect(painterly).toHaveLength(1);
+    expect(result.runLoop.inFlight()).toHaveLength(2);
+
+    await result.runLoop.stop();
     await result.cleanup();
   });
 

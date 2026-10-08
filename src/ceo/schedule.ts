@@ -32,6 +32,8 @@ export interface CeoScheduleOptions {
   github: GitHubClient;
   /** Proposal store. */
   store: ProposalStore;
+  /** The greybox sign-off; while it is missing, painterly and final-art proposals are dropped. */
+  greybox?: { signedOff: () => boolean };
   /** Notifier for owner alerts. */
   notifier: Notifier;
   /** Factory ID for logging. */
@@ -60,6 +62,7 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
     config,
     github,
     store,
+    greybox,
     notifier,
     isPaused,
     pollMs = 60_000,
@@ -96,7 +99,13 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
     // Record the attempt now: a failing provider or notifier must not make every poll plan again.
     lastPlanAt = now();
 
-    const proposals = await planProposals({ provider, config, context, store });
+    const proposals = await planProposals({
+      provider,
+      config,
+      context,
+      store,
+      greybox: greybox && { signedOff: () => greybox.signedOff(), log },
+    });
     if (proposals.length === 0) {
       log(`CEO: planned, got 0 proposals`);
       return;

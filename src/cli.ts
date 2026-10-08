@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { BoardCommand } from './commands/board.js';
+import { GreyboxCommand } from './commands/greybox.js';
+import { GreyboxSignoffStore } from './greybox/index.js';
 import { SwitchoverCommand } from './commands/switchover.js';
 import { LocalBoard } from './board/index.js';
 import { describeNextFlight } from './board/flight.js';
@@ -326,6 +328,7 @@ async function main(): Promise<void> {
           provider: lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings, openLedger()))),
           configPath: resolveConfigPath(configPath),
           board,
+          greybox: new GreyboxSignoffStore({ stateDir }),
           flightMinutes: config.flight?.minutes,
           references: {
             repoRoot: process.cwd(),
@@ -442,8 +445,10 @@ async function main(): Promise<void> {
     const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
     const board = new LocalBoard({ dbPath: join(stateDir, 'board.db'), repoRoot: process.cwd() });
     const flight = boardConfig.flight;
+    const greybox = new GreyboxSignoffStore({ stateDir });
     const command = new BoardCommand({
       board,
+      greyboxSignedOff: () => greybox.signedOff(),
       flight: flight
         ? {
             repoRoot: process.cwd(),
@@ -456,6 +461,12 @@ async function main(): Promise<void> {
     });
     process.exitCode = await command.execute(args.slice(1));
     board.close();
+    return;
+  }
+
+  if (args[0] === 'greybox') {
+    const command = new GreyboxCommand({ stateDir: join(dirname(fileURLToPath(import.meta.url)), '..', '.state') });
+    process.exitCode = command.execute(args.slice(1));
     return;
   }
 

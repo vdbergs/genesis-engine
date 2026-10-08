@@ -18,6 +18,7 @@ import {
   type QueueInfo,
 } from './index.js';
 import { createCeoSchedule } from './schedule.js';
+import { GreyboxSignoffStore } from '../greybox/index.js';
 
 const context: PlanContext = {
   roadmap: 'ROADMAP: ship the visual factory',
@@ -69,6 +70,66 @@ describe('planProposals', () => {
     const provider = new FakeProvider([createFakeResponse({ text: JSON.stringify(reply) })]);
     const config = testConfig({ ceo: { max_proposals: 2 } });
     expect(await planProposals({ provider, config, context })).toHaveLength(2);
+  });
+});
+
+describe('greybox gate on proposals', () => {
+  const reply = [
+    { ...good, title: 'Paint the HQ', labels: ['painterly'] },
+    { ...good, title: 'Final hero art', labels: [' Final-Art '] },
+    { ...good, title: 'Greybox the plaza', labels: ['greybox', 'painterly'] },
+    { ...good, title: 'Plain work', labels: [] },
+  ];
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'ceo-greybox-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('drops painterly and final-art proposals with no sign-off and logs why', async () => {
+    const provider = new FakeProvider([createFakeResponse({ text: JSON.stringify(reply) })]);
+    const logs: string[] = [];
+    const result = await planProposals({
+      provider,
+      config: testConfig(),
+      context,
+      greybox: { signedOff: () => false, log: (line) => logs.push(line) },
+    });
+    expect(result.map((p) => p.title)).toEqual(['Greybox the plaza', 'Plain work']);
+    expect(logs).toEqual([
+      'CEO: dropped "Paint the HQ": painterly/final-art waits for greybox sign-off',
+      'CEO: dropped "Final hero art": painterly/final-art waits for greybox sign-off',
+    ]);
+  });
+
+  it('reads the sign-off on every plan, so a later sign-off lets them through', async () => {
+    const signoff = new GreyboxSignoffStore({ stateDir: dir });
+    const store = new ProposalStore({ stateDir: dir });
+    const logs: string[] = [];
+    const provider = new FakeProvider([
+      createFakeResponse({ text: JSON.stringify([reply[0]]) }),
+      createFakeResponse({ text: JSON.stringify([reply[0]]) }),
+    ]);
+    const schedule = createCeoSchedule({
+      getState: async () => ({ queue: { availableCount: 0, pendingProposalCount: 0 }, context }),
+      provider,
+      config: testConfig({ ceo: { max_proposals: 5, plan_minutes: 0 } }),
+      github: new FakeGitHub(),
+      store,
+      greybox: signoff,
+      notifier: { send: vi.fn() },
+      factoryId: 'test',
+      isPaused: () => false,
+      log: (line) => logs.push(line),
+    });
+
+    await schedule.wake();
+    expect(store.list()).toHaveLength(0);
+    expect(logs).toContainEqual(expect.stringContaining('dropped "Paint the HQ"'));
+
+    signoff.record('owner', '', new Date('2026-10-08T09:00:00.000Z'));
+    await schedule.wake();
+    expect(store.list().map((p) => p.proposal.title)).toEqual(['Paint the HQ']);
   });
 });
 
