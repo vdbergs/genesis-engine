@@ -29,6 +29,7 @@ import {
   type ClaudeAgentConfig,
 } from '../providers/claude-agent.js';
 import { executeTool, ToolError, verifyToolsConfig } from '../tools/index.js';
+import { DEFAULT_PLANNER_MAX_TURNS } from './plan.js';
 import type { WorkerResult } from './worker.js';
 import { buildUserPrompt } from './worker.js';
 
@@ -352,7 +353,7 @@ export interface RunAgentPlannerParams {
   roleConfig: RoleAssignment;
   system: string;
   prompt: string;
-  /** Turns to read files before answering (default 15). */
+  /** Turns to read files before answering (default `DEFAULT_PLANNER_MAX_TURNS`). */
   maxTurns?: number;
   query?: AgentQuery;
   env?: NodeJS.ProcessEnv;
@@ -378,7 +379,7 @@ export async function runAgentPlanner(params: RunAgentPlannerParams): Promise<st
       const verdict = guardToolUse(worktree, toolName, toolInput);
       return verdict.behavior === 'allow' ? { behavior: 'allow', updatedInput: toolInput } : verdict;
     },
-    maxTurns: params.maxTurns ?? 15,
+    maxTurns: params.maxTurns ?? DEFAULT_PLANNER_MAX_TURNS,
     settingSources: [],
     settings: { autoMemoryEnabled: false },
     systemPrompt: { type: 'preset', preset: 'claude_code', append: params.system },

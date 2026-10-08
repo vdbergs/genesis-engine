@@ -15,6 +15,14 @@ import type { GitHubIssue } from '../github/types.js';
 import { clampClaudeEffort, type ModelProvider } from '../providers/types.js';
 import { MAX_ISSUE_BODY_LENGTH, parseVerdict, type Verdict } from './review.js';
 
+/** Turns the read-only planner session gets when `planner.max_turns` is not set. */
+export const DEFAULT_PLANNER_MAX_TURNS = 30;
+
+/** The planner session's turn limit: the SDK limit and the prompt's budget line both use it. */
+export function plannerMaxTurns(config: GenesisConfig): number {
+  return config.planner?.max_turns ?? DEFAULT_PLANNER_MAX_TURNS;
+}
+
 /** Most repository paths listed for the planner, so it plans against real files. */
 export const MAX_PLAN_FILES = 400;
 
@@ -59,9 +67,14 @@ Before writing any code, write a short implementation plan (at most 40 lines, pl
 Plan only what the issue asks for.`;
 
 /** With a read-only session the writer opens the code first; without one it answers directly. */
-export const WRITER_SYSTEM_WITH_TOOLS = `${WRITER_BASE} \
+export function writerSystemWithTools(maxTurns: number): string {
+  const writeBy = Math.ceil((2 * maxTurns) / 3);
+  return `${WRITER_BASE} \
 Open the files you need first (read-only: Read, Glob, Grep) so the plan names real files and functions, \
-then reply with the plan only.`;
+then reply with the plan only. \
+You have ${maxTurns} turns in total. Explore briefly and start writing the plan by turn ${writeBy} (about two thirds of your turns). \
+If you are in your last 2 turns, stop exploring and reply with the plan using what you have.`;
+}
 const WRITER_SYSTEM = `${WRITER_BASE} Reply with the plan as text only: do not use any tools or read files.`;
 
 const REVIEWER_SYSTEM = `You review an implementation plan before any code is written. \
@@ -75,7 +88,7 @@ function issueText(issue: GitHubIssue): string {
 
 /** The writer's plan for the issue, taking earlier reviewer notes into account. */
 export async function writePlan(
-  options: Pick<PlanIssueOptions, 'issue' | 'provider' | 'writer' | 'files' | 'write'>,
+  options: Pick<PlanIssueOptions, 'issue' | 'provider' | 'writer' | 'files' | 'write'> & { maxTurns?: number },
   feedback: string[] = [],
 ): Promise<string> {
   const files = (options.files ?? []).slice(0, MAX_PLAN_FILES);
@@ -84,7 +97,7 @@ export async function writePlan(
   if (feedback.length > 0) {
     parts.push(`The plan reviewer rejected your last plan:\n${feedback.map((n) => `- ${n}`).join('\n')}\nWrite a new plan that addresses every note.`);
   }
-  if (options.write) return (await options.write(WRITER_SYSTEM_WITH_TOOLS, parts.join('\n\n'))).trim();
+  if (options.write) return (await options.write(writerSystemWithTools(options.maxTurns ?? DEFAULT_PLANNER_MAX_TURNS), parts.join('\n\n'))).trim();
   const response = await options.provider.complete({
     caller: 'worker',
     model: options.writer.model,
@@ -123,7 +136,7 @@ export async function planIssue(options: PlanIssueOptions): Promise<PlanResult> 
   const rounds: PlanRound[] = [];
   let feedback: string[] = [];
   for (let i = 0; i < maxRounds; i++) {
-    const plan = await writePlan(options, feedback);
+    const plan = await writePlan({ ...options, maxTurns: plannerMaxTurns(options.config) }, feedback);
     const verdict = await reviewPlan(options.issue, plan, options.provider, options.config);
     const round = { plan, verdict };
     rounds.push(round);

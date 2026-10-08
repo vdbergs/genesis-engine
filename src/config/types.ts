@@ -282,6 +282,8 @@ export interface GenesisConfig {
   ceo?: CeoConfig;
   /** Plan review before coding (see src/roles/plan.ts). Off when absent. */
   plan_review?: PlanReviewConfig;
+  /** The read-only planner session (see runAgentPlanner); built-in defaults apply when absent. */
+  planner?: PlannerConfig;
   /**
    * Where tickets and pull requests live: `local` (the SQLite board, GitHub only as the
    * flight's backup; docs/local-first-workflow.md) or `github`. Defaults to github.
@@ -298,6 +300,12 @@ export interface PlanReviewConfig {
   enabled: boolean;
   /** Plans written and reviewed before the worker goes ahead anyway with the notes. */
   max_rounds: number;
+}
+
+/** The read-only planner session that writes the plan. */
+export interface PlannerConfig {
+  /** Turns the session gets to explore and write the plan (default 30). */
+  max_turns?: number;
 }
 
 /** Internal scheduler for starting genesis runs on a schedule. */

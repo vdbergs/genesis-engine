@@ -145,6 +145,9 @@ plan_review:
   enabled: true
   max_rounds: 2
 
+planner:
+  max_turns: 30 # read-only planner session turn limit (default 30)
+
 ceo:
   max_proposals: 5            # the most issue proposals one planning pass keeps
   min_queue: 3                # plan when the queue (open + pending) has fewer issues (default 3)

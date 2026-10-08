@@ -20,6 +20,7 @@ import { createClaudeBackends, createProvider, type ProviderBackends } from '../
 import type { HeadroomGate } from '../providers/headroom-gate.js';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
 import { runAgentPlanner, runAgentWorker } from '../roles/agentWorker.js';
+import { plannerMaxTurns } from '../roles/plan.js';
 import { runWorker } from '../roles/worker.js';
 import { runIssue, STATE_LABELS, type IssueWorkspace, type RunIssueParams, type WorkerFn } from '../runner/issueRunner.js';
 import type { IssueRunner, Outcome } from './loop.js';
@@ -84,7 +85,7 @@ export function chooseWorker(config: GenesisConfig, gate?: HeadroomGate): Worker
  * Claude models on the subscription plan in a read-only Agent SDK session that can open
  * files, so plans name real code; other models plan with a single call (undefined here).
  */
-export function choosePlanWriter(config: GenesisConfig): RunIssueParams['planWriter'] {
+export function choosePlanWriter(config: GenesisConfig):RunIssueParams['planWriter'] {
   if (config.claude_auth === 'api_key') return undefined;
   const models = claudeModels(config);
   return async ({ system, prompt, worktree, writer }) => {
@@ -96,6 +97,7 @@ export function choosePlanWriter(config: GenesisConfig): RunIssueParams['planWri
       system,
       prompt,
       roleConfig: writer,
+      maxTurns: plannerMaxTurns(config),
       config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
     });
   };

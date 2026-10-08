@@ -324,6 +324,11 @@ const configSchema = z.object({
       max_rounds: positiveInt('plan_review.max_rounds'),
     })
     .optional(),
+  planner: z
+    .object({
+      max_turns: positiveInt('planner.max_turns').optional(),
+    })
+    .optional(),
   scheduler: z
     .object({
       trigger: z.enum(['cubefarm', 'internal'], {

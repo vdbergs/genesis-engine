@@ -5,21 +5,38 @@ import type { GitHubClient, GitHubIssue } from '../github/types.js';
 import type { Notifier } from '../notify/index.js';
 import { FakeProvider } from '../providers/fake.js';
 import type { IssueWorkspace, RunIssueParams } from '../runner/issueRunner.js';
-import { createRealIssueRunner, chooseWorker, RoutingProvider } from './realRunner.js';
+import { createRealIssueRunner, choosePlanWriter, chooseWorker, RoutingProvider } from './realRunner.js';
 
 vi.mock('../roles/agentWorker.js', () => ({
   runAgentWorker: vi.fn(async () => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 } })),
+  runAgentPlanner: vi.fn(async () => 'the plan'),
 }));
 vi.mock('../roles/worker.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../roles/worker.js')>()),
   runWorker: vi.fn(async () => ({ outcome: 'done', turns: 2, usage: { input: 0, output: 0 } })),
 }));
 
-const { runAgentWorker } = await import('../roles/agentWorker.js');
+const { runAgentPlanner, runAgentWorker } = await import('../roles/agentWorker.js');
 const { runWorker } = await import('../roles/worker.js');
 
 const issue = { number: 12, title: 'Tiny change', body: '', labels: [] } as unknown as GitHubIssue;
 const workerParams = (model: ModelName) => ({ issue, worktree: '/wt', provider: new FakeProvider([]), roleConfig: { model } });
+
+describe('choosePlanWriter', () => {
+  const planParams = { system: 'S', prompt: 'P', worktree: '/wt', writer: { model: 'sonnet' as ModelName } };
+
+  it('gives the planner session the configured planner.max_turns', async () => {
+    vi.mocked(runAgentPlanner).mockClear();
+    await choosePlanWriter(testConfig({ planner: { max_turns: 12 } }))!(planParams);
+    expect(runAgentPlanner).toHaveBeenCalledWith(expect.objectContaining({ maxTurns: 12 }));
+  });
+
+  it('defaults to 30 turns when planner.max_turns is unset', async () => {
+    vi.mocked(runAgentPlanner).mockClear();
+    await choosePlanWriter(testConfig())!(planParams);
+    expect(runAgentPlanner).toHaveBeenCalledWith(expect.objectContaining({ maxTurns: 30 }));
+  });
+});
 
 describe('chooseWorker', () => {
   it('runs Claude rounds on the Agent SDK worker when auth is subscription', async () => {

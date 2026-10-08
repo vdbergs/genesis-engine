@@ -307,6 +307,24 @@ describe('chief_engineer config', () => {
   });
 });
 
+describe('planner config', () => {
+  const withPlanner = (planner: Record<string, number>) =>
+    writeVariant((cfg) => {
+      (cfg as unknown as Record<string, unknown>).planner = planner;
+    });
+
+  it('loads planner.max_turns and keeps plan_review as it was', () => {
+    const config = loadConfig(DEFAULT_PATH);
+    expect(config.planner).toEqual({ max_turns: 30 });
+    expect(config.plan_review).toEqual({ enabled: true, max_rounds: 2 });
+  });
+
+  it('rejects a zero or non-integer planner.max_turns, naming the key', () => {
+    expect(() => loadConfig(withPlanner({ max_turns: 0 }))).toThrowError(/planner\.max_turns/);
+    expect(() => loadConfig(withPlanner({ max_turns: 2.5 }))).toThrowError(/planner\.max_turns/);
+  });
+});
+
 describe('clampEffort', () => {
   it('passes efforts at or below the cap through', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

@@ -3,7 +3,7 @@ import { testConfig } from '../config/test-config.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import type { GitHubIssue } from '../github/types.js';
 import type { RoleAssignment } from '../config/types.js';
-import { planBrief, planIssue } from './plan.js';
+import { planBrief, planIssue, writerSystemWithTools } from './plan.js';
 
 const issue: GitHubIssue = {
   number: 7,
@@ -18,6 +18,39 @@ const verdict = (v: 'approve' | 'reject', notes: string[] = []) =>
   createFakeResponse({ text: JSON.stringify({ verdict: v, notes }) });
 const userText = (provider: FakeProvider, i: number): string =>
   provider.requests[i]?.messages?.find((m) => m.role === 'user')?.content ?? '';
+
+describe('planner turn budget', () => {
+  const systemFor = async (config: ReturnType<typeof testConfig>, withWrite = true) => {
+    const provider = new FakeProvider([verdict('approve'), plan('p'), verdict('approve')]);
+    const write = vi.fn(async () => 'the plan');
+    await planIssue({ issue, provider, config, writer, write: withWrite ? write : undefined });
+    return withWrite ? (write.mock.calls[0] as unknown as [string, string])[0] : (provider.requests[0]?.messages?.[0]?.content ?? '');
+  };
+
+  it('tells the planner its configured turn budget', async () => {
+    const system = await systemFor(testConfig({ planner: { max_turns: 12 } }));
+    expect(system).toContain('12 turns');
+    expect(system).toContain('by turn 8');
+    expect(system).toContain('last 2 turns');
+  });
+
+  it('rounds the two-thirds mark up', () => {
+    expect(writerSystemWithTools(10)).toContain('by turn 7');
+    expect(writerSystemWithTools(30)).toContain('by turn 20');
+  });
+
+  it('uses 30 turns when planner.max_turns is unset', async () => {
+    const system = await systemFor(testConfig());
+    expect(system).toContain('30 turns');
+    expect(system).toContain('by turn 20');
+  });
+
+  it('has no budget line without a read-only session', async () => {
+    const provider = new FakeProvider([plan('p'), verdict('approve')]);
+    await planIssue({ issue, provider, config: testConfig(), writer });
+    expect(provider.requests[0]?.messages?.[0]?.content).not.toContain('turns in total');
+  });
+});
 
 describe('planIssue', () => {
   it('stops at the first approved plan, written by the worker model and reviewed by plan_reviewer', async () => {
