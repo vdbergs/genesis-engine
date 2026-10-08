@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { busySnapshot, limitReachedSnapshot, quietSnapshot } from '@world/fixtures';
 import type { WorldEvent, WorldSnapshot } from '@world/types';
 import { ServerApi, parseEventMessage, type SocketLike } from './api';
-import { BACKOFF_MAX_MS, Connection, POLL_MS, backoffDelay } from './connection';
+import { BACKOFF_MAX_MS, Connection, POLL_MS, REFRESH_MS, backoffDelay } from './connection';
 import { FixturePlayer } from './fixture';
 import { resolveServer, startWorldData } from './index';
 import { WorldStore } from './store';
@@ -213,6 +213,29 @@ class FakeSocket implements SocketLike {
   }
 }
 
+describe('WorldStore.refreshSnapshot', () => {
+  it('passes on only the slices that changed, and leaves the events and their clock alone', () => {
+    const store = new WorldStore();
+    store.applySnapshot({ ...busySnapshot, generatedAt: 5000 });
+    store.applyEvent({ kind: 'factory_opened', factory: 'live', timestamp: 6000 });
+    const before = store.getState();
+    const fired: string[] = [];
+    for (const slice of ['factories', 'usage', 'events', 'proposals', 'hq'] as const) store.subscribe(slice, () => fired.push(slice));
+
+    store.refreshSnapshot(JSON.parse(JSON.stringify({ ...busySnapshot, generatedAt: 9000 })));
+    expect(fired).toEqual([]);
+    expect(store.getState()).toBe(before);
+
+    const proposal = { id: 'p1', title: 'New work', why: 'Because', buildCount: 0, build: [], acceptance: [] };
+    store.refreshSnapshot({ ...busySnapshot, generatedAt: 9000, proposals: [proposal] });
+    expect(fired).toEqual(['proposals']);
+    expect(store.getState().proposals).toEqual([proposal]);
+    expect(store.getState().factories).toBe(before.factories);
+    expect(store.getState().events).toBe(before.events);
+    expect(store.getState().generatedAt).toBe(5000);
+  });
+});
+
 describe('Connection', () => {
   let sockets: FakeSocket[];
   let snapshots: WorldSnapshot[];
@@ -346,6 +369,7 @@ describe('Connection', () => {
   });
 
   it('polls the snapshot while the socket is down and stops once it reconnects', async () => {
+    conn = new Connection(makeApi(), store, { refreshMs: 0 });
     conn.start();
     last().open();
     await flush();
@@ -367,6 +391,36 @@ describe('Connection', () => {
     const settled = fetches;
     await vi.advanceTimersByTimeAsync(POLL_MS * 3);
     expect(fetches).toBe(settled);
+  });
+
+  it('re-reads the snapshot every few seconds while connected, so new proposals show without a page refresh', async () => {
+    conn.start();
+    last().open();
+    await flush();
+    expect(fetches).toBe(1);
+    expect(store.getState().proposals).toEqual([]);
+    const proposal = { id: 'p1', title: 'Greybox: a scripted tour', why: 'Sign-off', buildCount: 1, build: ['Script it'], acceptance: ['It plays'] };
+    snapshots.push({ ...quietSnapshot, proposals: [proposal] });
+
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+
+    expect(fetches).toBe(2);
+    expect(store.getState().proposals).toEqual([proposal]);
+    expect(store.getState().connection).toBe('connected');
+  });
+
+  it('stops re-reading when the socket drops, and skips while the page is hidden', async () => {
+    let hidden = false;
+    conn = new Connection(makeApi(), store, { visible: () => !hidden });
+    conn.start();
+    last().open();
+    await flush();
+    hidden = true;
+    await vi.advanceTimersByTimeAsync(REFRESH_MS * 3);
+    expect(fetches).toBe(1);
+    hidden = false;
+    await vi.advanceTimersByTimeAsync(REFRESH_MS);
+    expect(fetches).toBe(2);
   });
 
   it('reports an initial failure instead of retrying when asked to', async () => {
