@@ -1,0 +1,454 @@
+/**
+ * The local board: Genesis's ticket system and pull requests, in SQLite on this PC.
+ *
+ * Since 2026-10-08 the factory is local-first (owner's decision, docs/local-first-workflow.md):
+ * tickets live here, pull requests are local branches merged into the main checkout, and
+ * GitHub is only the backup a flight pushes `main` to every 30 minutes. `LocalBoard`
+ * implements the same `GitHubClient` interface the orchestrator already uses, so the run loop,
+ * reviewers, CEO, Chief Engineer and web view work unchanged on top of it.
+ *
+ * Columns (see `boardColumn`): Ideas → Backlog → In progress → Review → Needs you → Warehouse
+ * (merged locally, waiting for the next flight) → Shipped (pushed by a flight).
+ */
+
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  GitHubNotFoundError,
+  GitHubValidationError,
+  type CreateIssueOptions,
+  type GitHubClient,
+  type GitHubIssue,
+  type GitHubPullRequest,
+  type MergePullRequestOptions,
+  type OpenPullRequestOptions,
+  type PullRequestChecksStatus,
+} from '../github/types.js';
+
+/** Runs git and returns stdout; throws with stderr on a non-zero exit. Injectable for tests. */
+export type GitRun = (args: string[], cwd: string) => string;
+
+export const defaultGit: GitRun = (args, cwd) =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+/** Label that keeps an idea on the board without the run loop picking it up. */
+export const IDEA_LABEL = 'idea';
+
+export type BoardColumn = 'ideas' | 'backlog' | 'in-progress' | 'review' | 'needs-you' | 'parked' | 'warehouse' | 'shipped' | 'closed';
+
+export interface BoardItem {
+  number: number;
+  kind: 'issue' | 'pull';
+  title: string;
+  body: string;
+  state: 'open' | 'closed';
+  labels: string[];
+  head: string | null;
+  base: string | null;
+  merged: boolean;
+  mergedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  /** Where the ticket came from: 'github#123', 'ceo', 'owner', 'genesis'. */
+  source: string;
+  /** The flight that shipped it to GitHub, once one has. */
+  shippedFlight: number | null;
+}
+
+export interface BoardComment {
+  id: number;
+  number: number;
+  author: string;
+  body: string;
+  createdAt: number;
+}
+
+export interface Flight {
+  id: number;
+  startedAt: number;
+  finishedAt: number | null;
+  status: 'boarding' | 'shipped' | 'grounded' | 'empty';
+  commit: string | null;
+  items: number[];
+  message: string;
+}
+
+export interface LocalBoardOptions {
+  /** SQLite file, e.g. `.state/board.db`. ':memory:' in tests. */
+  dbPath: string;
+  /** The main checkout pull requests merge into. */
+  repoRoot: string;
+  baseBranch?: string;
+  git?: GitRun;
+  now?: () => number;
+}
+
+interface ItemRow {
+  number: number;
+  kind: 'issue' | 'pull';
+  title: string;
+  body: string;
+  state: 'open' | 'closed';
+  labels: string;
+  head: string | null;
+  base: string | null;
+  merged: number;
+  merged_at: number | null;
+  created_at: number;
+  updated_at: number;
+  source: string;
+  shipped_flight: number | null;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS items (
+  number INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('issue', 'pull')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),
+  labels TEXT NOT NULL DEFAULT '[]',
+  head TEXT,
+  base TEXT,
+  merged INTEGER NOT NULL DEFAULT 0,
+  merged_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  source TEXT NOT NULL DEFAULT 'genesis',
+  shipped_flight INTEGER
+);
+CREATE TABLE IF NOT EXISTS comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  number INTEGER NOT NULL,
+  author TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS comments_by_number ON comments(number);
+CREATE TABLE IF NOT EXISTS flights (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  status TEXT NOT NULL,
+  commit_sha TEXT,
+  items TEXT NOT NULL DEFAULT '[]',
+  message TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`;
+
+function toItem(row: ItemRow): BoardItem {
+  return {
+    number: row.number,
+    kind: row.kind,
+    title: row.title,
+    body: row.body,
+    state: row.state,
+    labels: JSON.parse(row.labels) as string[],
+    head: row.head,
+    base: row.base,
+    merged: row.merged === 1,
+    mergedAt: row.merged_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    source: row.source,
+    shippedFlight: row.shipped_flight,
+  };
+}
+
+/** Which board column an issue belongs in, from its state and labels. */
+export function boardColumn(item: Pick<BoardItem, 'state' | 'labels' | 'shippedFlight'>): BoardColumn {
+  const has = (label: string): boolean => item.labels.includes(label);
+  if (item.state === 'closed') {
+    if (!has('genesis:merged')) return 'closed';
+    return item.shippedFlight === null ? 'warehouse' : 'shipped';
+  }
+  if (has('genesis:parked')) return 'parked';
+  if (has('needs-you')) return 'needs-you';
+  if (has('genesis:review') || has('genesis:approved')) return 'review';
+  if (has('genesis:working')) return 'in-progress';
+  if (has(IDEA_LABEL)) return 'ideas';
+  return 'backlog';
+}
+
+export class LocalBoard implements GitHubClient {
+  private readonly db: DatabaseSync;
+  private readonly repoRoot: string;
+  private readonly baseBranch: string;
+  private readonly git: GitRun;
+  private readonly now: () => number;
+  /** Merges into the main checkout one at a time (git's index lock is per checkout). */
+  private mergeQueue: Promise<unknown> = Promise.resolve();
+
+  constructor(options: LocalBoardOptions) {
+    if (options.dbPath !== ':memory:') mkdirSync(dirname(options.dbPath), { recursive: true });
+    this.db = new DatabaseSync(options.dbPath);
+    // WAL: `genesis run` and `genesis serve` both open the board.
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+    this.db.exec(SCHEMA);
+    this.repoRoot = options.repoRoot;
+    this.baseBranch = options.baseBranch ?? 'main';
+    this.git = options.git ?? defaultGit;
+    this.now = options.now ?? Date.now;
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  // ---- numbering ----
+
+  private nextNumber(): number {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'next_number'").get() as { value: string } | undefined;
+    const max = (this.db.prepare('SELECT MAX(number) AS max FROM items').get() as { max: number | null }).max ?? 0;
+    const next = Math.max(Number(row?.value ?? 1), max + 1);
+    this.db.prepare("INSERT INTO meta (key, value) VALUES ('next_number', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(next + 1));
+    return next;
+  }
+
+  /** Numbers continue after this one (used when importing from GitHub). */
+  reserveNumbersUpTo(number: number): void {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'next_number'").get() as { value: string } | undefined;
+    const next = Math.max(Number(row?.value ?? 1), number + 1);
+    this.db.prepare("INSERT INTO meta (key, value) VALUES ('next_number', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(next));
+  }
+
+  // ---- reading ----
+
+  get(number: number): BoardItem | undefined {
+    const row = this.db.prepare('SELECT * FROM items WHERE number = ?').get(number) as ItemRow | undefined;
+    return row ? toItem(row) : undefined;
+  }
+
+  private require(number: number): BoardItem {
+    const item = this.get(number);
+    if (!item) throw new GitHubNotFoundError(`#${number} is not on the board`);
+    return item;
+  }
+
+  /** Every item, newest first; filter by kind. */
+  list(kind?: 'issue' | 'pull'): BoardItem[] {
+    const rows = (kind
+      ? this.db.prepare('SELECT * FROM items WHERE kind = ? ORDER BY number DESC').all(kind)
+      : this.db.prepare('SELECT * FROM items ORDER BY number DESC').all()) as unknown as ItemRow[];
+    return rows.map(toItem);
+  }
+
+  comments(number: number): BoardComment[] {
+    return (this.db.prepare('SELECT * FROM comments WHERE number = ? ORDER BY id').all(number) as unknown as Array<{
+      id: number;
+      number: number;
+      author: string;
+      body: string;
+      created_at: number;
+    }>).map((c) => ({ id: c.id, number: c.number, author: c.author, body: c.body, createdAt: c.created_at }));
+  }
+
+  // ---- writing (board-level) ----
+
+  /** Add a ticket; `number` keeps an imported GitHub number. */
+  addTicket(options: { title: string; body?: string; labels?: string[]; source?: string; number?: number; state?: 'open' | 'closed' }): BoardItem {
+    if (options.title.trim() === '') throw new GitHubValidationError('A ticket needs a title.');
+    const number = options.number ?? this.nextNumber();
+    if (options.number !== undefined) {
+      if (this.get(number)) throw new GitHubValidationError(`#${number} is already on the board`);
+      this.reserveNumbersUpTo(number);
+    }
+    const now = this.now();
+    this.db
+      .prepare('INSERT INTO items (number, kind, title, body, state, labels, created_at, updated_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(number, 'issue', options.title, options.body ?? '', options.state ?? 'open', JSON.stringify(options.labels ?? []), now, now, options.source ?? 'genesis');
+    return this.require(number);
+  }
+
+  addComment(number: number, author: string, body: string): void {
+    this.require(number);
+    this.db.prepare('INSERT INTO comments (number, author, body, created_at) VALUES (?, ?, ?, ?)').run(number, author, body, this.now());
+    this.touch(number);
+  }
+
+  setLabels(number: number, labels: string[]): void {
+    this.require(number);
+    this.db.prepare('UPDATE items SET labels = ?, updated_at = ? WHERE number = ?').run(JSON.stringify([...new Set(labels)]), this.now(), number);
+  }
+
+  setState(number: number, state: 'open' | 'closed'): void {
+    this.require(number);
+    this.db.prepare('UPDATE items SET state = ?, updated_at = ? WHERE number = ?').run(state, this.now(), number);
+  }
+
+  private touch(number: number): void {
+    this.db.prepare('UPDATE items SET updated_at = ? WHERE number = ?').run(this.now(), number);
+  }
+
+  // ---- flights ----
+
+  /** Merged issues waiting for a flight: the warehouse. */
+  warehouse(): BoardItem[] {
+    return this.list('issue').filter((i) => boardColumn(i) === 'warehouse');
+  }
+
+  startFlight(): Flight {
+    const result = this.db.prepare("INSERT INTO flights (started_at, status) VALUES (?, 'boarding')").run(this.now());
+    return this.flight(Number(result.lastInsertRowid))!;
+  }
+
+  finishFlight(id: number, outcome: { status: Flight['status']; commit?: string | null; items?: number[]; message?: string }): Flight {
+    this.db
+      .prepare('UPDATE flights SET finished_at = ?, status = ?, commit_sha = ?, items = ?, message = ? WHERE id = ?')
+      .run(this.now(), outcome.status, outcome.commit ?? null, JSON.stringify(outcome.items ?? []), outcome.message ?? '', id);
+    if (outcome.status === 'shipped') {
+      const mark = this.db.prepare('UPDATE items SET shipped_flight = ?, updated_at = ? WHERE number = ?');
+      for (const n of outcome.items ?? []) mark.run(id, this.now(), n);
+    }
+    return this.flight(id)!;
+  }
+
+  flight(id: number): Flight | undefined {
+    const row = this.db.prepare('SELECT * FROM flights WHERE id = ?').get(id) as
+      | { id: number; started_at: number; finished_at: number | null; status: Flight['status']; commit_sha: string | null; items: string; message: string }
+      | undefined;
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      startedAt: row.started_at,
+      finishedAt: row.finished_at,
+      status: row.status,
+      commit: row.commit_sha,
+      items: JSON.parse(row.items) as number[],
+      message: row.message,
+    };
+  }
+
+  flights(limit = 20): Flight[] {
+    const ids = this.db.prepare('SELECT id FROM flights ORDER BY id DESC LIMIT ?').all(limit) as Array<{ id: number }>;
+    return ids.map((r) => this.flight(r.id)!);
+  }
+
+  // ---- GitHubClient ----
+
+  async listOpenIssues(labels: string[] = []): Promise<GitHubIssue[]> {
+    return this.list('issue')
+      .filter((i) => i.state === 'open' && labels.every((l) => i.labels.includes(l)))
+      .reverse()
+      .map((i) => ({ number: i.number, title: i.title, body: i.body, labels: i.labels, state: i.state }));
+  }
+
+  async listOpenPullRequests(): Promise<GitHubPullRequest[]> {
+    return this.list('pull')
+      .filter((p) => p.state === 'open')
+      .reverse()
+      .map((p) => this.toPull(p));
+  }
+
+  async createIssue(options: CreateIssueOptions): Promise<GitHubIssue> {
+    const item = this.addTicket({ title: options.title, body: options.body, labels: options.labels, source: 'ceo' });
+    return { number: item.number, title: item.title, body: item.body, labels: item.labels, state: item.state };
+  }
+
+  async addLabels(number: number, labels: string[]): Promise<void> {
+    const item = this.require(number);
+    this.setLabels(number, [...item.labels, ...labels]);
+  }
+
+  async removeLabel(number: number, label: string): Promise<void> {
+    const item = this.require(number);
+    this.setLabels(number, item.labels.filter((l) => l !== label));
+  }
+
+  async comment(number: number, body: string): Promise<void> {
+    this.addComment(number, 'genesis', body);
+  }
+
+  async openPullRequest(options: OpenPullRequestOptions): Promise<GitHubPullRequest> {
+    if (options.title.trim() === '') throw new GitHubValidationError('Pull request title must not be empty.');
+    try {
+      this.git(['rev-parse', '--verify', `refs/heads/${options.head}`], this.repoRoot);
+    } catch {
+      throw new GitHubValidationError(`Branch ${options.head} does not exist locally.`);
+    }
+    const open = this.list('pull').find((p) => p.state === 'open' && p.head === options.head);
+    if (open) throw new GitHubValidationError(`A pull request for ${options.head} is already open (#${open.number}).`);
+    const number = this.nextNumber();
+    const now = this.now();
+    this.db
+      .prepare('INSERT INTO items (number, kind, title, body, state, labels, head, base, created_at, updated_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(number, 'pull', options.title, options.body ?? '', 'open', '[]', options.head, options.base, now, now, 'genesis');
+    return this.toPull(this.require(number));
+  }
+
+  /**
+   * Local "CI": the work already passed the full verify on its branch; here the PR passes
+   * when it merges cleanly into the base. A conflict goes back to the worker to merge main.
+   * The flight runs the full verify again on the combined result before anything ships.
+   */
+  async getPullRequestChecks(number: number): Promise<PullRequestChecksStatus> {
+    const pull = this.requirePull(number);
+    try {
+      this.git(['merge-tree', '--write-tree', this.baseBranch, pull.head!], this.repoRoot);
+      return { state: 'success', total: 1, succeeded: 1, failed: 0, pending: 0 };
+    } catch {
+      return { state: 'pending', total: 1, succeeded: 0, failed: 0, pending: 1, conflicted: true };
+    }
+  }
+
+  /** Squash-merge the PR's branch into the main checkout's base branch. */
+  async mergePullRequest(number: number, _options?: MergePullRequestOptions): Promise<void> {
+    const run = this.mergeQueue.then(() => this.mergeNow(number));
+    this.mergeQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private mergeNow(number: number): void {
+    const pull = this.requirePull(number);
+    if (pull.state !== 'open') throw new GitHubValidationError(`#${number} is not open.`);
+    const branch = this.git(['branch', '--show-current'], this.repoRoot).trim();
+    if (branch !== this.baseBranch) {
+      throw new GitHubValidationError(`The main checkout is on "${branch}", not ${this.baseBranch}; not merging #${number}.`);
+    }
+    const dirty = this.git(['status', '--porcelain', '--untracked-files=no'], this.repoRoot).trim();
+    if (dirty !== '') throw new GitHubValidationError(`The main checkout has local changes; not merging #${number}.`);
+    try {
+      this.git(['merge', '--squash', pull.head!], this.repoRoot);
+      this.git(['commit', '--no-verify', '-m', `${pull.title} (#${number})`], this.repoRoot);
+    } catch (error) {
+      try {
+        this.git(['reset', '--hard', 'HEAD'], this.repoRoot);
+      } catch {
+        // leave it to the owner; the next merge refuses a dirty checkout
+      }
+      throw new GitHubValidationError(`Merging #${number} (${pull.head}) failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const now = this.now();
+    this.db.prepare("UPDATE items SET state = 'closed', merged = 1, merged_at = ?, updated_at = ? WHERE number = ?").run(now, now, number);
+  }
+
+  async closeIssue(number: number): Promise<void> {
+    this.setState(number, 'closed');
+  }
+
+  async getFailedCheckLog(_number: number): Promise<string> {
+    return '';
+  }
+
+  async getLastMergeTime(): Promise<number | null> {
+    return (this.db.prepare('SELECT MAX(merged_at) AS t FROM items WHERE merged = 1').get() as { t: number | null }).t;
+  }
+
+  async updatePullRequestBranch(number: number): Promise<void> {
+    this.requirePull(number);
+    throw new GitHubValidationError('Updating a branch is done by the worker (git merge main) on the local board.');
+  }
+
+  private requirePull(number: number): BoardItem {
+    const item = this.require(number);
+    if (item.kind !== 'pull') throw new GitHubNotFoundError(`#${number} is not a pull request`);
+    return item;
+  }
+
+  private toPull(p: BoardItem): GitHubPullRequest {
+    return { number: p.number, title: p.title, body: p.body, head: p.head ?? '', base: p.base ?? this.baseBranch, state: p.state, merged: p.merged, labels: p.labels };
+  }
+}
