@@ -16,6 +16,7 @@ import {
   handleListFiles,
   handleReadFile,
   handleRunCommand,
+  handleRunCommandAsync,
   handleSearch,
   handleWriteFile,
   npmInvocation,
@@ -521,5 +522,28 @@ describe('executeTool', () => {
     expect(() => {
       executeTool(call, fixture.worktreeRoot, fixture.config);
     }).toThrow(ToolError);
+  });
+});
+
+describe('handleRunCommandAsync (keeps genesis run responsive)', () => {
+  const nodeTools = (timeout: number): ToolsConfig => ({ allowed_commands: ['node'], command_timeout_ms: timeout, max_output_bytes: 100_000 });
+  const cwd = process.cwd();
+
+  it('runs a slow command without blocking: timers keep firing while it runs', async () => {
+    let ticks = 0;
+    const timer = setInterval(() => (ticks += 1), 50);
+    try {
+      const output = await handleRunCommandAsync({ command: 'node', args: ['-e', 'setTimeout(()=>console.log("done"),800)'] }, cwd, nodeTools(10_000));
+      expect(output.trim()).toBe('done');
+      expect(ticks).toBeGreaterThan(5);
+    } finally {
+      clearInterval(timer);
+    }
+  });
+
+  it('fails like the sync runner on a non-zero exit, a timeout or a command off the allow-list', async () => {
+    await expect(handleRunCommandAsync({ command: 'node', args: ['-e', 'process.exit(3)'] }, cwd, nodeTools(10_000))).rejects.toMatchObject({ code: 'ExecutionFailed' });
+    await expect(handleRunCommandAsync({ command: 'node', args: ['-e', 'setTimeout(()=>{},5000)'] }, cwd, nodeTools(300))).rejects.toMatchObject({ code: 'Timeout' });
+    await expect(handleRunCommandAsync({ command: 'rm', args: ['-rf', '.'] }, cwd, nodeTools(1000))).rejects.toMatchObject({ code: 'CommandNotAllowed' });
   });
 });

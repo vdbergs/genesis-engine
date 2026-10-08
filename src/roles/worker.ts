@@ -12,7 +12,7 @@
 import type { RoleAssignment } from '../config/types.js';
 import { clampClaudeEffort, type ModelProvider, ProviderError } from '../providers/types.js';
 import type { GitHubIssue } from '../github/types.js';
-import { createToolDefinitions, executeTool, ToolError, verifyToolsConfig } from '../tools/index.js';
+import { createToolDefinitions, executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.js';
 import type { ToolsConfig } from '../config/types.js';
 import type { StaffRecorder } from '../staff/index.js';
 
@@ -153,7 +153,7 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
       const results: string[] = [];
       for (const call of response.toolCalls) {
         try {
-          const result = executeTool(call, worktree, toolsConfig || defaultToolsConfig());
+          const result = await executeToolAsync(call, worktree, toolsConfig || defaultToolsConfig());
           results.push(`Tool ${call.name}: ${result}`);
         } catch (error) {
           if (error instanceof ToolError) {
@@ -169,7 +169,7 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
       // Model stopped without making tool calls; this signals done.
       // Try to run tests to verify the fix.
       try {
-        const testResult = await executeTool(
+        const testResult = await executeToolAsync(
           { name: 'run_command', input: { command: testCommand } },
           worktree,
           verifyToolsConfig(toolsConfig || defaultToolsConfig(), testCommand),

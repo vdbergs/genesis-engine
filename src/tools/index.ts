@@ -13,7 +13,7 @@
  */
 
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import type { ToolDefinition, ToolCall } from '../providers/types.js';
 import type { ToolsConfig } from '../config/types.js';
@@ -355,91 +355,186 @@ export function packageScripts(dir: string): Set<string> {
   return scripts;
 }
 
+/** The program and arguments for an allow-listed command; throws ToolError when not allowed. */
+function prepareRunCommand(input: RunCommandInput, worktreeRoot: string, config: ToolsConfig): { command: string; args: string[] } {
+  if (!config.allowed_commands.includes(input.command)) {
+    throw new ToolError(
+      'CommandNotAllowed',
+      `Command "${input.command}" is not in the allow-list. Allowed: ${config.allowed_commands.join(', ')}`,
+    );
+  }
+  const args = input.args ?? [];
+  // Translate npm script names to npm run commands. `--` keeps worker-supplied
+  // arguments away from npm's own options (--prefix, --userconfig, --script-shell).
+  // Any script in the worktree's package.json (verify, test:e2e:verify, ...) runs through
+  // npm; spawning it as a program fails with ENOENT, which every worker round hit after #204.
+  if (packageScripts(worktreeRoot).has(input.command)) {
+    const npm = npmInvocation();
+    return { command: npm.command, args: [...npm.prefix, 'run', input.command, ...(args.length ? ['--', ...args] : [])] };
+  }
+  return { command: input.command, args };
+}
+
+interface CommandOutcome {
+  stdout: string;
+  stderr: string;
+  status: number | null;
+  timedOut: boolean;
+  error?: Error;
+}
+
+/** The tool result for a finished command, or a ToolError: the same rules for the sync and async runners. */
+function interpretCommand(input: RunCommandInput, config: ToolsConfig, outcome: CommandOutcome): string {
+  if (outcome.timedOut) {
+    throw new ToolError('Timeout', `Command "${input.command}" timed out after ${config.command_timeout_ms}ms`);
+  }
+  if (outcome.error) {
+    throw new ToolError('ExecutionFailed', `Command failed: ${outcome.error.message}`);
+  }
+  const output = outcome.stdout || '';
+  if (outcome.status !== null && outcome.status !== 0) {
+    // A failing command must not look like a pass: the worker's test step relies on this.
+    const stderr = outcome.stderr ? '\nStderr:\n' + outcome.stderr : '';
+    const detail = limitOutput(output + stderr, config.max_output_bytes);
+    throw new ToolError('ExecutionFailed', `Command "${input.command}" exited with code ${outcome.status}:\n${detail}`);
+  }
+  if (outcome.stderr) {
+    return limitOutput(output + '\nStderr:\n' + outcome.stderr, config.max_output_bytes);
+  }
+  return limitOutput(output, config.max_output_bytes);
+}
+
+function asToolError(error: unknown): ToolError {
+  return error instanceof ToolError ? error : new ToolError('ExecutionFailed', `Failed to run command: ${String(error)}`);
+}
+
 /**
  * Handler for run_command tool: run allow-listed commands with timeout and output limits.
  * Supports npm script names (test, lint, typecheck, build) by translating them to `npm run`.
- * Nothing ever runs through a shell, on any platform.
+ * Nothing ever runs through a shell, on any platform. Synchronous: only for short commands;
+ * long ones (verify, browser tests) use {@link handleRunCommandAsync}, so `genesis run` keeps
+ * serving every other ticket meanwhile.
  */
-export function handleRunCommand(
-  input: RunCommandInput,
-  worktreeRoot: string,
-  config: ToolsConfig,
-): string {
+export function handleRunCommand(input: RunCommandInput, worktreeRoot: string, config: ToolsConfig): string {
   try {
-    // Check if command is in the allow-list
-    if (!config.allowed_commands.includes(input.command)) {
-      throw new ToolError(
-        'CommandNotAllowed',
-        `Command "${input.command}" is not in the allow-list. Allowed: ${config.allowed_commands.join(', ')}`,
-      );
-    }
-
-    const args = input.args ?? [];
-    let command = input.command;
-    let finalArgs = args;
-
-    // Translate npm script names to npm run commands. `--` keeps worker-supplied
-    // arguments away from npm's own options (--prefix, --userconfig, --script-shell).
-    // Any script in the worktree's package.json (verify, test:e2e:verify, ...) runs through
-    // npm; spawning it as a program fails with ENOENT, which every worker round hit after #204.
-    if (packageScripts(worktreeRoot).has(input.command)) {
-      const npm = npmInvocation();
-      command = npm.command;
-      finalArgs = [...npm.prefix, 'run', input.command, ...(args.length ? ['--', ...args] : [])];
-    }
-
-    try {
-      const result = spawnSync(command, finalArgs, {
-        cwd: worktreeRoot,
-        encoding: 'utf8',
-        timeout: config.command_timeout_ms,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        shell: false,
-      });
-
-      // Check for timeout first - Node sets both error and signal on timeout
-      const errnoError = result.error as NodeJS.ErrnoException | undefined;
-      if (errnoError && errnoError.code === 'ETIMEDOUT') {
-        throw new ToolError('Timeout', `Command "${input.command}" timed out after ${config.command_timeout_ms}ms`);
-      }
-
-      if (result.signal) {
-        throw new ToolError('Timeout', `Command "${input.command}" timed out after ${config.command_timeout_ms}ms`);
-      }
-
-      if (result.error) {
-        throw result.error;
-      }
-
-      const output = result.stdout || '';
-      if (result.status !== null && result.status !== 0) {
-        // A failing command must not look like a pass: the worker's test step relies on this.
-        const stderr = result.stderr ? '\nStderr:\n' + result.stderr : '';
-        const detail = limitOutput(output + stderr, config.max_output_bytes);
-        throw new ToolError(
-          'ExecutionFailed',
-          `Command "${input.command}" exited with code ${result.status}:\n${detail}`,
-        );
-      }
-      if (result.stderr) {
-        return limitOutput(output + '\nStderr:\n' + result.stderr, config.max_output_bytes);
-      }
-      return limitOutput(output, config.max_output_bytes);
-    } catch (spawnError) {
-      if (spawnError instanceof ToolError) {
-        throw spawnError;
-      }
-      const error = spawnError as NodeJS.ErrnoException;
-      throw new ToolError(
-        'ExecutionFailed',
-        `Command failed: ${error.message}`,
-      );
-    }
+    const { command, args } = prepareRunCommand(input, worktreeRoot, config);
+    const result = spawnSync(command, args, {
+      cwd: worktreeRoot,
+      encoding: 'utf8',
+      timeout: config.command_timeout_ms,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      shell: false,
+    });
+    const errno = result.error as NodeJS.ErrnoException | undefined;
+    return interpretCommand(input, config, {
+      stdout: result.stdout ?? '',
+      stderr: result.stderr ?? '',
+      status: result.status,
+      timedOut: errno?.code === 'ETIMEDOUT' || Boolean(result.signal),
+      error: errno && errno.code !== 'ETIMEDOUT' ? errno : undefined,
+    });
   } catch (error) {
-    if (error instanceof ToolError) {
-      throw error;
+    throw asToolError(error);
+  }
+}
+
+/**
+ * The same as {@link handleRunCommand}, without blocking: the command runs as a child process
+ * while the event loop stays free. `genesis run` drives every ticket, agent session and tool
+ * permission check in one process, so a synchronous 10-minute verify used to freeze all the
+ * other tickets (owner's performance check, 2026-10-08).
+ */
+export function handleRunCommandAsync(input: RunCommandInput, worktreeRoot: string, config: ToolsConfig): Promise<string> {
+  let prepared: { command: string; args: string[] };
+  try {
+    prepared = prepareRunCommand(input, worktreeRoot, config);
+  } catch (error) {
+    return Promise.reject(asToolError(error));
+  }
+  return new Promise<string>((resolve, reject) => {
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    const child = spawn(prepared.command, prepared.args, { cwd: worktreeRoot, stdio: ['ignore', 'pipe', 'pipe'], shell: false, windowsHide: true });
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr?.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child.pid);
+    }, config.command_timeout_ms);
+    const finish = (outcome: CommandOutcome): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        resolve(interpretCommand(input, config, outcome));
+      } catch (error) {
+        reject(asToolError(error));
+      }
+    };
+    child.on('error', (error) => finish({ stdout, stderr, status: null, timedOut, error }));
+    child.on('close', (status) => finish({ stdout, stderr, status, timedOut }));
+  });
+}
+
+/**
+ * `npm run <script>` in `dir` without blocking, with the Headroom-bypassing ANTHROPIC_BASE_URL
+ * removed from the env. Resolves `{ ok, output }` (never rejects); used by the flight's verify
+ * and the inventory rebuild, which used to freeze `genesis run` while they ran.
+ */
+export function npmRunAsync(dir: string, script: string, timeoutMs: number): Promise<{ ok: boolean; output: string }> {
+  const npm = npmInvocation();
+  const env = { ...process.env };
+  delete env.ANTHROPIC_BASE_URL;
+  return new Promise((resolve) => {
+    let output = '';
+    let settled = false;
+    const child = spawn(npm.command, [...npm.prefix, 'run', script], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], shell: false, windowsHide: true });
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      output += chunk;
+    });
+    child.stderr?.on('data', (chunk: string) => {
+      output += chunk;
+    });
+    const timer = setTimeout(() => {
+      output += `\nTimed out after ${timeoutMs}ms`;
+      killTree(child.pid);
+    }, timeoutMs);
+    const finish = (ok: boolean, extra = ''): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ ok, output: extra ? `${output}\n${extra}` : output });
+    };
+    child.on('error', (error) => finish(false, error.message));
+    child.on('close', (status) => finish(status === 0));
+  });
+}
+
+/** Kill a process and its children (npm spawns node, which spawns test workers). */
+function killTree(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    } else {
+      process.kill(-pid, 'SIGKILL');
     }
-    throw new ToolError('ExecutionFailed', `Failed to run command: ${String(error)}`);
+  } catch {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // already gone
+    }
   }
 }
 
@@ -538,6 +633,15 @@ export function createToolDefinitions(): ToolDefinition[] {
       },
     },
   ];
+}
+
+/**
+ * {@link executeTool} without blocking for run_command (the long one); the file tools are quick
+ * and run as before.
+ */
+export async function executeToolAsync(call: ToolCall, worktreeRoot: string, config: ToolsConfig): Promise<string> {
+  if (call.name === 'run_command') return handleRunCommandAsync(call.input as RunCommandInput, worktreeRoot, config);
+  return executeTool(call, worktreeRoot, config);
 }
 
 /**

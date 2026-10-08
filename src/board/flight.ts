@@ -10,9 +10,8 @@
  * copy, so the push overwrites GitHub's `main` (with a lease on what was just fetched).
  */
 
-import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { npmInvocation } from '../tools/index.js';
+import { npmRunAsync } from '../tools/index.js';
 import { defaultGit, type Flight, type GitRun, type LocalBoard } from './index.js';
 
 export interface FlightOptions {
@@ -26,24 +25,16 @@ export interface FlightOptions {
   verifyTimeoutMs?: number;
   git?: GitRun;
   /** Runs the verify script in a directory; injectable for tests. */
-  runVerify?: (dir: string, script: string, timeoutMs: number) => { ok: boolean; output: string };
+  runVerify?: (dir: string, script: string, timeoutMs: number) => { ok: boolean; output: string } | Promise<{ ok: boolean; output: string }>;
   log?: (line: string) => void;
 }
 
-/** `npm run <script>` in `dir`, with the Headroom-bypassing base URL removed from the env. */
-export function npmVerify(dir: string, script: string, timeoutMs: number): { ok: boolean; output: string } {
-  const npm = npmInvocation();
-  const env = { ...process.env };
-  delete env.ANTHROPIC_BASE_URL;
-  const result = spawnSync(npm.command, [...npm.prefix, 'run', script], {
-    cwd: dir,
-    env,
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
-  return { ok: result.status === 0, output: result.error ? `${output}\n${result.error.message}` : output };
+/**
+ * `npm run <script>` in `dir`, with the Headroom-bypassing base URL removed from the env.
+ * Without blocking: a flight's verify takes minutes, and `genesis run` serves every ticket.
+ */
+export function npmVerify(dir: string, script: string, timeoutMs: number): Promise<{ ok: boolean; output: string }> {
+  return npmRunAsync(dir, script, timeoutMs);
 }
 
 function tail(text: string, max = 4000): string {
@@ -93,12 +84,12 @@ export async function runFlight(options: FlightOptions): Promise<Flight> {
       git(['worktree', 'add', '--detach', relative, sha], repoRoot);
       const verify = options.runVerify ?? npmVerify;
       const timeoutMs = options.verifyTimeoutMs ?? 15 * 60_000;
-      verdict = verify(dir, verifyCommand, timeoutMs);
+      verdict = await verify(dir, verifyCommand, timeoutMs);
       if (!verdict.ok) {
         // One more try before grounding: with many workers testing at once a slow test can time
         // out under load (Flight 17 on 2026-10-08). A real failure fails twice.
         log(`Flight ${flight.id}: verify failed on ${sha.slice(0, 8)}, trying once more`);
-        verdict = verify(dir, verifyCommand, timeoutMs);
+        verdict = await verify(dir, verifyCommand, timeoutMs);
       }
     } catch (error) {
       verdict = { ok: false, output: error instanceof Error ? error.message : String(error) };

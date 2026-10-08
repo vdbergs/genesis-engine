@@ -13,10 +13,10 @@
  * tests inject {@link FakeGitRunner}, integration tests run real git against
  * a temporary local bare repo.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { npmInvocation } from '../tools/index.js';
+import { npmRunAsync } from '../tools/index.js';
 
 /** Result of one git invocation. */
 export interface GitResult {
@@ -109,26 +109,14 @@ export function createGitResult(overrides?: Partial<GitResult>): GitResult {
 }
 
 /** Runs an npm script in a directory (`npm run <script>`); injectable for tests. */
-export type ScriptRunner = (dir: string, script: string) => { ok: boolean; output: string };
+export type ScriptRunner = (dir: string, script: string) => { ok: boolean; output: string } | Promise<{ ok: boolean; output: string }>;
 
 /**
- * Default {@link ScriptRunner}: `npm run <script>` without a shell, with the
+ * Default {@link ScriptRunner}: `npm run <script>` without a shell or blocking, with the
  * Headroom-bypassing `ANTHROPIC_BASE_URL` removed from the env (as the flight's verify does).
  */
-export function spawnScriptRunner(dir: string, script: string): { ok: boolean; output: string } {
-  const npm = npmInvocation();
-  const env = { ...process.env };
-  delete env.ANTHROPIC_BASE_URL;
-  const result = spawnSync(npm.command, [...npm.prefix, 'run', script], {
-    cwd: dir,
-    env,
-    encoding: 'utf8',
-    timeout: 5 * 60 * 1000,
-    maxBuffer: 64 * 1024 * 1024,
-    windowsHide: true,
-  });
-  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
-  return { ok: result.status === 0, output: result.error ? `${output}\n${result.error.message}` : output };
+export function spawnScriptRunner(dir: string, script: string): Promise<{ ok: boolean; output: string }> {
+  return npmRunAsync(dir, script, 5 * 60 * 1000);
 }
 
 /** The generated legacy inventory: a conflict only here is resolved by regenerating it. */
@@ -521,7 +509,7 @@ export class WorktreeManager {
     if (conflicted.length === 1 && conflicted[0] === LEGACY_INVENTORY_PATH) {
       // Generated file: take the base's version, then rebuild it from the merged tree.
       await this.exec(['checkout', '--theirs', '--', LEGACY_INVENTORY_PATH], target);
-      const regen = this.scriptRunner(target, LEGACY_INVENTORY_SCRIPT);
+      const regen = await this.scriptRunner(target, LEGACY_INVENTORY_SCRIPT);
       if (regen.ok) {
         await this.exec(['add', '-A'], target);
         await this.exec(['commit', '--no-edit', '--no-verify'], target);
