@@ -61,3 +61,27 @@ Models stay config (`genesis.config.yaml`). Every cloud call goes through Headro
 ## Moving over
 
 The open GitHub issues were imported onto the board with their numbers (`genesis board import`), and numbering continues after the highest GitHub number. The first flight overwrites GitHub's `main` with the local `main`.
+
+## Laya agreement report
+
+`genesis laya report [--last N] [--since <date>] [--json]` reads the shadow-mode records in `~/.genesis/state/laya-shadow.db` and shows how often Laya agrees with the cloud model for triage, routing and pass/fail, with the number of samples behind each rate and the 10 most recent disagreements. `--last N` counts only the N newest records; `--since <date>` counts records saved on or after that date. It makes no model calls. With no records it prints "No shadow records yet" and exits 0.
+
+`--json` prints one JSON object (rates are fractions from 0 to 1, `null` when a kind has no samples; records with no comparison are left out of `samples`):
+
+```json
+{
+  "schemaVersion": 1,
+  "total": 12,
+  "kinds": {
+    "triage": { "samples": 10, "agreed": 8, "rate": 0.8 },
+    "routing": { "samples": 1, "agreed": 0, "rate": 0 },
+    "pass_fail": { "samples": 0, "agreed": 0, "rate": null }
+  },
+  "disagreements": [
+    { "ticketId": 11, "kind": "routing", "laya": "small", "cloud": "large", "at": "2026-10-11T12:00:00.000Z" }
+  ],
+  "medianLatencyMs": { "laya": 250, "cloud": 800 }
+}
+```
+
+`kind` is `triage`, `routing` or `pass_fail`; `disagreements` is newest first. `medianLatencyMs` values are `null` when there is no data.

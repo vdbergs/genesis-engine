@@ -23,7 +23,13 @@ export interface CloudDecider {
   decide(ticket: string): Promise<CloudAnswer>;
 }
 
+export type ShadowKind = 'triage' | 'routing' | 'pass_fail';
+
 export interface ShadowRow {
+  /** Which decision this compares; rows saved without one are triage. */
+  kind?: ShadowKind;
+  /** ISO time the row was saved; the store sets it when left out. */
+  createdAt?: string;
   ticketId: number;
   layaSize: Size | null;
   layaRisky: boolean | null;
@@ -97,6 +103,8 @@ interface ShadowDbRow {
   cloud_latency_ms: number;
   cloud_status: 'answered' | 'missing';
   agreed: number | null;
+  kind: ShadowKind;
+  created_at: string;
 }
 
 export function defaultShadowDbPath(): string {
@@ -124,14 +132,18 @@ export class ShadowStore implements ShadowSink {
         created_at TEXT NOT NULL
       )
     `);
+    const columns = this.db.prepare('PRAGMA table_info(laya_shadow)').all() as unknown as { name: string }[];
+    if (!columns.some((column) => column.name === 'kind')) {
+      this.db.exec(`ALTER TABLE laya_shadow ADD COLUMN kind TEXT NOT NULL DEFAULT 'triage'`);
+    }
   }
 
   save(row: ShadowRow): void {
     this.db
       .prepare(
         `INSERT INTO laya_shadow (ticket_id, laya_size, laya_risky, laya_latency_ms, cloud_size, cloud_risky,
-          cloud_latency_ms, cloud_status, agreed, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          cloud_latency_ms, cloud_status, agreed, created_at, kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.ticketId,
@@ -143,7 +155,8 @@ export class ShadowStore implements ShadowSink {
         row.cloudLatencyMs,
         row.cloudStatus,
         row.agreed === null ? null : Number(row.agreed),
-        new Date().toISOString(),
+        row.createdAt ?? new Date().toISOString(),
+        row.kind ?? 'triage',
       );
   }
 
@@ -151,7 +164,7 @@ export class ShadowStore implements ShadowSink {
     const found = this.db
       .prepare(
         `SELECT ticket_id, laya_size, laya_risky, laya_latency_ms, cloud_size, cloud_risky, cloud_latency_ms,
-          cloud_status, agreed FROM laya_shadow ORDER BY id`,
+          cloud_status, agreed, kind, created_at FROM laya_shadow ORDER BY id`,
       )
       .all() as unknown as ShadowDbRow[];
     return found.map((row) => ({
@@ -164,6 +177,8 @@ export class ShadowStore implements ShadowSink {
       cloudLatencyMs: row.cloud_latency_ms,
       cloudStatus: row.cloud_status,
       agreed: row.agreed === null ? null : row.agreed === 1,
+      kind: row.kind,
+      createdAt: row.created_at,
     }));
   }
 

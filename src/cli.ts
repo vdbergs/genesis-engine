@@ -19,7 +19,7 @@ import { StatusLineFileSource } from './usage/readings.js';
 import { FactoryStore } from './factory/store.js';
 import { EventLog } from './events/index.js';
 import { FactoryCommand } from './commands/factory.js';
-import { runLayaReport } from './commands/laya.js';
+import { parseLayaReportArgs, runLayaReport } from './commands/laya.js';
 import { defaultShadowDbPath } from './dispatcher/shadow.js';
 import { EventsCommand } from './commands/events.js';
 import { ApprovalsCommand } from './commands/approvals.js';
@@ -338,12 +338,14 @@ async function main(): Promise<void> {
   }
 
   if (args[0] === 'laya') {
-    if (args[1] !== 'report') {
-      process.stderr.write('usage: genesis laya report\n');
+    const usage = 'usage: genesis laya report [--last N] [--since <date>] [--json]\n';
+    const options = args[1] === 'report' ? parseLayaReportArgs(args.slice(2)) : undefined;
+    if (!options) {
+      process.stderr.write(usage);
       process.exitCode = 1;
       return;
     }
-    runLayaReport(defaultShadowDbPath(), (line) => process.stdout.write(`${line}\n`));
+    runLayaReport(defaultShadowDbPath(), options, (line) => process.stdout.write(`${line}\n`));
     return;
   }
 

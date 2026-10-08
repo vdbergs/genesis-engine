@@ -1,49 +1,213 @@
-/** Tests for `genesis laya report`: the agreement rate, disagreements and median latencies from a seeded table. */
+/** Tests for `genesis laya report`: per-kind agreement rates, disagreements, filters and JSON from a seeded table. */
 
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { ShadowStore, type ShadowRow } from '../dispatcher/shadow.js';
-import { printLayaReport, runLayaReport } from './laya.js';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as clientFactory from '../providers/client-factory.js';
+import { ShadowStore, type ShadowKind, type ShadowRow } from '../dispatcher/shadow.js';
+import { parseLayaReportArgs, runLayaReport, type LayaReportOptions } from './laya.js';
 
-const seeded: ShadowRow[] = [
-  { ticketId: 1, layaSize: 'small', layaRisky: false, layaLatencyMs: 100, cloudSize: 'small', cloudRisky: false, cloudLatencyMs: 900, cloudStatus: 'answered', agreed: true },
-  { ticketId: 2, layaSize: 'large', layaRisky: true, layaLatencyMs: 200, cloudSize: 'large', cloudRisky: true, cloudLatencyMs: 800, cloudStatus: 'answered', agreed: true },
-  { ticketId: 3, layaSize: 'normal', layaRisky: false, layaLatencyMs: 300, cloudSize: 'large', cloudRisky: false, cloudLatencyMs: 700, cloudStatus: 'answered', agreed: false },
-  { ticketId: 4, layaSize: 'small', layaRisky: false, layaLatencyMs: 400, cloudSize: null, cloudRisky: null, cloudLatencyMs: 1000, cloudStatus: 'missing', agreed: null },
-];
+vi.mock('../providers/client-factory.js', () => ({
+  createLocalModelClient: vi.fn(),
+  createModelClient: vi.fn(),
+}));
+
+function row(ticketId: number, agreed: boolean | null, kind: ShadowKind, createdAt: string, size: ShadowRow['layaSize'] = 'small'): ShadowRow {
+  return {
+    kind,
+    createdAt,
+    ticketId,
+    layaSize: size,
+    layaRisky: false,
+    layaLatencyMs: 100 * ticketId,
+    cloudSize: agreed === false ? 'large' : size,
+    cloudRisky: false,
+    cloudLatencyMs: 1000,
+    cloudStatus: agreed === null ? 'missing' : 'answered',
+    agreed,
+  };
+}
+
+function seed(rows: ShadowRow[]): string {
+  const dbPath = join(mkdtempSync(join(tmpdir(), 'laya-report-')), 'laya-shadow.db');
+  const store = new ShadowStore(dbPath);
+  for (const item of rows) store.save(item);
+  store.close();
+  return dbPath;
+}
+
+function report(dbPath: string, options: LayaReportOptions = {}): string[] {
+  const lines: string[] = [];
+  runLayaReport(dbPath, options, (line) => lines.push(line));
+  return lines;
+}
+
+function day(n: number): string {
+  return `2026-10-${String(n).padStart(2, '0')}T12:00:00.000Z`;
+}
+
+/** The documented JSON schema (docs/local-first-workflow.md), checked by hand. */
+function checkSchema(value: unknown): string[] {
+  const errors: string[] = [];
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const nullableNumber = (v: unknown) => v === null || typeof v === 'number';
+  if (!isObject(value)) return ['report is not an object'];
+  if (value.schemaVersion !== 1) errors.push('schemaVersion must be 1');
+  if (typeof value.total !== 'number') errors.push('total must be a number');
+  if (!isObject(value.kinds)) {
+    errors.push('kinds must be an object');
+  } else {
+    for (const kind of ['triage', 'routing', 'pass_fail']) {
+      const k = value.kinds[kind];
+      if (!isObject(k) || typeof k.samples !== 'number' || typeof k.agreed !== 'number' || !nullableNumber(k.rate)) {
+        errors.push(`kinds.${kind} needs samples, agreed and a nullable rate`);
+      }
+    }
+  }
+  if (!Array.isArray(value.disagreements)) {
+    errors.push('disagreements must be an array');
+  } else {
+    for (const d of value.disagreements) {
+      if (
+        !isObject(d) ||
+        typeof d.ticketId !== 'number' ||
+        !['triage', 'routing', 'pass_fail'].includes(d.kind as string) ||
+        typeof d.laya !== 'string' ||
+        typeof d.cloud !== 'string' ||
+        typeof d.at !== 'string'
+      ) {
+        errors.push('a disagreement needs ticketId, kind, laya, cloud and at');
+      }
+    }
+  }
+  const latency = value.medianLatencyMs;
+  if (!isObject(latency) || !nullableNumber(latency.laya) || !nullableNumber(latency.cloud)) {
+    errors.push('medianLatencyMs needs nullable laya and cloud');
+  }
+  return errors;
+}
+
+afterEach(() => {
+  process.exitCode = undefined;
+  vi.unstubAllGlobals();
+});
 
 describe('genesis laya report', () => {
-  it('prints the agreement rate, the disagreements and the median latencies from seeded rows', () => {
-    const lines: string[] = [];
-    printLayaReport(seeded, (line) => lines.push(line));
-    const text = lines.join('\n');
+  const tenTriage = Array.from({ length: 10 }, (_, i) => row(i + 1, i >= 2, 'triage', day(i + 1)));
 
-    expect(text).toContain('Laya shadow report: 4 triage decisions');
-    expect(text).toContain('Agreement: 2 of 3 (66.7%)');
-    expect(text).toContain('Missing (left out of the agreement rate): Laya 0, cloud 1');
-    expect(text).toContain('#3: Laya normal, not risky; cloud large, not risky');
-    expect(text).not.toContain('#1:');
-    expect(text).toContain('Median latency: Laya 250 ms, cloud 800 ms');
+  it('shows 80% from 10 samples for 10 triage rows with 8 agreeing', () => {
+    const dbPath = seed(tenTriage);
+    const text = report(dbPath).join('\n');
+    expect(text).toContain('Triage agreement: 80.0% (8 of 10 samples)');
+    expect(text).toContain('Routing agreement: no samples yet');
+
+    const json = JSON.parse(report(dbPath, { json: true })[0]!);
+    expect(json.kinds.triage).toEqual({ samples: 10, agreed: 8, rate: 0.8 });
   });
 
-  it('reads the seeded table from the database', () => {
-    const dbPath = join(mkdtempSync(join(tmpdir(), 'laya-report-')), 'laya-shadow.db');
-    const store = new ShadowStore(dbPath);
-    for (const row of seeded) store.save(row);
-    store.close();
-
-    const lines: string[] = [];
-    runLayaReport(dbPath, (line) => lines.push(line));
-
-    expect(lines.join('\n')).toContain('Agreement: 2 of 3 (66.7%)');
+  it('works out triage, routing and pass/fail rates on their own', () => {
+    const dbPath = seed([
+      row(1, true, 'triage', day(1)),
+      row(2, false, 'triage', day(2)),
+      row(3, true, 'routing', day(3)),
+      row(4, true, 'routing', day(4)),
+      row(5, true, 'routing', day(5)),
+      row(6, false, 'routing', day(6)),
+      row(7, false, 'pass_fail', day(7)),
+      row(8, null, 'pass_fail', day(8)),
+    ]);
+    const json = JSON.parse(report(dbPath, { json: true })[0]!);
+    expect(json.kinds.triage).toEqual({ samples: 2, agreed: 1, rate: 0.5 });
+    expect(json.kinds.routing).toEqual({ samples: 4, agreed: 3, rate: 0.75 });
+    expect(json.kinds.pass_fail).toEqual({ samples: 1, agreed: 0, rate: 0 });
   });
 
-  it('says so when no shadow database exists yet', () => {
-    const lines: string[] = [];
-    runLayaReport(join(mkdtempSync(join(tmpdir(), 'laya-empty-')), 'missing.db'), (line) => lines.push(line));
+  it('counts only the newest rows with --last, whatever order they were saved in', () => {
+    const order = [5, 1, 8, 3, 7, 2, 6, 4];
+    const dbPath = seed(order.map((n) => row(n, n > 4, 'triage', day(n))));
+    const json = JSON.parse(report(dbPath, { last: 5, json: true })[0]!);
+    // The 5 newest are tickets 4..8: 4 disagrees, 5..8 agree.
+    expect(json.total).toBe(5);
+    expect(json.kinds.triage).toEqual({ samples: 5, agreed: 4, rate: 0.8 });
+  });
 
-    expect(lines[0]).toContain('No Laya shadow rows yet');
+  it('counts only rows on or after the --since date', () => {
+    const dbPath = seed(tenTriage);
+    const json = JSON.parse(report(dbPath, { since: '2026-10-09', json: true })[0]!);
+    expect(json.total).toBe(2);
+  });
+
+  it('rejects an unreadable --since date with exit code 1', () => {
+    const lines = report(seed(tenTriage), { since: 'not-a-date' });
+    expect(lines[0]).toContain('--since');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('lists disagreements newest first with ticket, Laya and cloud decisions', () => {
+    const dbPath = seed([
+      row(3, false, 'triage', day(1), 'normal'),
+      row(9, false, 'triage', day(5)),
+      row(4, true, 'triage', day(6)),
+    ]);
+    const lines = report(dbPath);
+    const at9 = lines.findIndex((line) => line.includes('#9'));
+    const at3 = lines.findIndex((line) => line.includes('#3'));
+    expect(at9).toBeGreaterThan(-1);
+    expect(at9).toBeLessThan(at3);
+    expect(lines[at3]).toContain('Laya normal, not risky; cloud large, not risky');
+    expect(lines.join('\n')).not.toContain('#4');
+  });
+
+  it('prints JSON that matches the documented schema', () => {
+    const dbPath = seed([...tenTriage, row(11, false, 'routing', day(11)), row(12, true, 'pass_fail', day(12))]);
+    const parsed: unknown = JSON.parse(report(dbPath, { json: true })[0]!);
+    expect(checkSchema(parsed)).toEqual([]);
+    expect(checkSchema({ schemaVersion: 1 })).not.toEqual([]);
+  });
+
+  it('prints a message and exits 0 for a missing database or an empty table', () => {
+    const missing = join(mkdtempSync(join(tmpdir(), 'laya-empty-')), 'missing.db');
+    expect(report(missing)[0]!.toLowerCase()).toContain('no shadow records yet');
+    expect(report(seed([]))[0]!.toLowerCase()).toContain('no shadow records yet');
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('makes no model calls, local or cloud', () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    report(seed(tenTriage));
+    report(seed(tenTriage), { json: true });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(vi.mocked(clientFactory.createLocalModelClient)).not.toHaveBeenCalled();
+    expect(vi.mocked(clientFactory.createModelClient)).not.toHaveBeenCalled();
+  });
+
+  it('reads a database saved before rows had a kind as triage rows', () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), 'laya-old-')), 'laya-shadow.db');
+    const old = new DatabaseSync(dbPath);
+    old.exec(`CREATE TABLE laya_shadow (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER NOT NULL, laya_size TEXT, laya_risky INTEGER,
+      laya_latency_ms REAL NOT NULL, cloud_size TEXT, cloud_risky INTEGER, cloud_latency_ms REAL NOT NULL,
+      cloud_status TEXT NOT NULL, agreed INTEGER, created_at TEXT NOT NULL)`);
+    old.exec(`INSERT INTO laya_shadow (ticket_id, laya_size, laya_risky, laya_latency_ms, cloud_size, cloud_risky,
+      cloud_latency_ms, cloud_status, agreed, created_at) VALUES (1, 'small', 0, 10, 'small', 0, 20, 'answered', 1, '${day(1)}')`);
+    old.close();
+
+    const json = JSON.parse(report(dbPath, { json: true })[0]!);
+    expect(json.kinds.triage).toEqual({ samples: 1, agreed: 1, rate: 1 });
+  });
+
+  it('reads --last, --since and --json from the command line', () => {
+    expect(parseLayaReportArgs(['--last', '5', '--since', '2026-10-01', '--json'])).toEqual({
+      last: 5,
+      since: '2026-10-01',
+      json: true,
+    });
+    expect(parseLayaReportArgs([])).toEqual({});
+    expect(parseLayaReportArgs(['--last', 'x'])).toBeUndefined();
+    expect(parseLayaReportArgs(['--since'])).toBeUndefined();
+    expect(parseLayaReportArgs(['--bogus'])).toBeUndefined();
   });
 });

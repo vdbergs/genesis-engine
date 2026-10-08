@@ -1,61 +1,190 @@
-/** `genesis laya report`: agreement between Laya and the cloud shadow, from the saved triage rows. */
+/** `genesis laya report`: agreement between Laya and the cloud shadow, per decision kind, from the saved rows. */
 
 import { existsSync } from 'node:fs';
-import { ShadowStore, type ShadowRow, type Size } from '../dispatcher/shadow.js';
+import { ShadowStore, type ShadowKind, type ShadowRow } from '../dispatcher/shadow.js';
 
-function describe(size: Size | null, risky: boolean | null): string {
-  if (size === null || risky === null) return 'missing';
+const KINDS: ShadowKind[] = ['triage', 'routing', 'pass_fail'];
+const KIND_LABELS: Record<ShadowKind, string> = { triage: 'Triage', routing: 'Routing', pass_fail: 'Pass/fail' };
+const MAX_DISAGREEMENTS = 10;
+
+export interface LayaReportOptions {
+  last?: number;
+  since?: string;
+  json?: boolean;
+}
+
+export interface KindAgreement {
+  samples: number;
+  agreed: number;
+  rate: number | null;
+}
+
+export interface Disagreement {
+  ticketId: number;
+  kind: ShadowKind;
+  laya: string;
+  cloud: string;
+  at: string;
+}
+
+export interface LayaReport {
+  schemaVersion: 1;
+  total: number;
+  kinds: Record<ShadowKind, KindAgreement>;
+  disagreements: Disagreement[];
+  medianLatencyMs: { laya: number | null; cloud: number | null };
+}
+
+/** Reads `--last N`, `--since <date>` and `--json`; undefined when an argument is unknown or a value is missing. */
+export function parseLayaReportArgs(args: string[]): LayaReportOptions | undefined {
+  const options: LayaReportOptions = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--json') {
+      options.json = true;
+    } else if (arg === '--last') {
+      const last = Number(args[++i]);
+      if (!Number.isInteger(last) || last < 1) return undefined;
+      options.last = last;
+    } else if (arg === '--since') {
+      const since = args[++i];
+      if (!since) return undefined;
+      options.since = since;
+    } else {
+      return undefined;
+    }
+  }
+  return options;
+}
+
+function kindOf(row: ShadowRow): ShadowKind {
+  return row.kind ?? 'triage';
+}
+
+function describeDecision(kind: ShadowKind, size: string | null, risky: boolean | null): string {
+  if (size === null) return 'missing';
+  if (kind !== 'triage') return size;
+  if (risky === null) return 'missing';
   return `${size}, ${risky ? 'risky' : 'not risky'}`;
 }
 
-function median(values: number[]): number | undefined {
-  if (values.length === 0) return undefined;
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1]! + sorted[middle]!) / 2;
+  return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
-function formatMedian(values: number[]): string {
-  const value = median(values);
-  return value === undefined ? 'n/a' : `${Math.round(value)} ms`;
+function formatMedian(value: number | null): string {
+  return value === null ? 'n/a' : `${Math.round(value)} ms`;
 }
 
-export function printLayaReport(rows: ShadowRow[], out: (line: string) => void): void {
-  const compared = rows.filter((row) => row.agreed !== null);
-  const agreed = compared.filter((row) => row.agreed === true);
-  const disagreements = compared.filter((row) => row.agreed === false);
-  const layaMissing = rows.filter((row) => row.layaSize === null).length;
-  const cloudMissing = rows.filter((row) => row.cloudStatus === 'missing').length;
+function savedAt(row: ShadowRow): string {
+  return row.createdAt ?? '';
+}
 
-  out(`Laya shadow report: ${rows.length} triage decisions`);
-  if (compared.length === 0) {
-    out('Agreement: no ticket has both a Laya and a cloud answer yet');
-  } else {
-    const rate = ((agreed.length / compared.length) * 100).toFixed(1);
-    out(`Agreement: ${agreed.length} of ${compared.length} (${rate}%)`);
+/** Rows in the order they were saved are kept as the tie-break for equal timestamps. */
+export function selectRows(rows: ShadowRow[], options: Pick<LayaReportOptions, 'last' | 'since'>): ShadowRow[] {
+  let selected = rows.map((row, index) => ({ row, index }));
+  if (options.since !== undefined) {
+    const since = new Date(options.since).getTime();
+    selected = selected.filter(({ row }) => new Date(savedAt(row)).getTime() >= since);
   }
-  out(`Missing (left out of the agreement rate): Laya ${layaMissing}, cloud ${cloudMissing}`);
-
-  out('Disagreements:');
-  if (disagreements.length === 0) out('  none');
-  for (const row of disagreements) {
-    out(`  #${row.ticketId}: Laya ${describe(row.layaSize, row.layaRisky)}; cloud ${describe(row.cloudSize, row.cloudRisky)}`);
+  if (options.last !== undefined) {
+    selected = selected
+      .sort((a, b) => savedAt(b.row).localeCompare(savedAt(a.row)) || b.index - a.index)
+      .slice(0, options.last);
   }
-
-  const layaLatencies = rows.filter((row) => row.layaSize !== null).map((row) => row.layaLatencyMs);
-  const cloudLatencies = rows.filter((row) => row.cloudStatus === 'answered').map((row) => row.cloudLatencyMs);
-  out(`Median latency: Laya ${formatMedian(layaLatencies)}, cloud ${formatMedian(cloudLatencies)}`);
+  return selected.sort((a, b) => a.index - b.index).map(({ row }) => row);
 }
 
-export function runLayaReport(dbPath: string, out: (line: string) => void): void {
-  if (!existsSync(dbPath)) {
-    out(`No Laya shadow rows yet: ${dbPath} does not exist`);
+export function buildLayaReport(rows: ShadowRow[]): LayaReport {
+  const kinds = {} as Record<ShadowKind, KindAgreement>;
+  for (const kind of KINDS) {
+    const compared = rows.filter((row) => kindOf(row) === kind && row.agreed !== null);
+    const agreed = compared.filter((row) => row.agreed === true).length;
+    kinds[kind] = {
+      samples: compared.length,
+      agreed,
+      rate: compared.length === 0 ? null : agreed / compared.length,
+    };
+  }
+
+  const disagreements = rows
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => row.agreed === false)
+    .sort((a, b) => savedAt(b.row).localeCompare(savedAt(a.row)) || b.index - a.index)
+    .slice(0, MAX_DISAGREEMENTS)
+    .map(({ row }) => ({
+      ticketId: row.ticketId,
+      kind: kindOf(row),
+      laya: describeDecision(kindOf(row), row.layaSize, row.layaRisky),
+      cloud: describeDecision(kindOf(row), row.cloudSize, row.cloudRisky),
+      at: savedAt(row),
+    }));
+
+  return {
+    schemaVersion: 1,
+    total: rows.length,
+    kinds,
+    disagreements,
+    medianLatencyMs: {
+      laya: median(rows.filter((row) => row.layaSize !== null).map((row) => row.layaLatencyMs)),
+      cloud: median(rows.filter((row) => row.cloudStatus === 'answered').map((row) => row.cloudLatencyMs)),
+    },
+  };
+}
+
+export function printLayaReport(report: LayaReport, out: (line: string) => void): void {
+  out(`Laya shadow report: ${report.total} shadow records`);
+  for (const kind of KINDS) {
+    const { samples, agreed, rate } = report.kinds[kind];
+    const label = `${KIND_LABELS[kind]} agreement:`;
+    if (rate === null) {
+      out(`${label} no samples yet`);
+    } else {
+      out(`${label} ${(rate * 100).toFixed(1)}% (${agreed} of ${samples} samples)`);
+    }
+  }
+
+  out('Recent disagreements:');
+  if (report.disagreements.length === 0) out('  none');
+  for (const item of report.disagreements) {
+    out(`  #${item.ticketId} (${item.kind}): Laya ${item.laya}; cloud ${item.cloud}`);
+  }
+
+  out(`Median latency: Laya ${formatMedian(report.medianLatencyMs.laya)}, cloud ${formatMedian(report.medianLatencyMs.cloud)}`);
+}
+
+export function runLayaReport(
+  dbPath: string,
+  options: LayaReportOptions,
+  out: (line: string) => void,
+): void {
+  if (options.since !== undefined && Number.isNaN(new Date(options.since).getTime())) {
+    out(`Cannot read the --since date "${options.since}"; use a date like 2026-10-01`);
+    process.exitCode = 1;
     return;
   }
-  const store = new ShadowStore(dbPath);
-  try {
-    printLayaReport(store.rows(), out);
-  } finally {
-    store.close();
+
+  let rows: ShadowRow[] = [];
+  if (existsSync(dbPath)) {
+    const store = new ShadowStore(dbPath);
+    try {
+      rows = store.rows();
+    } finally {
+      store.close();
+    }
+  }
+  if (rows.length === 0) {
+    out('No shadow records yet');
+    return;
+  }
+
+  const report = buildLayaReport(selectRows(rows, options));
+  if (options.json) {
+    out(JSON.stringify(report));
+  } else {
+    printLayaReport(report, out);
   }
 }
