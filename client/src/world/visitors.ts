@@ -7,6 +7,7 @@
  */
 
 import * as THREE from 'three';
+import { tagEntity } from './entities';
 import { AgentFigure, GoKart, ROLE_COLORS, type FigureStyle } from './figures';
 import { buildGreyboxFigure, buildGreyboxGoKart, spinWheels } from './greybox/figures';
 import type { VisitKind, VisitState } from './visits';
@@ -78,6 +79,7 @@ export class VisitorMesh {
       this.wheels = kart.wheels;
       this.figure = null;
       this.full = kart.object;
+      tagEntity(this.group, 'car');
     } else if (kind === 'chief') {
       this.figure = null;
       this.full = new GoKart(color).group;

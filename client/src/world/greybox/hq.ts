@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import type { Factory, Usage } from '@world/types';
 import { balerRunning, ceoState, gaugeState, type CeoState } from '../hq-state';
+import { tagEntity } from '../entities';
 import { hqSignState, type SignState } from '../sign-state';
 import { greyboxMaterials as M } from './palette';
 import { createSignBoard } from './sign';
@@ -208,7 +209,10 @@ export class GreyboxHq implements HqControl {
       [1.3, 0.01, 1.3],
       [0, 0.005, 0],
     );
-    this.marker = piece('hq.fuel-gauge.limit', geo.ring, M.wallCutTop, [1.5, 0.08, 1.5], [0, 0, 0]);
+    this.marker = tagEntity(
+      piece('hq.fuel-gauge.limit', geo.ring, M.wallCutTop, [1.5, 0.08, 1.5], [0, 0, 0]),
+      'marker.fuel-limit',
+    );
     this.marker.visible = false;
     // The status sign, on the far wall beside the board.
     this.signs.set(0, hqSignState([]));

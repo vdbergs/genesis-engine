@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { ENTITY_TYPES, type EntityType } from './entities';
+import { legendCounts } from './legend-counts';
+import { seededTown } from './legend-fixture';
+
+/** How many pieces of `type` the scene shows, counted from the scene itself. */
+function shown(scene: THREE.Scene, type: EntityType): number {
+  let n = 0;
+  scene.traverse((obj) => {
+    if (obj.userData.entityType !== type) return;
+    for (let o: THREE.Object3D | null = obj; o; o = o.parent) if (!o.visible) return;
+    n += (obj as THREE.InstancedMesh).isInstancedMesh ? (obj as THREE.InstancedMesh).count : 1;
+  });
+  return n;
+}
+
+describe('legendCounts', () => {
+  it('matches the seeded town state', () => {
+    const { world } = seededTown(15);
+    expect(legendCounts(world.legendInput())).toEqual({
+      hq: 1,
+      factory: 4,
+      road: 4,
+      car: 2,
+      worker: 3,
+      agent: 4,
+      warehouse: 1,
+      crate: 12,
+      airstrip: 1,
+      plane: 1,
+      'review-crate': 3,
+      'marker.needs-you': 2,
+      'marker.fuel-limit': 1,
+      'marker.warehouse-overflow': 1,
+      'marker.plane-grounded': 0,
+    });
+  });
+
+  it('counts the warehouse crates and hides the overflow sign when everything fits', () => {
+    const counts = legendCounts(seededTown(5).world.legendInput());
+    expect(counts.crate).toBe(5);
+    expect(counts['marker.warehouse-overflow']).toBe(0);
+  });
+
+  it('counts no fuel limit ring without usage and no needs-you marker when none waits', () => {
+    const { world } = seededTown();
+    world.setUsage(null);
+    world.sync(world.legendInput().factories.map((f) => ({ ...f, nameplate: 'normal' as const })));
+    const counts = legendCounts(world.legendInput());
+    expect(counts['marker.fuel-limit']).toBe(0);
+    expect(counts['marker.needs-you']).toBe(0);
+  });
+
+  it.each([5, 15])('equals what the scene shows (warehouse %i)', (warehouse) => {
+    const { scene, world } = seededTown(warehouse);
+    const counts = legendCounts(world.legendInput());
+    for (const type of ENTITY_TYPES) expect({ type, shown: shown(scene, type) }).toEqual({ type, shown: counts[type] });
+  });
+});

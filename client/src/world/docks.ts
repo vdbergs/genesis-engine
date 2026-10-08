@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import type { DockQueueItem } from '@world/types';
+import { tagEntity } from './entities';
 import { GE } from './palette';
 import { crateSpot, MAX_CRATES } from './visuals';
 
@@ -26,7 +27,7 @@ export class DockMesh {
     this.crates.frustumCulled = false;
     this.crates.castShadow = true;
     this.crates.receiveShadow = true;
-    this.group.add(this.crates);
+    this.group.add(tagEntity(this.crates, 'review-crate'));
   }
 
   /** Show one crate per queued PR, oldest first. */

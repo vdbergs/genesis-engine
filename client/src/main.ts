@@ -11,6 +11,7 @@ import { mountConsole } from './hud/console';
 import { mountReferencesPanel } from './hud/references-panel';
 import { mountFactoryPanel } from './hud/factory-panel';
 import { mountHqPanel } from './hud/hq-panel';
+import { mountLegendPanel } from './hud/legend-panel';
 import { mountProposalsPanel } from './hud/proposals-panel';
 import { mountCeoChatPanel } from './hud/ceo-chat-panel';
 import { mountBoardPanel } from './hud/board-panel';
@@ -433,6 +434,7 @@ const hqPanel = mountHqPanel(
   () => ceoChatPanel.open(),
   () => boardPanel.open(),
 );
+const legendPanel = mountLegendPanel(hudRoot, worldData.store, worldManager);
 const limitPrompt = mountLimitPrompt(hudRoot, worldData.store, sink);
 // The paused badge brings the raise options back after Esc.
 reopenLimitPrompt = () => limitPrompt.reopen();
@@ -554,6 +556,7 @@ import.meta.hot?.dispose(() => {
   worldManager.removeEventListener('select', onSelect);
   factoryPanel.destroy();
   hqPanel.destroy();
+  legendPanel.destroy();
   proposalsPanel.destroy();
   ceoChatPanel.destroy();
   unsubscribeBoard();

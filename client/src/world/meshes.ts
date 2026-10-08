@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import type { AlertLevel, Factory, Usage, WorldEvent } from '@world/types';
 import { createPainterlyMaterial } from '../render/painterly-material';
+import { tagEntity } from './entities';
 import { GE, css } from './palette';
 import { lookKey, nameplateLook, needsYouPulse, type NameplateLook } from './nameplate';
 import { Baler, CeoFigure } from './hq-props';
@@ -329,7 +330,7 @@ function buildPainterlyBody(group: THREE.Group): PainterlyBody {
  * from the `factory` slot, whose rooms hold the zones, dock, press and nameplate.
  */
 export class FactoryMesh {
-  readonly group = new THREE.Group();
+  readonly group = tagEntity(new THREE.Group(), 'factory');
   readonly nameplate: THREE.Sprite;
   readonly halo: THREE.Sprite;
   /** Null when a greybox shell stands in for the painterly building. */
@@ -418,6 +419,7 @@ export class FactoryMesh {
     this.halo.scale.set(PLATE_SCALE.x + 1.2, PLATE_SCALE.y + 1, 1);
     this.halo.position.y = 12;
     this.halo.renderOrder = 1;
+    tagEntity(this.halo, 'marker.needs-you');
     this.halo.visible = false;
 
     this.group.add(this.selectRing);

@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import type { CommuterState } from '../commuters';
+import { tagEntity } from '../entities';
 import { PERSON_HEIGHT } from './figures';
 import { greyboxMaterials as M } from './palette';
 
@@ -35,7 +36,7 @@ export class CommutersMesh {
       if (!capsule) {
         capsule = new THREE.Mesh(capsuleGeo, M.figure);
         capsule.name = `commuter.${state.key}`;
-        capsule.castShadow = true;
+        tagEntity(capsule, 'worker').castShadow = true;
         this.capsules.set(state.key, capsule);
         this.group.add(capsule);
       }

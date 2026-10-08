@@ -5,6 +5,7 @@
  */
 
 import * as THREE from 'three';
+import { tagEntity } from './entities';
 import { GE } from './palette';
 import { greyboxMaterials } from './greybox/palette';
 import type { FigureStyle } from './figures';
@@ -65,7 +66,7 @@ const DASH_PITCH = 2.4;
  * geometry and material; only the dashes (one instanced mesh) are owned.
  */
 export class RoadMesh {
-  readonly group = new THREE.Group();
+  readonly group = tagEntity(new THREE.Group(), 'road');
   private dashes: THREE.InstancedMesh | null = null;
   private readonly strip: THREE.Mesh;
   private readonly dashMat: THREE.Material;

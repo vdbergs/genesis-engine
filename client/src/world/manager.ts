@@ -16,6 +16,9 @@ import { placeFactories, type FactoryPlacement } from './layout';
 import { planTown, townRadius, type Airfield, type TownProp } from './town';
 import { FlightDirector, type FlightView } from './flights';
 import { buildGreyboxStrip } from './greybox/airfield';
+import { tagEntity, type EntityType } from './entities';
+import { EntityHighlighter } from './highlight';
+import type { LegendInput } from './legend-counts';
 import { defaultCanvas, type FactoryMesh, type CanvasFactory } from './meshes';
 import {
   buildFactory,
@@ -54,6 +57,8 @@ export class WorldManager extends EventTarget {
   private slots = new Map<string, number>();
   private placements: FactoryPlacement[] = [];
   private board: BoardData | null = null;
+  private readonly highlighter: EntityHighlighter;
+  private usage: Usage | null = null;
   private readonly commuters = new CommuterTracker(roadGraph({ roads: [] }));
   /** Greybox only: the painterly town has no commuters. */
   private readonly commutersMesh: CommutersMesh | null;
@@ -76,10 +81,14 @@ export class WorldManager extends EventTarget {
   ) {
     super();
     this.hqAsset = buildHq(style);
+    this.highlighter = new EntityHighlighter(scene);
+    tagEntity(this.hqAsset.object, 'hq');
     this.hq = this.hqAsset.mesh;
     scene.add(this.hqAsset.object);
     this.warehouseAsset = getSlot('warehouse', style)({});
     this.planeAsset = getSlot('vehicle.plane', style)({});
+    tagEntity(this.warehouseAsset.object, 'warehouse');
+    tagEntity(this.planeAsset.object, 'plane');
     scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object);
     this.commutersMesh = style === 'greybox' ? new CommutersMesh() : null;
     if (this.commutersMesh) scene.add(this.commutersMesh.group);
@@ -135,6 +144,7 @@ export class WorldManager extends EventTarget {
   }
 
   setUsage(usage: Usage | null): void {
+    this.usage = usage;
     this.hq.setUsage(usage);
   }
 
@@ -150,6 +160,22 @@ export class WorldManager extends EventTarget {
   /** What the warehouse and plane show now, for QA. */
   get flight(): FlightView {
     return this.flightView;
+  }
+
+  /** What the legend counts: the same state the town is drawn from. */
+  legendInput(): LegendInput {
+    return {
+      factories: [...this.latest.values()],
+      commuters: this.commuterStates,
+      visits: this.visits,
+      flight: this.flightView,
+      usage: this.usage,
+    };
+  }
+
+  /** Outline every shown piece of `type` in the scene (the legend's hover); null clears it. */
+  highlight(type: EntityType | null): void {
+    this.highlighter.set(type);
   }
 
   /** A live world event: `compact` and `clear` send the cleaning crew to the zone; a flight moves the plane. */
@@ -177,6 +203,7 @@ export class WorldManager extends EventTarget {
     this.lastUpdateMs = timeMs;
     this.commuters.step(dt);
     this.commutersMesh?.update(this.commuters.states(), timeMs);
+    this.highlighter.update();
     for (const [id, { mesh, update }] of this.factories) {
       update(this.latest.get(id), timeMs);
       mesh.setPlateDistance(
@@ -348,6 +375,7 @@ export class WorldManager extends EventTarget {
 
   dispose(): void {
     this.detach();
+    this.highlighter.dispose();
     for (const asset of this.props) {
       this.scene.remove(asset.object);
       asset.dispose();

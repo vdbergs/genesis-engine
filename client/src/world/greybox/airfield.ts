@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { CRATE_CAP } from '../flights';
+import { tagEntity } from '../entities';
 import { greyboxMaterials as M } from './palette';
 import { geo, piece } from './shapes';
 
@@ -47,10 +48,13 @@ export function buildGreyboxWarehouse(): AirfieldAsset {
       [1, 1, 1],
       [-3.5 + (i % 6) * 1.4, 0.5, -1.5 + Math.floor(i / 6) * 1.6],
     );
-    crate.visible = false;
+    tagEntity(crate, 'crate').visible = false;
     crates.push(crate);
   }
-  const sign = piece('warehouse.sign', geo.box, M.needsYou, [1.2, 0.8, 0.1], [4, 2, 3.6]);
+  const sign = tagEntity(
+    piece('warehouse.sign', geo.box, M.needsYou, [1.2, 0.8, 0.1], [4, 2, 3.6]),
+    'marker.warehouse-overflow',
+  );
   sign.visible = false;
   const object = group('warehouse', [
     piece('warehouse.floor', geo.box, M.floor, [10, 0.1, 6], [0, 0.05, 0]),
@@ -75,7 +79,7 @@ export function buildGreyboxWarehouse(): AirfieldAsset {
 
 /** A flat strip on the ground, 6 m by 44 m, long side along z. */
 export function buildGreyboxStrip(): THREE.Mesh {
-  return piece('airstrip', geo.box, M.road, [6, 0.1, 44], [0, 0.05, 0]);
+  return tagEntity(piece('airstrip', geo.box, M.road, [6, 0.1, 44], [0, 0.05, 0]), 'airstrip');
 }
 
 /** Fuselage box, wing box and tail fin; faces +z. A red sign stands on it while grounded. */
@@ -89,10 +93,13 @@ export function buildGreyboxPlane(): AirfieldAsset {
       [0.5, 0.5, 0.5],
       [(i % 2) * 0.6 - 0.3, 2.45, -2.5 + Math.floor(i / 2) * 0.9],
     );
-    crate.visible = false;
+    tagEntity(crate, 'crate').visible = false;
     crates.push(crate);
   }
-  const sign = piece('vehicle.plane.sign', geo.box, M.gaugeRed, [1.6, 0.9, 0.1], [0, 3.6, 0.5]);
+  const sign = tagEntity(
+    piece('vehicle.plane.sign', geo.box, M.gaugeRed, [1.6, 0.9, 0.1], [0, 3.6, 0.5]),
+    'marker.plane-grounded',
+  );
   sign.visible = false;
   const object = group('vehicle.plane', [
     piece('vehicle.plane.fuselage', geo.box, M.wall, [1.4, 1.4, 7], [0, 1.5, 0]),

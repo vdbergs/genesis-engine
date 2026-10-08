@@ -309,6 +309,7 @@
 /* Right-click agent panel */
 .ge-agent-panel {
   position: absolute;
+  z-index: 3; /* above the legend column when the two overlap */
   width: 320px;
   max-width: calc(100% - 16px);
   box-sizing: border-box;
@@ -1965,4 +1966,68 @@
     min-height: 44px;
     box-sizing: border-box;
   }
+}
+
+/* Legend: a narrow, see-through column down the left edge so the town stays in view. */
+.ge-legend-panel {
+  position: absolute;
+  top: calc(64px + var(--ge-safe-top));
+  left: calc(8px + var(--ge-safe-left));
+  width: 230px;
+  max-height: 55vh;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  background: rgb(255 255 255 / 80%);
+}
+.ge-legend-toggle {
+  width: 100%;
+  text-align: left;
+  font-weight: bold;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.ge-legend-toggle::after {
+  content: ' \25BE';
+}
+.ge-legend-panel[data-collapsed='true'] .ge-legend-toggle::after {
+  content: ' \25B8';
+}
+.ge-legend-panel[data-collapsed='true'] .ge-legend-list {
+  display: none;
+}
+.ge-legend-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ge-legend-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 2px 4px;
+  text-align: left;
+  font-size: 12px;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  cursor: default;
+}
+.ge-legend-row:hover,
+.ge-legend-row:focus-visible {
+  background: rgb(255 212 0 / 45%);
+}
+.ge-legend-text {
+  display: flex;
+  flex-direction: column;
+}
+.ge-legend-meaning {
+  font-size: 11px;
+  opacity: 0.75;
+}
+.ge-legend-count {
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
 }

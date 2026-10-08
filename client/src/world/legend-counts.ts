@@ -1,0 +1,39 @@
+/** Live counts for the legend, read from the same state the town is drawn from. */
+import type { Factory, Usage } from '@world/types';
+import type { FlightView } from './flights';
+import type { EntityType } from './entities';
+import type { CommuterState } from './commuters';
+import { isVisitor, type VisitState } from './visits';
+import { atPress } from './review-press';
+import { MAX_CRATES } from './visuals';
+
+export interface LegendInput {
+  factories: readonly Factory[];
+  commuters: readonly CommuterState[];
+  visits: readonly Pick<VisitState, 'kind'>[];
+  flight: Pick<FlightView, 'crates' | 'planeCrates' | 'overflow' | 'grounded' | 'planeVisible'>;
+  usage: Usage | null;
+}
+
+const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
+
+export function legendCounts(input: LegendInput): Record<EntityType, number> {
+  const { factories, flight } = input;
+  return {
+    hq: 1,
+    factory: factories.length,
+    road: factories.length,
+    car: input.visits.filter((v) => v.kind === 'chief').length,
+    worker: input.commuters.length,
+    agent: sum(factories.map((f) => sum(f.zones.map((z) => z.agents.filter((a) => !isVisitor(a) && !atPress(a)).length)))),
+    warehouse: 1,
+    crate: flight.crates + flight.planeCrates,
+    airstrip: 1,
+    plane: flight.planeVisible ? 1 : 0,
+    'review-crate': sum(factories.map((f) => Math.min(f.dockQueue.length, MAX_CRATES))),
+    'marker.needs-you': factories.filter((f) => f.nameplate === 'needs-you').length,
+    'marker.fuel-limit': input.usage ? 1 : 0,
+    'marker.warehouse-overflow': flight.overflow > 0 ? 1 : 0,
+    'marker.plane-grounded': flight.grounded ? 1 : 0,
+  };
+}

@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import type { Agent, Zone } from '@world/types';
+import { tagEntity } from './entities';
 import { AgentFigure, type FigureStyle } from './figures';
 import { GE, css } from './palette';
 import { atPress } from './review-press';
@@ -212,6 +213,7 @@ export class ZoneMesh {
       let figure = this.figures.get(agent.id);
       if (!figure) {
         figure = new AgentFigure(agent.role, undefined, this.style);
+        tagEntity(figure.group, 'agent');
         this.figures.set(agent.id, figure);
         this.group.add(figure.group);
       }
