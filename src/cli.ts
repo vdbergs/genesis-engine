@@ -21,7 +21,13 @@ import { EventLog } from './events/index.js';
 import { FactoryCommand } from './commands/factory.js';
 import { parseLayaReportArgs, runLayaMode, runLayaReport } from './commands/laya.js';
 import { defaultShadowDbPath } from './dispatcher/shadow.js';
-import { parseHeadroomSavingsArgs, runHeadroomSavings } from './commands/headroom.js';
+import {
+  parseHeadroomRollupArgs,
+  parseHeadroomSavingsArgs,
+  runHeadroomRollup,
+  runHeadroomSavings,
+} from './commands/headroom.js';
+import { localModelNames } from './savings/rollup.js';
 import { defaultLedgerDbPath, openLedger } from './savings/ledger.js';
 import { EventsCommand } from './commands/events.js';
 import { TownCommand } from './commands/town.js';
@@ -360,9 +366,26 @@ async function main(): Promise<void> {
   }
 
   if (args[0] === 'headroom') {
+    const usage = 'usage: genesis headroom savings [--since <date>] [--json]\n       genesis headroom rollup [--hours <n>] [--json]\n';
+    if (args[1] === 'rollup') {
+      const rollupOptions = parseHeadroomRollupArgs(args.slice(2));
+      if (!rollupOptions) {
+        process.stderr.write(usage);
+        process.exitCode = 1;
+        return;
+      }
+      let localModels = new Set<string>();
+      try {
+        localModels = localModelNames(loadConfig().models);
+      } catch {
+        // No readable config: no local models to leave out.
+      }
+      runHeadroomRollup(defaultLedgerDbPath(), rollupOptions, (line) => process.stdout.write(`${line}\n`), Date.now(), localModels);
+      return;
+    }
     const options = args[1] === 'savings' ? parseHeadroomSavingsArgs(args.slice(2)) : undefined;
     if (!options) {
-      process.stderr.write('usage: genesis headroom savings [--since <date>] [--json]\n');
+      process.stderr.write(usage);
       process.exitCode = 1;
       return;
     }
