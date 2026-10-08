@@ -15,6 +15,7 @@ import type { GenesisConfig } from '../config/index.js';
 import { OctokitGitHubClient } from '../github/index.js';
 import { defaultLedgerDbPath } from '../savings/ledger.js';
 import { checkSavings, formatSavingsTable, type LedgerSavings } from './savings.js';
+import { boardStateDir, findActiveRun } from '../run/lock.js';
 
 export interface CheckResult {
   ok: boolean;
@@ -31,6 +32,8 @@ export interface CheckReport {
   github: CheckResult;
   /** Headroom savings from the per-call ledger; information only, it never fails the check. */
   savings: CheckResult;
+  /** Whether a factory loop holds the run lock; information only, it never fails the check. */
+  loop: CheckResult;
   all_ok: boolean;
   config_obj?: GenesisConfig;
   savings_obj?: LedgerSavings;
@@ -205,6 +208,16 @@ export async function checkGitHub(token?: string, fetchImpl?: typeof fetch): Pro
 }
 
 /**
+ * Report whether a factory loop is running on this board, from the run lock.
+ * @param stateDir folder holding the run lock (next to board.db)
+ * @param isAlive optional liveness probe (injected for tests)
+ */
+export function checkLoop(stateDir: string, isAlive?: (pid: number) => boolean): CheckResult {
+  const holder = findActiveRun(stateDir, isAlive);
+  return { ok: true, message: holder ? `loop: running (pid ${holder.pid})` : 'loop: not running' };
+}
+
+/**
  * Run all checks and return a report.
  * @param configPath optional config file path
  * @param headroomFetch optional fetch for Headroom (injected for tests)
@@ -212,6 +225,7 @@ export async function checkGitHub(token?: string, fetchImpl?: typeof fetch): Pro
  * @param claudeCheck optional Claude auth check (injected for tests)
  * @param localFetch optional fetch for Ollama (injected for tests)
  * @param ledgerPath Headroom savings ledger path (injected for tests)
+ * @param stateDir folder holding the run lock (injected for tests)
  */
 export async function runChecks(
   configPath?: string,
@@ -220,6 +234,7 @@ export async function runChecks(
   claudeCheck: (config: GenesisConfig) => Promise<CheckResult> = checkClaudeAuth,
   localFetch?: typeof fetch,
   ledgerPath: string = defaultLedgerDbPath(),
+  stateDir: string = boardStateDir(),
 ): Promise<CheckReport> {
   const config_result = checkConfig(configPath);
   let config: GenesisConfig | null = null;
@@ -253,6 +268,7 @@ export async function runChecks(
     claude: claude_result,
     github: github_result,
     savings: savings.result,
+    loop: checkLoop(stateDir),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
     savings_obj: savings.savings,
@@ -287,6 +303,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('claude', report.claude) + '\n');
   process.stdout.write(formatResult('github', report.github) + '\n');
   process.stdout.write(formatResult('headroom savings', report.savings) + '\n');
+  process.stdout.write(formatResult('loop', report.loop) + '\n');
 
   if (options.savings) {
     process.stdout.write(formatSavingsTable(report.savings_obj));

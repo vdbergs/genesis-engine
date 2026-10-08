@@ -11,7 +11,7 @@ import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { createRunSchedule } from './run/scheduler.js';
 import { buildRunLoop } from './run/compose.js';
-import { acquireRunLockOrReport, installRunLock } from './run/lock.js';
+import { acquireRunLockOrReport, boardStateDir, installRunLock } from './run/lock.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
 import { SavingsRecorder, SavingsStore } from './savings/index.js';
 import { LiveSources } from './serve/live.js';
@@ -140,7 +140,7 @@ async function main(): Promise<void> {
       }
     }
 
-    const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+    const stateDir = boardStateDir();
     const lock = acquireRunLockOrReport(
       { stateDir },
       { stderr: process.stderr, setExitCode: (code) => (process.exitCode = code) },

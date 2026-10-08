@@ -3,9 +3,19 @@
  * so a second run refuses to start while the first is alive.
  */
 import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const RUN_LOCK_FILE = 'genesis-run.lock';
+
+/**
+ * The repo's `.state` folder (home of `board.db` and the run lock), for a module URL that sits
+ * two levels under the repo root (`src/<dir>/file`). Defaults to this module, so `genesis run`
+ * and `genesis check` always agree on the folder, and each worktree gets its own.
+ */
+export function boardStateDir(moduleUrl: string = import.meta.url): string {
+  return join(dirname(fileURLToPath(moduleUrl)), '..', '..', '.state');
+}
 
 export interface RunLockInfo {
   pid: number;
@@ -103,8 +113,8 @@ export function acquireRunLock(options: AcquireRunLockOptions): RunLock {
     if (holder && isAlive(holder.pid)) throw new RunLockHeldError(holder);
     warn(
       holder
-        ? `Replacing stale run lock (pid ${holder.pid} is not running, started ${holder.startedAt})`
-        : 'Replacing stale run lock (unreadable lock file)',
+        ? `Taking over stale run lock from pid ${holder.pid} (not running, started ${holder.startedAt})`
+        : 'Taking over stale run lock (unreadable lock file)',
     );
     // Re-check just before removing: if another run already replaced the stale lock, keep theirs.
     const current = readLock(path);

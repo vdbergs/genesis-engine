@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   acquireRunLock,
   acquireRunLockOrReport,
+  boardStateDir,
   installRunLock,
   RunLockHeldError,
   RUN_LOCK_FILE,
@@ -117,6 +119,72 @@ describe('run lock', () => {
     installRunLock(lock, { source });
     handlers.get('exit')!();
     expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('leaves the first loop untouched when a second one is refused', () => {
+    const first = acquireRunLock({ stateDir, pid: 100, isAlive: () => true });
+    const before = readFileSync(lockPath, 'utf8');
+    const stderr = { write: vi.fn() };
+    const setExitCode = vi.fn();
+    const second = acquireRunLockOrReport(
+      { stateDir, pid: 200, isAlive: () => true },
+      { stderr, setExitCode },
+    );
+    expect(second).toBeUndefined();
+    expect(setExitCode).toHaveBeenCalledWith(1);
+    expect(stderr.write).toHaveBeenCalledWith(expect.stringMatching(/already running \(pid 100/));
+    expect(readFileSync(lockPath, 'utf8')).toBe(before);
+    first.release();
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('logs the takeover of a stale lock and records the new owner', () => {
+    writeLock(4242);
+    const warn = vi.fn();
+    const now = new Date('2026-10-08T12:00:00.000Z');
+    acquireRunLock({ stateDir, pid: 7, isAlive: () => false, warn, now: () => now });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/taking over.*4242/i));
+    expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toEqual({ pid: 7, startedAt: now.toISOString() });
+  });
+
+  it('is removed on a clean exit via installRunLock', () => {
+    const { handlers, source } = fakeSource();
+    const lock = acquireRunLock({ stateDir });
+    installRunLock(lock, { source });
+    expect(existsSync(lockPath)).toBe(true);
+    handlers.get('exit')!();
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  describe('worktrees', () => {
+    let root: string;
+    beforeEach(() => {
+      root = mkdtempSync(join(tmpdir(), 'genesis-wt-'));
+    });
+    afterEach(() => rmSync(root, { recursive: true, force: true }));
+    const moduleUrl = (wt: string) => pathToFileURL(join(root, wt, 'src', 'run', 'lock.js')).href;
+
+    it('lets two worktrees each run a loop at the same time', () => {
+      const dirA = boardStateDir(moduleUrl('wt1'));
+      const dirB = boardStateDir(moduleUrl('wt2'));
+      const a = acquireRunLock({ stateDir: dirA, pid: 100, isAlive: () => true });
+      const b = acquireRunLock({ stateDir: dirB, pid: 200, isAlive: () => true });
+      expect(existsSync(join(dirA, RUN_LOCK_FILE))).toBe(true);
+      expect(existsSync(join(dirB, RUN_LOCK_FILE))).toBe(true);
+      a.release();
+      b.release();
+      expect(existsSync(join(dirA, RUN_LOCK_FILE))).toBe(false);
+      expect(existsSync(join(dirB, RUN_LOCK_FILE))).toBe(false);
+    });
+
+    it('puts each worktree lock next to its own board', () => {
+      expect(boardStateDir(moduleUrl('wt1'))).toBe(join(root, 'wt1', '.state'));
+      expect(boardStateDir(moduleUrl('wt2'))).toBe(join(root, 'wt2', '.state'));
+    });
+
+    it('defaults to this repo .state', () => {
+      expect(boardStateDir()).toBe(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '.state'));
+    });
   });
 
   it('reports a held lock on stderr with a non-zero exit code', () => {

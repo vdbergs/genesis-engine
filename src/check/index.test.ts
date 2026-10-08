@@ -1,8 +1,9 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkClaudeAuth, checkConfig, checkGitHub, checkHeadroom, checkLocalModels, printChecks, runChecks } from './index.js';
+import { checkClaudeAuth, checkConfig, checkGitHub, checkHeadroom, checkLoop, checkLocalModels, printChecks, runChecks } from './index.js';
+import { RUN_LOCK_FILE } from '../run/lock.js';
 import { loadConfig } from '../config/index.js';
 import { testConfig } from '../config/test-config.js';
 
@@ -375,6 +376,45 @@ describe('check', () => {
     });
   });
 
+  describe('loop line', () => {
+    let stateDir: string;
+    beforeEach(() => {
+      stateDir = mkdtempSync(join(tmpdir(), 'genesis-check-loop-'));
+    });
+    afterEach(() => rmSync(stateDir, { recursive: true, force: true }));
+    const writeLock = (pid: number) =>
+      writeFileSync(join(stateDir, RUN_LOCK_FILE), JSON.stringify({ pid, startedAt: '2026-10-05T10:00:00.000Z' }));
+
+    it('reports a running loop with its pid', () => {
+      writeLock(4242);
+      expect(checkLoop(stateDir, () => true)).toEqual({ ok: true, message: 'loop: running (pid 4242)' });
+    });
+
+    it('reports not running without a lock', () => {
+      expect(checkLoop(stateDir, () => true)).toEqual({ ok: true, message: 'loop: not running' });
+    });
+
+    it('reports not running when the lock pid is dead', () => {
+      writeLock(4242);
+      expect(checkLoop(stateDir, () => false)).toEqual({ ok: true, message: 'loop: not running' });
+    });
+
+    it('is carried by runChecks and printed without affecting all_ok', async () => {
+      vi.stubEnv('GITHUB_OWNER', 'test-owner');
+      vi.stubEnv('GITHUB_REPO', 'test-repo');
+      vi.stubEnv('GITHUB_TOKEN', 'test-token');
+      const fakeFetch: typeof fetch = async (input: string | URL | Request) =>
+        String(input).includes('/issues') ? new Response('[]', { status: 200 }) : new Response('ok', { status: 200 });
+      const without = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent, undefined, stateDir);
+      writeLock(process.pid);
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent, undefined, stateDir);
+      expect(report.loop.message).toBe(`loop: running (pid ${process.pid})`);
+      expect(report.all_ok).toBe(without.all_ok);
+      const { output } = captureStdout(() => printChecks(report));
+      expect(output).toContain(`loop: running (pid ${process.pid})`);
+    });
+  });
+
   describe('headroom savings output', () => {
     const totals = (tokensBefore: number, tokensAfter: number, calls: number) => {
       const saved = tokensBefore - tokensAfter;
@@ -387,6 +427,7 @@ describe('check', () => {
       claude: { ok: true, message: 'claude ok' },
       github: { ok: true, message: 'authenticated to test-owner/test-repo' },
       savings: { ok: true, message: '24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)' },
+      loop: { ok: true, message: 'loop: not running' },
       all_ok: true,
       savings_obj: {
         day: {
@@ -412,6 +453,7 @@ describe('check', () => {
         claude               ok    claude ok
         github               ok    authenticated to test-owner/test-repo
         headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
+        loop                 ok    loop: not running
         "
       `);
     });
@@ -426,6 +468,7 @@ describe('check', () => {
         claude               ok    claude ok
         github               ok    authenticated to test-owner/test-repo
         headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
+        loop                 ok    loop: not running
 
         Headroom savings:
           Last 24 hours:

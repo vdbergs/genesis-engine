@@ -95,6 +95,7 @@ describe('headroom savings', () => {
       claude: { ok: true, message: 'claude ok' },
       github: { ok: true, message: 'authenticated' },
       savings: { ok: true, message: 'no data' },
+      loop: { ok: true, message: 'loop: not running' },
       all_ok: true,
     };
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
