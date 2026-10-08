@@ -21,6 +21,7 @@
     "test:e2e:verify": "npm run test:e2e:verify -w client",
     "format": "prettier --write .",
     "inventory:legacy": "tsc -p tsconfig.build.json && node dist/legacy-inventory/cli.js",
+    "parity:retire": "tsc -p tsconfig.build.json && node dist/parity/cli.js",
     "smoke:claude": "node tools/smoke-claude.mjs"
   },
   "devDependencies": {
