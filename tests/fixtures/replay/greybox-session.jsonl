@@ -1,0 +1,33 @@
+{"t":1780000000000,"event":{"kind":"factory_open_close","factory":"vdbergs/genesis-engine","event":"open","timestamp":1780000000000}}
+{"t":1780000002000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":101,"stage":"picked","timestamp":1780000002000}}
+{"t":1780000004000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":101,"stage":"worker_round","round":1,"model":"muse","timestamp":1780000004000}}
+{"t":1780000009000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":101,"stage":"pr_opened","pr":501,"timestamp":1780000009000}}
+{"t":1780000012000,"event":{"kind":"review_verdict","factory":"vdbergs/genesis-engine","issue":101,"role":"reviewer","rung":0,"pass":true,"model":"sonnet","verdict":"approve","timestamp":1780000012000}}
+{"t":1780000014000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":101,"stage":"merged","pr":501,"timestamp":1780000014000}}
+{"t":1780000016000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":102,"stage":"picked","timestamp":1780000016000}}
+{"t":1780000018000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":102,"stage":"worker_round","round":1,"model":"muse","timestamp":1780000018000}}
+{"t":1780000022000,"event":{"kind":"compaction","factory":"vdbergs/genesis-engine","issue":102,"model":"muse","reason":"context full, handoff note written","timestamp":1780000022000}}
+{"t":1780000026000,"event":{"kind":"review_verdict","factory":"vdbergs/genesis-engine","issue":102,"role":"reviewer","rung":0,"pass":false,"model":"sonnet","verdict":"reject","notes":["tests missing"],"timestamp":1780000026000}}
+{"t":1780000029000,"event":{"kind":"escalation","factory":"vdbergs/genesis-engine","issue":102,"fromRung":0,"toRung":1,"reason":"two rejected rounds","timestamp":1780000029000}}
+{"t":1780000031000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":102,"stage":"worker_round","round":2,"model":"sonnet","timestamp":1780000031000}}
+{"t":1780000036000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":102,"stage":"pr_opened","pr":502,"timestamp":1780000036000}}
+{"t":1780000039000,"event":{"kind":"review_verdict","factory":"vdbergs/genesis-engine","issue":102,"role":"reviewer","rung":1,"pass":true,"model":"sonnet","verdict":"approve","timestamp":1780000039000}}
+{"t":1780000041000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":102,"stage":"merged","pr":502,"timestamp":1780000041000}}
+{"t":1780000043000,"event":{"kind":"poller_alert","factory":"vdbergs/genesis-engine","eventType":"alert","fraction":0.3,"message":"Weekly usage reached 30%","timestamp":1780000043000}}
+{"t":1780000045000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":103,"stage":"picked","timestamp":1780000045000}}
+{"t":1780000047000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":103,"stage":"worker_round","round":1,"model":"muse","timestamp":1780000047000}}
+{"t":1780000052000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":103,"stage":"pr_opened","pr":503,"timestamp":1780000052000}}
+{"t":1780000055000,"event":{"kind":"review_verdict","factory":"vdbergs/genesis-engine","issue":103,"role":"reviewer","rung":0,"pass":true,"model":"sonnet","verdict":"approve","timestamp":1780000055000}}
+{"t":1780000057000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":103,"stage":"merged","pr":503,"timestamp":1780000057000}}
+{"t":1780000060000,"event":{"kind":"flight","factory":"vdbergs/genesis-engine","flight":1,"status":"shipped","items":[101,102,103],"commit":"abc1234","message":"Flight 1 landed: 3 tickets","timestamp":1780000060000}}
+{"t":1780000063000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":104,"stage":"picked","timestamp":1780000063000}}
+{"t":1780000065000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":104,"stage":"worker_round","round":1,"model":"muse","timestamp":1780000065000}}
+{"t":1780000070000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":104,"stage":"pr_opened","pr":504,"timestamp":1780000070000}}
+{"t":1780000073000,"event":{"kind":"review_verdict","factory":"vdbergs/genesis-engine","issue":104,"role":"reviewer","rung":0,"pass":true,"model":"sonnet","verdict":"approve","timestamp":1780000073000}}
+{"t":1780000075000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":104,"stage":"merged","pr":504,"timestamp":1780000075000}}
+{"t":1780000078000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":105,"stage":"picked","timestamp":1780000078000}}
+{"t":1780000080000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":105,"stage":"worker_round","round":1,"model":"muse","timestamp":1780000080000}}
+{"t":1780000084000,"event":{"kind":"escalation","factory":"vdbergs/genesis-engine","issue":105,"fromRung":1,"toRung":2,"reason":"ladder exhausted","timestamp":1780000084000}}
+{"t":1780000086000,"event":{"kind":"run_progress","factory":"vdbergs/genesis-engine","issue":105,"stage":"needs_you","timestamp":1780000086000}}
+{"t":1780000090000,"event":{"kind":"poller_alert","factory":"vdbergs/genesis-engine","eventType":"weekly_limit","fraction":1,"message":"Weekly limit reached","timestamp":1780000090000}}
+{"t":1780000094000,"event":{"kind":"flight","factory":"vdbergs/genesis-engine","flight":2,"status":"grounded","items":[104],"message":"Flight 2 grounded: verify failed","timestamp":1780000094000}}

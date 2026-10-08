@@ -124,7 +124,8 @@ const MERGE_START = 42_000;
 const MERGE_GAP = 1000;
 const FLIGHT_AT = MERGE_START + SCRIPTED_MERGES * MERGE_GAP + 3000;
 
-const merges: TourStep[] = Array.from({ length: SCRIPTED_MERGES }, (_, i) => ({
+// The issue finished at 30 s is the first merge; these bring the warehouse to SCRIPTED_MERGES.
+const merges: TourStep[] = Array.from({ length: SCRIPTED_MERGES - 1 }, (_, i) => ({
   at: MERGE_START + i * MERGE_GAP,
   tag: 'shipped' as const,
   apply: (store, now) => {

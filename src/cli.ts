@@ -3,7 +3,9 @@ import { BoardCommand, restoreCommand } from './commands/board.js';
 import { GreyboxCommand } from './commands/greybox.js';
 import { GreyboxSignoffStore } from './greybox/index.js';
 import { SwitchoverCommand } from './commands/switchover.js';
-import { LocalBoard } from './board/index.js';
+import { LocalBoard, boardDbPath } from './board/index.js';
+import { parseSpeed } from './replay/index.js';
+import { buildReplayDeps } from './replay/serve.js';
 import { describeNextFlight } from './board/flight.js';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -125,6 +127,8 @@ async function main(): Promise<void> {
     let fakeGitHub = false;
     const onlyIssues = new Set<number>();
     let onlyLabel: string | undefined;
+    // Record every event with its time, to replay it later with `genesis serve --replay`.
+    let recordTo: string | undefined = process.env.GENESIS_RECORD_FILE || undefined;
     for (let i = 1; i < args.length; i += 1) {
       if (args[i] === '--config' && i + 1 < args.length) {
         configPath = args[i + 1];
@@ -144,6 +148,9 @@ async function main(): Promise<void> {
         i += 1;
       } else if (args[i] === '--label' && i + 1 < args.length) {
         onlyLabel = args[i + 1];
+        i += 1;
+      } else if (args[i] === '--record' && i + 1 < args.length) {
+        recordTo = args[i + 1];
         i += 1;
       }
     }
@@ -167,6 +174,7 @@ async function main(): Promise<void> {
         factoryId: `${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,
         stateDir,
         useRealGitHub: !fakeGitHub,
+        recordTo,
         configPath: resolveConfigPath(configPath),
         shadowDbPath: defaultShadowDbPath(),
         issueFilter: (issue) =>
@@ -247,6 +255,8 @@ async function main(): Promise<void> {
     let configPath: string | undefined;
     let port = 8790;
     let staticDir: string | undefined;
+    let replayFile: string | undefined;
+    let speedArg: string | undefined;
     for (let i = 1; i < args.length; i += 1) {
       if (args[i] === '--config' && i + 1 < args.length) {
         configPath = args[i + 1];
@@ -257,10 +267,24 @@ async function main(): Promise<void> {
       } else if (args[i] === '--static' && i + 1 < args.length) {
         staticDir = args[i + 1];
         i += 1;
+      } else if (args[i] === '--replay' && i + 1 < args.length) {
+        replayFile = args[i + 1];
+        i += 1;
+      } else if (args[i] === '--speed' && i + 1 < args.length) {
+        speedArg = args[i + 1];
+        i += 1;
       }
     }
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       process.stderr.write('serve: --port must be an integer between 1 and 65535\n');
+      process.exitCode = 1;
+      return;
+    }
+    let speed: number;
+    try {
+      speed = parseSpeed(speedArg);
+    } catch (error) {
+      process.stderr.write(`serve: ${(error as Error).message}\n`);
       process.exitCode = 1;
       return;
     }
@@ -270,14 +294,16 @@ async function main(): Promise<void> {
       // Same state directory as `genesis run`, so the world shows what the orchestrator is doing.
       const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
       mkdirSync(stateDir, { recursive: true });
+      // Replay mode shows a recording instead: no board is opened and no GitHub client is made.
+      const replay = replayFile ? buildReplayDeps({ stateDir, file: replayFile, speed }) : undefined;
       const eventLog = new EventLog({ stateDir });
       const owner = process.env.GITHUB_OWNER || 'vdbergs';
       const repo = process.env.GITHUB_REPO || 'genesis-engine';
       const factoryId = `${owner}/${repo}`;
       // The same board `genesis run` works from (local-first), or GitHub.
-      const board = config.tracker === 'local' ? new LocalBoard({ dbPath: join(stateDir, 'board.db'), repoRoot: process.cwd() }) : undefined;
-      const github = board ?? (process.env.GITHUB_TOKEN ? new OctokitGitHubClient({ owner, repo }) : undefined);
-      if (!github) {
+      const board = !replay && config.tracker === 'local' ? new LocalBoard({ dbPath: boardDbPath(stateDir), repoRoot: process.cwd() }) : undefined;
+      const github = replay ? undefined : board ?? (process.env.GITHUB_TOKEN ? new OctokitGitHubClient({ owner, repo }) : undefined);
+      if (!github && !replay) {
         console.warn(`GITHUB_TOKEN is not set: ${factoryId} shows no in-flight issue or open PRs.`);
       }
 
@@ -319,13 +345,13 @@ async function main(): Promise<void> {
           approvals: new Approvals({
             policy: new ApprovalPolicy(config.approvals ?? DEFAULT_APPROVALS, config.tools.allowed_commands),
             store: new ApprovalStore({ stateDir }),
-            events: eventLog,
+            events: replay?.deps.eventLog ?? eventLog,
           }),
           github,
           proposalStore: new ProposalStore({ stateDir }),
-          chatStore: new ChatStore({ stateDir }),
+          chatStore: replay ? undefined : new ChatStore({ stateDir }),
           // Built on the first chat message, so a server without Headroom settings still starts.
-          provider: lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings, openLedger()))),
+          provider: replay ? undefined : lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings, openLedger()))),
           configPath: resolveConfigPath(configPath),
           board,
           greybox: new GreyboxSignoffStore({ stateDir }),
@@ -341,11 +367,22 @@ async function main(): Promise<void> {
                 })
               : undefined,
           },
+          ...replay?.deps,
         },
       );
 
       await server.start();
-      void installShutdownHandlers(() => server.stop());
+      void installShutdownHandlers(async () => {
+        replay?.stop();
+        await server.stop();
+      });
+      if (replay) {
+        console.log(`Replaying ${replayFile} at ${speed}x; the board is not touched.`);
+        void replay.play(server).then(
+          () => console.log(`Replay finished: ${replay.departures()} flights departed. The town stays on its final state.`),
+          (error: unknown) => console.error('Replay error:', error),
+        );
+      }
     } catch (error) {
       const message =
         error instanceof ConfigError ? error.message : String((error as Error)?.message || error);

@@ -253,7 +253,7 @@ export class WorldManager extends EventTarget {
     this.recentEvents = [...this.recentEvents, event].slice(-200);
     this.refreshMarkers();
     if (event.kind === 'flight') {
-      this.flights.handleFlight(event.status, nowMs);
+      this.flights.handleFlight(event.status, nowMs, event.items);
       this.updateAirfield(nowMs);
       return;
     }

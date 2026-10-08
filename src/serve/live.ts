@@ -43,7 +43,7 @@ interface SavingsTally {
 /** What the snapshot needs from the outside world. */
 export type LiveData = Pick<
   SnapshotDeps,
-  'activeIssues' | 'openPulls' | 'needsYouIssues' | 'issueTitles' | 'headroomTokensSavedToday' | 'proxyHealthy'
+  'activeIssues' | 'openPulls' | 'needsYouIssues' | 'issueTitles' | 'headroomTokensSavedToday' | 'proxyHealthy' | 'warehouse' | 'rescueIssues'
 >;
 
 /** Label on issues waiting for the owner, and the label that parks one (dismissed). */

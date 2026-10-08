@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { GenesisConfig } from '../config/types.js';
 import { buildRunLoop, claimTimeoutMs } from './compose.js';
 import { FakeNotifier } from '../notify/fake.js';
+import { readRecording } from '../replay/index.js';
 import { GreyboxSignoffStore } from '../greybox/index.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -200,6 +201,27 @@ describe('buildRunLoop (compose)', () => {
         expect(['open', 'close']).toContain(event.event);
       });
     }
+
+    await result.cleanup();
+  });
+
+  it('records every event, with its time, to the recordTo file', async () => {
+    const recordTo = join(stateDir, 'recordings', 'session.jsonl');
+    const result = await buildRunLoop({
+      config: minimalConfig,
+      factoryId: 'test-factory',
+      stateDir,
+      useRealGitHub: false,
+      notifier: fakeNotifier,
+      recordTo,
+    });
+
+    await result.factoryStore.close('test-factory', 'test reason');
+
+    const recorded = readRecording(recordTo);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].t).toBe(recorded[0].event.timestamp);
+    expect(recorded[0].event).toMatchObject({ kind: 'factory_open_close', event: 'close' });
 
     await result.cleanup();
   });

@@ -12,7 +12,7 @@
  */
 
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Event, ModelCallEvent, ReviewVerdictEvent } from './types.js';
 
 export interface EventLogOptions {
@@ -20,6 +20,8 @@ export interface EventLogOptions {
   stateDir: string;
   /** File name prefix (defaults to 'events'). */
   filenamePrefix?: string;
+  /** Also append each recorded event, as a `{t, event}` line, to this file (for `genesis serve --replay`). */
+  recordTo?: string;
 }
 
 export interface SummaryResult {
@@ -36,10 +38,12 @@ export interface SummaryResult {
 export class EventLog {
   private stateDir: string;
   private filenamePrefix: string;
+  private recordTo?: string;
 
   constructor(options: EventLogOptions) {
     this.stateDir = options.stateDir;
     this.filenamePrefix = options.filenamePrefix ?? 'events';
+    this.recordTo = options.recordTo;
   }
 
   /**
@@ -63,6 +67,11 @@ export class EventLog {
 
     const line = JSON.stringify(event);
     appendFileSync(filePath, `${line}\n`, 'utf8');
+
+    if (this.recordTo) {
+      mkdirSync(dirname(this.recordTo), { recursive: true });
+      appendFileSync(this.recordTo, `${JSON.stringify({ t: when.getTime(), event })}\n`, 'utf8');
+    }
   }
 
   /**

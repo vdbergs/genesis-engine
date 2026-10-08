@@ -15,7 +15,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import {
   GitHubNotFoundError,
@@ -89,6 +89,11 @@ export interface Flight {
   commit: string | null;
   items: number[];
   message: string;
+}
+
+/** Where the board's SQLite file lives in a state directory. */
+export function boardDbPath(stateDir: string): string {
+  return join(stateDir, 'board.db');
 }
 
 export interface LocalBoardOptions {

@@ -50,11 +50,13 @@ export class FlightDirector {
     this.warehouse = Math.max(0, Math.floor(count));
   }
 
-  /** A flight event: shipped loads the plane and sends it off, grounded keeps it on the strip. */
-  handleFlight(status: 'shipped' | 'grounded' | 'empty', nowMs: number): void {
+  /**
+   * A flight event: shipped loads the plane with the flight's `items` and sends it off, grounded
+   * keeps it on the strip. The warehouse count comes only from `setWarehouse` (the store's).
+   */
+  handleFlight(status: 'shipped' | 'grounded' | 'empty', nowMs: number, items: number): void {
     if (status === 'shipped') {
-      this.planeCrates = crateCount(this.warehouse).crates;
-      this.warehouse = 0;
+      this.planeCrates = crateCount(items).crates;
       this.grounded = false;
       this.startedAt = nowMs;
     } else if (status === 'grounded') {

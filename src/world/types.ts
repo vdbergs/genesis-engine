@@ -207,6 +207,8 @@ export interface WorldSnapshot {
     warehouse?: number;
     /** Epoch ms of the next scheduled flight, or null if none is scheduled. */
     nextDeparture?: number | null;
+    /** Set when the server is replaying a recording (`genesis serve --replay`) rather than running live. */
+    replay?: { speed: number };
   };
   /** All factories and their current state. */
   factories: Factory[];

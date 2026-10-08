@@ -61,6 +61,8 @@ export interface SnapshotDeps {
   proposals?: ProposalSummary[];
   /** Factory open/closed state. */
   factoryStore: FactoryStoreState;
+  /** Issues the senior rescue worker has taken over, per factory id (replay only; GitHub labels don't say). */
+  rescueIssues?: Record<string, number>;
   /** Usage limits state machine. */
   usageLimits: UsageLimitsState;
   /** Configured `usage.raise_options`; the limit prompt offers those above the current limit. */
@@ -103,6 +105,8 @@ export interface SnapshotDeps {
   warehouse?: number;
   /** Epoch ms of the next scheduled flight departure, or null if none is scheduled. */
   nextDeparture?: number | null;
+  /** Set in replay mode: the playback speed. */
+  replay?: { speed: number };
   /** Current time in epoch ms. */
   nowMs: number;
 }
@@ -218,6 +222,15 @@ export function mapEventToWorldEvent(event: Event): WorldEvent | null {
       }
       return null;
 
+    case 'poller_alert':
+      if (event.eventType === 'weekly_limit') {
+        return { kind: 'limit_reached', factory: event.factory, timestamp: event.timestamp };
+      }
+      if (event.eventType === 'alert') {
+        return { kind: 'usage_alert', level: 'amber', message: event.message, timestamp: event.timestamp };
+      }
+      return null;
+
     case 'factory_open_close':
       return event.event === 'open'
         ? { kind: 'factory_opened', factory: event.factory, timestamp: event.timestamp }
@@ -324,6 +337,18 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
             contextFill: 0,
             ...summaryOf(deps, 'reviewer-1'),
           },
+          ...(deps.rescueIssues?.[record.id] !== undefined
+            ? [
+                {
+                  id: 'rescue-senior-1',
+                  role: 'rescue-senior' as const,
+                  model: 'sonnet',
+                  activity: 'working' as const,
+                  currentIssue: deps.rescueIssues[record.id],
+                  contextFill: 0,
+                },
+              ]
+            : []),
         ],
       },
     ];
@@ -367,6 +392,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
       proxyHealthy: deps.proxyHealthy,
       ...(deps.warehouse !== undefined ? { warehouse: deps.warehouse } : {}),
       ...(deps.nextDeparture !== undefined ? { nextDeparture: deps.nextDeparture } : {}),
+      ...(deps.replay ? { replay: deps.replay } : {}),
     },
     factories,
     proposals: deps.proposals ?? [],

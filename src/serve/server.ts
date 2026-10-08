@@ -396,7 +396,13 @@ export class GenesisServer {
       factoryTiers,
       headroomTokensSavedToday: live?.headroomTokensSavedToday ?? 0,
       proxyHealthy: live?.proxyHealthy ?? true,
-      ...(board ? { warehouse: boardView(board, { flightMinutes: this.deps.flightMinutes ?? null }).warehouse, nextDeparture: board.nextDeparture() } : {}),
+      ...(board
+        ? { warehouse: boardView(board, { flightMinutes: this.deps.flightMinutes ?? null }).warehouse, nextDeparture: board.nextDeparture() }
+        : live?.warehouse !== undefined
+          ? { warehouse: live.warehouse }
+          : {}),
+      ...(live?.rescueIssues ? { rescueIssues: live.rescueIssues } : {}),
+      ...(this.deps.replay ? { replay: this.deps.replay } : {}),
       nowMs: Date.now(),
     });
   }

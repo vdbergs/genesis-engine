@@ -82,4 +82,6 @@ export interface ServeDependencies {
   greybox?: GreyboxSignoffStore;
   /** How often a flight leaves (`flight.minutes`), shown with the board. */
   flightMinutes?: number;
+  /** Set in replay mode (`genesis serve --replay`): the playback speed, shown in the HQ panel. */
+  replay?: { speed: number };
 }

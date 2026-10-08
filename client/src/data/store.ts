@@ -17,6 +17,8 @@ export interface WorldState {
   /** Tickets waiting in the warehouse, and when the next flight leaves (epoch ms). */
   warehouse: number;
   nextDeparture: number | null;
+  /** Set when the server is replaying a recording: the playback speed. Null when live. */
+  replay: { speed: number } | null;
   usage: Usage | null;
   factories: Factory[];
   /** Pending CEO proposals. */
@@ -43,6 +45,7 @@ export function initialState(): WorldState {
     proxyHealthy: true,
     warehouse: 0,
     nextDeparture: null,
+    replay: null,
     usage: null,
     factories: [],
     proposals: [],
@@ -99,6 +102,8 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
         ),
         nameplate: f.nameplate === 'needs-you' ? 'normal' : f.nameplate,
       }));
+      // A merge puts a crate in the warehouse; the next snapshot sets the server's exact count.
+      next.warehouse = state.warehouse + 1;
       break;
     case 'compact':
       next.factories = mapFactory(state.factories, event.factory, (f) =>
@@ -150,6 +155,8 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
       next.proxyHealthy = false;
       break;
     case 'flight':
+      // A shipped flight takes its cargo out of the warehouse; grounded and empty leave it.
+      if (event.status === 'shipped') next.warehouse = Math.max(0, state.warehouse - event.items);
       break;
     case 'summary':
       next.factories = mapFactory(state.factories, event.factory, (f) =>
@@ -202,6 +209,7 @@ export class WorldStore {
       proxyHealthy: snapshot.hq.proxyHealthy,
       warehouse: snapshot.hq.warehouse ?? 0,
       nextDeparture: snapshot.hq.nextDeparture ?? null,
+      replay: snapshot.hq.replay ?? null,
       usage: snapshot.hq.usage,
       factories: snapshot.factories,
       proposals: snapshot.proposals ?? [],
@@ -279,7 +287,8 @@ export class WorldStore {
           return (
             prev.proxyHealthy !== next.proxyHealthy ||
             prev.warehouse !== next.warehouse ||
-            prev.nextDeparture !== next.nextDeparture
+            prev.nextDeparture !== next.nextDeparture ||
+            prev.replay?.speed !== next.replay?.speed
           );
       }
     };

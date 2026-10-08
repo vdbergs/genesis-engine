@@ -3,7 +3,7 @@
  * Every dependency is injectable for testing with fakes.
  */
 
-import { LocalBoard } from '../board/index.js';
+import { LocalBoard, boardDbPath } from '../board/index.js';
 import { StaffLog } from '../staff/index.js';
 import { ticketLine } from '../board/owner.js';
 import { setParallelChecks } from '../tools/check-slots.js';
@@ -77,6 +77,8 @@ export interface BuildRunLoopOptions {
   runner?: IssueRunner;
   /** Headroom health probe override (tests). Real GitHub runs probe compression.proxy; fake runs skip it. */
   healthCheck?: () => Promise<boolean>;
+  /** Also record every event, with its time, to this JSONL file for `genesis serve --replay`. */
+  recordTo?: string;
   /** Config file the run loaded; live Laya triage switches back to shadow there on drift. */
   configPath?: string;
   /** Laya shadow database the run uses. */
@@ -124,6 +126,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     issueFilter,
     healthCheck: injectedHealthCheck,
     runner: injectedRunner,
+    recordTo,
   } = options;
 
   // Tickets and pull requests: the local board (local-first; GitHub is the flight's backup)
@@ -131,7 +134,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   const local = useRealGitHub && config.tracker === 'local';
   // Full checks share this PC: at most tools.max_parallel_checks run at once (default 3).
   setParallelChecks(config.tools.max_parallel_checks);
-  const board = local ? new LocalBoard({ dbPath: join(stateDir, 'board.db'), repoRoot }) : undefined;
+  const board = local ? new LocalBoard({ dbPath: boardDbPath(stateDir), repoRoot }) : undefined;
   const github: GitHubClient = board
     ? board
     : useRealGitHub
@@ -206,6 +209,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   // Event log
   const eventLog = new EventLog({
     stateDir,
+    recordTo,
   });
 
   // Notifier

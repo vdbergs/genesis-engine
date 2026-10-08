@@ -6,6 +6,7 @@ import { BACKOFF_MAX_MS, Connection, POLL_MS, REFRESH_MS, backoffDelay } from '.
 import { FixturePlayer } from './fixture';
 import { resolveServer, startWorldData } from './index';
 import { WorldStore } from './store';
+import { FlightDirector } from '../world/flights';
 
 const BUSY = 'owner/busy-repo';
 const T = 1_000_000;
@@ -99,6 +100,79 @@ describe('WorldStore', () => {
     expect(busy(store).nameplate).toBe('needs-you');
     store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 39, timestamp: T });
     expect(busy(store).nameplate).toBe('normal');
+  });
+
+  it('a snapshot replaces the warehouse count rather than adding to it', () => {
+    const store = busyStore();
+    store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 1, timestamp: T });
+    store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 2, timestamp: T });
+    store.applySnapshot({ ...busySnapshot, hq: { ...busySnapshot.hq, warehouse: 5 } });
+    expect(store.getState().warehouse).toBe(5);
+  });
+
+  describe('the warehouse', () => {
+    const withWarehouse = (count: number): WorldStore => {
+      const store = new WorldStore();
+      store.applySnapshot({ ...busySnapshot, generatedAt: 0, hq: { ...busySnapshot.hq, warehouse: count } });
+      return store;
+    };
+    const flight = (status: 'shipped' | 'grounded' | 'empty', items: number): WorldEvent => ({
+      kind: 'flight',
+      factory: BUSY,
+      flight: 1,
+      status,
+      items,
+      timestamp: T,
+    });
+
+    it('a merge adds one crate', () => {
+      const store = withWarehouse(2);
+      store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 1, timestamp: T });
+      expect(store.getState().warehouse).toBe(3);
+    });
+
+    it("a shipped flight takes its items out, never below zero; grounded and empty don't", () => {
+      const store = withWarehouse(5);
+      store.applyEvent(flight('grounded', 3));
+      store.applyEvent(flight('empty', 0));
+      expect(store.getState().warehouse).toBe(5);
+      store.applyEvent(flight('shipped', 3));
+      expect(store.getState().warehouse).toBe(2);
+      store.applyEvent(flight('shipped', 4));
+      expect(store.getState().warehouse).toBe(0);
+    });
+
+    it("a refresh sets the server's count, so a merge is not counted twice", () => {
+      const store = withWarehouse(2);
+      store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 1, timestamp: T });
+      store.refreshSnapshot({ ...busySnapshot, hq: { ...busySnapshot.hq, warehouse: 3 } });
+      expect(store.getState().warehouse).toBe(3);
+      store.refreshSnapshot({ ...busySnapshot, hq: { ...busySnapshot.hq, warehouse: 2 } });
+      expect(store.getState().warehouse).toBe(2);
+    });
+
+    it('the plane loads the cargo and the warehouse empties whichever slice is subscribed first', () => {
+      for (const hqFirst of [true, false]) {
+        const store = withWarehouse(4);
+        const director = new FlightDirector();
+        director.setWarehouse(4);
+        const hq = () => store.subscribe('hq', (s) => director.setWarehouse(s.warehouse));
+        const events = () =>
+          store.subscribe('events', (s) => {
+            const e = s.events[0];
+            if (e?.kind === 'flight') director.handleFlight(e.status, 0, e.items);
+          });
+        if (hqFirst) {
+          hq();
+          events();
+        } else {
+          events();
+          hq();
+        }
+        store.applyEvent(flight('shipped', 4));
+        expect(director.view(1), `hq first: ${hqFirst}`).toMatchObject({ planeCrates: 4, crates: 0 });
+      }
+    });
   });
 
   it('factory_closed / factory_opened toggle isOpen', () => {

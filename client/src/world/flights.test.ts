@@ -25,7 +25,9 @@ describe('flights', () => {
   it('a shipped flight loads the plane, takes off and clears the crates', () => {
     const d = new FlightDirector();
     d.setWarehouse(3);
-    d.handleFlight('shipped', 1000);
+    // As the store does: the flight empties the warehouse, then the plane loads the cargo.
+    d.setWarehouse(0);
+    d.handleFlight('shipped', 1000, 3);
     const taxi = d.view(1000 + TAXI_MS / 2);
     expect(taxi).toMatchObject({ phase: 'taxi', crates: 0, planeCrates: 3 });
     expect(taxi.along).toBeGreaterThan(0);
@@ -37,19 +39,28 @@ describe('flights', () => {
     expect(back).toMatchObject({ phase: 'parked', planeCrates: 0, crates: 0, planeVisible: true });
   });
 
+  it('a shipped flight loads its cargo count and leaves the warehouse count to setWarehouse', () => {
+    const d = new FlightDirector();
+    d.setWarehouse(5);
+    d.handleFlight('shipped', 1000, 3);
+    expect(d.view(1000 + TAXI_MS / 2)).toMatchObject({ phase: 'taxi', crates: 5, planeCrates: 3 });
+    d.setWarehouse(2);
+    expect(d.view(1000 + TAXI_MS / 2)).toMatchObject({ crates: 2, planeCrates: 3 });
+  });
+
   it('a grounded flight keeps the plane and shows the sign until the next flight', () => {
     const d = new FlightDirector();
     d.setWarehouse(2);
-    d.handleFlight('grounded', 0);
+    d.handleFlight('grounded', 0, 2);
     expect(d.view(100000)).toMatchObject({ phase: 'parked', grounded: true, crates: 2 });
-    d.handleFlight('shipped', 200000);
+    d.handleFlight('shipped', 200000, 2);
     expect(d.view(200001).grounded).toBe(false);
   });
 
   it('an empty flight changes nothing', () => {
     const d = new FlightDirector();
     d.setWarehouse(2);
-    d.handleFlight('empty', 0);
+    d.handleFlight('empty', 0, 0);
     expect(d.view(10)).toMatchObject({ phase: 'parked', grounded: false, crates: 2 });
   });
 });

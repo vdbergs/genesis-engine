@@ -568,4 +568,23 @@ describe('EventLog', () => {
 
     expect(JSON.parse(content.trim())).toEqual(event);
   });
+
+  it('with recordTo, also appends one {t, event} line per record() to that file', () => {
+    const recordTo = join(tempDir, 'nested', 'session.jsonl');
+    const log = new EventLog({ stateDir: tempDir, recordTo });
+    const events: Event[] = [
+      { kind: 'run_progress', factory: 'f', issue: 1, stage: 'picked', timestamp: 1_780_000_000_000 },
+      { kind: 'run_progress', factory: 'f', issue: 1, stage: 'merged', pr: 5, timestamp: 1_780_000_005_000 },
+    ];
+    for (const event of events) log.record(event);
+
+    const lines = readFileSync(recordTo, 'utf8').trim().split('\n');
+    expect(lines.map((l) => JSON.parse(l))).toEqual(events.map((event) => ({ t: event.timestamp, event })));
+  });
+
+  it('writes no recording without recordTo', () => {
+    const log = new EventLog({ stateDir: tempDir });
+    log.record({ kind: 'run_progress', factory: 'f', issue: 1, stage: 'picked', timestamp: 1_780_000_000_000 });
+    expect(existsSync(join(tempDir, 'session.jsonl'))).toBe(false);
+  });
 });

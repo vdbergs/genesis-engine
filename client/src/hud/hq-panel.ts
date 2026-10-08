@@ -49,7 +49,19 @@ export function mountHqPanel(
   };
   setCollapsed(isPhoneLayout());
   toggle.addEventListener('click', () => setCollapsed(panel.dataset.collapsed !== 'true'));
-  panel.append(toggle, el('h2', { cls: 'ge-hq-title', text: 'HQ' }), controls, list);
+  // Live, or replaying a recording (`genesis serve --replay`) at the given speed.
+  const mode = el('span', { cls: 'ge-hq-mode', testid: 'hq-mode' });
+  const renderMode = (): void => {
+    const replay = store.getState().replay;
+    mode.textContent = replay ? `Replay ${replay.speed}x` : 'Live';
+    mode.dataset.mode = replay ? 'replay' : 'live';
+  };
+  renderMode();
+  const unsubscribeMode = store.subscribe('hq', renderMode);
+  // Inside the title, so the badge adds no height and the panel does not grow over the agent panel.
+  const title = el('h2', { cls: 'ge-hq-title', text: 'HQ' });
+  title.append(' ', mode);
+  panel.append(toggle, title, controls, list);
   root.append(panel);
 
   const { backdrop, dialog } = modalShell(root, {
@@ -138,6 +150,7 @@ export function mountHqPanel(
     destroy() {
       unsubscribe();
       unsubscribeProposals();
+      unsubscribeMode();
       modal.close();
       panel.remove();
       backdrop.remove();

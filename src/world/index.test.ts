@@ -261,7 +261,50 @@ describe('World snapshot', () => {
     });
   });
 
+  describe('rescueIssues', () => {
+    it('adds a rescue-senior agent working the named issue, only when given', () => {
+      const base: SnapshotDeps = {
+        raiseOptions: [],
+        factoryStore: { factories: { 'owner/test-repo': { id: 'owner/test-repo', isOpen: true } } } as unknown as FactoryStoreState,
+        usageLimits: {
+          weeklyLimit: 0.5,
+          weeklyAlertsSentThisWeek: [],
+          pendingAlertBeforeRaisedLimit: false,
+          factoryOpen: true,
+          closedReason: null,
+          lastWeeklyResetsAtMs: 0,
+        } as UsageLimitsState,
+        escalation: [],
+        queuedIssues: [],
+        activeIssues: [],
+        eventLog: [],
+        factoryTiers: {},
+        headroomTokensSavedToday: 0,
+        proxyHealthy: true,
+        nowMs: 1,
+      };
+      const agents = (deps: SnapshotDeps) => buildSnapshot(deps).factories[0].zones[0].agents;
+
+      expect(agents(base).map((a) => a.role)).toEqual(['worker', 'reviewer']);
+      const rescued = agents({ ...base, rescueIssues: { 'owner/test-repo': 9 } });
+      expect(rescued.find((a) => a.role === 'rescue-senior')).toMatchObject({ activity: 'working', currentIssue: 9 });
+    });
+  });
+
   describe('mapEventToWorldEvent', () => {
+    it('maps poller alerts: weekly_limit to limit_reached, alert to usage_alert, the rest to nothing', () => {
+      const alert = (eventType: 'alert' | 'weekly_limit' | 'five_hour_pause'): Event => ({
+        kind: 'poller_alert',
+        factory: 'owner/test',
+        eventType,
+        message: 'm',
+        timestamp: 7,
+      });
+      expect(mapEventToWorldEvent(alert('weekly_limit'))).toEqual({ kind: 'limit_reached', factory: 'owner/test', timestamp: 7 });
+      expect(mapEventToWorldEvent(alert('alert'))).toEqual({ kind: 'usage_alert', level: 'amber', message: 'm', timestamp: 7 });
+      expect(mapEventToWorldEvent(alert('five_hour_pause'))).toBeNull();
+    });
+
     it('maps escalation events', () => {
       const event: Event = {
         kind: 'escalation',

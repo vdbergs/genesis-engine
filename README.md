@@ -38,6 +38,16 @@ tools/start-genesis.ps1
 
 It needs Headroom running (`tools/start-headroom.ps1`) and Claude Code logged in.
 
+### Recording and replay
+
+`genesis run --record <file>` (or `GENESIS_RECORD_FILE=<file>`) writes every board and flight event to a JSONL file with its time. `genesis serve --replay <file> --speed 1|10|60` plays a recording through the same event channel as the live board, and the HQ panel shows "Replay 10x" instead of "Live". Replay opens no board, so it never writes to the local SQLite board.
+
+```powershell
+node dist/cli.js serve --static client/dist --replay tests/fixtures/replay/greybox-session.jsonl --speed 10
+```
+
+The fixture covers every greybox mechanic: work, review, rescue, cleaning, needs-you, limits, a merge into the warehouse and a plane departure.
+
 ## Tools
 
 - [tools/start-headroom.ps1](tools/start-headroom.ps1): starts the single Headroom proxy on port 8787. Claude traffic goes to Anthropic and OpenCode traffic (Muse Spark) goes to OpenCode Zen. OpenCode reaches it through `provider.opencode.options.baseURL` in `~/.config/opencode/opencode.jsonc`.

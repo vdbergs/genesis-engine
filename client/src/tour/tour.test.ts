@@ -50,7 +50,7 @@ describe('runTour', () => {
     store.subscribe('events', (s) => {
       const e = s.events[0];
       if (e?.kind === 'flight' && e.status === 'shipped' && e.timestamp > s.generatedAt)
-        director.handleFlight(e.status, 0);
+        director.handleFlight(e.status, 0, e.items);
     });
     runTour(store, new SimClock());
     expect(director.view(100).planeCrates).toBe(12);
