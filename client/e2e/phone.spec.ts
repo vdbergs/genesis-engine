@@ -101,6 +101,40 @@ test('the HUD pieces do not cover each other, and HQ and Events start as closed 
   await expect(page.getByTestId('hq-open-all')).toBeHidden();
 });
 
+test('the legend does not cover the top bar or launchers', async ({ page }) => {
+  await page.goto('/?fixture=greybox');
+  await page.waitForFunction(() => window.__genesis?.factories === 4);
+  const clear = async () => {
+    // --ge-launch-bottom is published asynchronously; wait until the legend is under the launchers.
+    await expect
+      .poll(async () => {
+        const legend = await box(page, 'legend-panel');
+        const launcher = await box(page, 'hq-controls');
+        return legend.y >= launcher.y + launcher.height - 1;
+      })
+      .toBe(true);
+    const legend = await box(page, 'legend-panel');
+    for (const id of ['resource-bar', 'hq-controls', 'references-open']) {
+      expect(overlaps(legend, await box(page, id)), `legend overlaps ${id}`).toBe(false);
+    }
+    const viewport = page.viewportSize()!;
+    expect(legend.x).toBeGreaterThanOrEqual(0);
+    expect(legend.y).toBeGreaterThanOrEqual(0);
+    expect(legend.x + legend.width).toBeLessThanOrEqual(viewport.width);
+    expect(legend.y + legend.height).toBeLessThanOrEqual(viewport.height);
+    for (const id of ['hq-panel', 'event-feed']) {
+      expect(overlaps(legend, await box(page, id)), `legend overlaps ${id}`).toBe(false);
+    }
+  };
+  await clear();
+  await page.getByTestId('legend-toggle').click();
+  await clear();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await clear();
+  await page.getByTestId('legend-toggle').click();
+  await clear();
+});
+
 test('HQ and Events open one at a time as sheets', async ({ page }) => {
   await page.goto('/?style=painterly&fixture=busy');
   await page.waitForFunction(() => window.__genesis?.factories > 0);

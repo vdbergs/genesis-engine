@@ -294,16 +294,33 @@ export function mountHud(
   // The phone layout stacks the HQ buttons and the toast under the resource bar,
   // whose height changes as it wraps; publish where it ends.
   const syncBarBottom = (): void => {
-    root.style.setProperty('--ge-bar-bottom', `${Math.ceil(bar.getBoundingClientRect().bottom)}px`);
+    const barBottom = Math.ceil(bar.getBoundingClientRect().bottom);
+    root.style.setProperty('--ge-bar-bottom', `${barBottom}px`);
+    // The legend sits under the launcher row, whose height is not a constant.
+    let launchBottom = barBottom;
+    root.querySelectorAll('.ge-hq-controls, .ge-ref-controls').forEach((l) => {
+      launchBottom = Math.max(launchBottom, Math.ceil(l.getBoundingClientRect().bottom));
+    });
+    root.style.setProperty('--ge-launch-bottom', `${launchBottom}px`);
   };
   const barObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncBarBottom);
   barObserver?.observe(bar);
+  // The launchers are mounted into `root` after the HUD, so pick them up as they appear.
+  const observeLaunchers = (): void => {
+    root.querySelectorAll('.ge-hq-controls, .ge-ref-controls').forEach((l) => barObserver?.observe(l));
+    syncBarBottom();
+  };
+  const launcherWatch = typeof MutationObserver === 'undefined' ? null : new MutationObserver(observeLaunchers);
+  launcherWatch?.observe(root, { childList: true });
   window.addEventListener('resize', syncBarBottom);
-  syncBarBottom();
+  window.addEventListener('orientationchange', syncBarBottom);
+  observeLaunchers();
 
   return () => {
     barObserver?.disconnect();
+    launcherWatch?.disconnect();
     window.removeEventListener('resize', syncBarBottom);
+    window.removeEventListener('orientationchange', syncBarBottom);
     clearInterval(timer);
     savings.destroy();
     unsubscribe();
