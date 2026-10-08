@@ -14,7 +14,7 @@ caps:
   daily_tokens_per_factory:
     claude: 500000 # tokens per factory per day for Claude models
     opencode: 300000 # tokens per factory per day for OpenCode models
-  max_concurrent_claude_sessions: 2 # global limit across all factories
+  max_concurrent_claude_sessions: 4 # global limit across all factories: tickets worked at once (owner, 2026-10-08; was 2)
 
 compression:
   proxy: http://127.0.0.1:8787 # Headroom, started with the factory
@@ -51,7 +51,8 @@ models:
   qwen: { provider: ollama, id: qwen3.5:9b, num_ctx: 131072 }
   laya: { provider: local-systemone, id: laya }
 
-# Roster (owner, 2026-10-08): Opus for the CEO and every review; Sonnet is the lead engineer
+# Roster (owner, 2026-10-08): Opus for the CEO, the plan reviewer and the Chief Engineer; Sonnet
+# for the code reviewer and the critic (owner, later on 2026-10-08, with 4 tickets at once); Sonnet is the lead engineer
 # (edits, code logic, test harnesses); Haiku runs the parallel scout swarm (AST, grep, API docs);
 # Laya (local stand-in for Jev) makes the quick decisions; Gemma and Qwen do local text jobs.
 roles:
@@ -63,8 +64,8 @@ roles:
   worker: { model: sonnet, effort: medium } # lead engineer: edits, code logic, test harnesses
   chores: { model: qwen }
   small_edits: { model: haiku }   # was gemma; local models skip Headroom by design
-  reviewer: { model: opus, effort: medium }
-  critic: { model: opus, effort: medium }
+  reviewer: { model: sonnet, effort: medium }
+  critic: { model: sonnet, effort: medium }
   qa_report: { model: haiku }
   summariser: { model: qwen } # terminal summaries for the right-click panel and event feed
   chief_engineer: { model: opus, effort: medium } # unblocks PRs, QA, CI and agents within the approval policy
@@ -78,7 +79,7 @@ escalation:
 
 tiers:
   bronze: { reviewer: { model: sonnet, effort: low }, critic: { model: sonnet, effort: low }, max_rung: sonnet }
-  silver: { critic: { model: opus, effort: medium } }
+  silver: { critic: { model: sonnet, effort: medium } } # was opus until 2026-10-08 (owner: Sonnet reviews)
   gold: { reviewer: { model: opus, effort: medium }, critic: { model: opus, effort: medium }, start_rung: opus }
 
 usage:
@@ -169,7 +170,7 @@ planner:
 
 ceo:
   max_proposals: 5            # the most issue proposals one planning pass keeps
-  min_queue: 3                # plan when the queue (open + pending) has fewer issues (default 3)
+  min_queue: 6                # plan when the queue (open + pending) has fewer issues (default 3; 6 keeps 4 workers fed)
   plan_minutes: 60            # at most once per this many minutes, prevents spam (default 60)
   max_pending: 8              # pending proposals cap; planning pauses when reached (default 8)
   auto_approve: false         # when true, approved proposals file immediately (default false)

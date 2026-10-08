@@ -258,7 +258,7 @@ describe('shouldPlanNow', () => {
   });
 
   it('does not plan when the queue is full', () => {
-    const fullQueue: QueueInfo = { availableCount: 5, pendingProposalCount: 0 };
+    const fullQueue: QueueInfo = { availableCount: 9, pendingProposalCount: 0 };
     const decision = shouldPlanNow(fullQueue, testConfig().ceo!, false, null);
     expect(decision.shouldPlan).toBe(false);
   });
@@ -327,7 +327,7 @@ describe('CeoSchedule', () => {
   it('does not plan when the queue is full', async () => {
     const store = new ProposalStore({ stateDir: dir });
     const github = new FakeGitHub();
-    const queue: QueueInfo = { availableCount: 5, pendingProposalCount: 0 };
+    const queue: QueueInfo = { availableCount: 9, pendingProposalCount: 0 };
     const state = { queue, context };
     const config = testConfig();
     const provider = new FakeProvider([]);
@@ -571,7 +571,7 @@ describe('CeoSchedule', () => {
     const logs: string[] = [];
     const schedule = createCeoSchedule({
       ...base(),
-      getState: async () => ({ queue: { availableCount: 5, pendingProposalCount: 0 }, context }),
+      getState: async () => ({ queue: { availableCount: 9, pendingProposalCount: 0 }, context }),
       provider: new FakeProvider([]),
       notifier: { send: vi.fn() },
       log: (line) => logs.push(line),

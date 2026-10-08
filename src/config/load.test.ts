@@ -56,7 +56,7 @@ describe('loadConfig', () => {
     const config = loadConfig(DEFAULT_PATH);
     expect(config.limits.claude_max_effort).toBe('medium');
     expect(config.roles.worker.model).toBe('sonnet');
-    expect(config.roles.reviewer).toEqual({ model: 'opus', effort: 'medium' });
+    expect(config.roles.reviewer).toEqual({ model: 'sonnet', effort: 'medium' });
     expect(config.compression.proxy).toBe('http://127.0.0.1:8787');
     expect(config.escalation).toHaveLength(3);
     expect(config.escalation[2]).toBe('needs_you');
