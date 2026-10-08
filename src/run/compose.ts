@@ -6,6 +6,7 @@
 import { LocalBoard } from '../board/index.js';
 import { StaffLog } from '../staff/index.js';
 import { ticketLine } from '../board/owner.js';
+import { setParallelChecks } from '../tools/check-slots.js';
 import { createFlightSchedule, type FlightSchedule } from '../board/flight.js';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -122,6 +123,8 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   // Tickets and pull requests: the local board (local-first; GitHub is the flight's backup)
   // or GitHub itself.
   const local = useRealGitHub && config.tracker === 'local';
+  // Full checks share this PC: at most tools.max_parallel_checks run at once (default 3).
+  setParallelChecks(config.tools.max_parallel_checks);
   const board = local ? new LocalBoard({ dbPath: join(stateDir, 'board.db'), repoRoot }) : undefined;
   const github: GitHubClient = board
     ? board

@@ -30,6 +30,7 @@ import {
   type ClaudeAgentConfig,
 } from '../providers/claude-agent.js';
 import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.js';
+import { withCheckSlot } from '../tools/check-slots.js';
 import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
 import type { StaffRecorder } from '../staff/index.js';
 import { DEFAULT_PLANNER_MAX_TURNS } from './plan.js';
@@ -377,10 +378,14 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
     // The model says it is done: run the tests to verify.
     try {
       // Without blocking: the verify takes minutes, and every other ticket runs in this process.
-      testOutput = await executeToolAsync(
-        { name: 'run_command', input: { command: testCommand } },
-        worktree,
-        verifyToolsConfig(toolsConfig, testCommand),
+      testOutput = await withCheckSlot(
+        () =>
+          executeToolAsync(
+            { name: 'run_command', input: { command: testCommand } },
+            worktree,
+            verifyToolsConfig(toolsConfig, testCommand),
+          ),
+        ({ running }) => params.staff?.line('status', `Waiting for a test slot (${running} checks running)`),
       );
       params.staff?.line('test', `Tests passed
 ${outputTail(testOutput)}`.trim());

@@ -31,6 +31,7 @@
 
 import type { RoleAssignment } from '../config/types.js';
 import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.js';
+import { withCheckSlot } from '../tools/check-slots.js';
 import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
 import { planBrief, planIssue } from '../roles/plan.js';
@@ -343,7 +344,10 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   const runVerify = async (): Promise<{ ok: boolean; output: string }> => {
     const command = testCommand ?? 'test';
     try {
-      return { ok: true, output: await executeToolAsync({ name: 'run_command', input: { command } }, worktree.path, verifyToolsConfig(config.tools, command)) };
+      return {
+        ok: true,
+        output: await withCheckSlot(() => executeToolAsync({ name: 'run_command', input: { command } }, worktree.path, verifyToolsConfig(config.tools, command))),
+      };
     } catch (error) {
       return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
     }
@@ -852,7 +856,10 @@ export async function runUiCheck(tools: ToolsConfig, diff: string, worktree: str
   const paths = tools.ui_paths ?? [];
   if (!command || !changedFiles(diff).some((f) => paths.some((p) => f.startsWith(p)))) return null;
   try {
-    return { ok: true, output: await executeToolAsync({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command)) };
+    return {
+      ok: true,
+      output: await withCheckSlot(() => executeToolAsync({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command))),
+    };
   } catch (error) {
     return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
   }
