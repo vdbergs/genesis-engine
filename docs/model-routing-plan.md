@@ -11,7 +11,7 @@ Use the cheapest model that reliably passes, and escalate on failure rather than
 3. **Claude effort is capped at medium.** No Claude role ever runs above medium; rescues step up to a stronger model instead of more thinking. Low is used where medium is overkill, and on Opus 5.5 switching between low and medium keeps the prompt cache.
 4. **Judgment on Claude, volume elsewhere.** Planning, reviewing and rescuing stay on Claude; bulk code-writing and small chores go to Muse Spark and local models.
 5. **Models are config, not code.** Every assignment lives in one config file, so swapping a model (for example when Haiku 5.5 ships) is a one-line change.
-6. **Every model call goes through Headroom.** Claude roles, Muse Spark and the local models in Ollama all send their requests through the local Headroom proxy, so tool output, logs and file reads are compressed before they reach any model. On cloud models that saves billed tokens; on local models it keeps their smaller context windows from filling as fast. The factory never calls a model directly, and a new model or provider is only added once it routes through the proxy.
+6. **Every cloud model call goes through Headroom.** Claude roles and Muse Spark send their requests through the local Headroom proxy, so tool output, logs and file reads are compressed before they reach a billed model. The factory never calls a cloud provider directly, and a new cloud model or provider is only added once it routes through the proxy. Local models (Gemma and Qwen in Ollama, Laya) are called directly on this PC: they cost nothing per token, so a second Headroom instance for them is not worth running (owner, 2026-10-08). Their context windows are guarded by the context handling below instead.
 
 ## Build order
 
@@ -51,7 +51,7 @@ Start with Headroom on its own for a week, then the seed factory, then let the f
 
 **Only terminal sessions count this week.** Headroom 0.39.1 was installed on 2026-10-04, and `headroom doctor` reports that the Claude desktop app bypasses the proxy: it sets its own `ANTHROPIC_BASE_URL` for every session, and Desktop routing is not supported yet (Headroom issue #869). Work in the desktop Code tab is neither compressed nor counted, so do a real share of normal work in a wrapped terminal, and judge Day 5 on those sessions alone. The factory is not affected: it runs as terminal and Agent SDK processes that point at the proxy directly.
 
-**Later, in the factory:** every model call, cloud and local, goes through `headroom proxy` per principle 6; local models in Ollama connect to it directly rather than through a wrapper, which slows how fast Gemma's smaller context fills. Headroom's daily savings show in the resource bar as tokens saved today, next to the weekly meter, and HQ can get a baler machine that runs while compression is active.
+**Later, in the factory:** every cloud model call goes through `headroom proxy` per principle 6; local models in Ollama are called directly. Headroom's daily savings show in the resource bar as tokens saved today, next to the weekly meter, and HQ can get a baler machine that runs while compression is active.
 
 ## Model roster
 
