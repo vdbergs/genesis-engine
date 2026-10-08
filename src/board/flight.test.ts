@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { boardColumn, LocalBoard } from './index.js';
-import { createFlightSchedule, runFlight } from './flight.js';
+import { createFlightSchedule, describeNextFlight, runFlight } from './flight.js';
 
 const dirs: string[] = [];
 const boards: LocalBoard[] = [];
@@ -150,6 +150,78 @@ describe('createFlightSchedule', () => {
     expect(schedule.nextDeparture()).toBeGreaterThan(Date.now());
     expect(board.nextDeparture()).toBe(schedule.nextDeparture()); // the web view reads it from the board
     schedule.stop();
-    expect(board.nextDeparture()).toBeNull();
+    expect(board.nextDeparture()).toBe(schedule.nextDeparture()); // a restart keeps the timetable
+  });
+
+  describe('across restarts (injected clock)', () => {
+    const clock = Date.UTC(2026, 9, 8, 10, 0, 0);
+    const minute = 60_000;
+
+    afterEach(() => vi.useRealTimers());
+
+    function scheduleOn(board: LocalBoard, repo: string, seen: string[] = []) {
+      vi.useFakeTimers();
+      return createFlightSchedule({
+        board,
+        repoRoot: repo,
+        minutes: 30,
+        now: () => clock,
+        runVerify: () => ({ ok: true, output: '' }),
+        onFlight: (f) => seen.push(f.status),
+        ...quiet,
+      });
+    }
+
+    it('keeps a stored future departure on start', () => {
+      const { repo, board } = setup();
+      board.setNextDeparture(clock + 10 * minute);
+      const schedule = scheduleOn(board, repo);
+      schedule.start();
+      expect(schedule.nextDeparture()).toBe(clock + 10 * minute);
+      expect(board.nextDeparture()).toBe(clock + 10 * minute);
+      schedule.stop();
+    });
+
+    it('flies an overdue departure shortly after start', async () => {
+      const { repo, board } = setup();
+      board.setNextDeparture(clock - 5 * minute);
+      const seen: string[] = [];
+      const schedule = scheduleOn(board, repo, seen);
+      schedule.start();
+      expect(schedule.nextDeparture()).toBe(clock + minute);
+      await vi.advanceTimersByTimeAsync(minute - 1);
+      expect(seen).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(seen).toEqual(['empty']));
+      schedule.stop();
+    });
+
+    it('leaves the stored departure in place on stop', () => {
+      const { repo, board } = setup();
+      const schedule = scheduleOn(board, repo);
+      schedule.start();
+      schedule.stop();
+      expect(board.nextDeparture()).toBe(clock + 30 * minute);
+    });
+
+    it('starts a fresh now + minutes without a stored departure', () => {
+      const { repo, board } = setup();
+      const schedule = scheduleOn(board, repo);
+      schedule.start();
+      expect(schedule.nextDeparture()).toBe(clock + 30 * minute);
+      expect(board.nextDeparture()).toBe(clock + 30 * minute);
+      schedule.stop();
+    });
+  });
+});
+
+describe('describeNextFlight', () => {
+  it('rounds the minutes and names the clock time', () => {
+    const at = Date.UTC(2026, 9, 8, 11, 15, 0);
+    const clock = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const text = describeNextFlight(at, at - 29.6 * 60_000, 30);
+    expect(text).toContain('in 30 minutes');
+    expect(text).toContain(clock);
+    expect(describeNextFlight(at, at - 60_000, 30)).toContain('in 1 minute)');
   });
 });

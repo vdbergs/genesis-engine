@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { BoardCommand } from './commands/board.js';
 import { LocalBoard } from './board/index.js';
+import { describeNextFlight } from './board/flight.js';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -173,7 +174,7 @@ async function main(): Promise<void> {
         chiefEngineer?.start();
         ceo?.start();
         flights?.start();
-        if (flights) console.log(`Flights: every ${(flights.nextDeparture() - Date.now()) / 60_000 | 0} minutes the warehouse flies to GitHub`);
+        if (flights) console.log(`Flights: ${describeNextFlight(flights.nextDeparture(), Date.now(), config.flight?.minutes ?? 0)}, the warehouse flies to GitHub`);
         // Check for new work every 10 s: issues take minutes, and each check calls GitHub.
         await runLoop.start(10_000);
       }

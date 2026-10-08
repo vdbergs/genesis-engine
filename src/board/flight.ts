@@ -146,15 +146,35 @@ export interface FlightSchedule {
   stop(): void;
 }
 
-/** Departs every `minutes`; one flight at a time; reports each finished flight. */
+/** An overdue stored departure flies this long after start, so the run loop settles first. */
+const OVERDUE_DELAY_MS = 60_000;
+/** The longest delay setTimeout accepts. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** "next one leaves at 11:15 (in 30 minutes); then every 30 minutes": for the start log line. */
+export function describeNextFlight(at: number, nowMs: number, minutes: number): string {
+  const wait = Math.max(0, Math.round((at - nowMs) / 60_000));
+  const clock = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `next one leaves at ${clock} (in ${wait} ${wait === 1 ? 'minute' : 'minutes'}); then every ${minutes} minutes`;
+}
+
+/** Departs every `minutes`, keeping a stored departure across restarts; one flight at a time; reports each finished flight. */
 export function createFlightSchedule(
   options: FlightOptions & { minutes: number; onFlight?: (flight: Flight) => void; now?: () => number },
 ): FlightSchedule {
   const now = options.now ?? Date.now;
   const every = options.minutes * 60_000;
   let next = now() + every;
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   let flying: Promise<Flight> | null = null;
+
+  const arm = (): void => {
+    timer = setTimeout(() => {
+      void flyNow().finally(() => {
+        if (timer) arm();
+      });
+    }, Math.min(MAX_TIMER_MS, Math.max(0, next - now())));
+  };
 
   const flyNow = async (): Promise<Flight | null> => {
     if (flying) return null;
@@ -176,16 +196,18 @@ export function createFlightSchedule(
   return {
     start() {
       if (timer) return;
-      next = now() + every;
+      const stored = options.board.nextDeparture();
+      if (stored === null) next = now() + every;
+      else if (stored > now()) next = stored;
+      else next = now() + OVERDUE_DELAY_MS;
       options.board.setNextDeparture(next);
-      timer = setInterval(() => void flyNow(), every);
+      arm();
     },
     flyNow,
     nextDeparture: () => next,
     stop() {
-      if (timer) clearInterval(timer);
+      if (timer) clearTimeout(timer);
       timer = null;
-      options.board.setNextDeparture(null);
     },
   };
 }
