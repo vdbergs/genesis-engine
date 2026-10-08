@@ -220,6 +220,11 @@ export class LocalBoard implements GitHubClient {
     this.now = options.now ?? Date.now;
   }
 
+  /** The board's database, for the staff log (src/staff), which keeps its tables beside the tickets. */
+  get database(): DatabaseSync {
+    return this.db;
+  }
+
   close(): void {
     this.db.close();
   }

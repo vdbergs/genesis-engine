@@ -33,6 +33,7 @@ import {
 } from '../references/index.js';
 import { spawnGitRunner } from '../git/worktrees.js';
 import { savingsReport } from '../savings/index.js';
+import { StaffLog } from '../staff/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
 import { answerChat, MAX_CHAT_MESSAGE_LENGTH, type ChatContext } from '../ceo/chat.js';
 import type { PlanContext } from '../ceo/index.js';
@@ -143,6 +144,8 @@ export class GenesisServer {
   private tailSeen = 0;
   private tailDay = '';
   private isRunning = false;
+  /** The staff board's log on the board database, opened on first use. */
+  private staffLog: StaffLog | undefined;
 
   constructor(
     private serveConfig: ServeConfig,
@@ -279,6 +282,11 @@ export class GenesisServer {
 
       if (pathname === '/api/board' || pathname.startsWith('/api/board/')) {
         await this.handleBoard(req, res, pathname);
+        return;
+      }
+
+      if (pathname === '/api/staff' || pathname.startsWith('/api/staff/')) {
+        this.handleStaff(req, res, pathname);
         return;
       }
 
@@ -815,6 +823,42 @@ export class GenesisServer {
       const text = error instanceof Error ? error.message : String(error);
       this.sendJson(req, res, 502, { ok: false, error: `The CEO could not answer: ${text}` });
     }
+  }
+
+  /**
+   * The staff board: GET /api/staff (working agents and recent sessions), GET /api/staff/<id>?after=<lineId>
+   * (one session and its log lines after the cursor). `genesis run` writes them to the board
+   * database (src/staff). Same origin rules as /api/board; GET only; 404 without a local board.
+   */
+  private handleStaff(req: IncomingMessage, res: ServerResponse, pathname: string): void {
+    const board = this.deps.board;
+    if (!board) {
+      this.sendJson(req, res, 404, { ok: false, error: 'This server has no local board' });
+      return;
+    }
+    const origin = req.headers.origin;
+    if (!this.isAllowedHost(req.headers.host) || (origin !== undefined && !this.isAllowedOrigin(origin))) {
+      this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+    if (req.method !== 'GET') {
+      this.sendJson(req, res, 405, { ok: false, error: 'Method not allowed' });
+      return;
+    }
+    this.staffLog ??= new StaffLog({ db: board.database });
+
+    if (pathname === '/api/staff') {
+      this.sendJson(req, res, 200, this.staffLog.view());
+      return;
+    }
+    const match = /^\/api\/staff\/(s-\d+)$/.exec(pathname);
+    const after = Number(new URL(req.url || '/', 'http://localhost').searchParams.get('after') ?? '');
+    const detail = match ? this.staffLog.detail(match[1]!, Number.isFinite(after) && after > 0 ? after : undefined) : undefined;
+    if (!detail) {
+      this.sendJson(req, res, 404, { ok: false, error: 'Not found' });
+      return;
+    }
+    this.sendJson(req, res, 200, detail);
   }
 
   /**

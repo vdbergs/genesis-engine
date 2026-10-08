@@ -29,6 +29,8 @@ import {
   type ClaudeAgentConfig,
 } from '../providers/claude-agent.js';
 import { executeTool, ToolError, verifyToolsConfig } from '../tools/index.js';
+import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
+import type { StaffRecorder } from '../staff/index.js';
 import { DEFAULT_PLANNER_MAX_TURNS } from './plan.js';
 import type { WorkerResult } from './worker.js';
 import { buildUserPrompt } from './worker.js';
@@ -57,6 +59,11 @@ export interface RunAgentWorkerParams {
   swarm?: string;
   /** Called on every session message, so a watcher can tell a working agent from a stuck one. */
   onActivity?: () => void;
+  /**
+   * The staff board session for this round: what the agent says and does, its test run and
+   * how it ended. Ended here when the round returns.
+   */
+  staff?: StaffRecorder;
   /** Agent SDK `query`, injected for testing. */
   query?: AgentQuery;
   /** Base environment for the session; defaults to `process.env`. */
@@ -204,6 +211,41 @@ function defaultToolsConfig(): ToolsConfig {
  * the failure output, within the shared turn budget.
  */
 export async function runAgentWorker(params: RunAgentWorkerParams): Promise<WorkerResult> {
+  let result: WorkerResult;
+  try {
+    result = await runAgentWorkerSession(params);
+  } catch (error) {
+    params.staff?.line('status', `Error: ${errorText(error)}`);
+    params.staff?.end('failed', 'error');
+    throw error;
+  }
+  endStaffSession(params.staff, result);
+  return result;
+}
+
+/** Close the staff session with how the round ended. */
+function endStaffSession(staff: StaffRecorder | undefined, result: WorkerResult): void {
+  if (!staff) return;
+  staff.progress({ turns: result.turns, tokens: result.usage });
+  switch (result.outcome) {
+    case 'done':
+      staff.end('done', 'tests passed');
+      return;
+    case 'turn_limit':
+      staff.line('status', 'Turn limit reached');
+      staff.end('failed', 'turn limit');
+      return;
+    case 'stopped':
+      staff.line('status', 'Stopped');
+      staff.end('stopped', 'stopped');
+      return;
+    case 'error':
+      staff.line('status', `Error: ${result.errorDetail ?? result.errorCode ?? 'unknown'}`);
+      staff.end('failed', 'error');
+  }
+}
+
+async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<WorkerResult> {
   const {
     issue,
     worktree,
@@ -276,6 +318,7 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
     try {
       for await (const message of runQuery({ prompt, options })) {
         params.onActivity?.();
+        for (const line of staffLinesFromAgentMessage(message, worktree)) params.staff?.line(line.kind, line.text);
         sessionError ??= agentMessageError(message);
         sessionId = ('session_id' in message ? message.session_id : undefined) ?? sessionId;
         if (message.type === 'assistant' && !turnIds.has(message.message.id)) {
@@ -286,6 +329,7 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
             break;
           }
           turnIds.add(message.message.id);
+          params.staff?.progress({ turns: turns + turnIds.size });
         } else if (message.type === 'result') {
           finished = message;
         }
@@ -314,6 +358,7 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
     const usage = resultUsage(finished);
     input += usage.input;
     output += usage.output;
+    params.staff?.progress({ turns, tokens: { input, output } });
 
     if (finished.subtype === 'error_max_turns') {
       return result('turn_limit');
@@ -330,9 +375,13 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
         worktree,
         verifyToolsConfig(toolsConfig, testCommand),
       );
+      params.staff?.line('test', `Tests passed
+${outputTail(testOutput)}`.trim());
       return result('done', { commitSha: '' });
     } catch (error) {
       testOutput = error instanceof ToolError ? error.message : String(error);
+      params.staff?.line('test', `Tests failed
+${outputTail(testOutput)}`.trim());
       prompt = `Test command failed:\n${testOutput}\nPlease try again or make further changes.`;
     }
   }
@@ -342,6 +391,11 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The end of a test run's output, where the summary and failures are. */
+function outputTail(text: string, max = 1500): string {
+  return text.length > max ? `…${text.slice(-max)}` : text;
 }
 
 /** Tools the plan writer may use: read the repository, change nothing. */
@@ -355,6 +409,8 @@ export interface RunAgentPlannerParams {
   prompt: string;
   /** Turns to read files before answering (default `DEFAULT_PLANNER_MAX_TURNS`). */
   maxTurns?: number;
+  /** The staff board session for the plan writer; ended here. */
+  staff?: StaffRecorder;
   query?: AgentQuery;
   env?: NodeJS.ProcessEnv;
 }
@@ -365,6 +421,18 @@ export interface RunAgentPlannerParams {
  * functions, but cannot change anything. Returns the plan text; throws on failure.
  */
 export async function runAgentPlanner(params: RunAgentPlannerParams): Promise<string> {
+  try {
+    const plan = await runAgentPlannerSession(params);
+    params.staff?.end('done', 'plan written');
+    return plan;
+  } catch (error) {
+    params.staff?.line('status', `Error: ${errorText(error)}`);
+    params.staff?.end('failed', 'error');
+    throw error;
+  }
+}
+
+async function runAgentPlannerSession(params: RunAgentPlannerParams): Promise<string> {
   const { worktree, config, roleConfig } = params;
   const runQuery = params.query ?? defaultAgentQuery;
   const modelId = resolveModelId(config, roleConfig.model);
@@ -387,9 +455,18 @@ export async function runAgentPlanner(params: RunAgentPlannerParams): Promise<st
   };
   let finished: Extract<SDKMessage, { type: 'result' }> | undefined;
   let sessionError: string | undefined;
+  const turnIds = new Set<string>();
   for await (const message of runQuery({ prompt: params.prompt, options })) {
     sessionError ??= agentMessageError(message);
-    if (message.type === 'result') finished = message;
+    for (const line of staffLinesFromAgentMessage(message, worktree)) params.staff?.line(line.kind, line.text);
+    if (message.type === 'assistant' && !turnIds.has(message.message.id)) {
+      turnIds.add(message.message.id);
+      params.staff?.progress({ turns: turnIds.size });
+    }
+    if (message.type === 'result') {
+      finished = message;
+      params.staff?.progress({ tokens: resultUsage(message) });
+    }
   }
   if (!finished || finished.subtype !== 'success' || finished.is_error) {
     const detail = finished && finished.subtype === 'success' ? finished.result : sessionError ?? 'no result';

@@ -73,7 +73,7 @@ export function parseVerdict(text: string): Verdict | undefined {
  * For reviewers, tier overrides are in `tiers[tier].reviewer`.
  * For critics, tier overrides are in `tiers[tier].critic`.
  */
-function getEffectiveRole(
+export function getEffectiveRole(
   config: GenesisConfig,
   roleName: 'reviewer' | 'critic',
   tier: TierName,
