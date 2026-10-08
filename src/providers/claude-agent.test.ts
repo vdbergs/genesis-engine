@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import {
+  agentEffortOption,
   buildAgentEnv,
   ClaudeAgentProvider,
   type AgentQuery,
@@ -185,6 +186,15 @@ describe('ClaudeAgentProvider', () => {
       provider.complete({ model: 'sonnet', prompt: 'hi', signal: AbortSignal.abort() }),
     ).rejects.toThrow();
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('agentEffortOption', () => {
+  it('sends Haiku 5.5 an explicit effort, capped at medium, and Haiku 4.5 none', () => {
+    expect(agentEffortOption('claude-haiku-5-5', 'high')).toEqual({ effort: 'medium' });
+    expect(agentEffortOption('claude-haiku-5-5', undefined)).toEqual({ effort: 'medium' });
+    expect(agentEffortOption('claude-haiku-4-5-20251001', 'medium')).toEqual({});
+    expect(agentEffortOption('claude-sonnet-5-5', 'low')).toEqual({ effort: 'low' });
   });
 });
 
