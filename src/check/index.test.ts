@@ -374,4 +374,80 @@ describe('check', () => {
       expect(report.all_ok).toBe(false);
     });
   });
+
+  describe('headroom savings output', () => {
+    const totals = (tokensBefore: number, tokensAfter: number, calls: number) => {
+      const saved = tokensBefore - tokensAfter;
+      return { tokensBefore, tokensAfter, saved, calls, percentSaved: Math.round((saved / tokensBefore) * 1000) / 10 };
+    };
+    const report = {
+      config: { ok: true, message: 'config loaded and validated' },
+      headroom: { ok: true, message: 'proxy reachable: http://127.0.0.1:8787' },
+      local: { ok: true, message: 'ollama reachable' },
+      claude: { ok: true, message: 'claude ok' },
+      github: { ok: true, message: 'authenticated to test-owner/test-repo' },
+      savings: { ok: true, message: '24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)' },
+      all_ok: true,
+      savings_obj: {
+        day: {
+          total: totals(6000, 4200, 3),
+          byRole: { engineer: totals(3000, 2200, 2), reviewer: totals(3000, 2000, 1) },
+          byModel: { opus: totals(1000, 700, 1), sonnet: totals(5000, 3500, 2) },
+        },
+        allTime: {
+          total: totals(10000, 8200, 4),
+          byRole: { engineer: totals(3000, 2200, 2), reviewer: totals(7000, 6000, 2) },
+          byModel: { opus: totals(5000, 4700, 2), sonnet: totals(5000, 3500, 2) },
+        },
+      },
+    };
+
+    it('includes the Headroom savings line', () => {
+      const { code, output } = captureStdout(() => printChecks(report));
+      expect(code).toBe(0);
+      expect(output).toMatchInlineSnapshot(`
+        "config               ok    config loaded and validated
+        headroom             ok    proxy reachable: http://127.0.0.1:8787
+        local models         ok    ollama reachable
+        claude               ok    claude ok
+        github               ok    authenticated to test-owner/test-repo
+        headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
+        "
+      `);
+    });
+
+    it('prints the breakdown table with --savings', () => {
+      const { code, output } = captureStdout(() => printChecks(report, { savings: true }));
+      expect(code).toBe(0);
+      expect(output).toMatchInlineSnapshot(`
+        "config               ok    config loaded and validated
+        headroom             ok    proxy reachable: http://127.0.0.1:8787
+        local models         ok    ollama reachable
+        claude               ok    claude ok
+        github               ok    authenticated to test-owner/test-repo
+        headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
+
+        Headroom savings:
+          Last 24 hours:
+                                     before      after      saved       %
+            by role:
+              engineer                 3000       2200        800   26.7%
+              reviewer                 3000       2000       1000   33.3%
+            by model:
+              opus                     1000        700        300   30.0%
+              sonnet                   5000       3500       1500   30.0%
+            total                      6000       4200       1800   30.0%
+          All time:
+                                     before      after      saved       %
+            by role:
+              engineer                 3000       2200        800   26.7%
+              reviewer                 7000       6000       1000   14.3%
+            by model:
+              opus                     5000       4700        300    6.0%
+              sonnet                   5000       3500       1500   30.0%
+            total                     10000       8200       1800   18.0%
+        "
+      `);
+    });
+  });
 });

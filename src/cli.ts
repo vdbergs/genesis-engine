@@ -69,14 +69,17 @@ async function main(): Promise<void> {
 
   if (args[0] === 'check') {
     let configPath: string | undefined;
+    let savings = false;
     for (let i = 1; i < args.length; i += 1) {
       if (args[i] === '--config' && i + 1 < args.length) {
         configPath = args[i + 1];
         i += 1;
+      } else if (args[i] === '--savings') {
+        savings = true;
       }
     }
     const report = await runChecks(configPath);
-    const exitCode = printChecks(report);
+    const exitCode = printChecks(report, { savings });
     process.exitCode = exitCode;
     return;
   }

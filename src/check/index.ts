@@ -13,6 +13,8 @@ import { createLocalModelClient } from '../providers/client-factory.js';
 import { loadConfig } from '../config/index.js';
 import type { GenesisConfig } from '../config/index.js';
 import { OctokitGitHubClient } from '../github/index.js';
+import { defaultLedgerDbPath } from '../savings/ledger.js';
+import { checkSavings, formatSavingsTable, type LedgerSavings } from './savings.js';
 
 export interface CheckResult {
   ok: boolean;
@@ -27,8 +29,11 @@ export interface CheckReport {
   local: CheckResult;
   claude: CheckResult;
   github: CheckResult;
+  /** Headroom savings from the per-call ledger; information only, it never fails the check. */
+  savings: CheckResult;
   all_ok: boolean;
   config_obj?: GenesisConfig;
+  savings_obj?: LedgerSavings;
 }
 
 /** Format a result line for CLI output. */
@@ -206,6 +211,7 @@ export async function checkGitHub(token?: string, fetchImpl?: typeof fetch): Pro
  * @param githubFetch optional fetch for GitHub (injected for tests)
  * @param claudeCheck optional Claude auth check (injected for tests)
  * @param localFetch optional fetch for Ollama (injected for tests)
+ * @param ledgerPath Headroom savings ledger path (injected for tests)
  */
 export async function runChecks(
   configPath?: string,
@@ -213,6 +219,7 @@ export async function runChecks(
   githubFetch?: typeof fetch,
   claudeCheck: (config: GenesisConfig) => Promise<CheckResult> = checkClaudeAuth,
   localFetch?: typeof fetch,
+  ledgerPath: string = defaultLedgerDbPath(),
 ): Promise<CheckReport> {
   const config_result = checkConfig(configPath);
   let config: GenesisConfig | null = null;
@@ -237,14 +244,18 @@ export async function runChecks(
   const token = process.env.GITHUB_TOKEN;
   const github_result = config ? await checkGitHub(token, githubFetch) : { ok: false, message: 'skipped: config failed to load' };
 
+  const savings = checkSavings(ledgerPath);
+
   return {
     config: config_result,
     headroom: headroom_result,
     local: local_result,
     claude: claude_result,
     github: github_result,
+    savings: savings.result,
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
+    savings_obj: savings.savings,
   };
 }
 
@@ -267,13 +278,19 @@ function printConfigTable(config: GenesisConfig): void {
 
 /**
  * Print check results to stdout, one per line, and return the exit code.
+ * With `savings`, also print the Headroom savings table by role and by model.
  */
-export function printChecks(report: CheckReport): number {
+export function printChecks(report: CheckReport, options: { savings?: boolean } = {}): number {
   process.stdout.write(formatResult('config', report.config) + '\n');
   process.stdout.write(formatResult('headroom', report.headroom) + '\n');
   process.stdout.write(formatResult('local models', report.local) + '\n');
   process.stdout.write(formatResult('claude', report.claude) + '\n');
   process.stdout.write(formatResult('github', report.github) + '\n');
+  process.stdout.write(formatResult('headroom savings', report.savings) + '\n');
+
+  if (options.savings) {
+    process.stdout.write(formatSavingsTable(report.savings_obj));
+  }
 
   if (report.config_obj) {
     printConfigTable(report.config_obj);
