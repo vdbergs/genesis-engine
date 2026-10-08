@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { LocalBoard } from './index.js';
+import { boardColumn, LocalBoard } from './index.js';
 import { createFlightSchedule, runFlight } from './flight.js';
 
 const dirs: string[] = [];
@@ -62,11 +62,27 @@ describe('runFlight', () => {
     expect(flight.status).toBe('shipped');
     expect(flight.items.sort()).toEqual([a, b].sort());
     expect(remoteHead(remote)).toBe(localHead(repo));
-    expect(board.warehouse()).toEqual([]);
+    expect(board.awaitingSync()).toEqual([]);
     // The verify ran in a separate checkout of that commit, removed afterwards.
     const [dir] = runVerify.mock.calls[0] as unknown as [string];
     expect(dir).toContain(path.join('.genesis', 'flights'));
     expect(git(['worktree', 'list'], repo)).not.toContain('.genesis/flights');
+  });
+
+  it('shows the cargo in Warehouse while the plane flies, then in GitHub sync', async () => {
+    const { repo, board } = setup();
+    const a = mergeLocally(repo, board, 'b.txt');
+    expect(boardColumn(board.get(a)!)).toBe('shipped');
+    let during = '';
+    const runVerify = (): { ok: boolean; output: string } => {
+      during = boardColumn(board.get(a)!);
+      return { ok: true, output: '' };
+    };
+
+    await runFlight({ board, repoRoot: repo, runVerify, ...quiet });
+
+    expect(during).toBe('warehouse');
+    expect(boardColumn(board.get(a)!)).toBe('github-sync');
   });
 
   it('grounds the flight and pushes nothing when verify fails', async () => {
@@ -79,7 +95,9 @@ describe('runFlight', () => {
     expect(flight.status).toBe('grounded');
     expect(flight.message).toContain('FAIL src/x.test.ts');
     expect(remoteHead(remote)).toBe(before);
-    expect(board.warehouse()).toHaveLength(1);
+    expect(board.awaitingSync()).toHaveLength(1);
+    // Back on the ground: the cargo returns to Shipped for the next flight.
+    expect(boardColumn(board.awaitingSync()[0]!)).toBe('shipped');
   });
 
   it('has nothing to ship when GitHub already has main', async () => {

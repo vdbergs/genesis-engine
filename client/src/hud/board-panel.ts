@@ -33,7 +33,18 @@ export function shortLabel(label: string): string {
 }
 
 /** Labels that only say which column a card is in; the lane already says it. */
-const COLUMN_LABELS = new Set(['idea', 'needs-you', 'genesis:parked', 'genesis:working', 'genesis:review', 'genesis:merged']);
+const COLUMN_LABELS = new Set([
+  'idea',
+  'needs-you',
+  'genesis:parked',
+  'genesis:planning',
+  'genesis:plan-review',
+  'genesis:working',
+  'genesis:review',
+  'genesis:critic',
+  'genesis:approved',
+  'genesis:merged',
+]);
 const MAX_CHIPS = 3;
 
 const FLIGHT_STATUS: Record<BoardData['flights'][number]['status'], string> = {
@@ -167,6 +178,8 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: { now
     btn.dataset.number = String(item.number);
     btn.append(el('span', { cls: 'ge-board-card-title', text: `#${item.number} ${item.title}` }));
     const chips = item.labels.filter((l) => !COLUMN_LABELS.has(l)).slice(0, MAX_CHIPS);
+    // Past the critic: the merge check and the merge into the local main are running.
+    if (item.labels.includes('genesis:approved')) btn.append(el('span', { cls: 'ge-board-merging', testid: 'board-merging', text: 'merging' }));
     if (chips.length > 0) {
       const row = el('span', { cls: 'ge-board-chips' });
       for (const label of chips) row.append(el('span', { cls: 'ge-board-chip', testid: 'board-chip', text: shortLabel(label) }));
@@ -179,7 +192,7 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: { now
 
   const render = (): void => {
     if (!data) return;
-    warehouse.textContent = `Warehouse: ${data.warehouse}`;
+    warehouse.textContent = `Waiting for GitHub: ${data.warehouse}`;
     renderCountdown();
     const last = data.flights[0];
     lastFlight.textContent = last ? `Last flight #${last.id}: ${FLIGHT_STATUS[last.status]}` : 'No flights yet';

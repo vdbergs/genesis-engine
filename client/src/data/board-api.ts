@@ -1,7 +1,19 @@
 import { DEFAULT_SERVER, type ApiOptions } from './api';
 
 /** The board's columns, in order (see `boardColumn` in src/board/index.ts). */
-export type BoardColumnId = 'ideas' | 'backlog' | 'in-progress' | 'review' | 'needs-you' | 'parked' | 'warehouse' | 'shipped';
+export type BoardColumnId =
+  | 'ideas'
+  | 'backlog'
+  | 'planning'
+  | 'plan-review'
+  | 'in-progress'
+  | 'review'
+  | 'critic-review'
+  | 'needs-you'
+  | 'parked'
+  | 'shipped'
+  | 'warehouse'
+  | 'github-sync';
 
 /** A ticket card, as `GET /api/board` lists it. */
 export interface BoardCard {
@@ -25,7 +37,7 @@ export interface BoardFlight {
 
 export interface BoardData {
   columns: Array<{ id: BoardColumnId; title: string; items: BoardCard[] }>;
-  /** Tickets merged locally, waiting for the next flight. */
+  /** Tickets merged locally and not on GitHub yet (Shipped plus Warehouse). */
   warehouse: number;
   /** Epoch ms of the next flight, or null when none is scheduled. */
   nextDeparture: number | null;
@@ -118,24 +130,34 @@ export class ServerBoardApi implements BoardApi {
 const COLUMN_TITLES: Record<BoardColumnId, string> = {
   ideas: 'Ideas',
   backlog: 'Backlog',
+  planning: 'Planning',
+  'plan-review': 'Planning review',
   'in-progress': 'In progress',
   review: 'Review',
+  'critic-review': 'Critic review',
   'needs-you': 'Needs you',
   parked: 'Parked',
-  warehouse: 'Warehouse',
   shipped: 'Shipped',
+  warehouse: 'Warehouse',
+  'github-sync': 'GitHub sync',
 };
 
 export const BOARD_COLUMN_IDS = Object.keys(COLUMN_TITLES) as BoardColumnId[];
 
 /** Where a ticket sits, from its state and labels (mirrors `boardColumn` on the server). */
-function columnOf(t: Pick<BoardTicket, 'state' | 'labels'>, shipped: boolean): BoardCard['column'] {
+function columnOf(t: Pick<BoardTicket, 'state' | 'labels'>, flight: 'ground' | 'loaded' | 'synced'): BoardCard['column'] {
   const has = (l: string): boolean => t.labels.includes(l);
-  if (t.state === 'closed') return has('genesis:merged') ? (shipped ? 'shipped' : 'warehouse') : 'closed';
+  if (t.state === 'closed') {
+    if (!has('genesis:merged')) return 'closed';
+    return flight === 'synced' ? 'github-sync' : flight === 'loaded' ? 'warehouse' : 'shipped';
+  }
   if (has('genesis:parked')) return 'parked';
   if (has('needs-you')) return 'needs-you';
-  if (has('genesis:review') || has('genesis:approved')) return 'review';
+  if (has('genesis:critic') || has('genesis:approved')) return 'critic-review';
+  if (has('genesis:review')) return 'review';
   if (has('genesis:working')) return 'in-progress';
+  if (has('genesis:plan-review')) return 'plan-review';
+  if (has('genesis:planning')) return 'planning';
   if (has('idea')) return 'ideas';
   return 'backlog';
 }
@@ -143,7 +165,9 @@ function columnOf(t: Pick<BoardTicket, 'state' | 'labels'>, shipped: boolean): B
 /** Fixture mode: a board kept in memory, so the panel can be tried with no server. */
 export class FixtureBoardApi implements BoardApi {
   private readonly tickets: BoardTicket[];
-  private readonly shipped = new Set<number>([201, 202]);
+  /** Pushed to GitHub by a flight (GitHub sync), and on the plane right now (Warehouse). */
+  private readonly synced = new Set<number>([201, 202]);
+  private readonly loaded = new Set<number>([220]);
   private readonly nextDeparture: number;
   private readonly flights: BoardFlight[];
 
@@ -167,6 +191,8 @@ export class FixtureBoardApi implements BoardApi {
       t(239, 'Ollama routing for chores', ['idea', 'ceo'], { source: 'ceo' }),
       t(236, 'Gauge reads 110% after a raise', ['bug'], { body: 'The weekly gauge overflows after the owner raises the limit.' }),
       t(235, 'Docs: the local-first workflow', ['docs']),
+      t(234, 'Laya: quick decisions for triage', ['genesis:planning', 'local-models']),
+      t(232, 'Planner: room to finish the plan', ['genesis:plan-review']),
       t(233, 'Board panel in the web view', ['genesis:working', 'client'], {
         body: 'Columns as lanes, a detail view with the critic notes, owner actions.',
         comments: [
@@ -180,6 +206,10 @@ export class FixtureBoardApi implements BoardApi {
           { id: 3, author: 'critic', body: '- Add a test for the timeout\n- Log what kept the run alive', createdAt: now - 20 * min },
         ],
       }),
+      t(229, 'Headroom: fail closed when the proxy is down', ['genesis:critic', 'headroom'], {
+        comments: [{ id: 5, author: 'reviewer', body: 'Approved. The pause path is covered.', createdAt: now - 10 * min }],
+      }),
+      t(227, 'CEO: skip work already done', ['genesis:approved', 'ceo']),
       t(228, 'Headroom shaper trial', ['needs-you'], {
         comments: [{ id: 4, author: 'genesis', body: 'Three attempts failed; the owner decides.', createdAt: now - 90 * min }],
       }),
@@ -191,7 +221,11 @@ export class FixtureBoardApi implements BoardApi {
     ];
     this.nextDeparture = now + 12 * min + 34_000;
     this.flights = [{ id: 7, status: 'shipped', items: [201, 202], finishedAt: now - 18 * min, message: 'Shipped 2 ticket(s) to origin/main' }];
-    for (const ticket of this.tickets) ticket.column = columnOf(ticket, this.shipped.has(ticket.number));
+    for (const ticket of this.tickets) ticket.column = columnOf(ticket, this.flightOf(ticket.number));
+  }
+
+  private flightOf(number: number): 'ground' | 'loaded' | 'synced' {
+    return this.synced.has(number) ? 'synced' : this.loaded.has(number) ? 'loaded' : 'ground';
   }
 
   board(): Promise<BoardData> {
@@ -204,7 +238,7 @@ export class FixtureBoardApi implements BoardApi {
     }));
     return Promise.resolve({
       columns,
-      warehouse: columns.find((c) => c.id === 'warehouse')!.items.length,
+      warehouse: columns.filter((c) => c.id === 'shipped' || c.id === 'warehouse').reduce((n, c) => n + c.items.length, 0),
       nextDeparture: this.nextDeparture,
       flightMinutes: 30,
       flights: structuredClone(this.flights),
@@ -250,7 +284,7 @@ export class FixtureBoardApi implements BoardApi {
       t.comments.push({ id: Date.now(), author: 'owner', body: 'Rejected.', createdAt: Date.now() });
     }
     t.updatedAt = Date.now();
-    t.column = columnOf(t, this.shipped.has(t.number));
+    t.column = columnOf(t, this.flightOf(t.number));
     return Promise.resolve({ ok: true, ticket: structuredClone(t) });
   }
 }

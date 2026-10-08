@@ -19,24 +19,38 @@ export function isMoveTarget(value: unknown): value is MoveTarget {
 export const BOARD_COLUMNS: Array<Exclude<BoardColumn, 'closed'>> = [
   'ideas',
   'backlog',
+  'planning',
+  'plan-review',
   'in-progress',
   'review',
+  'critic-review',
   'needs-you',
   'parked',
-  'warehouse',
   'shipped',
+  'warehouse',
+  'github-sync',
 ];
 
 const COLUMN_TITLES: Record<Exclude<BoardColumn, 'closed'>, string> = {
   ideas: 'Ideas',
   backlog: 'Backlog',
+  planning: 'Planning',
+  'plan-review': 'Planning review',
   'in-progress': 'In progress',
   review: 'Review',
+  'critic-review': 'Critic review',
   'needs-you': 'Needs you',
   parked: 'Parked',
-  warehouse: 'Warehouse',
   shipped: 'Shipped',
+  warehouse: 'Warehouse',
+  'github-sync': 'GitHub sync',
 };
+
+/** An open ticket for a model's context: number, title and the column it is in, e.g. `#241 Local models [In progress]`. */
+export function ticketLine(issue: Pick<BoardItem, 'number' | 'title' | 'labels' | 'state'>): string {
+  const column = boardColumn({ ...issue, shippedFlight: null });
+  return `#${issue.number} ${issue.title} [${column === 'closed' ? 'Closed' : COLUMN_TITLES[column]}]`;
+}
 
 /** Add a ticket from the owner: to Ideas with `idea`, else to the Backlog. */
 export function addOwnerTicket(board: LocalBoard, options: { title: string; body?: string; idea?: boolean }): BoardItem {
@@ -88,7 +102,7 @@ export interface BoardCard {
 
 export interface BoardView {
   columns: Array<{ id: Exclude<BoardColumn, 'closed'>; title: string; items: BoardCard[] }>;
-  /** Tickets merged locally, waiting for the next flight. */
+  /** Tickets merged locally and not on GitHub yet (Shipped plus Warehouse): the crates waiting for the plane. */
   warehouse: number;
   /** Epoch ms of the next flight, or null when none is scheduled. */
   nextDeparture: number | null;
@@ -97,7 +111,7 @@ export interface BoardView {
   flights: Array<Pick<Flight, 'id' | 'status' | 'items' | 'finishedAt' | 'message'>>;
 }
 
-/** The board for the web view: tickets by column (only the latest shipped), the warehouse and flights. */
+/** The board for the web view: tickets by column (only the latest in GitHub sync), the waiting count and flights. */
 export function boardView(board: LocalBoard, options: { flightMinutes?: number | null; shippedLimit?: number; flightLimit?: number } = {}): BoardView {
   const shippedLimit = options.shippedLimit ?? 20;
   const byColumn = new Map<BoardColumn, BoardCard[]>();
@@ -109,12 +123,12 @@ export function boardView(board: LocalBoard, options: { flightMinutes?: number |
   }
   const columns = BOARD_COLUMNS.map((id) => {
     let items = byColumn.get(id) ?? [];
-    if (id === 'shipped') items = [...items].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, shippedLimit);
+    if (id === 'github-sync') items = [...items].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, shippedLimit);
     return { id, title: COLUMN_TITLES[id], items };
   });
   return {
     columns,
-    warehouse: byColumn.get('warehouse')?.length ?? 0,
+    warehouse: (byColumn.get('shipped')?.length ?? 0) + (byColumn.get('warehouse')?.length ?? 0),
     nextDeparture: board.nextDeparture(),
     flightMinutes: options.flightMinutes ?? null,
     flights: board.flights(options.flightLimit ?? 5).map((f) => ({

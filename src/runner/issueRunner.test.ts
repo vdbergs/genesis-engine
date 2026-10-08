@@ -421,6 +421,48 @@ describe('runIssue', () => {
     expect(recorded).toContainEqual(expect.objectContaining({ kind: 'review_verdict', role: 'plan_reviewer', pass: true }));
   });
 
+  it('moves the ticket through the board stages: planning, plan review, working, review, critic, merging, merged', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([
+      createFakeResponse({ text: 'PLAN: change src/a.ts' }),
+      verdict('approve'),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+    const added = vi.spyOn(fixture.github, 'addLabels');
+
+    expect((await fixture.run({ planReview: { maxRounds: 2 } })).outcome).toBe('merged');
+
+    expect(added.mock.calls.map(([, labels]) => labels[0])).toEqual([
+      'genesis:planning',
+      'genesis:plan-review',
+      'genesis:working',
+      'genesis:review',
+      'genesis:critic',
+      'genesis:approved',
+      'genesis:merged',
+    ]);
+  });
+
+  it('a critic rejection sends the ticket back to working for the next round', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([
+      workerDone(),
+      verdict('approve'),
+      verdict('reject', ['Add a test']),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+    const added = vi.spyOn(fixture.github, 'addLabels');
+
+    expect((await fixture.run()).outcome).toBe('merged');
+
+    const stages = added.mock.calls.map(([, labels]) => labels[0]);
+    expect(stages.slice(0, 4)).toEqual(['genesis:working', 'genesis:review', 'genesis:critic', 'genesis:working']);
+  });
+
   it('starts at the rung the owner chose for a retry, and clears that label', async () => {
     const fixture = setupFixture({ title: 'Fix issue', body: 'Please fix this bug', labels: ['genesis:rung-2'] });
     fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);

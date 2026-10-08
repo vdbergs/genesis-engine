@@ -47,7 +47,20 @@ describe('FixtureBoardApi', () => {
     const api = new FixtureBoardApi(1_000_000);
     const board = await api.board();
     const filled = board.columns.filter((c) => c.items.length > 0).map((c) => c.id);
-    expect(filled).toEqual(['ideas', 'backlog', 'in-progress', 'review', 'needs-you', 'parked', 'warehouse', 'shipped']);
+    expect(filled).toEqual([
+      'ideas',
+      'backlog',
+      'planning',
+      'plan-review',
+      'in-progress',
+      'review',
+      'critic-review',
+      'needs-you',
+      'parked',
+      'shipped',
+      'warehouse',
+      'github-sync',
+    ]);
     expect(board.warehouse).toBe(2);
     expect(board.nextDeparture).toBeGreaterThan(1_000_000);
     expect(board.flights[0]).toMatchObject({ status: 'shipped' });

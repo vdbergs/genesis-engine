@@ -179,7 +179,7 @@ describe('createRealIssueRunner', () => {
       });
       await runner.run(issue, new AbortController().signal);
       expect(removeLabel.mock.calls.map((c) => (c as unknown as [number, string])[1]).sort()).toEqual(
-        ['genesis:approved', 'genesis:review', 'genesis:working'],
+        ['genesis:approved', 'genesis:critic', 'genesis:plan-review', 'genesis:planning', 'genesis:review', 'genesis:working'],
       );
     }
   });

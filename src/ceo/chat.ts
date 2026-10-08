@@ -88,6 +88,7 @@ export interface ChatContext {
   snapshot: string;
   /** Recent events, newest first, one per line. */
   recentEvents: string[];
+  /** Open tickets, ideally with their board column (`#241 Title [In progress]`). */
   openIssueTitles: string[];
   /** Proposals waiting for the owner. */
   pendingProposalTitles: string[];
@@ -116,7 +117,7 @@ export function buildChatPrompt(context: ChatContext, history: ChatMessage[], me
     '## Recent events (newest first)',
     list(context.recentEvents),
     '',
-    '## Open issues',
+    '## Open tickets, with their board column',
     list(context.openIssueTitles),
     '',
     '## Proposals waiting for the owner',

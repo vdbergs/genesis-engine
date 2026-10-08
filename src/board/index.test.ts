@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { GitHubNotFoundError, GitHubValidationError } from '../github/types.js';
 import { boardColumn, IDEA_LABEL, LocalBoard } from './index.js';
@@ -74,16 +75,21 @@ describe('LocalBoard tickets', () => {
   });
 
   it('puts each ticket in its column', () => {
-    const col = (labels: string[], state: 'open' | 'closed' = 'open', shippedFlight: number | null = null) =>
-      boardColumn({ labels, state, shippedFlight });
+    const col = (labels: string[], state: 'open' | 'closed' = 'open', shippedFlight: number | null = null, loadedFlight: number | null = null) =>
+      boardColumn({ labels, state, shippedFlight, loadedFlight });
     expect(col([IDEA_LABEL])).toBe('ideas');
     expect(col([])).toBe('backlog');
+    expect(col(['genesis:planning'])).toBe('planning');
+    expect(col(['genesis:plan-review'])).toBe('plan-review');
     expect(col(['genesis:working'])).toBe('in-progress');
     expect(col(['genesis:review'])).toBe('review');
+    expect(col(['genesis:critic'])).toBe('critic-review');
+    expect(col(['genesis:approved'])).toBe('critic-review');
     expect(col(['needs-you'])).toBe('needs-you');
     expect(col(['needs-you', 'genesis:parked'])).toBe('parked');
-    expect(col(['genesis:merged'], 'closed')).toBe('warehouse');
-    expect(col(['genesis:merged'], 'closed', 3)).toBe('shipped');
+    expect(col(['genesis:merged'], 'closed')).toBe('shipped');
+    expect(col(['genesis:merged'], 'closed', null, 4)).toBe('warehouse');
+    expect(col(['genesis:merged'], 'closed', 3)).toBe('github-sync');
     expect(col([], 'closed')).toBe('closed');
   });
 
@@ -145,17 +151,51 @@ describe('LocalBoard pull requests', () => {
 });
 
 describe('LocalBoard flights', () => {
-  it('keeps merged issues in the warehouse until a flight ships them', () => {
+  it('moves merged issues Shipped → Warehouse (on the plane) → GitHub sync', () => {
     const { board } = setup();
     const done = board.addTicket({ title: 'Done', labels: ['genesis:merged'], state: 'closed' });
     board.addTicket({ title: 'Open' });
-    expect(board.warehouse().map((i) => i.number)).toEqual([done.number]);
+    expect(board.awaitingSync().map((i) => i.number)).toEqual([done.number]);
+    expect(boardColumn(board.get(done.number)!)).toBe('shipped');
 
     const flight = board.startFlight();
+    board.loadCargo(flight.id, [done.number]);
+    expect(boardColumn(board.get(done.number)!)).toBe('warehouse');
+    expect(board.awaitingSync().map((i) => i.number)).toEqual([done.number]);
     board.finishFlight(flight.id, { status: 'shipped', commit: 'abc', items: [done.number], message: '1 ticket' });
 
-    expect(board.warehouse()).toEqual([]);
-    expect(boardColumn(board.get(done.number)!)).toBe('shipped');
+    expect(board.awaitingSync()).toEqual([]);
+    expect(boardColumn(board.get(done.number)!)).toBe('github-sync');
     expect(board.flights()[0]).toMatchObject({ status: 'shipped', commit: 'abc', items: [done.number] });
+  });
+
+  it('sends the cargo of a grounded flight back to Shipped', () => {
+    const { board } = setup();
+    const done = board.addTicket({ title: 'Done', labels: ['genesis:merged'], state: 'closed' });
+    const flight = board.startFlight();
+    board.loadCargo(flight.id, [done.number]);
+    board.finishFlight(flight.id, { status: 'grounded', items: [done.number], message: 'verify failed' });
+    expect(boardColumn(board.get(done.number)!)).toBe('shipped');
+  });
+
+  it('adds the loaded-flight column to a board made before it existed', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'genesis-board-old-'));
+    try {
+      const dbPath = path.join(dir, 'board.db');
+      const old = new DatabaseSync(dbPath);
+      old.exec(`CREATE TABLE items (number INTEGER PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+        state TEXT NOT NULL DEFAULT 'open', labels TEXT NOT NULL DEFAULT '[]', head TEXT, base TEXT, merged INTEGER NOT NULL DEFAULT 0,
+        merged_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'genesis', shipped_flight INTEGER)`);
+      old.prepare("INSERT INTO items (number, kind, title, state, labels, created_at, updated_at) VALUES (7, 'issue', 'Old', 'closed', '[\"genesis:merged\"]', 1, 1)").run();
+      old.close();
+      const board = new LocalBoard({ dbPath, repoRoot: dir });
+      expect(boardColumn(board.get(7)!)).toBe('shipped');
+      const flight = board.startFlight();
+      board.loadCargo(flight.id, [7]);
+      expect(boardColumn(board.get(7)!)).toBe('warehouse');
+      board.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

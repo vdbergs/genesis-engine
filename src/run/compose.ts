@@ -4,6 +4,7 @@
  */
 
 import { LocalBoard } from '../board/index.js';
+import { ticketLine } from '../board/owner.js';
 import { createFlightSchedule, type FlightSchedule } from '../board/flight.js';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -325,6 +326,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
           context: {
             roadmap: await readFile(join(repoRoot, 'docs', 'roadmap.md'), 'utf8').catch(() => ''),
             openIssueTitles: allIssues.map((issue) => issue.title),
+            openTickets: allIssues.map((issue) => ticketLine(issue)),
             mergedPrTitles: await recentMergedTitles(repoRoot),
             needsYou: needsYouIssues.map((issue) => `#${issue.number}: ${issue.title}`),
             doneTitles: board?.doneTitles() ?? [],

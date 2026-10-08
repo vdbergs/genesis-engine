@@ -8,7 +8,7 @@ Owner goals. The CEO reads this file when it proposes the next issues; edit it t
 - Phase 3: switch over. The factory runs its own loop and keeps improving itself; cubefarm is retired.
 - Headroom: run it as a persistent service (done, #201). The output shaper stays **off** until the owner has trialled it; do not propose turning it on. OpenCode/Muse Spark is no longer used by the factory (workers run on Claude); do not propose OpenCode work.
 - Local-first (2026-10-08, docs/local-first-workflow.md): the board, the warehouse and the 30-minute plane are in place; propose work that builds on them, never GitHub issue or pull request work.
-- Greybox the warehouse and the plane: a warehouse beside HQ that fills with crates as tickets reach the warehouse column, and a plane that takes off with them every flight, driven by the flight events and the board.
+- Greybox the warehouse and the plane: a warehouse beside HQ that fills with crates as tickets are merged locally (Shipped), and a plane that takes off with them every flight, driven by the flight events and the board.
 - Wire the local models, called directly rather than through Headroom: Ollama (Gemma, Qwen), then Laya (the local stand-in for Jev) as a decision model for triage, routing and pass/fail checks.
-- Keep every model call, cloud and local, going through the Headroom proxy.
+- Keep every cloud model call going through the Headroom proxy; local models are called directly (owner, 2026-10-08).
 - Measure Headroom's real savings on factory traffic and show them in the resource bar.

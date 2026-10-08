@@ -113,9 +113,17 @@ const MAX_CARRIED_NOTES = 25;
 /** `genesis:rung-<n>` on an issue: the owner asked to retry it from rung n. */
 export const RETRY_RUNG_LABEL_PREFIX = 'genesis:rung-';
 
+/**
+ * The stage labels, in the order a ticket meets them; each is a board column
+ * (src/board/index.ts boardColumn): Planning, Planning review, In progress, Review,
+ * Critic review (critic, then approved while the merge check and merge run), then merged.
+ */
 export const STATE_LABELS = {
+  planning: 'genesis:planning',
+  planReview: 'genesis:plan-review',
   working: 'genesis:working',
   review: 'genesis:review',
+  critic: 'genesis:critic',
   approved: 'genesis:approved',
   merged: 'genesis:merged',
 } as const;
@@ -279,7 +287,6 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         return { outcome: 'needs_you', prNumber, message: `Issue #${issue.number} escalated to needs_you` };
       }
 
-      await setStateLabel(github, issue.number, STATE_LABELS.working);
       if (planReview && planNote === undefined) {
         // A failed plan step (model error) must not fail the issue: go ahead without a plan.
         planNote = '';
@@ -294,6 +301,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
             write: (system: string, prompt: string) =>
               planWriter({ system, prompt, worktree: worktree.path, writer: { model: assignment.model, effort: assignment.effort } }),
           }),
+          onStage: (stage) => setStateLabel(github, issue.number, stage === 'writing' ? STATE_LABELS.planning : STATE_LABELS.planReview),
           onVerdict: ({ verdict }) =>
             recordVerdict('plan_reviewer', (config.roles.plan_reviewer ?? config.roles.reviewer).model, verdict.verdict, verdict.notes, ladderState.rungIndex),
         }).catch((error: unknown) => {
@@ -302,6 +310,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         });
         if (planned) planNote = planBrief(planned);
       }
+      await setStateLabel(github, issue.number, STATE_LABELS.working);
       recordProgress('worker_round', { round, model: assignment.model });
 
       const workerResult = await worker({
@@ -392,6 +401,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         continue;
       }
 
+      await setStateLabel(github, issue.number, STATE_LABELS.critic);
       const criticVerdict = await critique(issue, diff, workerResult.testOutput ?? '', provider, config, tier, rejectionNotes);
       recordVerdict('critic', config.tiers[tier]?.critic?.model ?? config.roles.critic.model, criticVerdict.verdict, criticVerdict.notes, ladderState.rungIndex);
       if (criticVerdict.verdict === 'reject') {

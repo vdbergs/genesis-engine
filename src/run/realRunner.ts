@@ -26,7 +26,14 @@ import { runIssue, STATE_LABELS, type IssueWorkspace, type RunIssueParams, type 
 import type { IssueRunner, Outcome } from './loop.js';
 
 /** Labels that mean Genesis is working an issue; cleared when a run ends without a result. */
-const IN_PROGRESS_LABELS = [STATE_LABELS.working, STATE_LABELS.review, STATE_LABELS.approved];
+const IN_PROGRESS_LABELS = [
+  STATE_LABELS.planning,
+  STATE_LABELS.planReview,
+  STATE_LABELS.working,
+  STATE_LABELS.review,
+  STATE_LABELS.critic,
+  STATE_LABELS.approved,
+];
 
 /** Routes each request to the provider for its model key, built once per key. */
 export class RoutingProvider implements ModelProvider {

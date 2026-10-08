@@ -38,7 +38,14 @@ export interface ChiefEngineerActionsOptions {
 }
 
 /** Labels that mean Genesis is working an issue; clearing them requeues it. */
-const GENESIS_LABELS = [STATE_LABELS.working, STATE_LABELS.review, STATE_LABELS.approved];
+const GENESIS_LABELS = [
+  STATE_LABELS.planning,
+  STATE_LABELS.planReview,
+  STATE_LABELS.working,
+  STATE_LABELS.review,
+  STATE_LABELS.critic,
+  STATE_LABELS.approved,
+];
 
 /** A unified diff split per file, keyed by its `diff --git` header. */
 function diffByFile(diff: string): Map<string, string> {

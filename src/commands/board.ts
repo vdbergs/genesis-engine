@@ -1,8 +1,9 @@
 /**
  * CLI: the local board (local-first; docs/local-first-workflow.md).
  *
- * `genesis board list [<column>]`        tickets by column (ideas, backlog, in-progress, review,
- *                                        needs-you, parked, warehouse, shipped)
+ * `genesis board list [<column>]`        tickets by column (ideas, backlog, planning, plan-review,
+ *                                        in-progress, review, critic-review, needs-you, parked,
+ *                                        shipped, warehouse, github-sync)
  * `genesis board show <n>`               a ticket with its comments (reviewer and critic notes)
  * `genesis board add <title> [--body <text>] [--idea]`
  * `genesis board move <n> <column>`      ideas | backlog | parked | rejected

@@ -66,6 +66,15 @@ describe('planIssue', () => {
     expect(userText(provider, 1)).toContain('GET /status returns 200');
   });
 
+  it('reports each step as it starts, writing then reviewing, every round', async () => {
+    const provider = new FakeProvider([plan('one'), verdict('reject', ['Name the test']), plan('two'), verdict('approve')]);
+    const stages: string[] = [];
+
+    await planIssue({ issue, provider, config: testConfig(), writer, onStage: async (stage) => void stages.push(stage) });
+
+    expect(stages).toEqual(['writing', 'reviewing', 'writing', 'reviewing']);
+  });
+
   it('sends the reviewer notes back and approves the second plan', async () => {
     const provider = new FakeProvider([
       plan('plan one'),
