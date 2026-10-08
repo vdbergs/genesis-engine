@@ -85,6 +85,19 @@ describe('runFlight', () => {
     expect(boardColumn(board.get(a)!)).toBe('github-sync');
   });
 
+  it('tries the verify once more before grounding, so one slow test under load does not ground a flight', async () => {
+    const { repo, remote, board } = setup();
+    mergeLocally(repo, board, 'b.txt');
+    const results = [{ ok: false, output: 'Test timed out in 20000ms' }, { ok: true, output: 'all good' }];
+    const runVerify = vi.fn(() => results.shift()!);
+
+    const flight = await runFlight({ board, repoRoot: repo, runVerify, ...quiet });
+
+    expect(runVerify).toHaveBeenCalledTimes(2);
+    expect(flight.status).toBe('shipped');
+    expect(remoteHead(remote)).toBe(localHead(repo));
+  });
+
   it('grounds the flight and pushes nothing when verify fails', async () => {
     const { repo, remote, board } = setup();
     const before = remoteHead(remote);
