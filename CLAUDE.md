@@ -7,7 +7,6 @@ The design is [docs/model-routing-plan.md](docs/model-routing-plan.md). Read it 
 ## Rules that are easy to miss
 
 - **Local-first** ([docs/local-first-workflow.md](docs/local-first-workflow.md)): tickets live on the local SQLite board (`.state/board.db`), work merges into the local `main`, and every 30 minutes a flight verifies `main` and pushes it to GitHub. Do not open GitHub issues or pull requests, and do not push branches.
-
 - **Every model call goes through the Headroom proxy** at `http://127.0.0.1:8787` (principle 6). Never call a model provider directly.
 - **Claude effort is capped at medium.** Always send effort explicitly and clamp anything higher.
 - **Models are config, not code.** Model and role assignments live in one config file, never hard-coded.
