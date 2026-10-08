@@ -216,6 +216,11 @@ export interface WorktreesConfig {
 export interface WorktreeManagerOptions extends WorktreesConfig {
   /** Git runner override (tests). Defaults to spawning real git. */
   runner?: GitRunner;
+  /**
+   * Local-first (the local board): branches start from the local default branch, diffs are
+   * against it, and nothing is pushed or fetched per issue; flights push `main` instead.
+   */
+  local?: boolean;
 }
 
 /** One entry of `git worktree list`. */
@@ -257,7 +262,10 @@ export class WorktreeManager {
     this.defaultBranch = options.defaultBranch ?? 'main';
     this.remote = options.remote ?? 'origin';
     this.runner = options.runner ?? spawnGitRunner;
+    this.local = options.local ?? false;
   }
+
+  private readonly local: boolean;
 
   /** Absolute path of the worktree for an issue (validated, inside the folder). */
   worktreePath(issueNumber: number): string {
@@ -308,6 +316,17 @@ export class WorktreeManager {
     }
 
     mkdirSync(this.worktreesDir, { recursive: true });
+
+    if (this.local) {
+      // Local-first: the local default branch is the master copy; no fetch, no remote branches.
+      await this.exec(['rev-parse', '--verify', this.defaultBranch], this.repoRoot);
+      if (await this.refExists(`refs/heads/${branch}`)) {
+        await this.exec(['worktree', 'add', target, branch], this.repoRoot);
+      } else {
+        await this.exec(['worktree', 'add', target, '-b', branch, this.defaultBranch], this.repoRoot);
+      }
+      return { issueNumber, branch, path: target };
+    }
 
     // Best-effort freshness: a fetch failure (offline, no remote) must not
     // block local work; creation falls back to the local default branch.
@@ -388,6 +407,8 @@ export class WorktreeManager {
     const branch = branchForIssue(issueNumber);
     const target = this.worktreePath(issueNumber);
     await this.requireRegistered(target);
+    // Local-first: branches stay on this PC; the flight pushes main.
+    if (this.local) return { branch, remote: 'local' };
     if ((await this.tryExec(['push', '-u', this.remote, branch], target)) === null) {
       // Usually the remote branch moved on (an earlier run, or a branch update from
       // main): bring its commits in and push once more. A conflict stops here.
@@ -414,7 +435,7 @@ export class WorktreeManager {
     const target = this.worktreePath(issueNumber);
     await this.requireRegistered(target);
     const remoteRef = `refs/remotes/${this.remote}/${this.defaultBranch}`;
-    const base = (await this.refExists(remoteRef))
+    const base = !this.local && (await this.refExists(remoteRef))
       ? `${this.remote}/${this.defaultBranch}`
       : this.defaultBranch;
     return this.exec(['diff', `${base}...HEAD`], target);
@@ -451,10 +472,10 @@ export class WorktreeManager {
           `Refusing to remove the worktree for issue ${issueNumber}: it has uncommitted changes. Commit or stash them, or pass force.`,
         );
       }
-      const unpushed = await this.exec(
-        ['rev-list', '--count', 'HEAD', '--not', `--remotes=${this.remote}`, '--'],
-        target,
-      );
+      // Local-first: the branch keeps the commits and is never pushed per issue.
+      const unpushed = this.local
+        ? '0'
+        : await this.exec(['rev-list', '--count', 'HEAD', '--not', `--remotes=${this.remote}`, '--'], target);
       if (Number.parseInt(unpushed.trim(), 10) > 0) {
         throw new WorktreeError(
           'UnpushedChanges',

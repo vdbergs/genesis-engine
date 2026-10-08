@@ -86,6 +86,24 @@ async function expectWorktreeError(
 const GIT_TIMEOUT = { timeout: 20_000 };
 
 describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_TIMEOUT, () => {
+  it('local-first: starts from local main even when it is ahead of the remote, and pushes nothing', { timeout: 60_000 }, async () => {
+    const fx = makeFixture();
+    writeFileSync(path.join(fx.seedDir, 'local-only.txt'), 'merged locally, not flown yet\n');
+    git(['add', '-A'], fx.seedDir);
+    git(['commit', '-m', 'local merge'], fx.seedDir);
+    const local = new WorktreeManager({ repoRoot: fx.seedDir, worktreesDir: fx.worktreesDir, local: true });
+
+    const created = await local.create(31);
+    expect(existsSync(path.join(created.path, 'local-only.txt'))).toBe(true);
+    writeFileSync(path.join(created.path, 'work.txt'), 'w\n');
+    await local.commitAll(31, 'work');
+    expect(await local.diff(31)).toContain('work.txt');
+    expect(await local.diff(31)).not.toContain('local-only.txt');
+    expect(await local.push(31)).toEqual({ branch: 'genesis/issue-31', remote: 'local' });
+    expect(git(['branch', '--list', 'genesis/issue-31'], fx.bareDir).trim()).toBe('');
+    await local.remove(31);
+  });
+
   it('creates a branch genesis/issue-<n> from the default branch', async () => {
     const { manager, seedDir } = makeFixture();
     const created = await manager.create(7);
