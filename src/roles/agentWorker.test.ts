@@ -12,6 +12,7 @@ import type { AgentQuery, ClaudeAgentConfig } from '../providers/claude-agent.js
 import type { GitHubIssue } from '../github/types.js';
 import type { ToolsConfig } from '../config/types.js';
 import type { StaffRecorder } from '../staff/index.js';
+import { AMBIGUITY_RULE } from './worker.js';
 
 const dirs: string[] = [];
 
@@ -110,7 +111,7 @@ describe('runAgentWorker', () => {
     expect(options.model).toBe('claude-haiku-4-5-20251001');
     expect(options.env!.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:8787');
     expect(options.env!.ANTHROPIC_API_KEY).toBeUndefined();
-    expect(calls[0]!.prompt).toContain('issue #7');
+    expect(calls[0]!.prompt).toContain('ticket #7');
     expect(result).toMatchObject({ outcome: 'done', turns: 1, usage: { input: 100, output: 20 } });
   });
 
@@ -170,6 +171,28 @@ describe('runAgentWorker', () => {
     const system = JSON.stringify(calls[0]!.options.systemPrompt);
     expect(system).toContain('left off at parser');
     expect(system).toContain('missing test');
+  });
+
+  it('labels the plan, the must-fix notes and the optional follow-ups, and states the ambiguity rule', async () => {
+    const { query, calls } = scripted(() => [assistant('m1'), success()]);
+    await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig,
+      toolsConfig,
+      query,
+      handoffNote: 'Step 1: add the pager',
+      rejectionNotes: ['Critic: no test for page 2'],
+      followups: ['rename pager to paginator'],
+    });
+    const system = JSON.stringify(calls[0]!.options.systemPrompt);
+    expect(system).toContain('Plan for this ticket:\\nStep 1: add the pager');
+    expect(system).toContain('Must fix (from the reviewer/critic or the last check):\\n- Critic: no test for page 2');
+    expect(system).toContain('Optional follow-ups (only if trivial; never required):\\n- rename pager to paginator');
+    expect(system).toContain(AMBIGUITY_RULE);
+    expect(system).not.toContain('GitHub issue');
+    expect(system).not.toContain('Previous session notes');
   });
 
   it('counts distinct assistant message ids as turns', async () => {

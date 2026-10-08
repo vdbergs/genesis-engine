@@ -10,7 +10,7 @@ import { describe, expect, it, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { runWorker } from './worker.js';
+import { AMBIGUITY_RULE, buildUserPrompt, runWorker } from './worker.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import { ProviderError } from '../providers/types.js';
 import type { GitHubIssue } from '../github/types.js';
@@ -259,8 +259,48 @@ describe('runWorker', () => {
     const firstRequest = provider.requests[0];
     expect(firstRequest.messages).toBeDefined();
     const systemMsg = firstRequest.messages?.find((m) => m.role === 'system');
-    expect(systemMsg?.content).toContain('Previous session notes');
+    expect(systemMsg?.content).toContain('Plan for this ticket:');
     expect(systemMsg?.content).toContain(handoffNote);
+  });
+
+  it('puts must-fix notes, optional follow-ups and the ambiguity rule in the system prompt', async () => {
+    const fixture = makeFixture();
+    const provider = new FakeProvider([createFakeResponse({ text: 'Done.', toolCalls: [], stopReason: 'stop' })]);
+
+    await runWorker({
+      issue: createTestIssue(),
+      worktree: fixture.worktreeRoot,
+      provider,
+      roleConfig: { model: 'muse', effort: 'medium' },
+      toolsConfig: fixture.config,
+      rejectionNotes: ['Reviewer: page 2 starts at item 12'],
+      followups: ['rename pager to paginator'],
+    });
+
+    const system = provider.requests[0].messages?.find((m) => m.role === 'system')?.content ?? '';
+    expect(system).toContain('Must fix (from the reviewer/critic or the last check):\n- Reviewer: page 2 starts at item 12');
+    expect(system).toContain('Optional follow-ups (only if trivial; never required):\n- rename pager to paginator');
+    expect(system).toContain(AMBIGUITY_RULE);
+    expect(system).not.toContain('GitHub issue');
+  });
+
+  it('leaves the optional follow-ups section out when there are none', async () => {
+    const fixture = makeFixture();
+    const provider = new FakeProvider([createFakeResponse({ text: 'Done.', toolCalls: [], stopReason: 'stop' })]);
+    await runWorker({
+      issue: createTestIssue(),
+      worktree: fixture.worktreeRoot,
+      provider,
+      roleConfig: { model: 'muse', effort: 'medium' },
+      toolsConfig: fixture.config,
+    });
+    const system = provider.requests[0].messages?.find((m) => m.role === 'system')?.content ?? '';
+    expect(system).not.toContain('Optional follow-ups');
+    expect(system).not.toContain('Must fix');
+  });
+
+  it('asks to solve a ticket, not a GitHub issue', () => {
+    expect(buildUserPrompt(createTestIssue())).toMatch(/^Solve ticket #\d+:/);
   });
 
   it('executes tool calls and appends results to history', async () => {

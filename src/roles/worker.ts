@@ -1,7 +1,7 @@
 /**
- * Worker role: issue to commits in a worktree.
+ * Worker role: ticket to commits in a worktree.
  *
- * Given an issue and a worktree, drives a model through the tool kit until
+ * Given a ticket and a worktree, drives a model through the tool kit until
  * tests pass or it gives up. Reports turn counts so the escalation ladder
  * can apply the 40-turn early trigger.
  *
@@ -23,7 +23,10 @@ export interface RunWorkerParams {
   provider: ModelProvider;
   roleConfig: RoleAssignment;
   rejectionNotes?: string[];
+  /** The plan (or handoff) for this ticket, shown under "Plan for this ticket". */
   handoffNote?: string;
+  /** Non-blocking follow-ups from the reviewers: optional, only if trivial. */
+  followups?: string[];
   stop?: AbortSignal;
   toolsConfig?: ToolsConfig;
   turnLimit?: number;
@@ -66,6 +69,7 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
     roleConfig,
     rejectionNotes = [],
     handoffNote,
+    followups = [],
     stop,
     toolsConfig,
     turnLimit = 40,
@@ -83,7 +87,7 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
   const messages: ProviderMessage[] = [];
 
   // Build system prompt
-  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote);
+  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote, followups);
   messages.push({ role: 'system', content: systemPrompt });
 
   // Build initial user prompt
@@ -193,13 +197,43 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
   };
 }
 
+/** How a worker handles an ambiguous requirement (both worker prompts carry it). */
+export const AMBIGUITY_RULE =
+  'If a requirement is ambiguous, choose the most reasonable reading, implement it, '
+  + 'and state the reading you chose in your final message.';
+
+/**
+ * The plan, must-fix notes and optional follow-ups both worker prompts end with.
+ * Empty when there are none.
+ */
+export function workerNotesSections(
+  rejectionNotes: string[],
+  handoffNote?: string,
+  followups: string[] = [],
+): string[] {
+  const parts: string[] = [];
+  if (handoffNote) {
+    parts.push('', 'Plan for this ticket:', handoffNote);
+  }
+  if (rejectionNotes.length > 0) {
+    parts.push('', 'Must fix (from the reviewer/critic or the last check):');
+    rejectionNotes.forEach((note) => parts.push(`- ${note}`));
+  }
+  if (followups.length > 0) {
+    parts.push('', 'Optional follow-ups (only if trivial; never required):');
+    followups.forEach((note) => parts.push(`- ${note}`));
+  }
+  return parts;
+}
+
 /** Build the system prompt for the worker. */
 function buildSystemPrompt(
   rejectionNotes: string[],
   handoffNote?: string,
+  followups: string[] = [],
 ): string {
   const parts: string[] = [
-    'You are a software factory worker. Your job is to solve GitHub issues by writing code.',
+    'You are a software factory worker. Your job is to solve tickets from the local board by writing code.',
     'You have access to a worktree with the repository code and tools to read, write, and run commands.',
     '',
     'Available tools:',
@@ -209,31 +243,17 @@ function buildSystemPrompt(
     '- search: search for text or patterns in files',
     '- run_command: run allow-listed commands (test, lint, typecheck, build)',
     '',
+    'Change only what the ticket needs: no reformatting or tidying of files you did not otherwise change.',
+    AMBIGUITY_RULE,
     'When you are done making changes, say "DONE" and the tests will be run to verify your work.',
   ];
-
-  if (handoffNote) {
-    parts.push('');
-    parts.push('Previous session notes:');
-    parts.push(handoffNote);
-  }
-
-  if (rejectionNotes.length > 0) {
-    parts.push('');
-    parts.push('Previous rejection notes from reviewer/critic:');
-    rejectionNotes.forEach((note) => {
-      parts.push(`- ${note}`);
-    });
-    parts.push('');
-    parts.push('Address these issues in your changes.');
-  }
-
+  parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups));
   return parts.join('\n');
 }
 
-/** Build the initial user prompt from the issue. */
+/** Build the initial user prompt from the ticket. */
 export function buildUserPrompt(issue: GitHubIssue): string {
-  return `Solve GitHub issue #${issue.number}:\n\nTitle: ${issue.title}\n\nDescription:\n${issue.body}`;
+  return `Solve ticket #${issue.number}:\n\nTitle: ${issue.title}\n\nDescription:\n${issue.body}`;
 }
 
 /** Default tools config with sensible limits. */

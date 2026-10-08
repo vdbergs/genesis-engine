@@ -2,14 +2,14 @@
  * Tests for the issue runner.
  *
  * End-to-end happy path (approve first round, merged), two rejections then
- * approve, full climb to needs_you, risk-flagged starting at rung 3 (Sonnet),
+ * approve, full climb to needs_you, risk-flagged starting on the first rung,
  * Bronze never reaching Opus, checks failing, guard stop mid-run. All fakes:
  * no real GitHub, models or network. The worker's test step runs a real
  * allow-listed command (`node` with no script) in a real temp directory.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { testConfig } from '../config/test-config.js';
@@ -19,12 +19,26 @@ import { FakeGitHub,type FakeGitHubSeed } from '../github/fake.js';
 import type { CheckState, GitHubIssue, PullRequestChecksStatus } from '../github/types.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import type { ModelRequest, ModelResponse } from '../providers/types.js';
-import { branchForIssue, type CreatedWorktree } from '../git/worktrees.js';
+import { branchForIssue, type BaseMergeResult, type CreatedWorktree } from '../git/worktrees.js';
+import { critique, reviewDiff } from '../roles/review.js';
+import type { RunWorkerParams, WorkerResult } from '../roles/worker.js';
 import type { Event } from '../events/types.js';
 import type { GenesisConfig } from '../config/types.js';
 import { DatabaseSync } from 'node:sqlite';
 import { StaffLog } from '../staff/index.js';
 import { changedFiles, runIssue, runUiCheck, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
+
+// The real reviewer and critic (through the fake provider), wrapped so tests can see
+// what each was given and script a verdict the provider cannot (followups).
+vi.mock('../roles/review.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../roles/review.js')>();
+  return { ...actual, reviewDiff: vi.fn(actual.reviewDiff), critique: vi.fn(actual.critique) };
+});
+
+beforeEach(() => {
+  vi.mocked(reviewDiff).mockClear();
+  vi.mocked(critique).mockClear();
+});
 
 /** Test config matching the role-assignment defaults. */
 function createTestConfig(): GenesisConfig {
@@ -129,6 +143,11 @@ class FakeWorkspace implements IssueWorkspace {
   pushes = 0;
   removed = false;
   diffText = FAKE_DIFF;
+  /** Scripted results of merging the base in; clean once the script runs out. */
+  readonly mergeResults: BaseMergeResult[] = [];
+  mergeCalls = 0;
+  /** Runs on each merge of the base (e.g. to make the verify fail afterwards). */
+  onMerge?: (dir: string) => void;
 
   async create(issueNumber: number): Promise<CreatedWorktree> {
     const dir = path.join(this.root, `issue-${issueNumber}`);
@@ -147,6 +166,12 @@ class FakeWorkspace implements IssueWorkspace {
 
   async diff(): Promise<string> {
     return this.diffText;
+  }
+
+  async mergeBase(issueNumber: number): Promise<BaseMergeResult> {
+    this.mergeCalls++;
+    this.onMerge?.(path.join(this.root, `issue-${issueNumber}`));
+    return this.mergeResults.shift() ?? { status: 'clean', conflicted: [], regenerated: [], detail: 'merged main cleanly' };
   }
 
   async remove(issueNumber: number): Promise<void> {
@@ -568,7 +593,7 @@ describe('runIssue', () => {
     });
   });
 
-  it('risk-flagged issue starts at rung 3 (Sonnet)', async () => {
+  it('risk-flagged issue starts on the first rung like everyone else (muse here)', async () => {
     const fixture = setupFixture({
       title: 'Fix auth bug',
       body: 'There is an auth vulnerability that needs fixing',
@@ -578,7 +603,7 @@ describe('runIssue', () => {
     const result = await fixture.run();
 
     expect(result.outcome).toBe('merged');
-    expect(workerRequests(fixture.provider)[0]?.model).toBe('sonnet');
+    expect(workerRequests(fixture.provider)[0]?.model).toBe('muse');
   });
 
   it('with plan review on, the approved plan becomes the worker brief and the review is logged', async () => {
@@ -668,7 +693,7 @@ describe('runIssue', () => {
     expect(fixture.github.getIssue(1).labels).toContain('needs-you');
   });
 
-  it('carries earlier notes into later rounds and shows reviewers the notes they gave', async () => {
+  it('tracks open notes per judge: each sees only its own, an approve clears them, the worker gets both', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([
       workerDone(),
@@ -684,14 +709,87 @@ describe('runIssue', () => {
     const result = await fixture.run();
 
     expect(result.outcome).toBe('merged');
+    const second = systemPrompt(workerRequests(fixture.provider)[1]);
+    expect(second).toContain('Reviewer: Add a test for empty input');
     const third = systemPrompt(workerRequests(fixture.provider)[2]);
     expect(third).toContain('Critic: Handle the timeout case');
-    expect(third).toContain('Earlier round: Reviewer: Add a test for empty input');
-    // The second review saw the first review's notes, to check them off.
+    // The reviewer approved round two, so its note is closed and not carried.
+    expect(third).not.toContain('Add a test for empty input');
+    expect(third).not.toContain('Earlier round');
+
+    // Each judge gets only its own open notes (argument 6 of reviewDiff, 7 of critique).
+    const reviewerNotes = vi.mocked(reviewDiff).mock.calls.map((call) => call[5]);
+    expect(reviewerNotes).toEqual([[], ['Add a test for empty input'], []]);
+    const criticNotes = vi.mocked(critique).mock.calls.map((call) => call[6]);
+    expect(criticNotes).toEqual([[], ['Handle the timeout case']]);
+    // The second review saw its own first note, to check it off.
     const reviews = fixture.provider.requests.filter((r) => r.tools === undefined);
     const secondReview = reviews[1]?.messages?.find((m) => m.role === 'user')?.content ?? '';
-    expect(secondReview).toContain('Notes from the previous rejected round');
     expect(secondReview).toContain('Add a test for empty input');
+  });
+
+  it('gives the reviewer the worker\'s test output', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const worker = vi.fn(async (): Promise<WorkerResult> => ({ outcome: 'done', turns: 2, usage: { input: 0, output: 0 }, testOutput: 'all 12 tests passed' }));
+
+    expect((await fixture.run({ worker })).outcome).toBe('merged');
+
+    expect(vi.mocked(reviewDiff).mock.calls[0]?.[6]).toBe('all 12 tests passed');
+    expect(vi.mocked(critique).mock.calls[0]?.[2]).toBe('all 12 tests passed');
+  });
+
+  it('sends process reasons to the next worker round only, never to the judges', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const rounds: RunWorkerParams[] = [];
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      rounds.push(params);
+      return rounds.length === 1
+        ? { outcome: 'turn_limit', turns: 40, usage: { input: 0, output: 0 } }
+        : { outcome: 'done', turns: 3, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    expect((await fixture.run({ worker })).outcome).toBe('merged');
+
+    expect(rounds[1]?.rejectionNotes).toEqual([expect.stringContaining('used 40 turns')]);
+    expect(vi.mocked(reviewDiff).mock.calls[0]?.[5]).toEqual([]);
+    expect(vi.mocked(critique).mock.calls[0]?.[6]).toEqual([]);
+  });
+
+  it('posts followups once on the ticket when it merges, and gives them to the worker as optional, not must-fix', async () => {
+    const fixture = setupFixture();
+    const events: Event[] = [];
+    // Round one: the reviewer approves with a followup, the critic rejects with one blocking note.
+    vi.mocked(reviewDiff).mockResolvedValueOnce({ verdict: 'approve', notes: [], followups: ['Rename fixed to isFixed'] } as never);
+    vi.mocked(critique).mockResolvedValueOnce({ verdict: 'reject', notes: ['Handle the empty case'], followups: ['Maybe log it'] } as never);
+    // Round two: both approve; the critic adds another followup.
+    vi.mocked(reviewDiff).mockResolvedValueOnce({ verdict: 'approve', notes: [], followups: ['Rename fixed to isFixed'] } as never);
+    vi.mocked(critique).mockResolvedValueOnce({ verdict: 'approve', notes: [], followups: ['Document the flag'] } as never);
+    const rounds: RunWorkerParams[] = [];
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      rounds.push(params);
+      return { outcome: 'done', turns: 2, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    const result = await fixture.run({ worker, eventLog: { record: (e) => events.push(e) } });
+
+    expect(result.outcome).toBe('merged');
+    expect(rounds[1]?.rejectionNotes).toEqual(['Critic: Handle the empty case']);
+    expect(rounds[1]?.followups).toEqual(['Rename fixed to isFixed', 'Maybe log it']);
+    const followupComments = fixture.github.getComments(1).filter((c) => c.includes('Follow-ups from review'));
+    expect(followupComments).toHaveLength(1);
+    expect(followupComments[0]).toContain('- Rename fixed to isFixed');
+    expect(followupComments[0]).toContain('- Document the flag');
+    // A reject's followups are advice for the worker, not approved follow-ups.
+    expect(followupComments[0]).not.toContain('Maybe log it');
+    const verdicts = events.filter((e) => e.kind === 'review_verdict');
+    expect(verdicts.map((e) => e.kind === 'review_verdict' && e.followups)).toEqual([
+      ['Rename fixed to isFixed'],
+      ['Maybe log it'],
+      ['Rename fixed to isFixed'],
+      ['Document the flag'],
+    ]);
   });
 
   it('checks failing causes a retry with the failure fed back', async () => {
@@ -732,8 +830,82 @@ describe('runIssue', () => {
     expect(systemPrompt(workerRequests(fixture.provider)[1])).toContain('did not finish in time');
   });
 
-  it('a conflicting PR goes straight back to the worker to merge main, not after the CI timeout', async () => {
+  it('a conflict after both approvals: Genesis merges main itself, verifies and merges without a new review', async () => {
     const fixture = setupFixture();
+    const events: Event[] = [];
+    fixture.github.checkStates.push('pending');
+    fixture.github.conflictedPolls = 1;
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+
+    const result = await fixture.run({ checkTimeoutMs: 60_000, localBase: true, eventLog: { record: (e) => events.push(e) } });
+
+    expect(result.outcome).toBe('merged');
+    expect(fixture.workspace.mergeCalls).toBe(1);
+    expect(fixture.github.checkCalls).toBe(2);
+    expect(workerRequests(fixture.provider)).toHaveLength(1);
+    expect(vi.mocked(reviewDiff)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(critique)).toHaveBeenCalledTimes(1);
+    expect(fixture.provider.pending).toBe(0);
+    expect(fixture.github.getComments(1).join('\n')).toContain('Merged main into the branch automatically');
+    expect(events.some((e) => e.kind === 'run_progress' && e.stage === 'main_merged')).toBe(true);
+  });
+
+  it('a clean merge of main whose verify fails is an ordinary worker round with the failure', async () => {
+    const fixture = setupFixture();
+    fixture.github.checkStates.push('pending');
+    fixture.github.conflictedPolls = 1;
+    // After the merge, `npm run test` in the worktree fails.
+    fixture.workspace.onMerge = (dir) =>
+      writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "console.log(\'merged break\');process.exit(1)"' } }));
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve'), verdict('approve'), verdict('approve')]);
+    const rounds: RunWorkerParams[] = [];
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      rounds.push(params);
+      return { outcome: 'done', turns: 2, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    const result = await fixture.run({ worker, testCommand: 'test', checkTimeoutMs: 60_000, localBase: true });
+
+    expect(result.outcome).toBe('merged');
+    expect(rounds).toHaveLength(2);
+    expect(rounds[1]?.rejectionNotes?.[0]).toContain('verify (test) now fails');
+    expect(rounds[1]?.rejectionNotes?.[0]).toContain('merged break');
+    // The judges review the fix round as usual, without the process note.
+    expect(vi.mocked(reviewDiff).mock.calls[1]?.[5]).toEqual([]);
+  }, 30_000);
+
+  it('a real conflict goes to the worker with the local-main note, off the ladder, at most 3 times, then counts', async () => {
+    const fixture = setupFixture();
+    const config = createTestConfig();
+    // One round on the first rung, so a counted round would move to Sonnet straight away.
+    config.escalation = [{ model: 'muse', effort: 'medium', max_rounds: 1 }, { model: 'sonnet', effort: 'medium', max_rounds: 2 }, 'needs_you'];
+    const conflict: BaseMergeResult = { status: 'conflict', conflicted: ['src/fix.ts'], regenerated: [], detail: 'merging main conflicts in src/fix.ts' };
+    fixture.workspace.mergeResults.push(conflict, conflict, conflict, conflict);
+    fixture.github.checkStates.push('pending', 'pending', 'pending', 'pending');
+    fixture.github.conflictedPolls = 4;
+    for (let i = 0; i < 5; i++) fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+
+    const result = await fixture.run({ config, checkTimeoutMs: 60_000, localBase: true });
+
+    expect(result.outcome).toBe('merged');
+    expect(fixture.workspace.mergeCalls).toBe(4);
+    const workers = workerRequests(fixture.provider);
+    // Three conflict rounds stay on Muse; the fourth conflict counts and climbs to Sonnet.
+    expect(workers.map((request) => request.model)).toEqual(['muse', 'muse', 'muse', 'muse', 'sonnet']);
+    for (const request of workers.slice(1)) {
+      const prompt = systemPrompt(request);
+      expect(prompt).toContain('git merge main');
+      expect(prompt).not.toContain('git fetch origin');
+      expect(prompt).toContain('npm run inventory:legacy');
+    }
+    // The judges re-review each conflict round, with no notes of their own open.
+    expect(vi.mocked(reviewDiff).mock.calls.map((call) => call[5])).toEqual([[], [], [], [], []]);
+    expect(fixture.github.getComments(1).join('\n')).toContain('conflict round 3 of 3');
+  });
+
+  it('without a base merge in the workspace, a conflict goes back to the worker to merge main, not after the CI timeout', async () => {
+    const fixture = setupFixture();
+    const workspace: IssueWorkspace = fixture.workspace;
     fixture.github.checkStates.push('pending');
     fixture.github.conflictedPolls = 1;
     fixture.provider.enqueueMany([
@@ -745,33 +917,20 @@ describe('runIssue', () => {
       verdict('approve'),
     ]);
 
-    const result = await fixture.run({ checkTimeoutMs: 60_000 });
+    const result = await fixture.run({
+      checkTimeoutMs: 60_000,
+      worktreeManager: {
+        create: (n, o) => workspace.create(n, o),
+        commitAll: (n, m) => workspace.commitAll(n, m),
+        push: (n) => workspace.push(n),
+        diff: (n) => workspace.diff(n),
+        remove: (n, o) => workspace.remove(n, o),
+      },
+    });
 
     expect(result.outcome).toBe('merged');
     expect(fixture.github.checkCalls).toBe(2);
     expect(systemPrompt(workerRequests(fixture.provider)[1])).toContain('git merge origin/main');
-  });
-
-  it('on the local board, a conflict tells the worker to merge the local main, not GitHub\'s', async () => {
-    const fixture = setupFixture();
-    fixture.github.checkStates.push('pending');
-    fixture.github.conflictedPolls = 1;
-    fixture.provider.enqueueMany([
-      workerDone(),
-      verdict('approve'),
-      verdict('approve'),
-      workerDone(),
-      verdict('approve'),
-      verdict('approve'),
-    ]);
-
-    const result = await fixture.run({ checkTimeoutMs: 60_000, localBase: true });
-
-    expect(result.outcome).toBe('merged');
-    const prompt = systemPrompt(workerRequests(fixture.provider)[1]);
-    expect(prompt).toContain('git merge main');
-    expect(prompt).not.toContain('git fetch origin');
-    expect(prompt).toContain('npm run inventory:legacy');
   });
 
   it('a retried issue reuses its open PR instead of opening a second one', async () => {

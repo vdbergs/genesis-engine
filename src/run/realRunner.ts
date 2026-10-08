@@ -25,6 +25,7 @@ import type { LayaDecisionLog } from '../dispatcher/laya-log.js';
 import { LocalSystemOneProvider } from '../providers/local-systemone.js';
 import type { HeadroomGate } from '../providers/headroom-gate.js';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
+import { runAgentPlanReviewer } from '../roles/agentPlanReviewer.js';
 import { runAgentPlanner, runAgentWorker } from '../roles/agentWorker.js';
 import { plannerMaxTurns } from '../roles/plan.js';
 import { runWorker } from '../roles/worker.js';
@@ -117,6 +118,26 @@ export function choosePlanWriter(config: GenesisConfig):RunIssueParams['planWrit
       config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
     });
   };
+}
+
+/**
+ * The plan reviewer (`roles.plan_reviewer`, else `roles.reviewer`) on a Claude model with the
+ * subscription plan reviews in a read-only Agent SDK session in the worktree, so it can check
+ * the files a plan names; other setups review with a single call (undefined here).
+ */
+export function choosePlanReviewer(config: GenesisConfig): RunIssueParams['planReviewer'] {
+  const role = config.roles.plan_reviewer ?? config.roles.reviewer;
+  if (config.claude_auth === 'api_key' || config.models[role.model]?.provider !== 'claude') return undefined;
+  const models = claudeModels(config);
+  return ({ system, prompt, worktree, staff }) =>
+    runAgentPlanReviewer({
+      worktree,
+      system,
+      prompt,
+      roleConfig: role,
+      staff,
+      config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
+    });
 }
 
 export interface RealIssueRunnerOptions {
@@ -216,6 +237,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         localBase: options.localWorktrees === true,
         planReview: config.plan_review?.enabled ? { maxRounds: config.plan_review.max_rounds } : undefined,
         planWriter: choosePlanWriter(config),
+        planReviewer: choosePlanReviewer(config),
         worker: activity ? (params) => worker({ ...params, onActivity: touch }) : worker,
         factory: factoryId,
         eventLog: options.eventLog,
