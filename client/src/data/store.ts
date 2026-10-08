@@ -207,6 +207,42 @@ export class WorldStore {
     });
   }
 
+  /**
+   * A quiet re-read while the socket is live: takes what the events do not carry (new CEO
+   * proposals, needs-you, usage, factories, the warehouse) from a fresh snapshot, keeping each
+   * slice's old value when nothing in it changed, so nothing redraws for no reason. The event
+   * list and `generatedAt` stay as the socket made them: live events alone ring alerts and send
+   * crews, and a refresh never replays history.
+   */
+  refreshSnapshot(snapshot: WorldSnapshot): void {
+    if (!this.state.ready) {
+      this.applySnapshot(snapshot);
+      return;
+    }
+    const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
+    const keep = <T>(old: T, fresh: T): T => (same(old, fresh) ? old : fresh);
+    const prev = this.state;
+    const next: WorldState = {
+      ...prev,
+      proxyHealthy: snapshot.hq.proxyHealthy,
+      warehouse: snapshot.hq.warehouse ?? 0,
+      nextDeparture: snapshot.hq.nextDeparture ?? null,
+      usage: keep(prev.usage, snapshot.hq.usage),
+      factories: keep(prev.factories, snapshot.factories),
+      proposals: keep(prev.proposals, snapshot.proposals ?? []),
+      issueTitles: keep(prev.issueTitles, snapshot.issueTitles ?? prev.issueTitles),
+    };
+    const unchanged =
+      next.proxyHealthy === prev.proxyHealthy &&
+      next.warehouse === prev.warehouse &&
+      next.nextDeparture === prev.nextDeparture &&
+      next.usage === prev.usage &&
+      next.factories === prev.factories &&
+      next.proposals === prev.proposals &&
+      next.issueTitles === prev.issueTitles;
+    if (!unchanged) this.commit(next);
+  }
+
   applyEvent(event: WorldEvent): void {
     this.commit(applyEvent(this.state, event));
   }
