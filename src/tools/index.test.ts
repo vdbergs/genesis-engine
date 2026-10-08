@@ -154,7 +154,7 @@ describe('read_file', () => {
     writeFileSync(file, large);
     const result = handleReadFile({ path: 'large.txt' }, fixture.worktreeRoot, fixture.config);
     expect(result.length).toBeLessThan(20000);
-    expect(result).toContain('[... output truncated');
+    expect(result).toContain('bytes of output left out');
   });
 });
 
@@ -372,7 +372,7 @@ describe('run_command', () => {
     const smallConfig: ToolsConfig = { ...fixture.config, max_output_bytes: 10 };
     // Create a command that produces larger output
     const result = handleRunCommand({ command: 'node', args: ['-e', "console.log('a'.repeat(50))"] }, fixture.worktreeRoot, smallConfig);
-    expect(result).toContain('[... output truncated');
+    expect(result).toContain('bytes of output left out');
   });
 
   it('runs a real npm script from the default allow-list', () => {
@@ -545,5 +545,17 @@ describe('handleRunCommandAsync (keeps genesis run responsive)', () => {
     await expect(handleRunCommandAsync({ command: 'node', args: ['-e', 'process.exit(3)'] }, cwd, nodeTools(10_000))).rejects.toMatchObject({ code: 'ExecutionFailed' });
     await expect(handleRunCommandAsync({ command: 'node', args: ['-e', 'setTimeout(()=>{},5000)'] }, cwd, nodeTools(300))).rejects.toMatchObject({ code: 'Timeout' });
     await expect(handleRunCommandAsync({ command: 'rm', args: ['-rf', '.'] }, cwd, nodeTools(1000))).rejects.toMatchObject({ code: 'CommandNotAllowed' });
+  });
+});
+
+describe('long output keeps its end', () => {
+  it('keeps the end of a long test run (the failures and summary) and puts warnings first', async () => {
+    const tools: ToolsConfig = { allowed_commands: ['node'], command_timeout_ms: 20_000, max_output_bytes: 2_000 };
+    const script = 'console.error("warning noise");for(let i=0;i<500;i++)console.log("pass line "+i);console.log("FAIL src/x.test.ts > breaks");process.exit(1)';
+    const error = await handleRunCommandAsync({ command: 'node', args: ['-e', script] }, process.cwd(), tools).catch((e: Error) => e);
+    const message = (error as Error).message;
+    expect(message).toContain('FAIL src/x.test.ts > breaks');
+    expect(message.indexOf('warning noise')).toBeLessThan(message.indexOf('FAIL src/x.test.ts'));
+    expect(message).toContain('bytes of output left out');
   });
 });
