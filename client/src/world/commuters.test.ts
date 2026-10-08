@@ -72,6 +72,12 @@ describe('commuterWants', () => {
     }
   });
 
+  it('links the warehouse to HQ like a factory spoke', () => {
+    const { graph } = town(2);
+    expect(pathBetween(graph, HQ_NODE, 'yard:warehouse')).toEqual([HQ_NODE, 'gate:warehouse', 'yard:warehouse']);
+    expect(followsRoads({ path: pathBetween(graph, 'yard:warehouse', 'yard:o/f0')! } as CommuterWant, graph)).toBe(true);
+  });
+
   it('leaves out rescues, the crew, reviewers and idle workers', () => {
     const { placements, graph } = town(1);
     const busy = factory('o/f0', [

@@ -9,5 +9,8 @@ export default defineConfig({
     // keeping the process alive, and give up on teardown instead of waiting forever.
     reporters: process.env.CI ? ['default', 'hanging-process'] : ['default'],
     teardownTimeout: 10_000,
+    // One worker per core starves the machine when the real-git tests all run at once: they
+    // time out, and vitest fails the run with "Timeout calling onTaskUpdate" even if every test passed.
+    maxWorkers: 8,
   },
 });

@@ -123,6 +123,8 @@ test('Bronze never offers Opus, and the ladder view follows the tier settings', 
 test('works by keyboard: Tab stays inside, focus is visible, Enter-free radio change', async ({
   page,
 }) => {
+  // 80 Tab presses take about 30 s on a loaded machine, right at the default timeout.
+  test.setTimeout(90_000);
   // The quiet fixture: busy escalates an issue after 17 s, and the needs-you prompt
   // then rightly opens on top of the console and takes focus.
   await page.goto('/?style=painterly&fixture=quiet');

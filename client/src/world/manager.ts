@@ -12,6 +12,8 @@ import type { BoardData } from '../data/board-api';
 import type { VisitState } from './visits';
 import { commuterWants, CommuterTracker, roadGraph, type CommuterState } from './commuters';
 import { CommutersMesh } from './greybox/commuter';
+import { CarsMesh } from './greybox/cars';
+import { TripTracker } from './trips';
 import { MarkersMesh } from './greybox/markers';
 import { activeMarkers, HQ_ANCHOR, type Marker } from './markers';
 import { placeFactories, type FactoryPlacement } from './layout';
@@ -70,6 +72,10 @@ export class WorldManager extends EventTarget {
   /** Greybox only: the painterly town has no commuters. */
   private readonly commutersMesh: CommutersMesh | null;
   private commutersKey = '';
+  /** Cars carrying tickets between HQ, the factories and the warehouse; on the roads of the commuters. */
+  private readonly trips = new TripTracker(roadGraph({ roads: [] }), (ticket) => this.factoryHolding(ticket));
+  private readonly carsMesh: CarsMesh | null;
+  private boardSeen = false;
   /** Greybox only: markers for review, rescue, cleaning, needs-you and limits. */
   private readonly markersMesh: MarkersMesh | null;
   private recentEvents: WorldEvent[] = [];
@@ -103,6 +109,8 @@ export class WorldManager extends EventTarget {
     scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object);
     this.commutersMesh = style === 'greybox' ? new CommutersMesh() : null;
     if (this.commutersMesh) scene.add(this.commutersMesh.group);
+    this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
+    if (this.carsMesh) scene.add(this.carsMesh.group);
     this.markersMesh = style === 'greybox' ? new MarkersMesh() : null;
     if (this.markersMesh) scene.add(this.markersMesh.group);
     this.detach = this.listen();
@@ -159,9 +167,26 @@ export class WorldManager extends EventTarget {
 
   /** The local board: a worker heads back to HQ once its ticket leaves In progress. */
   setBoard(board: BoardData | null): void {
+    const previous = this.board;
     this.board = board;
+    if (this.carsMesh) {
+      // The first board rebuilds cars that are mid-trip; later ones queue a trip per lane move.
+      if (this.boardSeen) this.trips.diff(previous, board);
+      else if (board) this.trips.restore(board, Date.now());
+      this.boardSeen = this.boardSeen || board !== null;
+    }
     this.syncCommuters();
     this.refreshMarkers();
+  }
+
+  /** The factory whose worker holds `ticket`, or null if none does. */
+  private factoryHolding(ticket: number): string | null {
+    for (const factory of this.latest.values()) {
+      for (const zone of factory.zones) {
+        if (zone.agents.some((a) => a.role === 'worker' && a.currentIssue === ticket)) return factory.id;
+      }
+    }
+    return null;
   }
 
   /** Every worker walking between HQ and the factories, for QA. */
@@ -250,6 +275,8 @@ export class WorldManager extends EventTarget {
     this.lastUpdateMs = timeMs;
     this.commuters.step(dt);
     this.commutersMesh?.update(this.commuters.states(), timeMs);
+    this.trips.step(dt);
+    this.carsMesh?.update(this.trips.states());
     this.highlighter.update();
     for (const [id, { mesh, update }] of this.factories) {
       update(this.latest.get(id), timeMs);
@@ -417,7 +444,9 @@ export class WorldManager extends EventTarget {
       .join('|');
     if (key !== this.commutersKey) {
       this.commutersKey = key;
-      this.commuters.graph = roadGraph(planTown(this.placements));
+      const plan = planTown(this.placements);
+      this.commuters.graph = roadGraph(plan);
+      this.trips.graph = roadGraph(plan);
     }
     const wants = commuterWants([...this.latest.values()], this.board, this.placements, this.commuters.graph);
     this.commuters.sync(wants);
@@ -465,6 +494,7 @@ export class WorldManager extends EventTarget {
     }
     this.props = [];
     this.commutersMesh?.dispose();
+    this.carsMesh?.dispose();
     if (this.markersMesh) {
       this.scene.remove(this.markersMesh.group);
       this.markersMesh.dispose();

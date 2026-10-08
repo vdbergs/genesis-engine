@@ -1,0 +1,336 @@
+import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
+import type { BoardColumnId, BoardData } from '../data/board-api';
+import { hasEdge, HQ_NODE, roadGraph } from './commuters';
+import { CarsMesh } from './greybox/cars';
+import { placeFactories } from './layout';
+import { planTown } from './town';
+import {
+  activeTrips,
+  CAR_SPEED,
+  laneTrip,
+  RECENT_MS,
+  shortestPath,
+  TripTracker,
+  WAREHOUSE_NODE,
+  type Trip,
+} from './trips';
+
+const FACTORIES = ['o/f0', 'o/f1', 'o/f2'];
+
+/** A board with each ticket in the given column, last updated at `updatedAt`. */
+function board(tickets: Record<number, BoardColumnId>, updatedAt = 0): BoardData {
+  const ids = [...new Set(Object.values(tickets))];
+  return {
+    columns: ids.map((id) => ({
+      id,
+      title: id,
+      items: Object.entries(tickets)
+        .filter(([, column]) => column === id)
+        .map(([n]) => ({ number: Number(n), title: `#${n}`, labels: [], column: id, updatedAt, source: 'owner' })),
+    })),
+    warehouse: 0,
+    nextDeparture: null,
+    flightMinutes: null,
+    flights: [],
+  };
+}
+
+const graph = roadGraph(planTown(placeFactories(FACTORIES)));
+const factoryFor = (ticket: number): string => FACTORIES[ticket % FACTORIES.length]!;
+const tracker = (): TripTracker => new TripTracker(graph, factoryFor);
+const sorted = (trips: Trip[]): Trip[] => [...trips].sort((a, b) => a.ticket - b.ticket);
+
+describe('laneTrip', () => {
+  const cases: [BoardColumnId, BoardColumnId, { from: string; to: string } | null][] = [
+    ['backlog', 'in-progress', { from: 'hq', to: 'factory' }],
+    ['planning', 'in-progress', { from: 'hq', to: 'factory' }],
+    ['plan-review', 'in-progress', { from: 'hq', to: 'factory' }],
+    ['critic-review', 'in-progress', { from: 'hq', to: 'factory' }],
+    ['needs-you', 'in-progress', { from: 'hq', to: 'factory' }],
+    ['in-progress', 'review', { from: 'factory', to: 'hq' }],
+    ['review', 'warehouse', { from: 'hq', to: 'warehouse' }],
+    ['backlog', 'planning', null],
+    ['review', 'critic-review', null],
+    ['in-progress', 'needs-you', null],
+    ['review', 'needs-you', null],
+    ['in-progress', 'in-progress', null],
+    ['review', 'review', null],
+    ['shipped', 'warehouse', null],
+  ];
+  it.each(cases)('%s to %s', (from, to, expected) => {
+    expect(laneTrip(from, to)).toEqual(expected);
+  });
+});
+
+describe('TripTracker.diff', () => {
+  it('queues exactly one trip per transition, between the expected buildings', () => {
+    const moves: [BoardColumnId, BoardColumnId, string, string, string, string][] = [
+      ['backlog', 'in-progress', 'hq', 'factory', HQ_NODE, 'yard:o/f1'],
+      ['in-progress', 'review', 'factory', 'hq', 'yard:o/f1', HQ_NODE],
+      ['review', 'warehouse', 'hq', 'warehouse', HQ_NODE, WAREHOUSE_NODE],
+    ];
+    for (const [from, to, a, b, start, end] of moves) {
+      const t = tracker();
+      // Ticket 1 is held by factory o/f1 (factoryFor).
+      t.diff(board({ 1: from }), board({ 1: to }));
+      t.step(0);
+      const path = t.paths().get(1)!;
+      expect(t.paths().size, `${from} to ${to}`).toBe(1);
+      expect(path[0]).toBe(start);
+      expect(path.at(-1)).toBe(end);
+      expect(t.active()).toEqual([expect.objectContaining({ ticket: 1, from: a, to: b, lane: to })]);
+    }
+  });
+
+  it('falls back to the first factory yard for a ticket no factory holds', () => {
+    const t = new TripTracker(graph, () => null);
+    t.diff(board({ 1: 'backlog' }), board({ 1: 'in-progress' }));
+    t.step(0);
+    const path = t.paths().get(1)!;
+    expect(path[0]).toBe(HQ_NODE);
+    expect(path.at(-1)).toMatch(/^yard:o\//);
+    path.forEach((node, i) => {
+      if (i > 0) expect(hasEdge(graph, path[i - 1]!, node)).toBe(true);
+    });
+  });
+
+  it('makes no trip for moves that do not map to one', () => {
+    const moves: [BoardColumnId, BoardColumnId][] = [
+      ['backlog', 'planning'],
+      ['review', 'critic-review'],
+      ['in-progress', 'needs-you'],
+      ['backlog', 'backlog'],
+    ];
+    for (const [from, to] of moves) {
+      const t = tracker();
+      t.diff(board({ 1: from }), board({ 1: to }));
+      t.step(1000);
+      expect(t.states(), `${from} to ${to}`).toEqual([]);
+    }
+  });
+
+  it('makes no trip when a ticket is only reordered within its lane', () => {
+    const t = tracker();
+    const before = board({ 1: 'in-progress', 2: 'in-progress' });
+    const after = board({ 2: 'in-progress', 1: 'in-progress' });
+    after.columns[0]!.items.reverse();
+    t.diff(before, after);
+    t.step(1000);
+    expect(t.states()).toEqual([]);
+    expect(t.paths().size).toBe(0);
+  });
+
+  it('drops the trips of a deleted ticket, queued and running', () => {
+    const t = tracker();
+    t.diff(board({ 1: 'backlog', 2: 'backlog' }), board({ 1: 'in-progress', 2: 'in-progress' }));
+    t.diff(board({ 1: 'in-progress', 2: 'in-progress' }), board({ 1: 'review', 2: 'review' }));
+    t.step(100);
+    expect(t.states().map((s) => s.ticket).sort()).toEqual([1, 2]);
+    t.diff(board({ 1: 'review', 2: 'review' }), board({ 2: 'review' }));
+    expect(t.states().map((s) => s.ticket)).toEqual([2]);
+    expect(t.active().map((x) => x.ticket)).toEqual([2]);
+    t.step(100000);
+    t.step(100000);
+    expect(t.states()).toEqual([]);
+  });
+});
+
+describe('road paths', () => {
+  it('has a connected warehouse road', () => {
+    expect(hasEdge(graph, HQ_NODE, 'gate:warehouse')).toBe(true);
+    expect(shortestPath(graph, HQ_NODE, WAREHOUSE_NODE)).toEqual([HQ_NODE, 'gate:warehouse', WAREHOUSE_NODE]);
+  });
+
+  it('uses only edges of the road graph, for every kind of trip', () => {
+    const t = tracker();
+    t.diff(
+      board({ 1: 'backlog', 2: 'in-progress', 3: 'review' }),
+      board({ 1: 'in-progress', 2: 'review', 3: 'warehouse' }),
+    );
+    t.step(0);
+    const paths = t.paths();
+    expect(paths.size).toBe(3);
+    for (const path of paths.values()) {
+      expect(path.length).toBeGreaterThan(1);
+      path.forEach((node, i) => {
+        expect(graph.nodes.has(node)).toBe(true);
+        if (i > 0) expect(hasEdge(graph, path[i - 1]!, node)).toBe(true);
+      });
+    }
+  });
+
+  it('finds no path to an unknown node', () => {
+    expect(shortestPath(graph, HQ_NODE, 'yard:nowhere')).toBeNull();
+    expect(shortestPath(graph, 'nowhere', HQ_NODE)).toBeNull();
+  });
+
+  it('finds the shortest path between two factories through HQ', () => {
+    expect(shortestPath(graph, 'yard:o/f0', 'yard:o/f1')).toEqual([
+      'yard:o/f0',
+      'gate:o/f0',
+      HQ_NODE,
+      'gate:o/f1',
+      'yard:o/f1',
+    ]);
+  });
+});
+
+describe('a ticket\'s queue', () => {
+  it('runs one car at a time, in the order the trips were queued', () => {
+    const t = tracker();
+    const lanes: BoardColumnId[] = ['backlog', 'in-progress', 'review', 'warehouse'];
+    // Three lane moves of ticket 1 land between two board polls.
+    t.diff(board({ 1: lanes[0]! }), board({ 1: lanes[1]! }));
+    t.diff(board({ 1: lanes[1]! }), board({ 1: lanes[2]! }));
+    t.diff(board({ 1: lanes[2]! }), board({ 1: lanes[3]! }));
+    const ends: string[] = [];
+    let last: string | undefined;
+    for (let i = 0; i < 1000; i++) {
+      t.step(100);
+      expect(t.states().length).toBeLessThanOrEqual(1);
+      const end = t.paths().get(1)?.at(-1);
+      if (end && end !== last) ends.push(end);
+      last = end;
+    }
+    expect(t.states()).toEqual([]);
+    expect(ends).toEqual(['yard:o/f1', HQ_NODE, WAREHOUSE_NODE]);
+  });
+
+  it('keeps cars of different tickets apart in the queues, not in one line', () => {
+    const t = tracker();
+    t.diff(board({ 1: 'backlog', 2: 'backlog' }), board({ 1: 'in-progress', 2: 'in-progress' }));
+    t.step(100);
+    expect(t.states().map((s) => s.ticket).sort()).toEqual([1, 2]);
+  });
+
+  it('drives at a fixed speed', () => {
+    const t = tracker();
+    t.diff(board({ 1: 'backlog' }), board({ 1: 'in-progress' }));
+    t.step(0);
+    const at = (): { x: number; z: number } => t.states()[0]!;
+    const start = at();
+    t.step(500);
+    const first = at();
+    t.step(500);
+    const second = at();
+    // The first leg of the road is straight, so equal steps cover equal distances.
+    const d1 = Math.hypot(first.x - start.x, first.z - start.z);
+    const d2 = Math.hypot(second.x - first.x, second.z - first.z);
+    expect(d1).toBeCloseTo(CAR_SPEED * 0.5, 5);
+    expect(d2).toBeCloseTo(d1, 5);
+  });
+});
+
+describe('rebuilding from a board', () => {
+  const sequence = [
+    board({ 1: 'backlog', 2: 'in-progress', 3: 'review', 4: 'warehouse', 5: 'shipped' }),
+    board({ 1: 'in-progress', 2: 'in-progress', 3: 'warehouse', 4: 'warehouse', 5: 'shipped' }),
+    board({ 1: 'review', 2: 'review', 3: 'warehouse', 4: 'shipped', 5: 'shipped', 6: 'in-progress' }),
+    board({ 1: 'critic-review', 2: 'review', 3: 'warehouse', 5: 'shipped', 6: 'review', 7: 'planning' }),
+    board({ 1: 'in-progress', 2: 'review', 3: 'warehouse', 5: 'shipped', 6: 'review', 7: 'in-progress' }),
+  ];
+
+  it('gives the same active trips as the live stream', () => {
+    const live = tracker();
+    live.restore(sequence[0]!, 0);
+    for (let i = 1; i < sequence.length; i++) live.diff(sequence[i - 1]!, sequence[i]!);
+    const rebuilt = tracker();
+    rebuilt.restore(sequence.at(-1)!, 0);
+    expect(sorted(rebuilt.active())).toEqual(sorted(live.active()));
+    expect(sorted(rebuilt.active())).toEqual(sorted(activeTrips(sequence.at(-1)!)));
+    expect(rebuilt.active().length).toBeGreaterThan(0);
+  });
+
+  it('agrees after a ticket is deleted mid-sequence', () => {
+    const boards = [
+      board({ 1: 'backlog', 2: 'backlog' }),
+      board({ 1: 'in-progress', 2: 'in-progress' }),
+      board({ 1: 'in-progress', 2: 'review' }),
+      board({ 2: 'review' }),
+    ];
+    const live = tracker();
+    live.restore(boards[0]!, 0);
+    for (let i = 1; i < boards.length; i++) live.diff(boards[i - 1]!, boards[i]!);
+    const rebuilt = tracker();
+    rebuilt.restore(boards.at(-1)!, 0);
+    expect(sorted(live.active()).map((x) => x.ticket)).toEqual([2]);
+    expect(sorted(rebuilt.active())).toEqual(sorted(live.active()));
+  });
+
+  it('agrees for tickets that only ever appeared on later boards', () => {
+    const live = tracker();
+    live.restore(board({}), 0);
+    live.diff(board({}), board({ 1: 'in-progress', 2: 'backlog' }));
+    live.diff(board({ 1: 'in-progress', 2: 'backlog' }), board({ 1: 'in-progress', 2: 'in-progress' }));
+    const rebuilt = tracker();
+    rebuilt.restore(board({ 1: 'in-progress', 2: 'in-progress' }), 0);
+    expect(sorted(live.active())).toEqual(sorted(rebuilt.active()));
+  });
+
+  it('starts cars only for recent moves, part-way along their road', () => {
+    const now = 1_000_000;
+    const t = tracker();
+    const recent = board({ 1: 'in-progress' }, now - 1000);
+    t.restore(recent, now);
+    const [car] = t.states();
+    expect(car?.ticket).toBe(1);
+    const path = t.paths().get(1)!;
+    const start = graph.nodes.get(path[0]!)!;
+    expect(Math.hypot(car!.x - start.x, car!.z - start.z)).toBeCloseTo(CAR_SPEED, 3);
+
+    const old = tracker();
+    old.restore(board({ 1: 'in-progress' }, now - RECENT_MS - 1), now);
+    expect(old.states()).toEqual([]);
+    expect(old.active()).toHaveLength(1);
+  });
+
+  it('does not move other tickets\' cars while rebuilding', () => {
+    const now = 1_000_000;
+    const t = tracker();
+    const b = board({ 1: 'in-progress', 2: 'in-progress' }, now - 1000);
+    b.columns[0]!.items[1]!.updatedAt = now - 20_000;
+    t.restore(b, now);
+    const one = t.states().find((s) => s.ticket === 1)!;
+    const start = graph.nodes.get(t.paths().get(1)![0]!)!;
+    expect(Math.hypot(one.x - start.x, one.z - start.z)).toBeCloseTo(CAR_SPEED, 3);
+  });
+
+  it('rebuilds from a missing board', () => {
+    const t = tracker();
+    t.restore(null, 0);
+    expect(t.active()).toEqual([]);
+    expect(activeTrips(null)).toEqual([]);
+  });
+});
+
+describe('CarsMesh', () => {
+  const state = (ticket: number, seq = 0) => ({ key: `${ticket}:${seq}`, ticket, x: ticket, z: 0, heading: 0 });
+
+  it('shows a labelled box per car and frees the cars that left', () => {
+    const mesh = new CarsMesh();
+    mesh.update([state(1), state(2)]);
+    expect(mesh.count).toBe(2);
+    const labels: string[] = [];
+    mesh.group.traverse((o) => {
+      if (o instanceof THREE.Sprite) labels.push(o.name);
+    });
+    expect(labels.sort()).toEqual(['label.#1', 'label.#2']);
+
+    const sprite = mesh.group.getObjectByName('label.#1') as THREE.Sprite;
+    let freed = false;
+    sprite.material.addEventListener('dispose', () => (freed = true));
+    mesh.update([state(2)]);
+    expect(mesh.count).toBe(1);
+    expect(mesh.group.getObjectByName('label.#1')).toBeUndefined();
+    expect(freed).toBe(true);
+
+    mesh.update([{ ...state(2), x: 5, z: 7, heading: 1 }]);
+    const box = mesh.group.getObjectByName('car.2:0')!;
+    expect([box.position.x, box.position.z, box.rotation.y]).toEqual([5, 7, 1]);
+
+    mesh.dispose();
+    expect(mesh.count).toBe(0);
+    expect(mesh.group.children).toHaveLength(0);
+  });
+});

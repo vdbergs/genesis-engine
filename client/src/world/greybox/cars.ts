@@ -1,0 +1,92 @@
+/**
+ * Greybox cars: a grey box per ticket on the road, tagged with a `#ticket` label above it.
+ * The box geometry and material are shared; the label sprite (and its texture) belongs to
+ * one car and is freed when the car arrives.
+ */
+import * as THREE from 'three';
+import type { CarState } from '../trips';
+import { greyboxMaterials as M } from './palette';
+
+const LABEL_W = 128;
+const LABEL_H = 48;
+const CAR_SIZE = { width: 1.8, height: 1.2, length: 3.6 };
+const LABEL_HEIGHT = 2.6;
+const carGeo = new THREE.BoxGeometry(CAR_SIZE.width, CAR_SIZE.height, CAR_SIZE.length);
+
+function labelSprite(text: string): THREE.Sprite {
+  const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
+  let map: THREE.CanvasTexture | null = null;
+  if (canvas) {
+    canvas.width = LABEL_W;
+    canvas.height = LABEL_H;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#f2f2f2';
+      ctx.fillRect(0, 0, LABEL_W, LABEL_H);
+      ctx.fillStyle = '#303030';
+      ctx.font = 'bold 30px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, LABEL_W / 2, LABEL_H / 2);
+    }
+    map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+  }
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false }));
+  sprite.name = `label.${text}`;
+  sprite.scale.set(2.4, (2.4 * LABEL_H) / LABEL_W, 1);
+  sprite.renderOrder = 10;
+  return sprite;
+}
+
+function freeLabel(sprite: THREE.Sprite): void {
+  sprite.material.map?.dispose();
+  sprite.material.dispose();
+}
+
+/** All cars in town: adds, moves and removes boxes to match the tracker's states. */
+export class CarsMesh {
+  readonly group = new THREE.Group();
+  private cars = new Map<string, { box: THREE.Mesh; label: THREE.Sprite }>();
+
+  constructor() {
+    this.group.name = 'cars';
+  }
+
+  update(states: readonly CarState[]): void {
+    const keys = new Set(states.map((s) => s.key));
+    for (const [key, car] of [...this.cars]) {
+      if (keys.has(key)) continue;
+      car.box.removeFromParent();
+      freeLabel(car.label);
+      this.cars.delete(key);
+    }
+    for (const state of states) {
+      let car = this.cars.get(state.key);
+      if (!car) {
+        const box = new THREE.Mesh(carGeo, M.wallTop);
+        box.name = `car.${state.key}`;
+        box.castShadow = true;
+        const label = labelSprite(`#${state.ticket}`);
+        label.position.y = LABEL_HEIGHT - CAR_SIZE.height / 2;
+        box.add(label);
+        car = { box, label };
+        this.cars.set(state.key, car);
+        this.group.add(box);
+      }
+      car.box.position.set(state.x, CAR_SIZE.height / 2, state.z);
+      car.box.rotation.y = state.heading;
+    }
+  }
+
+  get count(): number {
+    return this.cars.size;
+  }
+
+  dispose(): void {
+    for (const car of this.cars.values()) freeLabel(car.label);
+    this.group.removeFromParent();
+    this.group.clear();
+    this.cars.clear();
+  }
+}

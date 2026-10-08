@@ -33,7 +33,7 @@ export function hasEdge(graph: RoadGraph, a: string, b: string): boolean {
  * The roads as a graph: HQ in the middle, and per factory a gate where its road meets
  * HQ and a yard where it meets the factory's front. Every road is a spoke from HQ.
  */
-export function roadGraph(plan: Pick<TownPlan, 'roads'>): RoadGraph {
+export function roadGraph(plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan, 'airfield'>>): RoadGraph {
   const nodes = new Map<string, Vec2>([[HQ_NODE, { x: 0, z: 0 }]]);
   const edges = new Set<string>();
   const link = (a: string, b: string): void => {
@@ -47,6 +47,17 @@ export function roadGraph(plan: Pick<TownPlan, 'roads'>): RoadGraph {
     nodes.set(yard, road.from);
     link(HQ_NODE, gate);
     link(gate, yard);
+  }
+  // The warehouse has a straight road to HQ too (drawn by the town decor): a yard at its front, a gate halfway.
+  const warehouse = plan.airfield?.warehouse;
+  if (warehouse) {
+    const { x, z } = warehouse.centre;
+    const dist = Math.hypot(x, z) || 1;
+    const front = { x: x - (x / dist) * warehouse.halfDepth, z: z - (z / dist) * warehouse.halfDepth };
+    nodes.set('gate:warehouse', { x: front.x / 2, z: front.z / 2 });
+    nodes.set('yard:warehouse', front);
+    link(HQ_NODE, 'gate:warehouse');
+    link('gate:warehouse', 'yard:warehouse');
   }
   return { nodes, edges };
 }
