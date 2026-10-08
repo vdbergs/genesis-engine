@@ -4,6 +4,7 @@
  */
 
 import { LocalBoard } from '../board/index.js';
+import { StaffLog } from '../staff/index.js';
 import { ticketLine } from '../board/owner.js';
 import { createFlightSchedule, type FlightSchedule } from '../board/flight.js';
 import { execFile } from 'node:child_process';
@@ -126,6 +127,10 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
           repo: githubRepo,
         })
       : new FakeGitHub();
+  // The staff board's log, beside the tickets. This process holds the run lock, so any
+  // session still 'working' was left by a Genesis that died: mark it stopped.
+  const staff = board ? new StaffLog({ db: board.database }) : undefined;
+  staff?.markAbandoned();
 
   // Factory store for canStartNewIssue checks
   const factoryStore = new FactoryStore({
@@ -246,6 +251,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             shouldPause: isClaudePaused,
             eventLog,
             activity,
+            staff,
             savings,
             gate,
             localWorktrees: local,

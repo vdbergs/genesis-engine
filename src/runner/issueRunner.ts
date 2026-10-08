@@ -42,7 +42,8 @@ import {
   type LadderState,
 } from '../escalation/ladder.js';
 import { runWorker, type RunWorkerParams, type WorkerResult } from '../roles/worker.js';
-import { reviewDiff, critique } from '../roles/review.js';
+import { reviewDiff, critique, getEffectiveRole, type Verdict } from '../roles/review.js';
+import { verdictText, type StaffRecorder, type StaffRole, type StaffStarter } from '../staff/index.js';
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
 import { trimNotes } from '../needs-you/trim.js';
 import type { NotifyFunction } from '../needs-you/types.js';
@@ -83,7 +84,14 @@ export interface RunIssueParams {
   /** Allow-listed command the worker runs to verify its change. */
   testCommand?: string;
   /** Writes the plan in a read-only session that can open files; see runAgentPlanner. */
-  planWriter?: (args: { system: string; prompt: string; worktree: string; writer: RoleAssignment }) => Promise<string>;
+  planWriter?: (args: {
+    system: string;
+    prompt: string;
+    worktree: string;
+    writer: RoleAssignment;
+    /** The planner's staff board session, to record what it reads and says. */
+    staff?: StaffRecorder;
+  }) => Promise<string>;
   /** Write and review a plan before the first worker round (config `plan_review`). */
   planReview?: { maxRounds: number };
   baseBranch?: string;
@@ -99,6 +107,11 @@ export interface RunIssueParams {
   worker?: WorkerFn;
   /** Event log for recording verdicts and escalations. */
   eventLog?: { record(event: Event): void };
+  /**
+   * The staff board (src/staff): a session per planner, plan reviewer, worker round,
+   * reviewer and critic call, so the owner can watch each agent work. Absent: not recorded.
+   */
+  staff?: StaffStarter;
   /** Factory ID for event logging. */
   factory?: string;
   /** Sets size and risk for the ticket; defaults to the rules only. */
@@ -306,6 +319,31 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     eventLog?.record({ kind: 'run_progress', factory, issue: issue.number, stage, ...extra, timestamp: Date.now() });
   };
 
+  /** Start a staff board session for this issue; undefined without a staff log. */
+  const startStaff = (role: StaffRole, model: string, round = 1): StaffRecorder | undefined =>
+    params.staff?.start({ issue: issue.number, title: issue.title, role, model, round });
+
+  /** Close a staff session on a thrown error (the error itself is handled by the caller). */
+  const failStaff = (session: StaffRecorder | undefined, error: unknown): void => {
+    session?.line('status', `Error: ${errorText(error)}`);
+    session?.end('failed', 'error');
+  };
+
+  /** Run one review call (reviewer or critic) in its own staff session, ending with the verdict. */
+  const judged = async (role: StaffRole, model: string, status: string, call: () => Promise<Verdict>): Promise<Verdict> => {
+    const session = startStaff(role, model);
+    session?.line('status', status);
+    try {
+      const verdict = await call();
+      session?.line('verdict', verdictText(verdict.verdict, verdict.notes));
+      session?.end('done', verdict.verdict);
+      return verdict;
+    } catch (error) {
+      failStaff(session, error);
+      throw error;
+    }
+  };
+
   /** Post a rejection comment on the PR if it exists. */
   const postRejectionComment = async (reason: string, notes: string[]): Promise<void> => {
     if (!prNumber) return;
@@ -340,6 +378,10 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       if (planReview && planNote === undefined) {
         // A failed plan step (model error) must not fail the issue: go ahead without a plan.
         planNote = '';
+        // One planner session per plan written, one plan reviewer session per verdict.
+        let writerSession: StaffRecorder | undefined;
+        let checkerSession: StaffRecorder | undefined;
+        const planReviewerModel = (config.roles.plan_reviewer ?? config.roles.reviewer).model;
         const planned = await planIssue({
           issue,
           provider,
@@ -349,12 +391,36 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
           maxRounds: planReview.maxRounds,
           ...(planWriter && {
             write: (system: string, prompt: string) =>
-              planWriter({ system, prompt, worktree: worktree.path, writer: { model: assignment.model, effort: assignment.effort } }),
+              planWriter({
+                system,
+                prompt,
+                worktree: worktree.path,
+                writer: { model: assignment.model, effort: assignment.effort },
+                staff: writerSession,
+              }),
           }),
-          onStage: (stage) => setStateLabel(github, issue.number, stage === 'writing' ? STATE_LABELS.planning : STATE_LABELS.planReview),
-          onVerdict: ({ verdict }) =>
-            recordVerdict('plan_reviewer', (config.roles.plan_reviewer ?? config.roles.reviewer).model, verdict.verdict, verdict.notes, ladderState.rungIndex),
+          onStage: (stage) => {
+            if (stage === 'writing') {
+              writerSession = startStaff('planner', assignment.model);
+              writerSession?.line('status', `Writing the plan for #${issue.number}`);
+            } else {
+              // The plan is written (ending again is a no-op when the planner session ended it).
+              writerSession?.end('done', 'plan written');
+              writerSession = undefined;
+              checkerSession = startStaff('plan_reviewer', planReviewerModel);
+              checkerSession?.line('status', 'Checking the plan');
+            }
+            return setStateLabel(github, issue.number, stage === 'writing' ? STATE_LABELS.planning : STATE_LABELS.planReview);
+          },
+          onVerdict: ({ verdict }) => {
+            checkerSession?.line('verdict', verdictText(verdict.verdict, verdict.notes));
+            checkerSession?.end('done', verdict.verdict);
+            checkerSession = undefined;
+            recordVerdict('plan_reviewer', planReviewerModel, verdict.verdict, verdict.notes, ladderState.rungIndex);
+          },
         }).catch((error: unknown) => {
+          failStaff(writerSession, error);
+          failStaff(checkerSession, error);
           console.warn(`Issue #${issue.number}: plan step failed, going ahead without a plan: ${errorText(error)}`);
           return null;
         });
@@ -363,7 +429,10 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       await setStateLabel(github, issue.number, STATE_LABELS.working);
       recordProgress('worker_round', { round, model: assignment.model });
 
+      const workerSession = startStaff('worker', assignment.model, round);
+      workerSession?.line('status', `Started round ${round} on ${assignment.model}`);
       const workerResult = await worker({
+        staff: workerSession,
         issue,
         worktree: worktree.path,
         provider,
@@ -374,7 +443,12 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         toolsConfig: config.tools,
         turnLimit: STUCK_TURN_THRESHOLD,
         testCommand,
+      }).catch((error: unknown) => {
+        failStaff(workerSession, error);
+        throw error;
       });
+      // The Agent SDK worker ends its session itself; this covers the tool-loop worker.
+      workerSession?.end(...workerStaffEnd(workerResult));
 
       if (workerResult.outcome === 'stopped') {
         return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} worker stopped` };
@@ -452,7 +526,12 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       await setStateLabel(github, issue.number, STATE_LABELS.review);
 
-      const reviewVerdict = await reviewDiff(issue, diff, provider, config, tier, rejectionNotes);
+      const reviewVerdict = await judged(
+        'reviewer',
+        getEffectiveRole(config, 'reviewer', tier).model,
+        `Reviewing the diff for #${issue.number} (round ${round})`,
+        () => reviewDiff(issue, diff, provider, config, tier, rejectionNotes),
+      );
       recordVerdict('reviewer', config.roles.reviewer.model, reviewVerdict.verdict, reviewVerdict.notes, ladderState.rungIndex);
       if (reviewVerdict.verdict === 'reject') {
         const notes = prefixNotes('Reviewer', reviewVerdict.notes);
@@ -462,7 +541,12 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
       }
 
       await setStateLabel(github, issue.number, STATE_LABELS.critic);
-      const criticVerdict = await critique(issue, diff, workerResult.testOutput ?? '', provider, config, tier, rejectionNotes);
+      const criticVerdict = await judged(
+        'critic',
+        getEffectiveRole(config, 'critic', tier).model,
+        `Checking the diff and test results for #${issue.number} (round ${round})`,
+        () => critique(issue, diff, workerResult.testOutput ?? '', provider, config, tier, rejectionNotes),
+      );
       recordVerdict('critic', config.tiers[tier]?.critic?.model ?? config.roles.critic.model, criticVerdict.verdict, criticVerdict.notes, ladderState.rungIndex);
       if (criticVerdict.verdict === 'reject') {
         const notes = prefixNotes('Critic', criticVerdict.notes);
@@ -580,6 +664,20 @@ async function setStateLabel(github: GitHubClient, issueNumber: number, label: s
 async function clearStateLabels(github: GitHubClient, issueNumber: number): Promise<void> {
   for (const label of Object.values(STATE_LABELS)) {
     await github.removeLabel(issueNumber, label);
+  }
+}
+
+/** How a worker round's staff session ends, by the round's outcome. */
+function workerStaffEnd(result: WorkerResult): Parameters<StaffRecorder['end']> {
+  switch (result.outcome) {
+    case 'done':
+      return ['done', 'tests passed'];
+    case 'turn_limit':
+      return ['failed', 'turn limit'];
+    case 'stopped':
+      return ['stopped', 'stopped'];
+    default:
+      return ['failed', 'error'];
   }
 }
 

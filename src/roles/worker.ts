@@ -14,6 +14,7 @@ import { clampClaudeEffort, type ModelProvider, ProviderError } from '../provide
 import type { GitHubIssue } from '../github/types.js';
 import { createToolDefinitions, executeTool, ToolError, verifyToolsConfig } from '../tools/index.js';
 import type { ToolsConfig } from '../config/types.js';
+import type { StaffRecorder } from '../staff/index.js';
 
 /** Parameters for running a worker. */
 export interface RunWorkerParams {
@@ -29,6 +30,8 @@ export interface RunWorkerParams {
   testCommand?: string;
   /** Called on every turn or message, so a watcher can tell a working agent from a stuck one. */
   onActivity?: () => void;
+  /** The staff board session for this round; the Agent SDK worker records into it. */
+  staff?: StaffRecorder;
 }
 
 /** Outcome of a worker run. */

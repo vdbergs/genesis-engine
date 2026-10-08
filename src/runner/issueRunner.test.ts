@@ -22,6 +22,8 @@ import type { ModelRequest, ModelResponse } from '../providers/types.js';
 import { branchForIssue, type CreatedWorktree } from '../git/worktrees.js';
 import type { Event } from '../events/types.js';
 import type { GenesisConfig } from '../config/types.js';
+import { DatabaseSync } from 'node:sqlite';
+import { StaffLog } from '../staff/index.js';
 import { changedFiles, runIssue, runUiCheck, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
 
 /** Test config matching the role-assignment defaults. */
@@ -842,6 +844,98 @@ describe('runIssue', () => {
     expect(result.outcome).toBe('merged');
     const pr = fixture.github.getPullRequest(result.prNumber!);
     expect(pr.title).toBe('Genesis: work on #1 (round 1)');
+  });
+});
+
+describe('runIssue on the staff board', () => {
+  const lines = (staff: StaffLog, id: string): Array<[string, string]> => staff.detail(id)!.lines.map((l) => [l.kind, l.text]);
+
+  it('records a session per worker round, reviewer and critic, ending with their verdicts', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([
+      workerDone(),
+      verdict('approve'),
+      verdict('reject', ['Add a test', 'Name it clearly']),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:') });
+
+    expect((await fixture.run({ staff })).outcome).toBe('merged');
+
+    const view = staff.view();
+    expect(view.working).toEqual([]);
+    // Newest first: round 2's critic, reviewer and worker, then round 1's.
+    expect(view.recent.map((m) => [m.role, m.round, m.status, m.outcome])).toEqual([
+      ['critic', 1, 'done', 'approve'],
+      ['reviewer', 1, 'done', 'approve'],
+      ['worker', 2, 'done', 'tests passed'],
+      ['critic', 1, 'done', 'reject'],
+      ['reviewer', 1, 'done', 'approve'],
+      ['worker', 1, 'done', 'tests passed'],
+    ]);
+    expect(view.recent.every((m) => m.issue === 1 && m.title === 'Fix issue')).toBe(true);
+    expect(view.recent.filter((m) => m.role !== 'worker').every((m) => m.model === 'sonnet')).toBe(true);
+    const [, , worker2, critic1, reviewer1, worker1] = view.recent;
+    expect(worker1!.model).toBe('muse');
+    expect(lines(staff, worker1!.id)).toEqual([['status', 'Started round 1 on muse']]);
+    expect(lines(staff, worker2!.id)[0]).toEqual(['status', 'Started round 2 on muse']);
+    expect(lines(staff, reviewer1!.id)).toEqual([
+      ['status', 'Reviewing the diff for #1 (round 1)'],
+      ['verdict', 'Approved'],
+    ]);
+    expect(lines(staff, critic1!.id)).toEqual([
+      ['status', 'Checking the diff and test results for #1 (round 1)'],
+      ['verdict', 'Rejected\n- Add a test\n- Name it clearly'],
+    ]);
+  });
+
+  it('records the planner and the plan reviewer, and hands the planner session to the plan writer', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('reject', ['Name the files']), verdict('approve'), workerDone(), verdict('approve'), verdict('approve')]);
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:') });
+    let plans = 0;
+
+    const result = await fixture.run({
+      staff,
+      planReview: { maxRounds: 2 },
+      planWriter: async ({ staff: session }) => {
+        plans += 1;
+        session?.line('tool', 'Read: src/a.ts');
+        session?.end('done', 'plan written');
+        return `PLAN ${plans}`;
+      },
+    });
+
+    expect(result.outcome).toBe('merged');
+    const sessions = staff.view().recent.reverse();
+    expect(sessions.slice(0, 4).map((m) => [m.role, m.model, m.outcome])).toEqual([
+      ['planner', 'muse', 'plan written'],
+      ['plan_reviewer', 'sonnet', 'reject'],
+      ['planner', 'muse', 'plan written'],
+      ['plan_reviewer', 'sonnet', 'approve'],
+    ]);
+    expect(lines(staff, sessions[0]!.id)).toEqual([
+      ['status', 'Writing the plan for #1'],
+      ['tool', 'Read: src/a.ts'],
+    ]);
+    expect(lines(staff, sessions[1]!.id)).toEqual([
+      ['status', 'Checking the plan'],
+      ['verdict', 'Rejected\n- Name the files'],
+    ]);
+  });
+
+  it('ends a reviewer session as failed when the review call throws', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone()]);
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:') });
+
+    await expect(fixture.run({ staff })).rejects.toThrow();
+
+    const reviewer = staff.view().recent.find((m) => m.role === 'reviewer')!;
+    expect(reviewer).toMatchObject({ status: 'failed', outcome: 'error' });
+    expect(lines(staff, reviewer.id).at(-1)![1]).toMatch(/^Error: /);
   });
 });
 

@@ -11,6 +11,7 @@ import { guardToolUse, PLANNER_TOOLS, runAgentPlanner, runAgentWorker, WORKER_TO
 import type { AgentQuery, ClaudeAgentConfig } from '../providers/claude-agent.js';
 import type { GitHubIssue } from '../github/types.js';
 import type { ToolsConfig } from '../config/types.js';
+import type { StaffRecorder } from '../staff/index.js';
 
 const dirs: string[] = [];
 
@@ -320,6 +321,119 @@ describe('runAgentWorker', () => {
     await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query });
     expect(verdicts[0]).toMatchObject({ behavior: 'allow' });
     expect(verdicts[1]).toMatchObject({ behavior: 'deny' });
+  });
+});
+
+/** A staff session that keeps what it is told, in order. */
+function fakeStaff(): StaffRecorder & { lines: Array<[string, string]>; progressed: unknown[]; ended: unknown[] } {
+  const lines: Array<[string, string]> = [];
+  const progressed: unknown[] = [];
+  const ended: unknown[] = [];
+  return {
+    lines,
+    progressed,
+    ended,
+    line: (kind, text) => lines.push([kind, text]),
+    progress: (update) => progressed.push(update),
+    end: (status, outcome) => ended.push([status, outcome]),
+  };
+}
+
+function talking(id: string, content: unknown[]): SDKMessage {
+  return { type: 'assistant', session_id: 's1', parent_tool_use_id: null, message: { id, content } } as unknown as SDKMessage;
+}
+
+describe('runAgentWorker on the staff board', () => {
+  beforeEach(() => {
+    vi.stubEnv('ANTHROPIC_BASE_URL', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('records what the agent says and does, its turns and tokens, the test run, and ends with tests passed', async () => {
+    const worktree = worktreeWithTest(1);
+    const { query } = scripted((_call, index) => {
+      if (index === 1) {
+        writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ name: 'wt', scripts: { test: 'node -e "process.exit(0)"' } }));
+        return [talking('m2', [{ type: 'text', text: 'Fixed it.' }]), success()];
+      }
+      return [
+        talking('m1', [
+          { type: 'text', text: 'Looking at the code.' },
+          { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: path.join(worktree, 'src', 'a.ts') } },
+        ]),
+        {
+          type: 'user',
+          session_id: 's1',
+          parent_tool_use_id: null,
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'export const a = 1;' }] },
+        } as unknown as SDKMessage,
+        success(),
+      ];
+    });
+    const staff = fakeStaff();
+
+    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, staff });
+
+    expect(result.outcome).toBe('done');
+    expect(staff.lines.map(([kind]) => kind)).toEqual(['say', 'tool', 'output', 'test', 'say', 'test']);
+    expect(staff.lines[1]).toEqual(['tool', 'Read: src/a.ts']);
+    expect(staff.lines[2]).toEqual(['output', 'export const a = 1;']);
+    expect(staff.lines[3]![1]).toMatch(/^Tests failed/);
+    expect(staff.lines[5]![1]).toMatch(/^Tests passed/);
+    expect(staff.progressed).toContainEqual({ turns: 1 });
+    expect(staff.progressed.at(-1)).toEqual({ turns: 2, tokens: { input: 200, output: 40 } });
+    expect(staff.ended).toEqual([['done', 'tests passed']]);
+  });
+
+  it('ends with turn limit, stopped or error, with a status line', async () => {
+    const turnLimit = fakeStaff();
+    await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig,
+      toolsConfig,
+      staff: turnLimit,
+      query: scripted(() => [assistant('a'), { type: 'result', subtype: 'error_max_turns', is_error: true, errors: [], usage: {} } as unknown as SDKMessage]).query,
+    });
+    expect(turnLimit.lines.at(-1)).toEqual(['status', 'Turn limit reached']);
+    expect(turnLimit.ended).toEqual([['failed', 'turn limit']]);
+
+    const stopped = fakeStaff();
+    await runAgentWorker({ issue, worktree: worktreeWithTest(0), config, roleConfig, toolsConfig, staff: stopped, stop: AbortSignal.abort(), query: scripted(() => []).query });
+    expect(stopped.lines).toEqual([['status', 'Stopped']]);
+    expect(stopped.ended).toEqual([['stopped', 'stopped']]);
+
+    const failed = fakeStaff();
+    const query: AgentQuery = () =>
+      (async function* () {
+        yield assistant('m1');
+        throw new Error('Claude Code process exited with code 1');
+      })();
+    await runAgentWorker({ issue, worktree: worktreeWithTest(0), config, roleConfig, toolsConfig, staff: failed, query });
+    expect(failed.lines).toEqual([['status', 'Error: Claude Code process exited with code 1']]);
+    expect(failed.ended).toEqual([['failed', 'error']]);
+  });
+
+  it('records the plan writer and ends with plan written, or error when it fails', async () => {
+    const staff = fakeStaff();
+    const { query } = scripted(() => [
+      talking('m1', [{ type: 'tool_use', id: 't1', name: 'Grep', input: { pattern: 'runIssue', path: 'src' } }]),
+      { ...(success() as object), result: 'PLAN' } as unknown as SDKMessage,
+    ]);
+    await runAgentPlanner({ worktree: tempDir(), config, roleConfig: { model: 'sonnet' }, system: 'S', prompt: 'P', query, staff });
+    expect(staff.lines).toEqual([['tool', 'Grep: "runIssue" in src']]);
+    expect(staff.progressed).toEqual([{ turns: 1 }, { tokens: { input: 100, output: 20 } }]);
+    expect(staff.ended).toEqual([['done', 'plan written']]);
+
+    const failed = fakeStaff();
+    await expect(
+      runAgentPlanner({ worktree: tempDir(), config, roleConfig: { model: 'sonnet' }, system: 'S', prompt: 'P', query: scripted(() => [assistant('m1')]).query, staff: failed }),
+    ).rejects.toThrow();
+    expect(failed.ended).toEqual([['failed', 'error']]);
+    expect(failed.lines[0]![1]).toMatch(/^Error: /);
   });
 });
 

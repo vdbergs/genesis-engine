@@ -29,6 +29,7 @@ import { runAgentPlanner, runAgentWorker } from '../roles/agentWorker.js';
 import { plannerMaxTurns } from '../roles/plan.js';
 import { runWorker } from '../roles/worker.js';
 import { runIssue, STATE_LABELS, type IssueWorkspace, type RunIssueParams, type WorkerFn } from '../runner/issueRunner.js';
+import type { StaffStarter } from '../staff/index.js';
 import type { IssueRunner, Outcome } from './loop.js';
 
 /** Labels that mean Genesis is working an issue; cleared when a run ends without a result. */
@@ -102,7 +103,7 @@ export function chooseWorker(config: GenesisConfig, gate?: HeadroomGate): Worker
 export function choosePlanWriter(config: GenesisConfig):RunIssueParams['planWriter'] {
   if (config.claude_auth === 'api_key') return undefined;
   const models = claudeModels(config);
-  return async ({ system, prompt, worktree, writer }) => {
+  return async ({ system, prompt, worktree, writer, staff }) => {
     if (config.models[writer.model]?.provider !== 'claude') {
       throw new Error(`plan writer ${writer.model} is not a Claude model`);
     }
@@ -112,6 +113,7 @@ export function choosePlanWriter(config: GenesisConfig):RunIssueParams['planWrit
       prompt,
       roleConfig: writer,
       maxTurns: plannerMaxTurns(config),
+      staff,
       config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
     });
   };
@@ -145,6 +147,8 @@ export interface RealIssueRunnerOptions {
    * stuck agents. Entries are removed when the run ends.
    */
   activity?: Map<number, number>;
+  /** The staff board's log (local tracker): a session per agent, for the web view. */
+  staff?: StaffStarter;
   run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
   /** Branch checked out in the main checkout; defaults to asking git. */
   mainBranch?: () => Promise<string>;
@@ -215,6 +219,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         worker: activity ? (params) => worker({ ...params, onActivity: touch }) : worker,
         factory: factoryId,
         eventLog: options.eventLog,
+        staff: options.staff,
         triage,
         routing,
         passFail,
