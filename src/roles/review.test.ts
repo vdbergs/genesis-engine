@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { critique, MAX_DIFF_LENGTH, reviewDiff } from './review.js';
+import {
+  critique,
+  CRITIC_SYSTEM_PROMPT,
+  MAX_DIFF_LENGTH,
+  MAX_TEST_OUTPUT_LENGTH,
+  parseVerdict,
+  REVIEWER_SYSTEM_PROMPT,
+  reviewDiff,
+} from './review.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import type { GenesisConfig } from '../config/types.js';
 import { testConfig } from '../config/test-config.js';
@@ -27,6 +35,7 @@ describe('reviewDiff', () => {
     expect(verdict).toEqual({
       verdict: 'approve',
       notes: ['Code looks good'],
+      followups: [],
     });
   });
 
@@ -47,6 +56,7 @@ describe('reviewDiff', () => {
     expect(verdict).toEqual({
       verdict: 'reject',
       notes: ['Missing error handling', 'Performance issue'],
+      followups: [],
     });
   });
 
@@ -67,6 +77,7 @@ describe('reviewDiff', () => {
     expect(verdict).toEqual({
       verdict: 'reject',
       notes: ['SQL injection risk'],
+      followups: [],
       risk: ['security'],
     });
   });
@@ -91,6 +102,7 @@ describe('reviewDiff', () => {
     expect(verdict).toEqual({
       verdict: 'approve',
       notes: ['Fixed on retry'],
+      followups: [],
     });
     expect(provider.requests).toHaveLength(2);
   });
@@ -115,6 +127,7 @@ describe('reviewDiff', () => {
     expect(verdict).toEqual({
       verdict: 'reject',
       notes: ['Reviewer returned malformed verdict (invalid JSON after retry)'],
+      followups: [],
     });
   });
 
@@ -233,6 +246,7 @@ describe('critique', () => {
     expect(verdict).toEqual({
       verdict: 'approve',
       notes: ['Tests pass', 'Meets requirements'],
+      followups: [],
     });
   });
 
@@ -254,6 +268,7 @@ describe('critique', () => {
     expect(verdict).toEqual({
       verdict: 'reject',
       notes: ['Test failure: expected 5 got 3', 'Not meeting issue requirement X'],
+      followups: [],
     });
   });
 
@@ -278,6 +293,7 @@ describe('critique', () => {
     expect(verdict).toEqual({
       verdict: 'approve',
       notes: ['Retry worked'],
+      followups: [],
     });
     expect(provider.requests).toHaveLength(2);
   });
@@ -303,6 +319,7 @@ describe('critique', () => {
     expect(verdict).toEqual({
       verdict: 'reject',
       notes: ['Critic returned malformed verdict (invalid JSON after retry)'],
+      followups: [],
     });
   });
 
@@ -391,5 +408,80 @@ describe('critique', () => {
     expect(prompt).toContain('Detailed requirements here');
     expect(prompt).toContain('test output here');
     expect(prompt).toContain('Add feature');
+  });
+});
+
+describe('parseVerdict', () => {
+  it('reads followups', () => {
+    expect(parseVerdict('{"verdict": "approve", "notes": [], "followups": ["rename x", 3]}')).toEqual({
+      verdict: 'approve',
+      notes: [],
+      followups: ['rename x'],
+    });
+  });
+
+  it('treats a reply without followups as having none', () => {
+    expect(parseVerdict('{"verdict": "reject", "notes": ["off-by-one in pager"]}')).toEqual({
+      verdict: 'reject',
+      notes: ['off-by-one in pager'],
+      followups: [],
+    });
+  });
+
+  it('turns a reject without notes into an approve, keeping the followups', () => {
+    expect(parseVerdict('{"verdict": "reject", "notes": [], "followups": ["add a doc comment"]}')).toEqual({
+      verdict: 'approve',
+      notes: [],
+      followups: ['add a doc comment'],
+    });
+  });
+});
+
+describe('review prompts', () => {
+  const issue = { number: 3, title: 'Pager', body: 'Acceptance: page 2 shows items 11-20', labels: [], state: 'open' as const };
+
+  it('both system prompts carry the blocking bar and the followups format', () => {
+    for (const prompt of [REVIEWER_SYSTEM_PROMPT, CRITIC_SYSTEM_PROMPT]) {
+      expect(prompt).toContain('Reject ONLY for');
+      expect(prompt).toContain('a missing test for an acceptance criterion');
+      expect(prompt).toContain('changes outside the ticket\'s scope');
+      expect(prompt).toContain('would a senior engineer merge this, with comments?');
+      expect(prompt).toContain('Never ask for evidence');
+      expect(prompt).toContain('"followups"');
+    }
+  });
+
+  it('gives the reviewer the blocking bar and the tail of the test output', async () => {
+    const provider = new FakeProvider([createFakeResponse({ text: '{"verdict": "approve", "notes": []}' })]);
+    const testOutput = 'EARLY-LINE\n' + 'x'.repeat(MAX_TEST_OUTPUT_LENGTH) + '\nTests 812 passed';
+    await reviewDiff(issue, 'diff', provider, createTestConfig(), 'silver', [], testOutput);
+    const [system, user] = provider.requests[0].messages!;
+    expect(system.content).toBe(REVIEWER_SYSTEM_PROMPT);
+    expect(user.content).toContain('Checks already run (all passed):');
+    expect(user.content).toContain('Tests 812 passed');
+    expect(user.content).not.toContain('EARLY-LINE');
+  });
+
+  it('leaves the checks section out when there is no test output', async () => {
+    const provider = new FakeProvider([createFakeResponse({ text: '{"verdict": "approve", "notes": []}' })]);
+    await reviewDiff(issue, 'diff', provider, createTestConfig());
+    expect(provider.requests[0].messages![1].content).not.toContain('Checks already run');
+  });
+
+  it('lists the reviewer\'s own open notes to check off', async () => {
+    const provider = new FakeProvider([createFakeResponse({ text: '{"verdict": "approve", "notes": []}' })]);
+    await reviewDiff(issue, 'diff', provider, createTestConfig(), 'silver', ['page 2 starts at item 12']);
+    const user = provider.requests[0].messages![1].content;
+    expect(user).toContain('Your blocking notes from the last round (check each: fixed or still open)');
+    expect(user).toContain('- page 2 starts at item 12');
+  });
+
+  it('gives the critic the test output and its open notes', async () => {
+    const provider = new FakeProvider([createFakeResponse({ text: '{"verdict": "approve", "notes": []}' })]);
+    await critique(issue, 'diff', 'Tests 812 passed', provider, createTestConfig(), 'silver', ['no test for page 2']);
+    const [system, user] = provider.requests[0].messages!;
+    expect(system.content).toBe(CRITIC_SYSTEM_PROMPT);
+    expect(user.content).toContain('Checks already run (all passed):\nTests 812 passed');
+    expect(user.content).toContain('- no test for page 2');
   });
 });

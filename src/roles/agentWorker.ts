@@ -33,7 +33,7 @@ import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
 import type { StaffRecorder } from '../staff/index.js';
 import { DEFAULT_PLANNER_MAX_TURNS } from './plan.js';
 import type { WorkerResult } from './worker.js';
-import { buildUserPrompt } from './worker.js';
+import { AMBIGUITY_RULE, buildUserPrompt, workerNotesSections } from './worker.js';
 
 /** Claude Code's built-in tools a worker may use. */
 export const WORKER_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'];
@@ -46,7 +46,10 @@ export interface RunAgentWorkerParams {
   config: ClaudeAgentConfig;
   roleConfig: RoleAssignment;
   rejectionNotes?: string[];
+  /** The plan (or handoff) for this ticket, shown under "Plan for this ticket". */
   handoffNote?: string;
+  /** Non-blocking follow-ups from the reviewers: optional, only if trivial. */
+  followups?: string[];
   /** Stop signal: honoured at the next turn boundary (finish the turn, then stop). */
   stop?: AbortSignal;
   toolsConfig?: ToolsConfig;
@@ -172,27 +175,21 @@ export function guardToolUse(
 }
 
 /** Build the system prompt appended for the worker session. */
-function buildSystemPrompt(rejectionNotes: string[], handoffNote?: string): string {
+function buildSystemPrompt(rejectionNotes: string[], handoffNote?: string, followups: string[] = []): string {
   const parts: string[] = [
-    'You are a software factory worker. Your job is to solve GitHub issues by writing code.',
+    'You are a software factory worker. Your job is to solve a ticket from the local board by writing code.',
     'Your working directory is a git worktree of the repository. Stay inside it: use relative paths.',
-    'Do not push, open pull requests or call GitHub; the orchestrator publishes your work.',
+    'Do not push, open pull requests or call GitHub; the orchestrator merges and publishes your work.',
     'You are the lead engineer. For research (where something is defined, who calls it, what an API expects), '
       + 'launch scout agents in parallel with the Agent tool rather than reading everything yourself; write the code yourself.',
     'When you are done making changes, stop; the tests will be run to verify your work.',
     'Before you stop, run quick, focused checks: `npx tsc --noEmit -p .`, `npx eslint <files you changed>` and the vitest '
       + 'files for the code you changed (`npx vitest run <paths>`). Do not run the whole suite or `npm run verify` yourself: '
       + 'it takes minutes, and the orchestrator runs it (and the browser tests for client/ changes) after you stop.',
-    'Change only what the issue needs: no reformatting or tidying of files you did not otherwise change.',
+    'Change only what the ticket needs: no reformatting or tidying of files you did not otherwise change.',
+    AMBIGUITY_RULE,
   ];
-  if (handoffNote) {
-    parts.push('', 'Previous session notes:', handoffNote);
-  }
-  if (rejectionNotes.length > 0) {
-    parts.push('', 'Previous rejection notes from reviewer/critic:');
-    rejectionNotes.forEach((note) => parts.push(`- ${note}`));
-    parts.push('', 'Address these issues in your changes.');
-  }
+  parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups));
   return parts.join('\n');
 }
 
@@ -253,6 +250,7 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
     roleConfig,
     rejectionNotes = [],
     handoffNote,
+    followups = [],
     stop,
     toolsConfig = defaultToolsConfig(),
     turnLimit = 40,
@@ -260,7 +258,7 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
   } = params;
   const runQuery = params.query ?? defaultAgentQuery;
   const modelId = resolveModelId(config, roleConfig.model);
-  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote);
+  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote, followups);
 
   let turns = 0;
   let sessionId: string | undefined;
