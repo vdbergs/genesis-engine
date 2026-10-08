@@ -130,5 +130,8 @@ describe('createFlightSchedule', () => {
     await first;
     expect(seen).toEqual(['shipped']);
     expect(schedule.nextDeparture()).toBeGreaterThan(Date.now());
+    expect(board.nextDeparture()).toBe(schedule.nextDeparture()); // the web view reads it from the board
+    schedule.stop();
+    expect(board.nextDeparture()).toBeNull();
   });
 });

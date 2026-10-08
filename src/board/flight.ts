@@ -156,6 +156,7 @@ export function createFlightSchedule(
   const flyNow = async (): Promise<Flight | null> => {
     if (flying) return null;
     next = now() + every;
+    options.board.setNextDeparture(next);
     flying = runFlight(options);
     try {
       const flight = await flying;
@@ -173,6 +174,7 @@ export function createFlightSchedule(
     start() {
       if (timer) return;
       next = now() + every;
+      options.board.setNextDeparture(next);
       timer = setInterval(() => void flyNow(), every);
     },
     flyNow,
@@ -180,6 +182,7 @@ export function createFlightSchedule(
     stop() {
       if (timer) clearInterval(timer);
       timer = null;
+      options.board.setNextDeparture(null);
     },
   };
 }

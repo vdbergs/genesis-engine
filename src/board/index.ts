@@ -284,6 +284,17 @@ export class LocalBoard implements GitHubClient {
 
   // ---- flights ----
 
+  /** When the next flight leaves (epoch ms), as the running schedule last set it; null when none is scheduled. */
+  nextDeparture(): number | null {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'next_departure'").get() as { value: string } | undefined;
+    return row ? Number(row.value) : null;
+  }
+
+  setNextDeparture(at: number | null): void {
+    if (at === null) this.db.prepare("DELETE FROM meta WHERE key = 'next_departure'").run();
+    else this.db.prepare("INSERT INTO meta (key, value) VALUES ('next_departure', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(at));
+  }
+
   /** Merged issues waiting for a flight: the warehouse. */
   warehouse(): BoardItem[] {
     return this.list('issue').filter((i) => boardColumn(i) === 'warehouse');
