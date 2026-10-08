@@ -200,6 +200,7 @@ const layaSchema = z.object({
   model: z.string({ error: 'local.laya.model must be a string' }).min(1, 'local.laya.model must be a non-empty string'),
   timeout_ms: positiveInt('local.laya.timeout_ms'),
   authoritative: z.boolean({ error: 'local.laya.authoritative must be true or false' }),
+  shadow: z.boolean({ error: 'local.laya.shadow must be true or false' }).default(false),
   roles: z
     .object({
       routing: z.boolean({ error: 'local.laya.roles.routing must be true or false' }),

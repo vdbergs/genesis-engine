@@ -19,6 +19,8 @@ import { StatusLineFileSource } from './usage/readings.js';
 import { FactoryStore } from './factory/store.js';
 import { EventLog } from './events/index.js';
 import { FactoryCommand } from './commands/factory.js';
+import { runLayaReport } from './commands/laya.js';
+import { defaultShadowDbPath } from './dispatcher/shadow.js';
 import { EventsCommand } from './commands/events.js';
 import { ApprovalsCommand } from './commands/approvals.js';
 import { OctokitGitHubClient } from './github/octokit.js';
@@ -332,6 +334,16 @@ async function main(): Promise<void> {
       process.stderr.write(`serve error: ${message}\n`);
       process.exitCode = 1;
     }
+    return;
+  }
+
+  if (args[0] === 'laya') {
+    if (args[1] !== 'report') {
+      process.stderr.write('usage: genesis laya report\n');
+      process.exitCode = 1;
+      return;
+    }
+    runLayaReport(defaultShadowDbPath(), (line) => process.stdout.write(`${line}\n`));
     return;
   }
 

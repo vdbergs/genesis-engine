@@ -274,6 +274,8 @@ export interface LayaConfig {
   timeout_ms: number;
   /** When true, Laya decides while it is up. When false, the rules decide and Laya is only logged. */
   authoritative: boolean;
+  /** When true, each triage also asks the cloud model via Headroom and saves both answers; informational only. */
+  shadow?: boolean;
   /** Routing and pass/fail decisions, each behind its own switch; both off by default. */
   roles?: { routing: boolean; pass_fail: boolean };
   thresholds: LayaThresholds;
