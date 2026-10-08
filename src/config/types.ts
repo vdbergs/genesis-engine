@@ -284,6 +284,10 @@ export interface LayaConfig {
   live_min_samples?: number;
   /** Routing and pass/fail decisions, each behind its own switch; both off by default. */
   roles?: { routing: boolean; pass_fail: boolean };
+  /** When Ollama is unreachable or a Laya call fails, the cloud model (via Headroom) decides; on by default. */
+  fallback?: { enabled: boolean };
+  /** Longest wait for the Ollama health probe, in ms; default 2000. The result is cached for 30 seconds. */
+  probe_timeout_ms?: number;
   thresholds: LayaThresholds;
 }
 

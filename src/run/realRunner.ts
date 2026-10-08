@@ -18,6 +18,7 @@ import { WorktreeManager } from '../git/worktrees.js';
 import type { SavingsRecorder } from '../savings/index.js';
 import { createClaudeBackends, createProvider, type ProviderBackends } from '../providers/registry.js';
 import { createTriage } from '../dispatcher/triage.js';
+import { createLayaFallbackFor } from '../dispatcher/fallback.js';
 import { routeIssue } from '../dispatcher/routing.js';
 import { checkPassFail } from '../dispatcher/passfail.js';
 import type { LayaDecisionLog } from '../dispatcher/laya-log.js';
@@ -169,10 +170,12 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
   const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config), options.savings, options.gate);
   const worker = options.worker ?? chooseWorker(config, options.gate);
   const run = options.run ?? runIssue;
-  const triage = createTriage(config);
+  const fallback = createLayaFallbackFor(config, { eventLog: options.eventLog, factory: factoryId });
+  const triage = createTriage(config, { fallback });
   // Each Laya role is built only when its switch is on, so with both off Laya is never called.
   const laya = config.local.laya;
-  const decider = laya && (laya.roles?.routing || laya.roles?.pass_fail) ? new LocalSystemOneProvider(laya) : undefined;
+  const decider =
+    laya && (laya.roles?.routing || laya.roles?.pass_fail) ? fallback.wrap(new LocalSystemOneProvider(laya)) : undefined;
   const routing =
     decider && laya?.roles?.routing
       ? (issue: GitHubIssue, startTier: TierName, log: LayaDecisionLog) =>

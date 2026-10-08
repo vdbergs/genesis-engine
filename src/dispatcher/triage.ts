@@ -10,6 +10,7 @@ import { LocalSystemOneProvider, type LayaDecider } from '../providers/local-sys
 import { createModelClient } from '../providers/client-factory.js';
 import { ProviderError } from '../providers/types.js';
 import { buildLayaReport } from '../commands/laya.js';
+import { createLayaFallbackFor, type LayaFallbackGuard } from './fallback.js';
 import { checkLiveGate, DEFAULT_LIVE_MIN_AGREEMENT, DEFAULT_LIVE_MIN_SAMPLES } from './live-gate.js';
 import { RuleClassifier, type IssueClassification, type IssueClassifier } from './classify.js';
 import {
@@ -138,6 +139,7 @@ async function liveOutcome(
       live.log.saveLive({
         ticketId: issue.number,
         decidedBy: result.decidedBy,
+        source: reason === null ? 'laya' : 'cloud-fallback',
         fallback: reason !== null,
         reason,
         size: result.size,
@@ -163,6 +165,9 @@ async function liveOutcome(
   }
 
   const reason = laya.status === 'unavailable' ? laya.reason : 'Laya is not configured';
+  if (settings.fallback?.enabled === false) {
+    throw new ProviderError('ProviderError', `Laya is unavailable and local.laya.fallback.enabled is false: ${reason}`);
+  }
   try {
     const cloud = await live.cloud.decide(ticketText(issue));
     return record(
@@ -235,6 +240,8 @@ function saveShadowRow(sink: ShadowSink, row: ShadowRow): void {
 export interface CreateTriageOptions {
   /** Where shadow rows are saved when `local.laya.shadow` is on. */
   shadowDbPath?: string;
+  /** Guards the Laya decider with the Ollama probe; build one per process and share it with routing and pass/fail. */
+  fallback?: LayaFallbackGuard;
 }
 
 /** Triage from the shipped config: Laya is asked when `local.laya` is set up. */
@@ -243,7 +250,10 @@ export function createTriage(config: GenesisConfig, options: CreateTriageOptions
     config.dispatcher.rules ?? { risk_keywords: [], risk_labels: [], small_keywords: [] },
   );
   const layaSettings = config.local.laya;
-  const laya = layaSettings ? { decider: new LocalSystemOneProvider(layaSettings), settings: layaSettings } : undefined;
+  const guard = options.fallback ?? createLayaFallbackFor(config);
+  const laya = layaSettings
+    ? { decider: guard.wrap(new LocalSystemOneProvider(layaSettings)), settings: layaSettings }
+    : undefined;
   const dbPath = options.shadowDbPath ?? defaultShadowDbPath();
   const live = layaSettings?.triage_mode === 'live' ? openLive(config, layaSettings, dbPath) : undefined;
   const shadow = layaSettings?.shadow === true && !live ? openShadow(config, layaSettings, dbPath) : undefined;

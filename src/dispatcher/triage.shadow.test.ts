@@ -169,6 +169,7 @@ describe('createTriage shadow wiring', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/api/tags')) return Response.json({ models: [] });
         urls.push(url);
         const question = JSON.parse(init.body as string) as LayaQuestion;
         return Response.json(
@@ -191,6 +192,7 @@ describe('createTriage shadow wiring', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/api/tags')) return Response.json({ models: [] });
         urls.push(url);
         if (url.includes('/v1/messages')) {
           return Response.json({ content: [{ type: 'text', text: '{"score":0.9,"risky":true}' }] });

@@ -52,6 +52,8 @@ export interface LiveRecord {
   fallback: boolean;
   /** Why Laya was passed over; null when Laya decided. */
   reason: string | null;
+  /** `laya` when Laya decided, `cloud-fallback` when anything else did. */
+  source?: 'laya' | 'cloud-fallback';
   size: Size;
   risky: boolean;
   createdAt?: string;
@@ -164,6 +166,10 @@ export class ShadowStore implements ShadowSink, LiveSink {
         created_at TEXT NOT NULL
       )
     `);
+    const liveColumns = this.db.prepare('PRAGMA table_info(laya_live)').all() as unknown as { name: string }[];
+    if (!liveColumns.some((column) => column.name === 'source')) {
+      this.db.exec(`ALTER TABLE laya_live ADD COLUMN source TEXT NOT NULL DEFAULT 'laya'`);
+    }
   }
 
   save(row: ShadowRow): void {
@@ -191,8 +197,8 @@ export class ShadowStore implements ShadowSink, LiveSink {
   saveLive(record: LiveRecord): void {
     this.db
       .prepare(
-        `INSERT INTO laya_live (ticket_id, decided_by, fallback, reason, size, risky, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO laya_live (ticket_id, decided_by, fallback, reason, size, risky, created_at, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         record.ticketId,
@@ -202,18 +208,20 @@ export class ShadowStore implements ShadowSink, LiveSink {
         record.size,
         Number(record.risky),
         record.createdAt ?? new Date().toISOString(),
+        record.source ?? (record.fallback ? 'cloud-fallback' : 'laya'),
       );
   }
 
   /** Live decisions in the order saved, fallbacks included. */
   liveDecisions(): LiveRecord[] {
     const found = this.db
-      .prepare('SELECT ticket_id, decided_by, fallback, reason, size, risky, created_at FROM laya_live ORDER BY id')
+      .prepare('SELECT ticket_id, decided_by, fallback, reason, source, size, risky, created_at FROM laya_live ORDER BY id')
       .all() as unknown as {
       ticket_id: number;
       decided_by: LiveRecord['decidedBy'];
       fallback: number;
       reason: string | null;
+      source: NonNullable<LiveRecord['source']>;
       size: Size;
       risky: number;
       created_at: string;
@@ -223,6 +231,7 @@ export class ShadowStore implements ShadowSink, LiveSink {
       decidedBy: row.decided_by,
       fallback: row.fallback === 1,
       reason: row.reason,
+      source: row.source,
       size: row.size,
       risky: row.risky === 1,
       createdAt: row.created_at,

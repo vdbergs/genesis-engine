@@ -1,0 +1,177 @@
+/**
+ * Tests for the Laya fallback: an unreachable Ollama sends triage to the cloud model through the Headroom
+ * proxy and tags the record, a healthy one never calls the cloud, events fire once per transition, and a
+ * disabled fallback fails clearly. Ollama, Laya and the cloud are faked through `fetch`.
+ */
+
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { testConfig } from '../config/test-config.js';
+import type { GenesisConfig } from '../config/types.js';
+import { FakeEventLog } from '../events/fake.js';
+import type { GitHubIssue } from '../github/types.js';
+import { createLayaFallbackFor, createOllamaProbe } from './fallback.js';
+import { ShadowStore, type ShadowRow } from './shadow.js';
+import { createTriage } from './triage.js';
+
+const issue: GitHubIssue = { number: 9, title: 'Fix the parser', body: 'Parser crashes', labels: [], state: 'open' };
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+function liveConfig(fallbackEnabled = true): GenesisConfig {
+  const config = testConfig();
+  config.local.laya = {
+    ...config.local.laya!,
+    triage_mode: 'live',
+    live_min_agreement: 0.9,
+    live_min_samples: 5,
+    fallback: { enabled: fallbackEnabled },
+    thresholds: { small_below: 0.3, large_at_or_above: 0.7, risk_at_or_above: 0.5 },
+  };
+  return config;
+}
+
+function seededDb(): string {
+  const dbPath = join(mkdtempSync(join(tmpdir(), 'laya-fallback-')), 'laya-shadow.db');
+  const store = new ShadowStore(dbPath);
+  for (let i = 0; i < 10; i += 1) {
+    const row: ShadowRow = {
+      ticketId: i + 1,
+      layaSize: 'small',
+      layaRisky: false,
+      layaLatencyMs: 10,
+      cloudSize: 'small',
+      cloudRisky: false,
+      cloudLatencyMs: 10,
+      cloudStatus: 'answered',
+      agreed: true,
+    };
+    store.save(row);
+  }
+  store.close();
+  return dbPath;
+}
+
+function readLive(dbPath: string) {
+  const store = new ShadowStore(dbPath);
+  try {
+    return store.liveDecisions();
+  } finally {
+    store.close();
+  }
+}
+
+/** Stubs `fetch`; `ollamaUp` flips the Ollama probe, and `cloudUrls` collects every cloud call. */
+function stubFetch(state: { ollamaUp: boolean }) {
+  const cloudUrls: string[] = [];
+  const probes: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith('/api/tags')) {
+        probes.push(target);
+        if (!state.ollamaUp) throw new TypeError('fetch failed');
+        return json({ models: [] });
+      }
+      if (target.includes('systemone')) {
+        const question = JSON.parse(String(init?.body)) as { kind: string };
+        return question.kind === 'score'
+          ? json({ kind: 'score', score: 0.9, probability: 0.9 })
+          : json({ kind: 'noul', probability: 0.8 });
+      }
+      cloudUrls.push(target);
+      return json({ content: [{ type: 'text', text: '{"score": 0.1, "risky": false}' }] });
+    }),
+  );
+  return { cloudUrls, probes };
+}
+
+const phases = (events: FakeEventLog) =>
+  events
+    .getEvents()
+    .filter((e) => e.kind === 'laya_fallback')
+    .map((e) => (e as { phase: string }).phase);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('Laya fallback', () => {
+  it('answers from the cloud through the Headroom proxy, tagged cloud-fallback, when Ollama is unreachable', async () => {
+    const config = liveConfig();
+    const dbPath = seededDb();
+    const { cloudUrls } = stubFetch({ ollamaUp: false });
+
+    const result = await createTriage(config, { shadowDbPath: dbPath })(issue);
+
+    expect(result).toMatchObject({ size: 'small', risky: false, decidedBy: 'cloud' });
+    expect(cloudUrls).toHaveLength(1);
+    expect(cloudUrls[0]!.startsWith(config.compression.proxy)).toBe(true);
+    const live = readLive(dbPath);
+    expect(live[0]).toMatchObject({ source: 'cloud-fallback', fallback: true });
+    expect(live[0]!.reason).toMatch(/unreachable/i);
+  });
+
+  it('makes no cloud call and tags laya when Ollama is healthy', async () => {
+    const dbPath = seededDb();
+    const { cloudUrls } = stubFetch({ ollamaUp: true });
+
+    const result = await createTriage(liveConfig(), { shadowDbPath: dbPath })(issue);
+
+    expect(result).toMatchObject({ decidedBy: 'laya' });
+    expect(cloudUrls).toEqual([]);
+    expect(readLive(dbPath)[0]).toMatchObject({ source: 'laya', fallback: false, reason: null });
+  });
+
+  it('emits one started event on the first failure and one recovered event when the probe passes again', async () => {
+    const config = liveConfig();
+    const dbPath = seededDb();
+    const state = { ollamaUp: false };
+    stubFetch(state);
+    let clock = 0;
+    const events = new FakeEventLog();
+    const probe = createOllamaProbe({ url: config.local.ollama, now: () => clock });
+    const fallback = createLayaFallbackFor(config, { eventLog: events, factory: 'f1', probe });
+    const triage = createTriage(config, { shadowDbPath: dbPath, fallback });
+
+    await triage(issue);
+    await triage(issue);
+    await triage(issue);
+    expect(phases(events)).toEqual(['started']);
+    expect(events.getEvents()[0]).toMatchObject({ factory: 'f1', reason: expect.stringMatching(/unreachable/i) });
+
+    state.ollamaUp = true;
+    clock += 31_000;
+    await triage(issue);
+    await triage(issue);
+    expect(phases(events)).toEqual(['started', 'recovered']);
+  });
+
+  it('caches the probe for 30 seconds', async () => {
+    const { probes } = stubFetch({ ollamaUp: true });
+    let clock = 0;
+    const probe = createOllamaProbe({ url: 'http://127.0.0.1:11434', now: () => clock });
+
+    await Promise.all([probe.check(), probe.check()]);
+    clock += 29_000;
+    await probe.check();
+    expect(probes).toHaveLength(1);
+
+    clock += 2_000;
+    await probe.check();
+    expect(probes).toHaveLength(2);
+  });
+
+  it('raises a clear error and makes no cloud call when the fallback is disabled', async () => {
+    const dbPath = seededDb();
+    const { cloudUrls } = stubFetch({ ollamaUp: false });
+
+    await expect(createTriage(liveConfig(false), { shadowDbPath: dbPath })(issue)).rejects.toThrow(
+      /fallback\.enabled is false/,
+    );
+    expect(cloudUrls).toEqual([]);
+  });
+});

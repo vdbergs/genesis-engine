@@ -448,6 +448,7 @@ describe('runIssue', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string | URL, init?: RequestInit) => {
+        if (String(url).endsWith('/api/tags')) return new Response(JSON.stringify({ models: [] }), { status: 200 });
         urls.push(String(url));
         const kind = (JSON.parse(String(init?.body)) as { kind: string }).kind;
         return new Response(

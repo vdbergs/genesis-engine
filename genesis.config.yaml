@@ -35,6 +35,8 @@ local:
     # shadow (default): the cloud model's triage counts. live: Laya's counts, the cloud is the fallback.
     # Switch with `genesis laya mode live`; it is refused until the shadow report clears the two limits below.
     triage_mode: shadow
+    # When Ollama is unreachable or a Laya call fails, the cloud model (via Headroom) decides. A probe is cached 30s.
+    fallback: { enabled: true }
     live_min_agreement: 0.9  # triage agreement needed before live
     live_min_samples: 50     # triage samples needed before live
     thresholds:

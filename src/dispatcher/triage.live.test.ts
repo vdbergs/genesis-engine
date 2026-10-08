@@ -70,6 +70,7 @@ function stubFetch(laya: (init: RequestInit) => Promise<Response>, cloud: (url: 
     vi.fn(async (url: string | URL, init?: RequestInit) => {
       const target = String(url);
       if (target.includes('/v1/systemone')) return laya(init ?? {});
+      if (target.endsWith('/api/tags')) return json({ models: [] });
       cloudUrls.push(target);
       return cloud(target);
     }),

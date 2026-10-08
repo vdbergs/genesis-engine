@@ -201,6 +201,15 @@ export interface LayaDecisionEvent {
   timestamp: number;
 }
 
+/** Laya fell back to the cloud model (`started`, with the reason) or came back (`recovered`). */
+export interface LayaFallbackEvent {
+  kind: 'laya_fallback';
+  factory: string;
+  phase: 'started' | 'recovered';
+  reason?: string;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -218,4 +227,5 @@ export type Event =
   | RunScheduledEvent
   | FlightEvent
   | DispatchDecisionEvent
-  | LayaDecisionEvent;
+  | LayaDecisionEvent
+  | LayaFallbackEvent;
