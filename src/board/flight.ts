@@ -47,14 +47,16 @@ function tail(text: string, max = 4000): string {
   return text.length > max ? `...${text.slice(-max)}` : text;
 }
 
-/** Fly once: verify the current `main` and push it to GitHub, or ground the flight. */
-export async function runFlight(options: FlightOptions): Promise<Flight> {
+/** Fly once: verify the current `main` and push it to GitHub, or ground the flight. Null when there is no cargo: the slot is skipped. */
+export async function runFlight(options: FlightOptions): Promise<Flight | null> {
   const { board, repoRoot } = options;
   const remote = options.remote ?? 'origin';
   const branch = options.branch ?? 'main';
   const git = options.git ?? defaultGit;
   const log = options.log ?? console.log;
   const verifyCommand = options.verifyCommand === undefined ? 'verify' : options.verifyCommand;
+
+  if (board.awaitingSync().length === 0) return null;
 
   if (options.snapshotDir) {
     try {
@@ -81,10 +83,10 @@ export async function runFlight(options: FlightOptions): Promise<Flight> {
   if (remoteSha === sha) {
     // GitHub already has this commit; anything in the warehouse went with an earlier push.
     const done = board.finishFlight(flight.id, {
-      status: cargo.length ? 'shipped' : 'empty',
+      status: 'shipped',
       commit: sha,
       items: cargo,
-      message: cargo.length ? `${cargo.length} ticket(s) already on GitHub` : 'Nothing to ship',
+      message: `${cargo.length} ticket(s) already on GitHub`,
     });
     log(`Flight ${flight.id}: ${done.message}`);
     return done;
@@ -172,15 +174,15 @@ export function describeNextFlight(at: number, nowMs: number, minutes: number): 
   return `next one leaves at ${clock} (in ${wait} ${wait === 1 ? 'minute' : 'minutes'}); then every ${minutes} minutes`;
 }
 
-/** Departs every `minutes`, keeping a stored departure across restarts; one flight at a time; reports each finished flight. */
+/** Departs every `minutes`, keeping a stored departure across restarts; one flight at a time; reports each finished flight and each skipped (empty) slot. */
 export function createFlightSchedule(
-  options: FlightOptions & { minutes: number; onFlight?: (flight: Flight) => void; now?: () => number },
+  options: FlightOptions & { minutes: number; onFlight?: (flight: Flight) => void; onSkip?: () => void; now?: () => number },
 ): FlightSchedule {
   const now = options.now ?? Date.now;
   const every = options.minutes * 60_000;
   let next = now() + every;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let flying: Promise<Flight> | null = null;
+  let flying: Promise<Flight | null> | null = null;
 
   const arm = (): void => {
     timer = setTimeout(() => {
@@ -197,6 +199,11 @@ export function createFlightSchedule(
     flying = runFlight(options);
     try {
       const flight = await flying;
+      if (!flight) {
+        options.board.recordSkippedFlight();
+        options.onSkip?.();
+        return null;
+      }
       options.onFlight?.(flight);
       return flight;
     } catch (error) {

@@ -85,7 +85,7 @@ export interface Flight {
   id: number;
   startedAt: number;
   finishedAt: number | null;
-  status: 'boarding' | 'shipped' | 'grounded' | 'empty';
+  status: 'boarding' | 'shipped' | 'grounded';
   commit: string | null;
   items: number[];
   message: string;
@@ -464,6 +464,23 @@ export class LocalBoard implements GitHubClient {
     else this.db.prepare("INSERT INTO meta (key, value) VALUES ('next_departure', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(at));
   }
 
+  /** Flight slots that came with nothing to ship: counted, not listed. */
+  skippedFlights(): number {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'skipped_flights'").get() as { value: string } | undefined;
+    return row ? Number(row.value) : 0;
+  }
+
+  recordSkippedFlight(): void {
+    this.db
+      .prepare("INSERT INTO meta (key, value) VALUES ('skipped_flights', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1")
+      .run();
+  }
+
+  /** Empty flights logged as rows before skipped slots were only counted. */
+  legacyEmptyFlights(): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM flights WHERE status = 'empty'").get() as { n: number }).n;
+  }
+
   /** Merged issues not on GitHub yet (Shipped, or Warehouse while a flight carries them): a flight's cargo. */
   awaitingSync(): BoardItem[] {
     return this.list('issue').filter((i) => ['shipped', 'warehouse'].includes(boardColumn(i)));
@@ -521,7 +538,7 @@ export class LocalBoard implements GitHubClient {
   }
 
   flights(limit = 20): Flight[] {
-    const ids = this.db.prepare('SELECT id FROM flights ORDER BY id DESC LIMIT ?').all(limit) as Array<{ id: number }>;
+    const ids = this.db.prepare("SELECT id FROM flights WHERE status != 'empty' ORDER BY id DESC LIMIT ?").all(limit) as Array<{ id: number }>;
     return ids.map((r) => this.flight(r.id)!);
   }
 

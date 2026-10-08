@@ -54,11 +54,10 @@ const COLUMN_LABELS = new Set([
 ]);
 const MAX_CHIPS = 3;
 
-const FLIGHT_STATUS: Record<BoardData['flights'][number]['status'], string> = {
+const FLIGHT_STATUS = {
   boarding: 'boarding',
   shipped: 'shipped',
   grounded: 'grounded',
-  empty: 'nothing to ship',
 };
 
 /** The owner's moves, and the columns a ticket can be moved from. */
@@ -227,8 +226,10 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
     if (!data) return;
     warehouse.textContent = `Waiting for GitHub: ${data.warehouse}`;
     renderCountdown();
-    const last = data.flights[0];
-    lastFlight.textContent = last ? `Last flight #${last.id}: ${FLIGHT_STATUS[last.status]}` : 'No flights yet';
+    const last = data.flights.find((f) => f.kind === 'flight');
+    const skipped = data.flights.find((f) => f.kind === 'skipped');
+    const lastText = last ? `Last flight #${last.id}: ${FLIGHT_STATUS[last.status]}` : 'No flights yet';
+    lastFlight.textContent = skipped ? `${lastText} · ${skipped.count} ${skipped.count === 1 ? 'flight' : 'flights'} skipped` : lastText;
     lastFlight.title = last?.message ?? '';
     // A redraw keeps the owner's place: sideways and per-lane scroll, and the focused card or tab.
     const scrollLeft = lanes.scrollLeft;

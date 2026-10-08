@@ -168,12 +168,12 @@ export interface RunScheduledEvent {
   timestamp: number;
 }
 
-/** A flight: the warehouse flew to GitHub (shipped), could not (grounded), or had nothing to take. */
+/** A flight: the warehouse flew to GitHub (shipped), could not (grounded), or the slot was skipped for want of cargo. */
 export interface FlightEvent {
   kind: 'flight';
   factory: string;
   flight: number;
-  status: 'shipped' | 'grounded' | 'empty';
+  status: 'shipped' | 'grounded' | 'skipped';
   /** Ticket numbers on board. */
   items: number[];
   commit?: string;

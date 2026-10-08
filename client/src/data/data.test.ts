@@ -116,7 +116,7 @@ describe('WorldStore', () => {
       store.applySnapshot({ ...busySnapshot, generatedAt: 0, hq: { ...busySnapshot.hq, warehouse: count } });
       return store;
     };
-    const flight = (status: 'shipped' | 'grounded' | 'empty', items: number): WorldEvent => ({
+    const flight = (status: 'shipped' | 'grounded' | 'skipped', items: number): WorldEvent => ({
       kind: 'flight',
       factory: BUSY,
       flight: 1,
@@ -131,10 +131,10 @@ describe('WorldStore', () => {
       expect(store.getState().warehouse).toBe(3);
     });
 
-    it("a shipped flight takes its items out, never below zero; grounded and empty don't", () => {
+    it("a shipped flight takes its items out, never below zero; grounded and skipped don't", () => {
       const store = withWarehouse(5);
       store.applyEvent(flight('grounded', 3));
-      store.applyEvent(flight('empty', 0));
+      store.applyEvent(flight('skipped', 0));
       expect(store.getState().warehouse).toBe(5);
       store.applyEvent(flight('shipped', 3));
       expect(store.getState().warehouse).toBe(2);

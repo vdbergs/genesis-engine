@@ -113,7 +113,7 @@ export interface BoardView {
   nextDeparture: number | null;
   flightMinutes: number | null;
   /** The last few flights, newest first. */
-  flights: Array<Pick<Flight, 'id' | 'status' | 'items' | 'finishedAt' | 'message'>>;
+  flights: Array<({ kind: 'flight' } & Pick<Flight, 'id' | 'status' | 'items' | 'finishedAt' | 'message'>) | { kind: 'skipped'; count: number }>;
 }
 
 /** The board for the web view: tickets by column (only the latest in GitHub sync), the waiting count and flights. */
@@ -131,18 +131,23 @@ export function boardView(board: LocalBoard, options: { flightMinutes?: number |
     if (id === 'github-sync') items = [...items].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, shippedLimit);
     return { id, title: COLUMN_TITLES[id], items };
   });
+  const skipped = board.skippedFlights() + board.legacyEmptyFlights();
   return {
     columns,
     warehouse: (byColumn.get('shipped')?.length ?? 0) + (byColumn.get('warehouse')?.length ?? 0),
     nextDeparture: board.nextDeparture(),
     flightMinutes: options.flightMinutes ?? null,
-    flights: board.flights(options.flightLimit ?? 5).map((f) => ({
-      id: f.id,
-      status: f.status,
-      items: f.items,
-      finishedAt: f.finishedAt,
-      message: f.message,
-    })),
+    flights: [
+      ...(skipped > 0 ? [{ kind: 'skipped' as const, count: skipped }] : []),
+      ...board.flights(options.flightLimit ?? 5).map((f) => ({
+        kind: 'flight' as const,
+        id: f.id,
+        status: f.status,
+        items: f.items,
+        finishedAt: f.finishedAt,
+        message: f.message,
+      })),
+    ],
   };
 }
 

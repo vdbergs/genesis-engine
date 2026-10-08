@@ -57,11 +57,13 @@ describe('flights', () => {
     expect(d.view(200001).grounded).toBe(false);
   });
 
-  it('an empty flight changes nothing', () => {
+  it('a skipped flight leaves the plane parked', () => {
     const d = new FlightDirector();
     d.setWarehouse(2);
-    d.handleFlight('empty', 0, 0);
-    expect(d.view(10)).toMatchObject({ phase: 'parked', grounded: false, crates: 2 });
+    d.handleFlight('skipped', 0, 0);
+    const parked = { phase: 'parked', grounded: false, crates: 2, planeVisible: true };
+    expect(d.view(10)).toMatchObject(parked);
+    expect(d.view(10 * 60_000)).toMatchObject(parked);
   });
 });
 

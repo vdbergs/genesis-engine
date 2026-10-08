@@ -185,7 +185,7 @@ export type WorldEvent =
       kind: 'flight';
       factory: string;
       flight: number;
-      status: 'shipped' | 'grounded' | 'empty';
+      status: 'shipped' | 'grounded' | 'skipped';
       /** How many tickets were on board. */
       items: number;
       timestamp: number;

@@ -183,6 +183,10 @@ export class BoardCommand {
       ...this.options.flight,
       board: this.board,
     });
+    if (!flight) {
+      this.out('Nothing to ship: flight skipped.\n');
+      return 0;
+    }
     this.out(`Flight ${flight.id}: ${flight.status}. ${flight.message}\n`);
     return flight.status === 'grounded' ? 1 : 0;
   }

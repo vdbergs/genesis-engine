@@ -27,13 +27,17 @@ export interface BoardCard {
   source: string;
 }
 
-export interface BoardFlight {
-  id: number;
-  status: 'boarding' | 'shipped' | 'grounded' | 'empty';
-  items: number[];
-  finishedAt: number | null;
-  message: string;
-}
+export type BoardFlight =
+  | {
+      kind: 'flight';
+      id: number;
+      status: 'boarding' | 'shipped' | 'grounded';
+      items: number[];
+      finishedAt: number | null;
+      message: string;
+    }
+  // The slots that had nothing to ship, as one count.
+  | { kind: 'skipped'; count: number };
 
 export interface BoardData {
   columns: Array<{ id: BoardColumnId; title: string; items: BoardCard[] }>;
@@ -220,7 +224,7 @@ export class FixtureBoardApi implements BoardApi {
       t(201, 'Config: shaper off', ['genesis:merged'], { state: 'closed' }),
     ];
     this.nextDeparture = now + 12 * min + 34_000;
-    this.flights = [{ id: 7, status: 'shipped', items: [201, 202], finishedAt: now - 18 * min, message: 'Shipped 2 ticket(s) to origin/main' }];
+    this.flights = [{ kind: 'flight', id: 7, status: 'shipped', items: [201, 202], finishedAt: now - 18 * min, message: 'Shipped 2 ticket(s) to origin/main' }];
     for (const ticket of this.tickets) ticket.column = columnOf(ticket, this.flightOf(ticket.number));
   }
 

@@ -56,9 +56,11 @@ describe('runFlight', () => {
     const snapshotDir = path.join(path.dirname(repo), 'snapshots');
     const snapshots = () => (existsSync(snapshotDir) ? readdirSync(snapshotDir).filter((n) => /^board-.*\.db$/.test(n)) : []);
 
+    mergeLocally(repo, board, 'snap-a.txt');
     await runFlight({ board, repoRoot: repo, verifyCommand: null, ...quiet });
     expect(snapshots()).toHaveLength(0);
 
+    mergeLocally(repo, board, 'snap-b.txt');
     await runFlight({ board, repoRoot: repo, verifyCommand: null, snapshotDir, ...quiet });
     expect(snapshots()).toHaveLength(1);
   });
@@ -71,8 +73,8 @@ describe('runFlight', () => {
 
     const flight = await runFlight({ board, repoRoot: repo, runVerify, ...quiet });
 
-    expect(flight.status).toBe('shipped');
-    expect(flight.items.sort()).toEqual([a, b].sort());
+    expect(flight!.status).toBe('shipped');
+    expect(flight!.items.sort()).toEqual([a, b].sort());
     expect(remoteHead(remote)).toBe(localHead(repo));
     expect(board.awaitingSync()).toEqual([]);
     // The verify ran in a separate checkout of that commit, removed afterwards.
@@ -106,7 +108,7 @@ describe('runFlight', () => {
     const flight = await runFlight({ board, repoRoot: repo, runVerify, ...quiet });
 
     expect(runVerify).toHaveBeenCalledTimes(2);
-    expect(flight.status).toBe('shipped');
+    expect(flight?.status).toBe('shipped');
     expect(remoteHead(remote)).toBe(localHead(repo));
   });
 
@@ -117,18 +119,21 @@ describe('runFlight', () => {
 
     const flight = await runFlight({ board, repoRoot: repo, runVerify: () => ({ ok: false, output: 'FAIL src/x.test.ts' }), ...quiet });
 
-    expect(flight.status).toBe('grounded');
-    expect(flight.message).toContain('FAIL src/x.test.ts');
+    expect(flight!.status).toBe('grounded');
+    expect(flight!.message).toContain('FAIL src/x.test.ts');
     expect(remoteHead(remote)).toBe(before);
     expect(board.awaitingSync()).toHaveLength(1);
     // Back on the ground: the cargo returns to Shipped for the next flight.
     expect(boardColumn(board.awaitingSync()[0]!)).toBe('shipped');
   });
 
-  it('has nothing to ship when GitHub already has main', async () => {
+  it('skips the flight, without touching git, when there is nothing to ship', async () => {
     const { repo, board } = setup();
-    const flight = await runFlight({ board, repoRoot: repo, runVerify: () => ({ ok: true, output: '' }), ...quiet });
-    expect(flight.status).toBe('empty');
+    const run = vi.fn(() => '');
+    const flight = await runFlight({ board, repoRoot: repo, git: run, runVerify: () => ({ ok: true, output: '' }), ...quiet });
+    expect(flight).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+    expect(board.flights()).toEqual([]);
   });
 
   it('overwrites a GitHub main that moved on: local main is the master copy', async () => {
@@ -146,7 +151,7 @@ describe('runFlight', () => {
 
     const flight = await runFlight({ board, repoRoot: repo, runVerify: () => ({ ok: true, output: '' }), ...quiet });
 
-    expect(flight.status).toBe('shipped');
+    expect(flight!.status).toBe('shipped');
     expect(remoteHead(remote)).toBe(localHead(repo));
   });
 });
@@ -184,7 +189,7 @@ describe('createFlightSchedule', () => {
 
     afterEach(() => vi.useRealTimers());
 
-    function scheduleOn(board: LocalBoard, repo: string, seen: string[] = []) {
+    function scheduleOn(board: LocalBoard, repo: string, seen: string[] = [], onSkip?: () => void) {
       vi.useFakeTimers();
       return createFlightSchedule({
         board,
@@ -193,6 +198,7 @@ describe('createFlightSchedule', () => {
         now: () => clock,
         runVerify: () => ({ ok: true, output: '' }),
         onFlight: (f) => seen.push(f.status),
+        onSkip,
         ...quiet,
       });
     }
@@ -211,14 +217,38 @@ describe('createFlightSchedule', () => {
       const { repo, board } = setup();
       board.setNextDeparture(clock - 5 * minute);
       const seen: string[] = [];
-      const schedule = scheduleOn(board, repo, seen);
+      let skips = 0;
+      const schedule = scheduleOn(board, repo, seen, () => skips++);
       schedule.start();
       expect(schedule.nextDeparture()).toBe(clock + minute);
       await vi.advanceTimersByTimeAsync(minute - 1);
       expect(seen).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
-      await vi.waitFor(() => expect(seen).toEqual(['empty']));
+      await vi.waitFor(() => expect(skips).toBe(1));
+      expect(seen).toEqual([]);
       schedule.stop();
+    });
+
+    it('advances the timetable by one slot after a skip, and keeps it across a restart', async () => {
+      const { repo } = setup();
+      const dbPath = path.join(path.dirname(repo), 'board.db');
+      const first = new LocalBoard({ dbPath, repoRoot: repo });
+      let skips = 0;
+      const schedule = scheduleOn(first, repo, [], () => skips++);
+      expect(await schedule.flyNow()).toBeNull();
+      expect(skips).toBe(1);
+      expect(first.nextDeparture()).toBe(clock + 30 * minute);
+      expect(first.skippedFlights()).toBe(1);
+      first.close();
+
+      const second = new LocalBoard({ dbPath, repoRoot: repo });
+      boards.push(second);
+      expect(second.nextDeparture()).toBe(clock + 30 * minute);
+      expect(second.skippedFlights()).toBe(1);
+      const restarted = scheduleOn(second, repo);
+      restarted.start();
+      expect(restarted.nextDeparture()).toBe(clock + 30 * minute);
+      restarted.stop();
     });
 
     it('leaves the stored departure in place on stop', () => {
