@@ -155,7 +155,39 @@ CREATE TABLE IF NOT EXISTS flights (
   message TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS claims (
+  number INTEGER PRIMARY KEY,
+  worker_id TEXT NOT NULL,
+  claimed_at INTEGER NOT NULL,
+  heartbeat_at INTEGER NOT NULL,
+  previous_labels TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claim_releases (number INTEGER PRIMARY KEY, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS board_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  worker_id TEXT,
+  detail TEXT NOT NULL DEFAULT ''
+);
 `;
+
+/** A claimed ticket is sent to Needs you on this many releases instead of being retried. */
+export const MAX_CLAIM_RELEASES = 3;
+
+/** The runner's stage labels (src/runner/issueRunner.ts STATE_LABELS); dropped when a ticket is sent to Needs you. */
+const STAGE_LABELS = ['genesis:planning', 'genesis:plan-review', 'genesis:working', 'genesis:review', 'genesis:critic', 'genesis:approved'];
+
+/** A row of the board's own event log. */
+export interface BoardEvent {
+  id: number;
+  at: number;
+  kind: string;
+  number: number;
+  workerId: string | null;
+  detail: string;
+}
 
 function toItem(row: ItemRow): BoardItem {
   return {
@@ -244,6 +276,98 @@ export class LocalBoard implements GitHubClient {
     const row = this.db.prepare("SELECT value FROM meta WHERE key = 'next_number'").get() as { value: string } | undefined;
     const next = Math.max(Number(row?.value ?? 1), number + 1);
     this.db.prepare("INSERT INTO meta (key, value) VALUES ('next_number', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(next));
+  }
+
+  // ---- claims ----
+
+  /** A worker takes a ticket; remembers its labels so a release can put it back. */
+  claim(number: number, workerId: string): void {
+    const item = this.require(number);
+    const now = this.now();
+    this.db
+      .prepare(
+        'INSERT INTO claims (number, worker_id, claimed_at, heartbeat_at, previous_labels) VALUES (?, ?, ?, ?, ?) ' +
+          'ON CONFLICT(number) DO UPDATE SET worker_id = excluded.worker_id, claimed_at = excluded.claimed_at, heartbeat_at = excluded.heartbeat_at, previous_labels = excluded.previous_labels',
+      )
+      .run(number, workerId, now, now, JSON.stringify(item.labels));
+  }
+
+  /** The worker is alive: push the claim's deadline out. */
+  heartbeat(number: number): void {
+    this.db.prepare('UPDATE claims SET heartbeat_at = ? WHERE number = ?').run(this.now(), number);
+  }
+
+  /** Drop the claim row only (the run ended); the release count stays. */
+  releaseClaimRow(number: number): void {
+    this.db.prepare('DELETE FROM claims WHERE number = ?').run(number);
+  }
+
+  /** The ticket got through; its release count starts over. */
+  resetReleaseCount(number: number): void {
+    this.db.prepare('DELETE FROM claim_releases WHERE number = ?').run(number);
+  }
+
+  /** How many times this ticket's claim was released as stale. */
+  releaseCount(number: number): number {
+    const row = this.db.prepare('SELECT count FROM claim_releases WHERE number = ?').get(number) as { count: number } | undefined;
+    return row?.count ?? 0;
+  }
+
+  /**
+   * Release every claim whose heartbeat is older than `timeoutMs`: the ticket goes back to the labels
+   * it had when claimed, or to Needs you on the third release. Returns the released ticket numbers.
+   */
+  sweepStaleClaims(timeoutMs: number): number[] {
+    const cutoff = this.now() - timeoutMs;
+    const stale = this.db.prepare('SELECT * FROM claims WHERE heartbeat_at < ? ORDER BY number').all(cutoff) as unknown as Array<{
+      number: number;
+      worker_id: string;
+      previous_labels: string;
+    }>;
+    const released: number[] = [];
+    for (const claim of stale) {
+      this.db.exec('BEGIN');
+      try {
+        this.db.prepare('DELETE FROM claims WHERE number = ?').run(claim.number);
+        const count = this.releaseCount(claim.number) + 1;
+        this.db
+          .prepare('INSERT INTO claim_releases (number, count) VALUES (?, ?) ON CONFLICT(number) DO UPDATE SET count = excluded.count')
+          .run(claim.number, count);
+        const previous = JSON.parse(claim.previous_labels) as string[];
+        if (this.get(claim.number)) {
+          if (count >= MAX_CLAIM_RELEASES) {
+            this.setLabels(claim.number, [...previous.filter((l) => !STAGE_LABELS.includes(l)), 'needs-you']);
+            this.addComment(claim.number, 'genesis', `The worker ${claim.worker_id} stopped responding ${count} times in a row; this ticket needs you.`);
+          } else {
+            this.setLabels(claim.number, previous);
+          }
+        }
+        this.db
+          .prepare('INSERT INTO board_events (at, kind, number, worker_id, detail) VALUES (?, ?, ?, ?, ?)')
+          .run(this.now(), 'claim-released', claim.number, claim.worker_id, `release ${count} of ${MAX_CLAIM_RELEASES}`);
+        this.db.exec('COMMIT');
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+      released.push(claim.number);
+    }
+    return released;
+  }
+
+  /** The board's event log, oldest first; one ticket's when `number` is given. */
+  listEvents(number?: number): BoardEvent[] {
+    const rows = (number === undefined
+      ? this.db.prepare('SELECT * FROM board_events ORDER BY id').all()
+      : this.db.prepare('SELECT * FROM board_events WHERE number = ? ORDER BY id').all(number)) as unknown as Array<{
+      id: number;
+      at: number;
+      kind: string;
+      number: number;
+      worker_id: string | null;
+      detail: string;
+    }>;
+    return rows.map((r) => ({ id: r.id, at: r.at, kind: r.kind, number: r.number, workerId: r.worker_id, detail: r.detail }));
   }
 
   // ---- reading ----

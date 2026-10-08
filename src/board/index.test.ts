@@ -199,3 +199,90 @@ describe('LocalBoard flights', () => {
     }
   });
 });
+
+describe('LocalBoard claims', () => {
+  const TIMEOUT = 15 * 60_000;
+
+  // A board with a fake clock; `clock.t` moves time.
+  function clocked(): { board: LocalBoard; clock: { t: number } } {
+    const repo = mkdtempSync(path.join(tmpdir(), 'genesis-board-'));
+    dirs.push(repo);
+    const clock = { t: 1_000_000 };
+    const board = new LocalBoard({ dbPath: ':memory:', repoRoot: repo, now: () => clock.t });
+    boards.push(board);
+    return { board, clock };
+  }
+
+  it('releases a stale claim and returns the ticket to its previous column', () => {
+    const { board, clock } = clocked();
+    const n = board.addTicket({ title: 'T', labels: ['genesis:working'] }).number;
+    board.claim(n, 'w1');
+    board.setLabels(n, ['genesis:review']);
+    clock.t += TIMEOUT + 1;
+
+    expect(board.sweepStaleClaims(TIMEOUT)).toEqual([n]);
+    expect(board.get(n)!.labels).toEqual(['genesis:working']);
+    expect(boardColumn(board.get(n)!)).toBe('in-progress');
+    expect(board.sweepStaleClaims(TIMEOUT)).toEqual([]);
+  });
+
+  it('never releases a claim with a fresh heartbeat', () => {
+    const { board, clock } = clocked();
+    const n = board.addTicket({ title: 'T' }).number;
+    board.claim(n, 'w1');
+    clock.t += TIMEOUT - 1;
+    board.heartbeat(n);
+    clock.t += TIMEOUT - 1;
+
+    expect(board.sweepStaleClaims(TIMEOUT)).toEqual([]);
+    clock.t += 1;
+    // exactly the timeout old is not yet older than it
+    expect(board.sweepStaleClaims(TIMEOUT)).toEqual([]);
+    clock.t += 1;
+    expect(board.sweepStaleClaims(TIMEOUT)).toEqual([n]);
+  });
+
+  it('writes a claim-released event with the worker id', () => {
+    const { board, clock } = clocked();
+    const n = board.addTicket({ title: 'T' }).number;
+    board.claim(n, 'w1');
+    clock.t += TIMEOUT + 1;
+    board.sweepStaleClaims(TIMEOUT);
+
+    expect(board.listEvents(n)).toEqual([expect.objectContaining({ kind: 'claim-released', workerId: 'w1', number: n, at: clock.t })]);
+  });
+
+  it('sends a ticket released 3 times to Needs you and does not re-queue it', async () => {
+    const { board, clock } = clocked();
+    const n = board.addTicket({ title: 'T', labels: ['genesis:working'] }).number;
+    for (let i = 1; i <= 3; i += 1) {
+      board.claim(n, 'w1');
+      clock.t += TIMEOUT + 1;
+      expect(board.sweepStaleClaims(TIMEOUT)).toEqual([n]);
+      expect(board.releaseCount(n)).toBe(i);
+      expect(boardColumn(board.get(n)!)).toBe(i < 3 ? 'in-progress' : 'needs-you');
+    }
+    expect(board.get(n)!.labels).toEqual(['needs-you']);
+    expect((await board.listOpenIssues(['genesis:working'])).map((i) => i.number)).toEqual([]);
+    expect(board.listEvents(n)).toHaveLength(3);
+    clock.t += TIMEOUT * 2;
+    expect(board.sweepStaleClaims(TIMEOUT)).toEqual([]);
+    expect(boardColumn(board.get(n)!)).toBe('needs-you');
+  });
+
+  it('starts the release count over after a success, and keeps no claim once the run dropped it', () => {
+    const { board, clock } = clocked();
+    const n = board.addTicket({ title: 'T' }).number;
+    board.claim(n, 'w1');
+    clock.t += TIMEOUT + 1;
+    board.sweepStaleClaims(TIMEOUT);
+    expect(board.releaseCount(n)).toBe(1);
+    board.resetReleaseCount(n);
+    expect(board.releaseCount(n)).toBe(0);
+
+    board.claim(n, 'w1');
+    board.releaseClaimRow(n);
+    clock.t += TIMEOUT * 2 + 1;
+    expect(board.sweepStaleClaims(TIMEOUT)).toEqual([]);
+  });
+});

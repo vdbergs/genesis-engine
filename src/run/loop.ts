@@ -44,6 +44,18 @@ export type CanStartNewIssueFn = (factoryId: string) => boolean;
 /** Checks whether Claude work is paused. */
 export type IsClaudePausedFn = () => boolean;
 
+/** Where claims live (the local board): one claim per running ticket, with a heartbeat. */
+export interface ClaimStore {
+  claim(number: number, workerId: string): void;
+  heartbeat(number: number): void;
+  /** Drop the claim of a run that ended; the release count stays. */
+  releaseClaimRow(number: number): void;
+  /** The ticket succeeded; its release count starts over. */
+  resetReleaseCount(number: number): void;
+  /** Release claims without a heartbeat for `timeoutMs`; returns the released ticket numbers. */
+  sweepStaleClaims(timeoutMs: number): number[];
+}
+
 /** Options for creating a RunLoop. */
 export interface RunLoopOptions {
   /** The factory identifier (used in canStartNewIssue checks). */
@@ -68,6 +80,18 @@ export interface RunLoopOptions {
   eventLog?: { record(event: Event): void };
   /** Clock, for tests. */
   now?: () => number;
+  /** Claims each running issue and releases the ones whose worker went silent (local board). */
+  claims?: ClaimStore;
+  /** Worker id written on claims. Default `<factoryId>-<pid>`. */
+  workerId?: string;
+  /** A claim without a heartbeat for this long (ms) is released. Default 15 minutes. */
+  claimTimeoutMs?: number;
+  /**
+   * Epoch ms of the issue's last sign of progress. The heartbeat only beats while this is newer than
+   * the claim timeout, so a hung worker is released. Without it the heartbeat beats for as long as
+   * the issue is in flight, which cannot tell a hung runner from a slow one.
+   */
+  lastActivity?: (issueNumber: number) => number | undefined;
   /** Headroom health probe, run before each tick; the tick is skipped when it fails. */
   healthCheck?: () => Promise<boolean>;
 }
@@ -86,6 +110,10 @@ interface RunState {
   coolingDown: Map<number, number>;
   /** Issues this run merged; never picked again (GitHub may lag in closing them). */
   finished: Set<number>;
+  /** Per-issue abort controllers, so a released issue can be stopped without stopping the rest. */
+  issueControllers: Map<number, AbortController>;
+  /** In-flight issues whose claim the sweeper released; their run must not touch the board again. */
+  released: Set<number>;
   /** Consecutive health check failures. */
   consecutiveHealthCheckFailures: number;
   /** GitHub issue number for 'Headroom down' needs-you prompt (if created). */
@@ -104,6 +132,7 @@ export class RunLoop {
   /** True while a tick is picking an issue. */
   private picking = false;
   private pollingInterval: NodeJS.Timeout | null = null;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
 
   constructor(options: RunLoopOptions) {
     this.options = options;
@@ -115,6 +144,8 @@ export class RunLoop {
       activeStartedAt: new Map(),
       coolingDown: new Map(),
       finished: new Set(),
+      issueControllers: new Map(),
+      released: new Set(),
       consecutiveHealthCheckFailures: 0,
     };
   }
@@ -169,6 +200,7 @@ export class RunLoop {
     }
 
     this.stopPolling();
+    this.stopHeartbeat();
   }
 
   /**
@@ -184,6 +216,7 @@ export class RunLoop {
     }
     this.picking = true;
     try {
+      this.sweepClaims();
       if (await this.proxyHealthy()) {
         await this.pickNext();
       }
@@ -250,30 +283,120 @@ export class RunLoop {
     this.state.activeCount += 1;
     this.state.activeIssueNumbers.add(nextIssue.number);
     this.state.activeStartedAt.set(nextIssue.number, Date.now());
+    const controller = new AbortController();
+    this.state.issueControllers.set(nextIssue.number, controller);
+    const abortWithShutdown = (): void => controller.abort();
+    if (this.state.controller.signal.aborted) abortWithShutdown();
+    else this.state.controller.signal.addEventListener('abort', abortWithShutdown, { once: true });
+    if (this.options.claims) {
+      try {
+        this.options.claims.claim(nextIssue.number, this.workerId());
+        this.startHeartbeat();
+      } catch (error) {
+        console.error(`Could not claim issue #${nextIssue.number}:`, error);
+      }
+    }
     this.runIssueInBackground(nextIssue).catch((error) => {
       console.error(`Error running issue #${nextIssue.number}:`, error);
     });
   }
 
   private async runIssueInBackground(issue: GitHubIssue): Promise<void> {
+    let succeeded = false;
     try {
-      const outcome = await this.options.runner.run(issue, this.state.controller.signal);
+      const outcome = await this.options.runner.run(issue, this.state.issueControllers.get(issue.number)!.signal);
       console.log(`Issue #${issue.number} completed with outcome: ${outcome}`);
-      if (outcome === 'failure') this.coolDown(issue.number);
+      if (outcome === 'failure' && !this.state.released.has(issue.number)) this.coolDown(issue.number);
       // Merged: GitHub can still list the issue as open for a moment after the merge
       // closes it, so never pick it again in this run.
-      if (outcome === 'success') this.state.finished.add(issue.number);
+      if (outcome === 'success') {
+        this.state.finished.add(issue.number);
+        succeeded = true;
+      }
     } catch (error) {
       if (this.state.controller.signal.aborted) {
         console.log(`Issue #${issue.number} was aborted during shutdown`);
+      } else if (this.state.released.has(issue.number)) {
+        console.log(`Issue #${issue.number} was aborted: its claim was released`);
       } else {
         console.error(`Issue #${issue.number} failed:`, error);
         this.coolDown(issue.number);
       }
     } finally {
+      this.finishClaim(issue.number, succeeded);
+      this.state.issueControllers.delete(issue.number);
+      this.state.released.delete(issue.number);
       this.state.activeCount -= 1;
       this.state.activeIssueNumbers.delete(issue.number);
       this.state.activeStartedAt.delete(issue.number);
+    }
+  }
+
+  private workerId(): string {
+    return this.options.workerId ?? `${this.options.factoryId}-${process.pid}`;
+  }
+
+  private claimTimeout(): number {
+    return this.options.claimTimeoutMs ?? 15 * 60 * 1000;
+  }
+
+  // The run ended: drop its claim, unless the sweeper already released it (that release owns the board state).
+  private finishClaim(issueNumber: number, succeeded: boolean): void {
+    const claims = this.options.claims;
+    if (!claims || this.state.released.has(issueNumber)) return;
+    try {
+      claims.releaseClaimRow(issueNumber);
+      if (succeeded) claims.resetReleaseCount(issueNumber);
+    } catch (error) {
+      console.error(`Could not clear the claim on issue #${issueNumber}:`, error);
+    }
+  }
+
+  // Release stale claims; an issue still in flight is aborted so it cannot run on beside its re-queued ticket.
+  private sweepClaims(): void {
+    if (!this.options.claims) return;
+    let released: number[];
+    try {
+      released = this.options.claims.sweepStaleClaims(this.claimTimeout());
+    } catch (error) {
+      console.error('Claim sweep failed:', error);
+      return;
+    }
+    for (const number of released) {
+      console.log(`Released the stale claim on issue #${number}`);
+      if (this.state.activeIssueNumbers.has(number)) {
+        this.state.released.add(number);
+        this.state.issueControllers.get(number)?.abort();
+      }
+    }
+  }
+
+  // Beat for every in-flight issue every third of the timeout, while the runner still shows activity.
+  private startHeartbeat(): void {
+    if (this.heartbeatTimer !== null) return;
+    const timeout = this.claimTimeout();
+    this.heartbeatTimer = setInterval(() => {
+      const now = (this.options.now ?? Date.now)();
+      for (const number of this.state.activeIssueNumbers) {
+        if (this.state.released.has(number)) continue;
+        if (this.options.lastActivity) {
+          const last = this.options.lastActivity(number);
+          if (last === undefined || now - last >= timeout) continue;
+        }
+        try {
+          this.options.claims?.heartbeat(number);
+        } catch (error) {
+          console.error(`Heartbeat failed for issue #${number}:`, error);
+        }
+      }
+    }, Math.max(1, Math.floor(timeout / 3)));
+    this.heartbeatTimer.unref?.();
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer !== null) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
     }
   }
 

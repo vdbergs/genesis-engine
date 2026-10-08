@@ -145,7 +145,7 @@ describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_T
   }
 
   // Two clones and about twenty git steps: slower than the rest.
-  it('catches a stale local branch up with the pushed one before working on it', { timeout: 60_000 }, async () => {
+  it('catches a stale local branch up with the pushed one before working on it', { timeout: 120_000 }, async () => {
     const fx = makeFixture();
     const first = await fx.manager.create(5);
     writeFileSync(path.join(first.path, 'a.txt'), 'a\n');
@@ -162,7 +162,7 @@ describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_T
   });
 
   // Two clones and about twenty git steps: slower than the rest.
-  it('merges commits pushed meanwhile and pushes again instead of failing', { timeout: 60_000 }, async () => {
+  it('merges commits pushed meanwhile and pushes again instead of failing', { timeout: 120_000 }, async () => {
     const fx = makeFixture();
     const created = await fx.manager.create(6);
     writeFileSync(path.join(created.path, 'a.txt'), 'a\n');

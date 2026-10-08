@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { GenesisConfig } from '../config/types.js';
-import { buildRunLoop } from './compose.js';
+import { buildRunLoop, claimTimeoutMs } from './compose.js';
 import { FakeNotifier } from '../notify/fake.js';
 import { GreyboxSignoffStore } from '../greybox/index.js';
 import { tmpdir } from 'node:os';
@@ -92,6 +92,11 @@ describe('buildRunLoop (compose)', () => {
 
   afterEach(() => {
     // cleanup is called by each test
+  });
+
+  it('claimTimeoutMs defaults to 15 minutes and follows board.claim_timeout_minutes', () => {
+    expect(claimTimeoutMs(minimalConfig)).toBe(900_000);
+    expect(claimTimeoutMs({ ...minimalConfig, board: { claim_timeout_minutes: 5 } })).toBe(300_000);
   });
 
   it('builds a RunLoop with all real components', async () => {

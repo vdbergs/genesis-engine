@@ -397,6 +397,11 @@ const configSchema = z.object({
       interval_minutes: positiveInt('scheduler.interval_minutes').optional(),
     })
     .optional(),
+  board: z
+    .object({
+      claim_timeout_minutes: positiveInt('board.claim_timeout_minutes').default(15),
+    })
+    .optional(),
 });
 
 type RawConfig = z.infer<typeof configSchema>;

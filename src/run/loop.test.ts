@@ -720,4 +720,85 @@ describe('RunLoop', () => {
       expect(mockGitHub.createIssue).not.toHaveBeenCalled();
     });
   });
+  describe('claims', () => {
+    const issue = (number: number): GitHubIssue =>
+      ({ number, title: `Issue ${number}`, body: '', labels: [], state: 'open' }) as unknown as GitHubIssue;
+    const fakeClaims = () => ({
+      claim: vi.fn(),
+      heartbeat: vi.fn(),
+      releaseClaimRow: vi.fn(),
+      resetReleaseCount: vi.fn(),
+      sweepStaleClaims: vi.fn((): number[] => []),
+    });
+
+    it('sweeps stale claims each tick, claims what it starts and clears the claim on success', async () => {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(1)]);
+      const claims = fakeClaims();
+      const run = vi.fn(async () => 'success' as const);
+      const loop = new RunLoop({
+        factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused, maxConcurrent: 1,
+        claims, claimTimeoutMs: 60_000, workerId: 'w1',
+      });
+
+      await loop.tickOnce();
+      await loop.waitForIdle(5);
+      await loop.stop();
+
+      expect(claims.sweepStaleClaims).toHaveBeenCalledWith(60_000);
+      expect(claims.claim).toHaveBeenCalledWith(1, 'w1');
+      expect(claims.releaseClaimRow).toHaveBeenCalledWith(1);
+      expect(claims.resetReleaseCount).toHaveBeenCalledWith(1);
+    });
+
+    it('heartbeats a running issue while it shows activity, and stops when it goes silent', async () => {
+      vi.useFakeTimers();
+      try {
+        mockGitHub.listOpenIssues = vi.fn(async () => [issue(1)]);
+        const claims = fakeClaims();
+        const run = vi.fn(() => new Promise<'success'>(() => {}));
+        let active = true;
+        const loop = new RunLoop({
+          factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused, maxConcurrent: 1,
+          claims, claimTimeoutMs: 60_000, lastActivity: () => (active ? Date.now() : 0),
+        });
+
+        await loop.tickOnce();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(claims.heartbeat).toHaveBeenCalledWith(1);
+        const beats = claims.heartbeat.mock.calls.length;
+        expect(beats).toBeGreaterThanOrEqual(3);
+
+        active = false;
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(claims.heartbeat.mock.calls.length).toBe(beats);
+        await loop.stop(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('aborts an in-flight issue whose claim was released, without cooling it down', async () => {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(1)]);
+      const claims = fakeClaims();
+      const signals: Array<AbortSignal | undefined> = [];
+      const run = vi.fn((_issue: GitHubIssue, s?: AbortSignal) => {
+        signals.push(s);
+        return new Promise<'success'>((_resolve, reject) => s?.addEventListener('abort', () => reject(new Error('aborted'))));
+      });
+      const loop = new RunLoop({
+        factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused, maxConcurrent: 1,
+        claims, claimTimeoutMs: 60_000,
+      });
+
+      await loop.tickOnce();
+      claims.sweepStaleClaims.mockReturnValue([1]);
+      await loop.tickOnce();
+
+      expect(signals[0]?.aborted).toBe(true);
+      expect(claims.releaseClaimRow).not.toHaveBeenCalled();
+      // the released ticket is back in the queue, so the same tick picks it up again
+      expect(run).toHaveBeenCalledTimes(2);
+      await loop.stop(0);
+    });
+  });
 });

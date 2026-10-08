@@ -70,6 +70,14 @@ describe('loadConfig', () => {
     expect(config.compression.output_shaper).toBe(false);
   });
 
+  it('reads board.claim_timeout_minutes (15 when the board block is empty) and rejects non-positive values', () => {
+    const boardOf = (value: unknown) => writeVariant((cfg) => Object.assign(cfg, { board: value }));
+    expect(loadConfig(DEFAULT_PATH).board).toBeUndefined();
+    expect(loadConfig(boardOf({})).board?.claim_timeout_minutes).toBe(15);
+    expect(loadConfig(boardOf({ claim_timeout_minutes: 5 })).board?.claim_timeout_minutes).toBe(5);
+    expect(() => loadConfig(boardOf({ claim_timeout_minutes: 0 }))).toThrow();
+  });
+
   it('keeps the output shaper off when neither key is given, and honours the old key', () => {
     const compressionOf = (cfg: unknown) => (cfg as { compression: Record<string, unknown> }).compression;
     const off = writeVariant((cfg) => {

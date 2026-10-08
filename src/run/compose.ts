@@ -100,6 +100,11 @@ export interface BuildRunLoopResult {
   cleanup: () => Promise<void>;
 }
 
+/** How long a claimed ticket may go without a heartbeat before it is released (ms). */
+export function claimTimeoutMs(config: GenesisConfig): number {
+  return (config.board?.claim_timeout_minutes ?? 15) * 60_000;
+}
+
 /**
  * Build and wire the RunLoop with all real components: GitHub, FactoryStore,
  * UsagePoller, EventLog, and Notifier. All dependencies are injectable for
@@ -278,6 +283,9 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     issueFilter: (issue) =>
       !fixing.has(issue.number) && (issueFilter?.(issue) ?? true) && (greyboxGate?.(issue) ?? true),
     eventLog,
+    claims: board,
+    claimTimeoutMs: claimTimeoutMs(config),
+    lastActivity: (number) => activity.get(number),
     healthCheck: injectedHealthCheck ?? (useRealGitHub ? () => checkHealth(config.compression.proxy) : undefined),
   });
 

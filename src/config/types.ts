@@ -352,6 +352,14 @@ export interface GenesisConfig {
   flight?: FlightConfig;
   /** Internal scheduler settings; defaults to cubefarm trigger when absent. */
   scheduler?: SchedulerConfig;
+  /** Local board settings; built-in defaults apply when absent. */
+  board?: BoardConfig;
+}
+
+/** Local board settings. */
+export interface BoardConfig {
+  /** Minutes without a heartbeat before a claimed ticket is released (default 15). */
+  claim_timeout_minutes: number;
 }
 
 /** Plan review: the worker's model writes a plan; `roles.plan_reviewer` approves it before coding. */
