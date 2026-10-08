@@ -24,6 +24,7 @@ import { defaultShadowDbPath } from './dispatcher/shadow.js';
 import { parseHeadroomSavingsArgs, runHeadroomSavings } from './commands/headroom.js';
 import { defaultLedgerDbPath, openLedger } from './savings/ledger.js';
 import { EventsCommand } from './commands/events.js';
+import { TownCommand } from './commands/town.js';
 import { ApprovalsCommand } from './commands/approvals.js';
 import { OctokitGitHubClient } from './github/octokit.js';
 import { ReferencesCommand } from './commands/references.js';
@@ -377,6 +378,12 @@ async function main(): Promise<void> {
     const events = new EventsCommand();
     const exitCode = await events.execute(args.slice(1));
     process.exitCode = exitCode;
+    return;
+  }
+
+  if (args[0] === 'town') {
+    const town = new TownCommand({ repoRoot: join(dirname(fileURLToPath(import.meta.url)), '..') });
+    process.exitCode = await town.execute(args.slice(1));
     return;
   }
 

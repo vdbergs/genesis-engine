@@ -25,6 +25,8 @@ export interface WorldState {
   events: WorldEvent[];
   /** Issue titles by number (from the server); empty in fixtures without them. */
   issueTitles: Record<string, string>;
+  /** Mechanics the scripted tour has shown, once each, in the order they first happened. */
+  mechanics: string[];
 }
 
 /** Slices a subscriber can listen to; a listener fires only when its slice changes. */
@@ -46,6 +48,7 @@ export function initialState(): WorldState {
     proposals: [],
     events: [],
     issueTitles: {},
+    mechanics: [],
   };
 }
 
@@ -245,6 +248,12 @@ export class WorldStore {
 
   applyEvent(event: WorldEvent): void {
     this.commit(applyEvent(this.state, event));
+  }
+
+  /** Note that a mechanic happened (the tour's tag); a repeat changes nothing. */
+  recordMechanic(tag: string): void {
+    if (this.state.mechanics.includes(tag)) return;
+    this.commit({ ...this.state, mechanics: [...this.state.mechanics, tag] });
   }
 
   setConnection(connection: ConnectionState, source: DataSource = this.state.source): void {

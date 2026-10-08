@@ -1,0 +1,381 @@
+/**
+ * The greybox tour: one scripted run that sets off every mechanic once, for the owner's sign-off.
+ * The steps are the single source of truth: the `?fixture=tour` player and the headless run
+ * (`genesis town tour --headless`) both play them. A step writes its mechanic tag to the store
+ * only after its check sees the effect, so a tag in the state means the thing happened.
+ */
+import { busySnapshot } from '@world/fixtures';
+import type { Agent, Factory, WorldSnapshot } from '@world/types';
+import { WorldStore, type WorldState } from '../data/store';
+import { ENTITY_REGISTRY, type EntityType } from '../world/entities';
+import { AWAY_MS, CRATE_CAP, TAKEOFF_MS, TAXI_MS } from '../world/flights';
+
+export const MECHANICS = [
+  'work',
+  'review',
+  'rescue',
+  'cleaning',
+  'needs-you',
+  'limits',
+  'shipped',
+  'flight',
+] as const;
+export type Mechanic = (typeof MECHANICS)[number];
+
+/** Merges the tour scripts; more than the warehouse draws, so the overflow sign shows too. */
+export const SCRIPTED_MERGES = CRATE_CAP + 2;
+/** The tour must finish well inside this much simulated time. */
+export const TOUR_LIMIT_MS = 120_000;
+
+export const TOUR_FACTORY = 'owner/busy-repo';
+const ISSUE = 50;
+
+export interface TourStep {
+  /** Ms after the tour starts. */
+  at: number;
+  /** The mechanic this step shows; absent for set-up and clean-up steps. */
+  tag?: Mechanic;
+  /** Changes the world only through the store's snapshot and event entry points. */
+  apply: (store: WorldStore, now: number) => void;
+  /** True when the effect of `apply` is in `after`. */
+  check: (after: WorldState, before: WorldState) => boolean;
+}
+
+const agent = (id: string, role: Agent['role'], over: Partial<Agent> = {}): Agent => ({
+  id,
+  role,
+  model: 'sonnet',
+  activity: 'working',
+  currentIssue: ISSUE,
+  contextFill: 0.9,
+  ...over,
+});
+
+const idleWorker = agent('worker-1', 'worker', { activity: 'idle', currentIssue: null, contextFill: 0.3 });
+const senior = agent('rescue-senior-1', 'rescue-senior');
+const chief = agent('rescue-chief-1', 'rescue-chief');
+
+/** The tour's starting world: the busy factory with one idle worker, nothing waiting, no alerts. */
+export function tourSnapshot(now: number): WorldSnapshot {
+  const [template] = busySnapshot.factories;
+  if (!template) throw new Error('busy fixture has no factory');
+  const factory: Factory = {
+    ...template,
+    id: TOUR_FACTORY,
+    isOpen: true,
+    nameplate: 'normal',
+    zones: [{ id: 'main', agents: [idleWorker] }],
+    dockQueue: [],
+    needsYou: [],
+  };
+  return {
+    ...busySnapshot,
+    generatedAt: now,
+    hq: {
+      ...busySnapshot.hq,
+      usage: { ...busySnapshot.hq.usage, awaitingCEO: false, alertLevel: 'amber' },
+      warehouse: 0,
+      nextDeparture: null,
+    },
+    factories: [factory],
+    events: [],
+  };
+}
+
+/** The current state as a snapshot with `changes`, the way the server reports it. */
+function snapshotOf(
+  state: WorldState,
+  now: number,
+  changes: { factories?: Factory[]; warehouse?: number },
+): WorldSnapshot {
+  if (!state.usage) throw new Error('tour has no usage');
+  return {
+    schemaVersion: '1.0',
+    generatedAt: now,
+    hq: {
+      usage: state.usage,
+      proxyHealthy: state.proxyHealthy,
+      warehouse: changes.warehouse ?? state.warehouse,
+      nextDeparture: state.nextDeparture,
+    },
+    factories: changes.factories ?? state.factories,
+    proposals: state.proposals,
+    issueTitles: state.issueTitles,
+    events: state.events,
+  };
+}
+
+const tourFactory = (s: WorldState): Factory | undefined => s.factories.find((f) => f.id === TOUR_FACTORY);
+const agents = (s: WorldState): Agent[] => tourFactory(s)?.zones.flatMap((z) => z.agents) ?? [];
+const hasAgent = (s: WorldState, role: Agent['role']): boolean => agents(s).some((a) => a.role === role);
+const worker = (s: WorldState): Agent | undefined => agents(s).find((a) => a.role === 'worker');
+
+/** Replace the tour factory's agents with the worker plus `others` (a snapshot: how agents come and go). */
+function setCrew(store: WorldStore, now: number, others: Agent[]): void {
+  const state = store.getState();
+  const crew = [worker(state) ?? idleWorker, ...others];
+  const factories = state.factories.map((f) =>
+    f.id === TOUR_FACTORY ? { ...f, zones: [{ id: 'main', agents: crew }] } : f,
+  );
+  store.applySnapshot(snapshotOf(state, now, { factories }));
+}
+
+const MERGE_START = 42_000;
+const MERGE_GAP = 1000;
+const FLIGHT_AT = MERGE_START + SCRIPTED_MERGES * MERGE_GAP + 3000;
+
+const merges: TourStep[] = Array.from({ length: SCRIPTED_MERGES }, (_, i) => ({
+  at: MERGE_START + i * MERGE_GAP,
+  tag: 'shipped' as const,
+  apply: (store, now) => {
+    const state = store.getState();
+    store.applySnapshot(snapshotOf(state, now, { warehouse: state.warehouse + 1 }));
+  },
+  check: (after, before) => after.warehouse === before.warehouse + 1,
+}));
+
+export const TOUR_STEPS: TourStep[] = [
+  {
+    at: 1000,
+    tag: 'work',
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'issue_started', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now }),
+    check: (after) => worker(after)?.currentIssue === ISSUE && worker(after)?.activity === 'working',
+  },
+  {
+    at: 4000,
+    tag: 'review',
+    apply: (store, now) => {
+      const state = store.getState();
+      const factories = state.factories.map((f) =>
+        f.id === TOUR_FACTORY
+          ? { ...f, dockQueue: [{ number: 51, title: 'Add the world state types', waitingMs: 30_000 }] }
+          : f,
+      );
+      store.applySnapshot(snapshotOf(state, now, { factories }));
+    },
+    check: (after) => (tourFactory(after)?.dockQueue.length ?? 0) > 0,
+  },
+  {
+    at: 6000,
+    apply: (store, now) =>
+      store.applyEvent({
+        kind: 'verdict',
+        factory: TOUR_FACTORY,
+        issue: 51,
+        role: 'reviewer',
+        pass: true,
+        timestamp: now,
+      }),
+    check: () => true,
+  },
+  {
+    at: 8000,
+    tag: 'rescue',
+    apply: (store, now) => setCrew(store, now, [senior]),
+    check: (after) => hasAgent(after, 'rescue-senior'),
+  },
+  {
+    at: 11_000,
+    tag: 'rescue',
+    apply: (store, now) => setCrew(store, now, [senior, chief]),
+    check: (after) => hasAgent(after, 'rescue-senior') && hasAgent(after, 'rescue-chief'),
+  },
+  {
+    at: 16_000,
+    tag: 'cleaning',
+    apply: (store, now) =>
+      store.applyEvent({
+        kind: 'compact',
+        factory: TOUR_FACTORY,
+        issue: ISSUE,
+        reason: 'context_70_percent',
+        timestamp: now,
+      }),
+    check: (after) => worker(after)?.activity === 'compacting',
+  },
+  {
+    at: 19_000,
+    tag: 'cleaning',
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'clear', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now }),
+    check: (after) => worker(after)?.activity === 'working' && worker(after)?.contextFill === 0,
+  },
+  {
+    at: 24_000,
+    apply: (store, now) => setCrew(store, now, []),
+    check: () => true,
+  },
+  {
+    at: 26_000,
+    tag: 'needs-you',
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'needs_you', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now }),
+    check: (after) => tourFactory(after)?.nameplate === 'needs-you',
+  },
+  {
+    at: 30_000,
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'issue_finished', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now }),
+    check: () => true,
+  },
+  {
+    at: 34_000,
+    tag: 'limits',
+    apply: (store, now) => store.applyEvent({ kind: 'limit_reached', factory: TOUR_FACTORY, timestamp: now }),
+    check: (after) => after.usage?.awaitingCEO === true,
+  },
+  {
+    at: 38_000,
+    apply: (store, now) => store.applyEvent({ kind: 'factory_opened', factory: TOUR_FACTORY, timestamp: now }),
+    check: () => true,
+  },
+  ...merges,
+  {
+    at: FLIGHT_AT - 2000,
+    apply: (store, now) =>
+      store.applyEvent({
+        kind: 'flight',
+        factory: TOUR_FACTORY,
+        flight: 1,
+        status: 'grounded',
+        items: 0,
+        timestamp: now,
+      }),
+    check: () => true,
+  },
+  {
+    at: FLIGHT_AT,
+    tag: 'flight',
+    apply: (store, now) => {
+      const items = store.getState().warehouse;
+      // The plane loads the warehouse as the event arrives; the snapshot then empties it, as the server's does.
+      store.applyEvent({
+        kind: 'flight',
+        factory: TOUR_FACTORY,
+        flight: 2,
+        status: 'shipped',
+        items,
+        timestamp: now,
+      });
+      store.applySnapshot(snapshotOf(store.getState(), now, { warehouse: 0 }));
+    },
+    check: (after, before) => before.warehouse > 0 && after.warehouse === 0,
+  },
+];
+
+/** When the tour ends: the last step plus the plane's taxi, take-off and time away. */
+export const TOUR_LENGTH_MS = FLIGHT_AT + TAXI_MS + TAKEOFF_MS + AWAY_MS;
+
+/** Play one step; returns what went wrong, if anything. */
+export function playStep(store: WorldStore, step: TourStep, now: number): string | null {
+  const before = store.getState();
+  try {
+    step.apply(store, now);
+  } catch (error) {
+    return `step at ${step.at}ms threw: ${String((error as Error)?.message || error)}`;
+  }
+  if (!step.tag) return null;
+  if (!step.check(store.getState(), before)) return `${step.tag} (at ${step.at}ms) did not happen`;
+  store.recordMechanic(step.tag);
+  return null;
+}
+
+/** A clock that jumps straight to the next scheduled time: no real timers, no waiting. */
+export class SimClock {
+  private time = 0;
+  private queue: { at: number; fn: () => void }[] = [];
+
+  now(): number {
+    return this.time;
+  }
+
+  schedule(at: number, fn: () => void): void {
+    this.queue.push({ at, fn });
+  }
+
+  /** Run everything scheduled, in time order (ties in the order scheduled). */
+  runAll(): void {
+    while (this.queue.length > 0) {
+      // Array.sort is stable, so ties keep the order they were scheduled in.
+      this.queue.sort((a, b) => a.at - b.at);
+      const next = this.queue.shift();
+      if (!next) break;
+      this.time = Math.max(this.time, next.at);
+      next.fn();
+    }
+  }
+}
+
+export interface TourResult {
+  simulatedMs: number;
+  errors: string[];
+}
+
+/** Play the whole tour on `store` with no waiting; the clock starts at 0. */
+export function runTour(store: WorldStore, clock: SimClock, steps: readonly TourStep[] = TOUR_STEPS): TourResult {
+  const errors: string[] = [];
+  store.applySnapshot(tourSnapshot(clock.now()));
+  store.setConnection('offline', 'fixture');
+  for (const step of steps) {
+    clock.schedule(step.at, () => {
+      const error = playStep(store, step, clock.now());
+      if (error) errors.push(error);
+    });
+  }
+  clock.schedule(TOUR_LENGTH_MS, () => undefined);
+  clock.runAll();
+  return { simulatedMs: clock.now(), errors };
+}
+
+/** Which mechanic shows each kind of piece in the legend. */
+export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
+  work: ['worker', 'agent', 'road'],
+  review: ['review-crate'],
+  rescue: ['car'],
+  // The cleaning crew is not a legend entry.
+  cleaning: [],
+  'needs-you': ['marker.needs-you'],
+  limits: ['marker.fuel-limit'],
+  shipped: ['warehouse', 'crate', 'marker.warehouse-overflow'],
+  flight: ['airstrip', 'plane', 'marker.plane-grounded'],
+};
+
+/** Legend entries that are the town itself rather than a mechanic. */
+export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory'];
+
+/**
+ * The legend entries the tour does not show: ones no mechanic claims (and that are not on the
+ * non-mechanic list), or whose claiming mechanic has no step in `steps`.
+ */
+export function missingMechanics(
+  legend: Readonly<Record<string, unknown>> = ENTITY_REGISTRY,
+  steps: readonly TourStep[] = TOUR_STEPS,
+  claims: Readonly<Record<string, readonly string[]>> = MECHANIC_ENTITIES,
+  nonMechanic: readonly string[] = NON_MECHANIC_ENTITIES,
+): string[] {
+  const toured = new Set<string>(steps.flatMap((s) => (s.tag ? [s.tag] : [])));
+  return Object.keys(legend).filter((entry) => {
+    if (nonMechanic.includes(entry)) return false;
+    return !Object.entries(claims).some(([mechanic, entries]) => entries.includes(entry) && toured.has(mechanic));
+  });
+}
+
+/** Run the tour on a fresh store and report; `code` is the exit code (0 only if the tour is clean). */
+export function headlessReport(): { code: number; lines: string[] } {
+  const store = new WorldStore();
+  const { simulatedMs, errors } = runTour(store, new SimClock());
+  const { mechanics, warehouse } = store.getState();
+  const absent = MECHANICS.filter((m) => !mechanics.includes(m));
+  const ok = errors.length === 0 && absent.length === 0 && warehouse === 0 && simulatedMs < TOUR_LIMIT_MS;
+  return {
+    code: ok ? 0 : 1,
+    lines: [
+      ...MECHANICS.map((m) => `${mechanics.includes(m) ? 'ok     ' : 'MISSING'} ${m}`),
+      `warehouse ${warehouse} after ${SCRIPTED_MERGES} merges and the flight`,
+      `simulated ${(simulatedMs / 1000).toFixed(1)}s of ${TOUR_LIMIT_MS / 1000}s`,
+      ...errors.map((e) => `error: ${e}`),
+      ok ? 'tour ok' : 'tour FAILED',
+    ],
+  };
+}

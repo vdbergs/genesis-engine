@@ -2,11 +2,12 @@ import type { CommandResult, WorldCommand } from '@world/commands';
 import { busySnapshot, limitReachedSnapshot, quietSnapshot } from '@world/fixtures';
 import type { Agent, Factory, WorldEvent, WorldSnapshot } from '@world/types';
 import type { WorldApi } from './api';
+import { TOUR_LENGTH_MS, TOUR_STEPS, playStep, tourSnapshot } from '../tour/tour';
 import type { WorldStore } from './store';
 
-export type FixtureName = 'quiet' | 'busy' | 'limit' | 'rescue' | 'greybox';
+export type FixtureName = 'quiet' | 'busy' | 'limit' | 'rescue' | 'greybox' | 'tour';
 
-export const FIXTURE_NAMES: readonly FixtureName[] = ['quiet', 'busy', 'limit', 'rescue', 'greybox'];
+export const FIXTURE_NAMES: readonly FixtureName[] = ['quiet', 'busy', 'limit', 'rescue', 'greybox', 'tour'];
 
 /**
  * An event to emit `at` ms after the loop starts, or a snapshot to swap in (how agents
@@ -14,7 +15,9 @@ export const FIXTURE_NAMES: readonly FixtureName[] = ['quiet', 'busy', 'limit', 
  */
 type Step =
   | { at: number; event: (timestamp: number) => WorldEvent }
-  | { at: number; snapshot: WorldSnapshot };
+  | { at: number; snapshot: WorldSnapshot }
+  /** A tour step: it changes the store itself and writes its mechanic tag. */
+  | { at: number; run: (store: WorldStore, now: number) => void };
 
 interface Fixture {
   snapshot: WorldSnapshot;
@@ -86,6 +89,18 @@ function greyboxSnapshot(...activeAgents: Agent[]): WorldSnapshot {
 }
 
 const FIXTURES: Record<FixtureName, Fixture> = {
+  // The owner's sign-off: every mechanic once (client/src/tour/tour.ts), then it starts over.
+  tour: {
+    snapshot: tourSnapshot(Date.now()),
+    loopMs: TOUR_LENGTH_MS + 5000,
+    script: TOUR_STEPS.map((step) => ({
+      at: step.at,
+      run: (store, now) => {
+        const error = playStep(store, step, now);
+        if (error) console.error(`tour: ${error}`);
+      },
+    })),
+  },
   // The greybox review scene: the senior engineer walks out, the chief arrives by
   // go-kart and the crew tidies, all at the active factory.
   greybox: {
@@ -267,6 +282,7 @@ export class FixturePlayer implements WorldApi {
         setTimeout(() => {
           if ('snapshot' in step)
             this.store.applySnapshot({ ...step.snapshot, generatedAt: Date.now() });
+          else if ('run' in step) step.run(this.store, Date.now());
           else this.store.applyEvent(step.event(loopStart + step.at));
         }, step.at),
       );
