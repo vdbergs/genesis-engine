@@ -99,6 +99,7 @@ export const busySnapshot: WorldSnapshot = {
       headroomTokensSavedToday: 42000,
       raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
     },
+    warehouse: 3,
     proxyHealthy: true,
   },
   proposals: [

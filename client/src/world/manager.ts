@@ -10,7 +10,9 @@ import * as THREE from 'three';
 import type { Factory, Usage, WorldEvent } from '@world/types';
 import type { VisitState } from './visits';
 import { placeFactories, type FactoryPlacement } from './layout';
-import { planTown, townRadius, type TownProp } from './town';
+import { planTown, townRadius, type Airfield, type TownProp } from './town';
+import { FlightDirector, type FlightView } from './flights';
+import { buildGreyboxStrip } from './greybox/airfield';
 import { defaultCanvas, type FactoryMesh, type CanvasFactory } from './meshes';
 import {
   buildFactory,
@@ -38,6 +40,13 @@ export class WorldManager extends EventTarget {
   private readonly factories = new Map<string, FactoryAsset>();
   private props: BuiltAsset[] = [];
   private propsKey = '';
+  private readonly flights = new FlightDirector();
+  private readonly warehouseAsset: BuiltAsset;
+  private readonly planeAsset: BuiltAsset;
+  private readonly strip = buildGreyboxStrip();
+  private airfield: Airfield | null = null;
+  private airfieldKey = '';
+  private flightView: FlightView = this.flights.view(0);
   private latest = new Map<string, Factory>();
   private slots = new Map<string, number>();
   private readonly raycaster = new THREE.Raycaster();
@@ -59,6 +68,9 @@ export class WorldManager extends EventTarget {
     this.hqAsset = buildHq(style);
     this.hq = this.hqAsset.mesh;
     scene.add(this.hqAsset.object);
+    this.warehouseAsset = getSlot('warehouse', style)({});
+    this.planeAsset = getSlot('vehicle.plane', style)({});
+    scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object);
     this.detach = this.listen();
   }
 
@@ -73,6 +85,7 @@ export class WorldManager extends EventTarget {
     const placements = placeFactories([...byId.keys()], this.slots);
     this.slots = new Map(placements.map((p) => [p.factoryId, p.slot]));
     this.rebuildProps(placements);
+    this.placeAirfield(placements);
     for (const { factoryId, position } of placements) {
       const factory = byId.get(factoryId)!;
       const existing = this.factories.get(factoryId)?.mesh;
@@ -104,8 +117,23 @@ export class WorldManager extends EventTarget {
     this.hq.setProxyHealthy(healthy);
   }
 
-  /** A live world event: `compact` and `clear` send the cleaning crew to the zone. */
-  handleEvent(event: WorldEvent): void {
+  /** The number of tickets waiting in the warehouse. */
+  setWarehouse(count: number): void {
+    this.flights.setWarehouse(count);
+  }
+
+  /** What the warehouse and plane show now, for QA. */
+  get flight(): FlightView {
+    return this.flightView;
+  }
+
+  /** A live world event: `compact` and `clear` send the cleaning crew to the zone; a flight moves the plane. */
+  handleEvent(event: WorldEvent, nowMs: number = performance.now()): void {
+    if (event.kind === 'flight') {
+      this.flights.handleFlight(event.status, nowMs);
+      this.updateAirfield(nowMs);
+      return;
+    }
     if (event.kind !== 'compact' && event.kind !== 'clear') return;
     this.factories.get(event.factory)?.mesh.handleEvent(event);
   }
@@ -118,6 +146,7 @@ export class WorldManager extends EventTarget {
   /** Per-frame animation: Needs-you pulse, gauge needle, nameplate size. Call from the render loop. */
   update(timeMs: number): void {
     this.hqAsset.update([...this.latest.values()], timeMs);
+    this.updateAirfield(timeMs);
     for (const [id, { mesh, update }] of this.factories) {
       update(this.latest.get(id), timeMs);
       mesh.setPlateDistance(
@@ -208,6 +237,36 @@ export class WorldManager extends EventTarget {
     this.dom.style.cursor = next ? 'pointer' : '';
   }
 
+  /** Put the warehouse, strip and parked plane where the town plan leaves room. */
+  private placeAirfield(placements: readonly FactoryPlacement[]): void {
+    const key = placements
+      .map((p) => `${p.factoryId}:${p.slot}`)
+      .sort()
+      .join('|');
+    if (key === this.airfieldKey) return;
+    this.airfieldKey = key;
+    const { warehouse, strip, park, heading } = planTown(placements).airfield;
+    this.airfield = { warehouse, strip, park, heading };
+    this.warehouseAsset.object.position.set(warehouse.centre.x, 0, warehouse.centre.z);
+    this.warehouseAsset.object.rotation.y = warehouse.yaw;
+    this.strip.position.set(strip.centre.x, 0, strip.centre.z);
+    this.strip.rotation.y = strip.yaw;
+    this.updateAirfield(performance.now());
+  }
+
+  private updateAirfield(timeMs: number): void {
+    const view = this.flights.view(timeMs);
+    this.flightView = view;
+    this.warehouseAsset.update?.(view, timeMs);
+    this.planeAsset.update?.(view, timeMs);
+    const plane = this.planeAsset.object;
+    plane.visible = view.planeVisible;
+    if (!this.airfield) return;
+    const { park, heading, strip } = this.airfield;
+    plane.position.set(park.x + heading.x * view.along, view.altitude, park.z + heading.z * view.along);
+    plane.rotation.set(-0.3 * Math.min(1, view.altitude / 10), strip.yaw, 0, 'YXZ');
+  }
+
   /** Greybox street furniture: lamps along the roads and trees round the town, rebuilt when a slot changes. */
   private rebuildProps(placements: readonly FactoryPlacement[]): void {
     if (this.style !== 'greybox') return;
@@ -249,7 +308,9 @@ export class WorldManager extends EventTarget {
     }
     this.props = [];
     for (const id of [...this.factories.keys()]) this.remove(id);
-    this.scene.remove(this.hqAsset.object);
+    this.scene.remove(this.hqAsset.object, this.strip);
+    this.warehouseAsset.dispose();
+    this.planeAsset.dispose();
     this.hqAsset.dispose();
   }
 

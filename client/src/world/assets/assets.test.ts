@@ -9,6 +9,8 @@ const GREYBOX_SLOTS = [
   'figure',
   'vehicle.go-kart',
   'vehicle.truck',
+  'vehicle.plane',
+  'warehouse',
   'prop.tree',
   'prop.lamp',
 ] as const;

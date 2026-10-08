@@ -17,6 +17,7 @@ import {
   type FigureRole,
   type GreyboxVehicleParts,
 } from '../greybox/figures';
+import { buildGreyboxPlane, buildGreyboxWarehouse } from '../greybox/airfield';
 import { GreyboxHq, type HqControl } from '../greybox/hq';
 import { loadAsset } from './loader';
 import { DEFAULT_STYLE, parseStyle, type AssetStyle } from './style';
@@ -29,6 +30,8 @@ export const SLOT_NAMES = [
   'figure',
   'vehicle.go-kart',
   'vehicle.truck',
+  'vehicle.plane',
+  'warehouse',
   'prop.tree',
   'prop.lamp',
 ] as const;
@@ -157,6 +160,9 @@ const vehicleSlot =
 const greyboxGoKart = vehicleSlot(buildGreyboxGoKart);
 const greyboxTruck = vehicleSlot(buildGreyboxTruck);
 
+const greyboxPlane: SlotBuilder = () => buildGreyboxPlane();
+const greyboxWarehouse: SlotBuilder = () => buildGreyboxWarehouse();
+
 const greyboxTree: SlotBuilder = () =>
   shapes('prop.tree', [
     piece('prop.tree.trunk', geo.cylinder, M.furniture, [0.4, 2, 0.4], [0, 1, 0]),
@@ -176,6 +182,8 @@ const greybox: Partial<Record<SlotName, SlotBuilder>> = {
   figure: greyboxFigure,
   'vehicle.go-kart': greyboxGoKart,
   'vehicle.truck': greyboxTruck,
+  'vehicle.plane': greyboxPlane,
+  warehouse: greyboxWarehouse,
   'prop.tree': greyboxTree,
   'prop.lamp': greyboxLamp,
 };

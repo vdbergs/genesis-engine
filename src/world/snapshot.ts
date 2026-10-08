@@ -99,6 +99,10 @@ export interface SnapshotDeps {
   proxyHealthy: boolean;
   /** Terminal summaries per agent (optional: absent until the summariser is wired in). */
   summaries?: SummarySource;
+  /** Count of tickets in the warehouse waiting for a flight. */
+  warehouse?: number;
+  /** Epoch ms of the next scheduled flight departure, or null if none is scheduled. */
+  nextDeparture?: number | null;
   /** Current time in epoch ms. */
   nowMs: number;
 }
@@ -361,6 +365,8 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
     hq: {
       usage,
       proxyHealthy: deps.proxyHealthy,
+      ...(deps.warehouse !== undefined ? { warehouse: deps.warehouse } : {}),
+      ...(deps.nextDeparture !== undefined ? { nextDeparture: deps.nextDeparture } : {}),
     },
     factories,
     proposals: deps.proposals ?? [],

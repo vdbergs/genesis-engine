@@ -306,6 +306,7 @@ export class GenesisServer {
       factoryTiers[id] = settings.tier;
     }
     const live = await this.deps.live?.read();
+    const board = this.deps.board;
     return buildSnapshot({
       proposals: (this.deps.proposalStore?.list() ?? [])
         .filter((p) => p.status === 'proposed')
@@ -325,6 +326,7 @@ export class GenesisServer {
       factoryTiers,
       headroomTokensSavedToday: live?.headroomTokensSavedToday ?? 0,
       proxyHealthy: live?.proxyHealthy ?? true,
+      ...(board ? { warehouse: boardView(board, { flightMinutes: this.deps.flightMinutes ?? null }).warehouse, nextDeparture: board.nextDeparture() } : {}),
       nowMs: Date.now(),
     });
   }

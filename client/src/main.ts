@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { startWorldData } from './data';
 import type { WorldState } from './data';
-import type { WorldSnapshot } from '@world/types';
+import type { WorldEvent, WorldSnapshot } from '@world/types';
 import { FrameStats } from './frame-stats';
 import { gaugeState } from './world/hq-state';
 import { freshAlert } from './hud/alerts';
@@ -60,6 +60,10 @@ export interface GenesisStats {
   applySnapshot(snapshot: WorldSnapshot): void;
   /** What HQ currently shows, for QA. */
   readonly hq: { ceo: string; baler: boolean; gauge: string };
+  /** The warehouse crates, the plane's phase and its grounded sign, for QA. */
+  readonly warehouse: { crates: number; overflow: number; planeCrates: number; plane: string; grounded: boolean };
+  /** Feed a world event through the store, for QA (a fixture flight, say). */
+  applyEvent(event: WorldEvent): void;
 }
 
 declare global {
@@ -225,7 +229,11 @@ const syncFactories = (): void => {
   }
 };
 const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().usage);
-const syncProxy = (): void => worldManager.setProxyHealthy(worldData.store.getState().proxyHealthy);
+const syncProxy = (): void => {
+  const { proxyHealthy, warehouse } = worldData.store.getState();
+  worldManager.setProxyHealthy(proxyHealthy);
+  worldManager.setWarehouse(warehouse);
+};
 // A usage_alert that arrives live rings the CEO's phone; alerts in a snapshot are history.
 let lastAlertAt = -Infinity;
 const ringOnAlert = (): void => {
@@ -240,7 +248,7 @@ const sendCrew = (): void => {
   const { generatedAt, events } = worldData.store.getState();
   const after = Math.max(lastCrewEventAt, generatedAt);
   const fresh = events.filter(
-    (e) => (e.kind === 'compact' || e.kind === 'clear') && e.timestamp > after,
+    (e) => (e.kind === 'compact' || e.kind === 'clear' || e.kind === 'flight') && e.timestamp > after,
   );
   for (const e of fresh.reverse()) {
     lastCrewEventAt = Math.max(lastCrewEventAt, e.timestamp);
@@ -282,6 +290,11 @@ const genesis: GenesisStats = {
     return worldManager.tidying;
   },
   applySnapshot: (snapshot) => worldData.store.applySnapshot(snapshot),
+  applyEvent: (event) => worldData.store.applyEvent(event),
+  get warehouse() {
+    const { crates, overflow, planeCrates, phase, grounded } = worldManager.flight;
+    return { crates, overflow, planeCrates, plane: phase, grounded };
+  },
   get hq() {
     const { hq } = worldManager;
     return {

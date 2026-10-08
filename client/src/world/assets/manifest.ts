@@ -30,6 +30,8 @@ export const MANIFEST: Record<ElementId, ManifestEntry> = {
   figure: { asset: 'figures/figure.glb', paletteKey: 'ochre' },
   'vehicle.go-kart': { asset: 'vehicles/go-kart.glb', paletteKey: 'terracotta' },
   'vehicle.truck': { asset: 'vehicles/truck.glb', paletteKey: 'teal' },
+  'vehicle.plane': { asset: 'vehicles/plane.glb', paletteKey: 'paper' },
+  warehouse: { asset: 'props/warehouse.glb', paletteKey: 'ochre' },
   'prop.tree': { asset: 'props/tree.glb', paletteKey: 'moss' },
   'prop.lamp': { asset: 'props/lamp.glb', paletteKey: 'slate' },
   'road.strip': { asset: 'roads/strip.glb', paletteKey: 'slate' },

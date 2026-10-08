@@ -203,6 +203,10 @@ export interface WorldSnapshot {
     usage: Usage;
     /** Whether Headroom proxy is healthy. */
     proxyHealthy: boolean;
+    /** Count of tickets waiting in the warehouse for the next flight. */
+    warehouse?: number;
+    /** Epoch ms of the next scheduled flight, or null if none is scheduled. */
+    nextDeparture?: number | null;
   };
   /** All factories and their current state. */
   factories: Factory[];

@@ -43,7 +43,23 @@ export interface TownPlan {
   roads: TownRoad[];
   lamps: TownProp[];
   trees: TownProp[];
+  airfield: Airfield;
 }
+
+/** The warehouse beside HQ and the airstrip with the plane parked at its near end. */
+export interface Airfield {
+  warehouse: Footprint;
+  strip: Footprint;
+  /** Where the plane parks, and the unit direction it taxis and takes off along. */
+  park: Vec2;
+  heading: Vec2;
+}
+
+/** The shed: 10 m wide, 6 m deep, open front facing HQ. */
+export const WAREHOUSE_HALF = { width: 5, depth: 3 };
+/** The strip: 6 m wide, 44 m long along its local z. */
+export const STRIP_HALF = { width: 3, length: 22 };
+const AIRFIELD_CLEARANCE = 3;
 
 /** Lamps stand this far beside a road's centre line and this far apart. */
 const LAMP_OFFSET = ROAD_WIDTH / 2 + 1;
@@ -161,14 +177,94 @@ function noise(i: number, j: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
+/** True if `f` clears HQ, every factory and every road by `AIRFIELD_CLEARANCE`. */
+function clearOfTown(
+  f: Footprint,
+  hq: Footprint,
+  factories: readonly { footprint: Footprint }[],
+  roads: readonly TownRoad[],
+): boolean {
+  if (footprintsOverlap(f, hq, 2 * AIRFIELD_CLEARANCE)) return false;
+  if (factories.some((o) => footprintsOverlap(f, o.footprint, 2 * AIRFIELD_CLEARANCE))) return false;
+  return roads.every((r) => {
+    const steps = Math.max(1, Math.ceil(Math.hypot(r.to.x - r.from.x, r.to.z - r.from.z)));
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      const p = { x: r.from.x + (r.to.x - r.from.x) * t, z: r.from.z + (r.to.z - r.from.z) * t };
+      if (distanceToFootprint(p, f) < ROAD_WIDTH / 2 + AIRFIELD_CLEARANCE) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * The first free spot for a footprint of the given half sizes: rings outward from `startRadius`,
+ * angles round each ring. Deterministic, and it always ends: far enough out nothing is in the way.
+ */
+function findSpot(
+  halfWidth: number,
+  halfDepth: number,
+  startRadius: number,
+  yawAt: (angle: number) => number,
+  ok: (f: Footprint) => boolean,
+): Footprint {
+  for (let radius = startRadius; ; radius += 4) {
+    const steps = Math.max(12, Math.ceil((radius * Math.PI * 2) / 6));
+    for (let k = 0; k < steps; k++) {
+      const angle = (k / steps) * Math.PI * 2;
+      const f: Footprint = {
+        centre: { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius },
+        halfWidth,
+        halfDepth,
+        yaw: yawAt(angle),
+      };
+      if (ok(f)) return f;
+    }
+  }
+}
+
+/** Warehouse near HQ (open front towards it), strip further out; neither touches HQ, factories or roads. */
+function planAirfield(
+  hq: Footprint,
+  factories: readonly { footprint: Footprint }[],
+  roads: readonly TownRoad[],
+): Airfield {
+  const warehouse = findSpot(
+    WAREHOUSE_HALF.width,
+    WAREHOUSE_HALF.depth,
+    hq.halfWidth + 6,
+    // Local +z faces HQ, as a factory's does.
+    (a) => Math.atan2(-Math.cos(a), -Math.sin(a)),
+    (f) => clearOfTown(f, hq, factories, roads),
+  );
+  const strip = findSpot(
+    STRIP_HALF.width,
+    STRIP_HALF.length,
+    Math.hypot(warehouse.centre.x, warehouse.centre.z) + 12,
+    // Local z runs along the length, tangent to the ring.
+    (a) => Math.atan2(-Math.sin(a), Math.cos(a)),
+    (f) =>
+      clearOfTown(f, hq, factories, roads) &&
+      !footprintsOverlap(f, warehouse, 2 * AIRFIELD_CLEARANCE),
+  );
+  // The plane parks near the strip's -z end and heads along +z.
+  const [, heading] = axes(strip);
+  const back = strip.halfDepth - 4;
+  const park = { x: strip.centre.x - heading.x * back, z: strip.centre.z - heading.z * back };
+  return { warehouse, strip, park, heading };
+}
+
 export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
   const hq = HQ_FOOTPRINT;
   const factories = placements.map((p) => ({ factoryId: p.factoryId, footprint: factoryFootprint(p) }));
   const roads = placements.map(roadFor);
+  const airfield = planAirfield(hq, factories, roads);
 
   const blocked = (p: Vec2, clearance: number): boolean =>
     roads.some((r) => distanceToSegment(p, r.from, r.to) < ROAD_WIDTH / 2 + clearance) ||
     distanceToFootprint(p, hq) < clearance ||
+    distanceToFootprint(p, airfield.warehouse) < clearance ||
+    distanceToFootprint(p, airfield.strip) < clearance ||
     factories.some((f) => distanceToFootprint(p, f.footprint) < clearance);
 
   const lamps: TownProp[] = [];
@@ -213,7 +309,7 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
     }
   }
 
-  return { hq, factories, roads, lamps, trees };
+  return { hq, factories, roads, lamps, trees, airfield };
 }
 
 /** Radius of the circle round HQ that holds every factory, for camera framing. */

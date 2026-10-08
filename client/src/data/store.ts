@@ -14,6 +14,9 @@ export interface WorldState {
   source: DataSource;
   generatedAt: number;
   proxyHealthy: boolean;
+  /** Tickets waiting in the warehouse, and when the next flight leaves (epoch ms). */
+  warehouse: number;
+  nextDeparture: number | null;
   usage: Usage | null;
   factories: Factory[];
   /** Pending CEO proposals. */
@@ -36,6 +39,8 @@ export function initialState(): WorldState {
     source: 'server',
     generatedAt: 0,
     proxyHealthy: true,
+    warehouse: 0,
+    nextDeparture: null,
     usage: null,
     factories: [],
     proposals: [],
@@ -192,6 +197,8 @@ export class WorldStore {
       ready: true,
       generatedAt: snapshot.generatedAt,
       proxyHealthy: snapshot.hq.proxyHealthy,
+      warehouse: snapshot.hq.warehouse ?? 0,
+      nextDeparture: snapshot.hq.nextDeparture ?? null,
       usage: snapshot.hq.usage,
       factories: snapshot.factories,
       proposals: snapshot.proposals ?? [],
@@ -224,7 +231,11 @@ export class WorldStore {
         case 'proposals':
           return prev.proposals !== next.proposals;
         case 'hq':
-          return prev.proxyHealthy !== next.proxyHealthy;
+          return (
+            prev.proxyHealthy !== next.proxyHealthy ||
+            prev.warehouse !== next.warehouse ||
+            prev.nextDeparture !== next.nextDeparture
+          );
       }
     };
     for (const [slice, set] of this.listeners) {
