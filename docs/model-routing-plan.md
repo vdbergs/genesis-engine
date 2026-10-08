@@ -104,6 +104,8 @@ An issue climbs one rung each time its current model runs out of attempts; it ne
 
 Two extra triggers move an issue up early: a worker that passes 40 turns without passing tests, and a dispatcher risk flag (auth, payments, data migrations, deleting files), which starts the issue at rung 3.
 
+> **Update 2026-10-08 (owner):** the ladder is now Sonnet (3 rounds), then Opus (2 rounds), then needs-you, and a risk flag no longer skips a rung: risky tickets start on Sonnet like everyone else (keywords match whole words only). A merge conflict after both reviewers approved is no longer a rejected round: Genesis merges the local `main` into the branch itself, re-runs the checks and merges without a new review; only a real code conflict goes back to the worker, without counting on the ladder. Reviewers reject only for a bug or regression, an unmet acceptance criterion, a missing test for one, a security problem or out-of-scope changes; everything else is a follow-up on an approval, posted on the ticket. The plan reviewer reads the code itself (read-only) and gives at most 3 blocking notes.
+
 In the world, a rescue is visible: a Sonnet escalation sends a senior engineer from HQ to the factory, and an Opus escalation sends the chief engineer by go-kart.
 
 ## Factory tiers
