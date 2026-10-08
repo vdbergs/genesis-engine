@@ -30,7 +30,7 @@
  */
 
 import type { RoleAssignment } from '../config/types.js';
-import { executeTool, ToolError, verifyToolsConfig } from '../tools/index.js';
+import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.js';
 import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
 import { planBrief, planIssue } from '../roles/plan.js';
@@ -340,10 +340,10 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   };
 
   /** Run the verify (the worker's test command) in the worktree, e.g. after merging the base. */
-  const runVerify = (): { ok: boolean; output: string } => {
+  const runVerify = async (): Promise<{ ok: boolean; output: string }> => {
     const command = testCommand ?? 'test';
     try {
-      return { ok: true, output: executeTool({ name: 'run_command', input: { command } }, worktree.path, verifyToolsConfig(config.tools, command)) };
+      return { ok: true, output: await executeToolAsync({ name: 'run_command', input: { command } }, worktree.path, verifyToolsConfig(config.tools, command)) };
     } catch (error) {
       return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
     }
@@ -556,7 +556,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
       await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (round ${round})`);
       const diff = await worktreeManager.diff(issue.number);
-      const uiCheck = runUiCheck(config.tools, diff, worktree.path);
+      const uiCheck = await runUiCheck(config.tools, diff, worktree.path);
       if (uiCheck && !uiCheck.ok) {
         rejectRound(
           assignment.model,
@@ -671,7 +671,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
           continue rounds;
         }
         // Merged cleanly: verify the combined result, then re-check and merge without a new review.
-        const verify = runVerify();
+        const verify = await runVerify();
         if (!verify.ok) {
           await comment(`Merged ${baseBranch} into the branch automatically (${merge.detail}), but the verify failed; back to the worker.`);
           rejectRound(
@@ -847,12 +847,12 @@ export function changedFiles(diff: string): string[] {
 }
 
 /** Run the browser tests when the change touches a UI path; null when they do not apply. */
-export function runUiCheck(tools: ToolsConfig, diff: string, worktree: string): { ok: boolean; output: string } | null {
+export async function runUiCheck(tools: ToolsConfig, diff: string, worktree: string): Promise<{ ok: boolean; output: string } | null> {
   const command = tools.ui_verify_command;
   const paths = tools.ui_paths ?? [];
   if (!command || !changedFiles(diff).some((f) => paths.some((p) => f.startsWith(p)))) return null;
   try {
-    return { ok: true, output: executeTool({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command)) };
+    return { ok: true, output: await executeToolAsync({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command)) };
   } catch (error) {
     return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
   }

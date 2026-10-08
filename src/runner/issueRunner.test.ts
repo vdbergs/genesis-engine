@@ -1112,16 +1112,16 @@ describe('browser tests for UI changes', () => {
     expect(changedFiles(diff('client/src/a.ts') + diff('src/b.ts'))).toEqual(['client/src/a.ts', 'src/b.ts']);
   });
 
-  it('runs only when the change touches a UI path', () => {
-    expect(runUiCheck(tools, diff('src/runner/x.ts'), '.')).toBeNull();
-    expect(runUiCheck({ ...tools, ui_verify_command: undefined }, diff('client/src/a.ts'), '.')).toBeNull();
+  it('runs only when the change touches a UI path', async () => {
+    expect(await runUiCheck(tools, diff('src/runner/x.ts'), '.')).toBeNull();
+    expect(await runUiCheck({ ...tools, ui_verify_command: undefined }, diff('client/src/a.ts'), '.')).toBeNull();
   });
 
-  it('reports a failing browser run as not ok, with its output', () => {
+  it('reports a failing browser run as not ok, with its output', async () => {
     // A folder with no package.json: the npm script fails.
     const empty = mkdtempSync(path.join(tmpdir(), 'ui-check-'));
     try {
-      const result = runUiCheck(tools, diff('client/src/a.ts'), empty);
+      const result = await runUiCheck(tools, diff('client/src/a.ts'), empty);
       expect(result?.ok).toBe(false);
       expect(result?.output.length).toBeGreaterThan(0);
     } finally {

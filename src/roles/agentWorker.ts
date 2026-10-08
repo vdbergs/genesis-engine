@@ -29,7 +29,7 @@ import {
   type AgentQuery,
   type ClaudeAgentConfig,
 } from '../providers/claude-agent.js';
-import { executeTool, ToolError, verifyToolsConfig } from '../tools/index.js';
+import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.js';
 import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
 import type { StaffRecorder } from '../staff/index.js';
 import { DEFAULT_PLANNER_MAX_TURNS } from './plan.js';
@@ -376,7 +376,8 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
 
     // The model says it is done: run the tests to verify.
     try {
-      testOutput = executeTool(
+      // Without blocking: the verify takes minutes, and every other ticket runs in this process.
+      testOutput = await executeToolAsync(
         { name: 'run_command', input: { command: testCommand } },
         worktree,
         verifyToolsConfig(toolsConfig, testCommand),
