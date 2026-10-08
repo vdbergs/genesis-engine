@@ -13,9 +13,10 @@
  * tests inject {@link FakeGitRunner}, integration tests run real git against
  * a temporary local bare repo.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { npmInvocation } from '../tools/index.js';
 
 /** Result of one git invocation. */
 export interface GitResult {
@@ -105,6 +106,46 @@ export function createGitResult(overrides?: Partial<GitResult>): GitResult {
     stderr: overrides?.stderr ?? '',
     exitCode: overrides?.exitCode ?? 0,
   };
+}
+
+/** Runs an npm script in a directory (`npm run <script>`); injectable for tests. */
+export type ScriptRunner = (dir: string, script: string) => { ok: boolean; output: string };
+
+/**
+ * Default {@link ScriptRunner}: `npm run <script>` without a shell, with the
+ * Headroom-bypassing `ANTHROPIC_BASE_URL` removed from the env (as the flight's verify does).
+ */
+export function spawnScriptRunner(dir: string, script: string): { ok: boolean; output: string } {
+  const npm = npmInvocation();
+  const env = { ...process.env };
+  delete env.ANTHROPIC_BASE_URL;
+  const result = spawnSync(npm.command, [...npm.prefix, 'run', script], {
+    cwd: dir,
+    env,
+    encoding: 'utf8',
+    timeout: 5 * 60 * 1000,
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+  });
+  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+  return { ok: result.status === 0, output: result.error ? `${output}\n${result.error.message}` : output };
+}
+
+/** The generated legacy inventory: a conflict only here is resolved by regenerating it. */
+export const LEGACY_INVENTORY_PATH = 'docs/legacy-inventory.md';
+/** npm script that regenerates {@link LEGACY_INVENTORY_PATH}. */
+export const LEGACY_INVENTORY_SCRIPT = 'inventory:legacy';
+
+/** Result of {@link WorktreeManager.mergeBase}. */
+export interface BaseMergeResult {
+  /** `clean`: the base is merged in and committed; `conflict`: nothing changed (merge aborted). */
+  status: 'clean' | 'conflict';
+  /** Files that conflicted and were left for the worker (empty when clean). */
+  conflicted: string[];
+  /** Generated files whose conflict was resolved automatically (regenerated). */
+  regenerated: string[];
+  /** Short human-readable summary for logs and comments. */
+  detail: string;
 }
 
 /** Typed failure codes for worktree operations. */
@@ -216,6 +257,8 @@ export interface WorktreesConfig {
 export interface WorktreeManagerOptions extends WorktreesConfig {
   /** Git runner override (tests). Defaults to spawning real git. */
   runner?: GitRunner;
+  /** npm script runner override (tests). Defaults to {@link spawnScriptRunner}. */
+  scriptRunner?: ScriptRunner;
   /**
    * Local-first (the local board): branches start from the local default branch, diffs are
    * against it, and nothing is pushed or fetched per issue; flights push `main` instead.
@@ -263,9 +306,11 @@ export class WorktreeManager {
     this.remote = options.remote ?? 'origin';
     this.runner = options.runner ?? spawnGitRunner;
     this.local = options.local ?? false;
+    this.scriptRunner = options.scriptRunner ?? spawnScriptRunner;
   }
 
   private readonly local: boolean;
+  private readonly scriptRunner: ScriptRunner;
 
   /** Absolute path of the worktree for an issue (validated, inside the folder). */
   worktreePath(issueNumber: number): string {
@@ -439,6 +484,66 @@ export class WorktreeManager {
       ? `${this.remote}/${this.defaultBranch}`
       : this.defaultBranch;
     return this.exec(['diff', `${base}...HEAD`], target);
+  }
+
+  /**
+   * Merge the default branch into an issue's branch, in its worktree (an approved branch
+   * that conflicts with the base: docs/local-first-workflow.md). Local mode merges the
+   * local default branch (ahead of GitHub between flights), never the remote; GitHub mode
+   * fetches and merges the remote tracking ref when it exists.
+   *
+   * A conflict only in the generated {@link LEGACY_INVENTORY_PATH} is resolved by taking
+   * the base's side and regenerating it (`npm run inventory:legacy`), then committing.
+   * Any other conflict (or a failed regeneration) aborts the merge, leaving the branch as
+   * it was, and reports the conflicted files. The worktree must have no uncommitted changes.
+   */
+  async mergeBase(issueNumber: number): Promise<BaseMergeResult> {
+    assertValidIssueNumber(issueNumber);
+    const target = this.worktreePath(issueNumber);
+    await this.requireRegistered(target);
+    let base = this.defaultBranch;
+    if (!this.local) {
+      await this.tryExec(['fetch', this.remote, this.defaultBranch], target);
+      if (await this.refExists(`refs/remotes/${this.remote}/${this.defaultBranch}`)) {
+        base = `${this.remote}/${this.defaultBranch}`;
+      }
+    }
+
+    const merge = await this.runner(['merge', '--no-edit', base], { cwd: target }).catch(
+      (error: unknown): GitResult => ({ stdout: '', stderr: String(error), exitCode: 1 }),
+    );
+    if (merge.exitCode === 0) {
+      return { status: 'clean', conflicted: [], regenerated: [], detail: `merged ${base} cleanly` };
+    }
+
+    const unmerged = (await this.tryExec(['diff', '--name-only', '--diff-filter=U'], target))?.stdout ?? '';
+    const conflicted = unmerged.split(/\r?\n/).map((f) => f.trim()).filter((f) => f !== '');
+    if (conflicted.length === 1 && conflicted[0] === LEGACY_INVENTORY_PATH) {
+      // Generated file: take the base's version, then rebuild it from the merged tree.
+      await this.exec(['checkout', '--theirs', '--', LEGACY_INVENTORY_PATH], target);
+      const regen = this.scriptRunner(target, LEGACY_INVENTORY_SCRIPT);
+      if (regen.ok) {
+        await this.exec(['add', '-A'], target);
+        await this.exec(['commit', '--no-edit', '--no-verify'], target);
+        return {
+          status: 'clean',
+          conflicted: [],
+          regenerated: [LEGACY_INVENTORY_PATH],
+          detail: `merged ${base}; ${LEGACY_INVENTORY_PATH} conflicted and was regenerated`,
+        };
+      }
+      await this.tryExec(['merge', '--abort'], target);
+      return {
+        status: 'conflict',
+        conflicted,
+        regenerated: [],
+        detail: `merging ${base} conflicts in ${LEGACY_INVENTORY_PATH} and \`npm run ${LEGACY_INVENTORY_SCRIPT}\` failed: ${regen.output.slice(-500)}`,
+      };
+    }
+
+    await this.tryExec(['merge', '--abort'], target);
+    const what = conflicted.length > 0 ? `conflicts in ${conflicted.join(', ')}` : `failed: ${(merge.stderr || merge.stdout).trim()}`;
+    return { status: 'conflict', conflicted, regenerated: [], detail: `merging ${base} ${what}` };
   }
 
   /**

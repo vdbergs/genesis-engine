@@ -23,6 +23,8 @@ export interface RunWorkerParams {
   provider: ModelProvider;
   roleConfig: RoleAssignment;
   rejectionNotes?: string[];
+  /** Non-blocking followups from the reviewer/critic: optional advice, never required. */
+  followups?: string[];
   handoffNote?: string;
   stop?: AbortSignal;
   toolsConfig?: ToolsConfig;

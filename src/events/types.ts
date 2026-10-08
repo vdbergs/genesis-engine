@@ -50,6 +50,8 @@ export interface ReviewVerdictEvent {
   verdict?: 'approve' | 'reject';
   /** Notes from the reviewer or critic. */
   notes?: string[];
+  /** Non-blocking followups from the reviewer or critic (never a reason to reject). */
+  followups?: string[];
   timestamp: number;
 }
 
@@ -145,13 +147,15 @@ export interface RunProgressEvent {
   kind: 'run_progress';
   factory: string;
   issue: number;
-  stage: 'picked' | 'worker_round' | 'pr_opened' | 'merged' | 'needs_you';
+  stage: 'picked' | 'worker_round' | 'pr_opened' | 'main_merged' | 'merged' | 'needs_you';
   /** Worker round number, for `worker_round`. */
   round?: number;
   /** Model on the ladder rung, for `worker_round`. */
   model?: string;
   /** Pull request number, for `pr_opened` and `merged`. */
   pr?: number;
+  /** What happened, for `main_merged` (Genesis merged the base into an approved branch itself). */
+  detail?: string;
   timestamp: number;
 }
 

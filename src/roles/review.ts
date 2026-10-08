@@ -107,6 +107,8 @@ export async function reviewDiff(
   config: GenesisConfig,
   tier: TierName = 'silver',
   previousNotes: string[] = [],
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- placeholder until the prompt renders the verify output
+  _testOutput?: string,
 ): Promise<Verdict> {
   const role = getEffectiveRole(config, 'reviewer', tier);
   const modelName = role.model;
