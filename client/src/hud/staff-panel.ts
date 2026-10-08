@@ -22,11 +22,13 @@ export const STAFF_MAX_LINES = 2_000;
 const FOLLOW_SLACK_PX = 24;
 
 /** The pipeline's order: a ticket meets these roles in this order. */
-const ROLE_ORDER: StaffRole[] = ['planner', 'plan_reviewer', 'worker', 'reviewer', 'critic'];
+const ROLE_ORDER: StaffRole[] = ['planner', 'plan_reviewer', 'worker', 'checks', 'reviewer', 'critic'];
 const ROLE_NAMES: Record<StaffRole, [one: string, many: string]> = {
   planner: ['Planner', 'planners'],
   plan_reviewer: ['Plan reviewer', 'plan reviewers'],
   worker: ['Worker', 'workers'],
+  // Genesis's own test runs (browser tests, the verify after merging main).
+  checks: ['Test run', 'test runs'],
   reviewer: ['Reviewer', 'reviewers'],
   critic: ['Critic', 'critics'],
 };
@@ -36,15 +38,17 @@ export function roleName(role: StaffRole): string {
   return ROLE_NAMES[role]?.[0] ?? role;
 }
 
-/** "4 workers · 1 reviewer · 1 critic", in pipeline order; empty when nobody works. */
+/** "6 tickets: 3 workers · 2 test runs · 1 critic", in pipeline order; empty when nobody works. */
 export function roleCounts(members: readonly StaffMember[]): string {
-  return ROLE_ORDER.map((role) => {
+  const tickets = new Set(members.map((m) => m.issue)).size;
+  const roles = ROLE_ORDER.map((role) => {
     const n = members.filter((m) => m.role === role).length;
     if (n === 0) return '';
     return `${n} ${n === 1 ? ROLE_NAMES[role][0].toLowerCase() : ROLE_NAMES[role][1]}`;
   })
     .filter(Boolean)
     .join(' · ');
+  return roles ? `${tickets} ticket${tickets === 1 ? '' : 's'}: ${roles}` : '';
 }
 
 /** Time on task: "45s", "12m", "1h 05m". */

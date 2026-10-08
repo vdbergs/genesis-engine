@@ -1121,9 +1121,12 @@ describe('browser tests for UI changes', () => {
     // A folder with no package.json: the npm script fails.
     const empty = mkdtempSync(path.join(tmpdir(), 'ui-check-'));
     try {
-      const result = await runUiCheck(tools, diff('client/src/a.ts'), empty);
+      const said: string[] = [];
+      const result = await runUiCheck(tools, diff('client/src/a.ts'), empty, { onStart: () => said.push('running') });
       expect(result?.ok).toBe(false);
       expect(result?.output.length).toBeGreaterThan(0);
+      // The staff board hears when the browser run actually starts.
+      expect(said).toEqual(['running']);
     } finally {
       rmSync(empty, { recursive: true, force: true });
     }
