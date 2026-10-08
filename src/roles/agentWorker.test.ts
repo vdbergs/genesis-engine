@@ -113,6 +113,23 @@ describe('runAgentWorker', () => {
     expect(result).toMatchObject({ outcome: 'done', turns: 1, usage: { input: 100, output: 20 } });
   });
 
+  it('gives the lead engineer a scout swarm on the swarm model through the Agent tool', async () => {
+    const { query, calls } = scripted(() => [assistant('m1'), success()]);
+    await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig: { model: 'sonnet', effort: 'medium' },
+      toolsConfig,
+      query,
+      swarm: 'haiku',
+    });
+    const options = calls[0]!.options;
+    expect(options.tools).toEqual([...WORKER_TOOLS, 'Agent']);
+    expect(options.agents?.scout).toMatchObject({ model: 'claude-haiku-4-5-20251001', tools: ['Read', 'Glob', 'Grep', 'Bash'] });
+    expect(guardToolUse(tempDir(), 'Agent', { prompt: 'find callers' }).behavior).toBe('allow');
+  });
+
   it('sends no effort for Haiku and clamped effort for Sonnet', async () => {
     const haiku = scripted(() => [assistant('m1'), success()]);
     await runAgentWorker({

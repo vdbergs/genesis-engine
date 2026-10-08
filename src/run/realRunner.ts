@@ -67,6 +67,7 @@ export function chooseWorker(config: GenesisConfig): WorkerFn {
     if (isClaude && useAgentSdk) {
       return runAgentWorker({
         ...params,
+        swarm: config.roles.swarm?.model,
         config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
       });
     }

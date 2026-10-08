@@ -94,6 +94,8 @@ export interface RoleAssignment {
 export type RolesConfig = Record<RoleName, RoleAssignment> & {
   /** Approves the worker's plan before coding (plan_review); falls back to `reviewer`. */
   plan_reviewer?: RoleAssignment;
+  /** The scout swarm the lead engineer runs in parallel (Haiku). */
+  swarm?: RoleAssignment;
 };
 
 /** One rung of the escalation ladder: a model takes over with full rejection notes. */

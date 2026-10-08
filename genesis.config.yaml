@@ -32,31 +32,34 @@ models:
   qwen: { provider: ollama, id: qwen3.5:9b, num_ctx: 131072 }
   laya: { provider: local-systemone, id: laya }
 
+# Roster (owner, 2026-10-08): Opus for the CEO and every review; Sonnet is the lead engineer
+# (edits, code logic, test harnesses); Haiku runs the parallel scout swarm (AST, grep, API docs);
+# Laya (local stand-in for Jev) makes the quick decisions; Gemma and Qwen do local text jobs.
 roles:
   visual_app: { model: opus, effort: medium }
   ceo_plan: { model: opus, effort: medium }
   ceo_chat: { model: opus, effort: low }
   dispatcher: { model: laya }
   manager: { model: haiku }
-  worker: { model: haiku }
+  worker: { model: sonnet, effort: medium } # lead engineer: edits, code logic, test harnesses
   chores: { model: qwen }
   small_edits: { model: haiku }   # was gemma; local models aren't routed through Headroom yet
-  reviewer: { model: sonnet, effort: medium }
-  critic: { model: sonnet, effort: medium }
+  reviewer: { model: opus, effort: medium }
+  critic: { model: opus, effort: medium }
   qa_report: { model: haiku }
   summariser: { model: qwen } # terminal summaries for the right-click panel and event feed
   chief_engineer: { model: opus, effort: medium } # unblocks PRs, QA, CI and agents within the approval policy
-  plan_reviewer: { model: sonnet, effort: medium } # approves the worker's plan before any code is written
+  plan_reviewer: { model: opus, effort: medium } # approves the worker's plan before any code is written
+  swarm: { model: haiku } # scouts the lead engineer runs in parallel: AST parsing, grep scans, API docs
 
 escalation:
-  - { model: haiku, max_rounds: 3 }
-  - { model: sonnet, effort: medium, max_rounds: 2 }
-  - { model: opus, effort: medium, max_rounds: 2 }
+  - { model: sonnet, effort: medium, max_rounds: 3 } # the lead engineer
+  - { model: opus, effort: medium, max_rounds: 2 } # the rescue
   - needs_you
 
 tiers:
   bronze: { reviewer: { model: sonnet, effort: low }, critic: { model: sonnet, effort: low }, max_rung: sonnet }
-  silver: { critic: { model: sonnet, effort: medium } }
+  silver: { critic: { model: opus, effort: medium } }
   gold: { reviewer: { model: opus, effort: medium }, critic: { model: opus, effort: medium }, start_rung: opus }
 
 usage:

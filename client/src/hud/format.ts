@@ -112,6 +112,8 @@ export function eventIcon(event: WorldEvent): string {
       return '❗';
     case 'proxy_down':
       return '🔌';
+    case 'flight':
+      return '✈';
   }
 }
 
@@ -162,6 +164,10 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
       return `Issue ${ref(event.issue)} needs you`;
     case 'proxy_down':
       return `Headroom proxy down: ${event.message}`;
+    case 'flight':
+      if (event.status === 'shipped') return `Flight ${event.flight} took ${event.items} ticket${event.items === 1 ? '' : 's'} to GitHub`;
+      if (event.status === 'grounded') return `Flight ${event.flight} grounded: the full check failed, nothing was pushed`;
+      return `Flight ${event.flight}: nothing to ship`;
   }
 }
 

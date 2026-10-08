@@ -89,7 +89,7 @@ describe('/api/config', () => {
     expect(text).not.toContain('sk-ant');
     expect(text).not.toContain('api_key');
     const body = JSON.parse(text) as { config: typeof deps.config; plan: { weeklyLimit: number }; hotReload: string[] };
-    expect(body.config.roles.worker.model).toBe('haiku');
+    expect(body.config.roles.worker.model).toBe('sonnet');
     expect(body.plan.weeklyLimit).toBe(0.5);
     expect(body.hotReload).toContain('tiers');
   });

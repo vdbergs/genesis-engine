@@ -49,6 +49,11 @@ export interface RunAgentWorkerParams {
   toolsConfig?: ToolsConfig;
   turnLimit?: number;
   testCommand?: string;
+  /**
+   * Model key for the scout swarm (`roles.swarm`): read-only helpers the lead engineer runs
+   * in parallel through the Agent tool. Absent: no swarm.
+   */
+  swarm?: string;
   /** Called on every session message, so a watcher can tell a working agent from a stuck one. */
   onActivity?: () => void;
   /** Agent SDK `query`, injected for testing. */
@@ -153,6 +158,8 @@ export function guardToolUse(
     return { behavior: 'allow' };
   }
 
+  // The scout swarm: each scout's own tool calls come back through this guard.
+  if (toolName === 'Agent') return { behavior: 'allow' };
   return deny(`${toolName} is not available to workers`);
 }
 
@@ -162,6 +169,8 @@ function buildSystemPrompt(rejectionNotes: string[], handoffNote?: string): stri
     'You are a software factory worker. Your job is to solve GitHub issues by writing code.',
     'Your working directory is a git worktree of the repository. Stay inside it: use relative paths.',
     'Do not push, open pull requests or call GitHub; the orchestrator publishes your work.',
+    'You are the lead engineer. For research (where something is defined, who calls it, what an API expects), '
+      + 'launch scout agents in parallel with the Agent tool rather than reading everything yourself; write the code yourself.',
     'When you are done making changes, stop; the tests will be run to verify your work.',
     'Before you stop, run quick, focused checks: `npx tsc --noEmit -p .`, `npx eslint <files you changed>` and the vitest '
       + 'files for the code you changed (`npx vitest run <paths>`). Do not run the whole suite or `npm run verify` yourself: '
@@ -239,7 +248,8 @@ export async function runAgentWorker(params: RunAgentWorkerParams): Promise<Work
       model: modelId,
       ...agentEffortOption(modelId, roleConfig.effort),
       cwd: worktree,
-      tools: WORKER_TOOLS,
+      tools: params.swarm ? [...WORKER_TOOLS, 'Agent'] : WORKER_TOOLS,
+      ...(params.swarm && { agents: { scout: scoutAgent(resolveModelId(config, params.swarm)) } }),
       permissionMode: 'default',
       canUseTool: async (toolName, toolInput) => {
         const verdict = guardToolUse(worktree, toolName, toolInput);
@@ -385,4 +395,23 @@ export async function runAgentPlanner(params: RunAgentPlannerParams): Promise<st
     throw mapAgentError(sessionError ?? detail);
   }
   return finished.result.trim();
+}
+
+/**
+ * The scout: a fast, read-only helper on the swarm model. The lead engineer launches several
+ * at once to map code (AST and structure), scan with grep, and read API docs and types, then
+ * writes the code itself.
+ */
+export function scoutAgent(model: string): { description: string; prompt: string; tools: string[]; model: string } {
+  return {
+    description:
+      'Fast read-only scout for parallel research: map a module (exports, types, call sites), grep scans across the repo, ' +
+      'read API docs and type definitions. Launch several at once for independent questions. Never edits files.',
+    prompt:
+      'You are a scout for the lead engineer. Answer the question you were given from the code in this worktree: ' +
+      'use Glob, Grep and Read (and read-only Bash such as `git log` or `npx tsc --noEmit`). Do not change any file. ' +
+      'Reply with a short, factual summary: file paths with line numbers, signatures, and what you found or did not find.',
+    tools: ['Read', 'Glob', 'Grep', 'Bash'],
+    model,
+  };
 }

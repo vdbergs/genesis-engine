@@ -22,7 +22,6 @@ import {
   type GitHubClient,
   type GitHubIssue,
   type GitHubPullRequest,
-  type MergePullRequestOptions,
   type OpenPullRequestOptions,
   type PullRequestChecksStatus,
 } from '../github/types.js';
@@ -395,7 +394,7 @@ export class LocalBoard implements GitHubClient {
   }
 
   /** Squash-merge the PR's branch into the main checkout's base branch. */
-  async mergePullRequest(number: number, _options?: MergePullRequestOptions): Promise<void> {
+  async mergePullRequest(number: number): Promise<void> {
     const run = this.mergeQueue.then(() => this.mergeNow(number));
     this.mergeQueue = run.catch(() => undefined);
     return run;
@@ -429,7 +428,7 @@ export class LocalBoard implements GitHubClient {
     this.setState(number, 'closed');
   }
 
-  async getFailedCheckLog(_number: number): Promise<string> {
+  async getFailedCheckLog(): Promise<string> {
     return '';
   }
 

@@ -141,6 +141,8 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
     case 'proxy_down':
       next.proxyHealthy = false;
       break;
+    case 'flight':
+      break;
     case 'summary':
       next.factories = mapFactory(state.factories, event.factory, (f) =>
         mapAgents(

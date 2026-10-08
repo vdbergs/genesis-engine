@@ -169,7 +169,7 @@ describe('reviewDiff', () => {
     );
 
     const request = provider.requests[0];
-    expect(request.model).toBe('sonnet');
+    expect(request.model).toBe('opus');
     expect(request.effort).toBe('medium');
   });
 
@@ -323,7 +323,7 @@ describe('critique', () => {
     );
 
     const request = provider.requests[0];
-    expect(request.model).toBe('sonnet');
+    expect(request.model).toBe('opus');
     expect(request.effort).toBe('medium');
   });
 

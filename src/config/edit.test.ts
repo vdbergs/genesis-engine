@@ -23,7 +23,7 @@ describe('saveConfigPatch', () => {
   it('saves a valid change that loads back, keeping comments and a .bak of the old file', () => {
     const original = readFileSync(file, 'utf8');
     const result = saveConfigPatch(file, {
-      changes: { factories: { 'owner/repo': { tier: 'gold' } }, roles: { worker: { model: 'sonnet' } } },
+      changes: { factories: { 'owner/repo': { tier: 'gold' } }, roles: { worker: { model: 'opus' } } },
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -33,7 +33,7 @@ describe('saveConfigPatch', () => {
 
     const reloaded = loadConfig(file);
     expect(reloaded.factories?.['owner/repo']?.tier).toBe('gold');
-    expect(reloaded.roles.worker.model).toBe('sonnet');
+    expect(reloaded.roles.worker.model).toBe('opus');
     expect(readFileSync(file, 'utf8')).toContain('# Genesis Engine default config.');
     expect(readFileSync(`${file}.bak`, 'utf8')).toBe(original);
   });
