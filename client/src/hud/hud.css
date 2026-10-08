@@ -2031,3 +2031,12 @@
   font-weight: bold;
   font-variant-numeric: tabular-nums;
 }
+/* On a phone the legend drops below the bar and the launcher row, and stays clear of the bottom tabs. */
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
+  .ge-legend-panel {
+    top: calc(var(--ge-launch-bottom, calc(var(--ge-bar-bottom, 64px) + 56px)) + 6px);
+    /* Stay above the 44px bottom tabs (vh first, as the fallback for browsers without dvh). */
+    max-height: calc(100vh - var(--ge-launch-bottom, 120px) - 6px - 44px - 16px - var(--ge-safe-bottom, 0px));
+    max-height: calc(100dvh - var(--ge-launch-bottom, 120px) - 6px - 44px - 16px - var(--ge-safe-bottom, 0px));
+  }
+}
