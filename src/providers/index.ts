@@ -3,6 +3,7 @@ export * from './types.js';
 export * from './fake.js';
 export * from './registry.js';
 export * from './headroom.js';
+export * from './headroom-gate.js';
 export * from './claude.js';
 export * from './claude-agent.js';
 export * from './ollama.js';

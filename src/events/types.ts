@@ -127,6 +127,18 @@ export interface HeadroomDownEvent {
   timestamp: number;
 }
 
+/** A model call waited on, or was refused by, an unhealthy Headroom proxy. */
+export interface HeadroomBlockedEvent {
+  kind: 'headroom_blocked';
+  /** `retry`: waiting to read health again; `recovered`: healthy after retries; `failed`: gave up. */
+  outcome: 'retry' | 'recovered' | 'failed';
+  reason: string;
+  attempt: number;
+  waitMs: number;
+  caller?: string;
+  timestamp: number;
+}
+
 /** A step of `genesis run` on one issue: picked, worker round, PR opened, merged, needs-you. */
 export interface RunProgressEvent {
   kind: 'run_progress';
@@ -176,6 +188,7 @@ export type Event =
   | ApprovalDecisionEvent
   | PollerAlertEvent
   | HeadroomDownEvent
+  | HeadroomBlockedEvent
   | RunProgressEvent
   | RunScheduledEvent
   | FlightEvent;

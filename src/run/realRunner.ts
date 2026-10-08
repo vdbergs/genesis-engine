@@ -17,6 +17,7 @@ import type { Notifier } from '../notify/index.js';
 import { WorktreeManager } from '../git/worktrees.js';
 import type { SavingsRecorder } from '../savings/index.js';
 import { createClaudeBackends, createProvider, type ProviderBackends } from '../providers/registry.js';
+import type { HeadroomGate } from '../providers/headroom-gate.js';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
 import { runAgentPlanner, runAgentWorker } from '../roles/agentWorker.js';
 import { runWorker } from '../roles/worker.js';
@@ -34,6 +35,7 @@ export class RoutingProvider implements ModelProvider {
     private readonly config: GenesisConfig,
     private readonly backends: ProviderBackends,
     private readonly savings?: SavingsRecorder,
+    private readonly gate?: HeadroomGate,
   ) {}
 
   complete(request: ModelRequest): Promise<ModelResponse> {
@@ -42,6 +44,7 @@ export class RoutingProvider implements ModelProvider {
       provider = createProvider(request.model, this.config, this.backends, {
         compression: this.config.compression,
         savings: this.savings,
+        gate: this.gate,
       });
       this.byKey.set(request.model, provider);
     }
@@ -59,12 +62,14 @@ function claudeModels(config: GenesisConfig): Record<string, { id: string }> {
 }
 
 /** Picks the worker implementation for each round's model. */
-export function chooseWorker(config: GenesisConfig): WorkerFn {
+export function chooseWorker(config: GenesisConfig, gate?: HeadroomGate): WorkerFn {
   const useAgentSdk = config.claude_auth !== 'api_key';
   const models = claudeModels(config);
-  return (params) => {
+  return async (params) => {
     const isClaude = config.models[params.roleConfig.model]?.provider === 'claude';
     if (isClaude && useAgentSdk) {
+      // The Agent SDK session does not go through RoutingProvider, so it is gated here.
+      await gate?.ensureHealthy('worker');
       return runAgentWorker({
         ...params,
         swarm: config.roles.swarm?.model,
@@ -113,6 +118,8 @@ export interface RealIssueRunnerOptions {
   provider?: ModelProvider;
   /** Records Headroom savings for each model call, when `provider` is not given. */
   savings?: SavingsRecorder;
+  /** Fails model calls closed while Headroom is unhealthy, when `provider` and `worker` are not given. */
+  gate?: HeadroomGate;
   worker?: WorkerFn;
   /** Event log that records review and critic verdicts. */
   eventLog?: RunIssueParams['eventLog'];
@@ -144,8 +151,8 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
   const workspace =
     options.workspace ??
     new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees'), local: options.localWorktrees });
-  const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config), options.savings);
-  const worker = options.worker ?? chooseWorker(config);
+  const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config), options.savings, options.gate);
+  const worker = options.worker ?? chooseWorker(config, options.gate);
   const run = options.run ?? runIssue;
 
   return {

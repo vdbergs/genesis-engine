@@ -13,6 +13,7 @@
 import { createClaudeProvider } from './claude.js';
 import { createClaudeAgentProvider } from './claude-agent.js';
 import { createModelClient } from './client-factory.js';
+import { HeadroomGateProvider, type HeadroomGate } from './headroom-gate.js';
 import type { ClaudeAuth, CompressionConfig } from '../config/types.js';
 import { OllamaProvider } from './ollama.js';
 import { OpenCodeProvider } from './opencode.js';
@@ -147,6 +148,8 @@ export interface CreateProviderOptions {
   compression?: CompressionConfig;
   /** When set, every call through the returned provider is recorded for Headroom savings. */
   savings?: SavingsRecorder;
+  /** When set, every call first checks Headroom health and fails closed while it is down. */
+  gate?: HeadroomGate;
   /** Replaces the default shaper step when `compression.output_shaper` is on (tests inject one). */
   shaperStep?: OutputShaperStep;
 }
@@ -241,6 +244,9 @@ export function createProvider(
     }
   }
 
+  if (options.gate) {
+    backend = new HeadroomGateProvider(backend, options.gate);
+  }
   if (options.savings) {
     const local = entry.provider === 'ollama' || entry.provider === 'local-systemone';
     const shaper = options.compression?.output_shaper ? (options.shaperStep ?? headerShaperStep()) : undefined;

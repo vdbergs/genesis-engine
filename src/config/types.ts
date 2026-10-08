@@ -75,6 +75,15 @@ export interface CompressionConfig {
   outputShaper?: { enabled: boolean };
   /** Restart once; if still down, pause and alert. */
   on_proxy_down: OnProxyDown;
+  /** Retry bounds for a model call while the proxy is unhealthy; defaults apply when absent. */
+  health_retry?: HealthRetryConfig;
+}
+
+export interface HealthRetryConfig {
+  /** Health reads before the call fails with "Headroom unavailable". */
+  attempts: number;
+  /** Longest single wait between reads, in milliseconds. */
+  max_wait_ms: number;
 }
 
 export interface ModelDefinition {

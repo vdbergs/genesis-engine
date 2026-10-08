@@ -36,6 +36,7 @@ import { ProposalStore } from '../ceo/index.js';
 import { createCeoSchedule, type CeoSchedule } from '../ceo/schedule.js';
 import { NEEDS_YOU_LABEL } from './loop.js';
 import { checkHealth } from '../providers/headroom.js';
+import { headroomGateFromConfig } from '../providers/headroom-gate.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -213,6 +214,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
 
   // Every model call is recorded here; `genesis serve` reads the same file for /api/headroom/savings.
   const savings = new SavingsRecorder(new SavingsStore({ stateDir }));
+  const gate = headroomGateFromConfig(config.compression, eventLog);
 
   // Predicates for the RunLoop
   const canStartNewIssue: CanStartNewIssueFn = (id: string) => factoryStore.canStartNewIssue(id);
@@ -241,6 +243,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             eventLog,
             activity,
             savings,
+            gate,
             localWorktrees: local,
           })
         : new FakeIssueRunner('success')),
@@ -256,7 +259,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   let chiefEngineer: ChiefEngineerSchedule | undefined;
   let ceo: CeoSchedule | undefined;
   if (useRealGitHub) {
-    const provider = new RoutingProvider(config, createClaudeBackends(config), savings);
+    const provider = new RoutingProvider(config, createClaudeBackends(config), savings, gate);
     const role = config.roles.chief_engineer;
     const engineer = new ChiefEngineer({
       factory: factoryId,
@@ -280,7 +283,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
         notifier,
         factoryId,
         workspace: new WorktreeManager({ repoRoot, worktreesDir: join(repoRoot, '.genesis', 'worktrees'), local }),
-        worker: chooseWorker(config),
+        worker: chooseWorker(config, gate),
         provider,
         role,
         testCommand: config.tools.verify_command ?? 'test',

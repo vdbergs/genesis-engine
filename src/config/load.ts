@@ -245,6 +245,12 @@ const configSchema = z.object({
     on_proxy_down: z.literal('restart_then_pause', {
       error: 'compression.on_proxy_down must be "restart_then_pause"',
     }),
+    health_retry: z
+      .object({
+        attempts: z.number().int().positive('compression.health_retry.attempts must be a positive integer'),
+        max_wait_ms: z.number().positive('compression.health_retry.max_wait_ms must be positive'),
+      })
+      .optional(),
   }),
   models: modelsSchema,
   roles: rolesSchema,
