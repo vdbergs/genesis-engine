@@ -137,7 +137,13 @@ export function mountSavings(root: HTMLElement, options: SavingsOptions): Saving
       `Headroom savings today: ${tokens} tokens saved, ${pct}. Open the breakdown.`,
     );
     summary.textContent = `${tokens} tokens saved today (${pct}) over ${day.calls} calls.`;
-    tables.append(table('caller', 'By caller', day.byCaller), table('model', 'By model', day.byModel));
+    // Claude calls cannot be measured per call (only Headroom's daily total), so the per-call
+    // tables show only when some calls were measured, e.g. local models.
+    if (Object.keys(day.byCaller).length > 0) tables.append(table('caller', 'By caller', day.byCaller));
+    if (Object.keys(day.byModel).length > 0) tables.append(table('model', 'By model', day.byModel));
+    if (tables.childElementCount === 0) {
+      tables.append(el('p', { cls: 'ge-con-hint', text: "Headroom's total for today, across every call that went through it." }));
+    }
   }
 
   item.setAttribute('aria-haspopup', 'dialog');

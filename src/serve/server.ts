@@ -33,6 +33,7 @@ import {
 } from '../references/index.js';
 import { spawnGitRunner } from '../git/worktrees.js';
 import { savingsReport } from '../savings/index.js';
+import { fetchHeadroomDay, withHeadroomDay, type HeadroomDay } from '../savings/headroom-day.js';
 import { StaffLog, type StaffView } from '../staff/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
 import { answerChat, MAX_CHAT_MESSAGE_LENGTH, type ChatContext } from '../ceo/chat.js';
@@ -294,8 +295,12 @@ export class GenesisServer {
       }
 
       if (req.method === 'GET' && pathname === '/api/headroom/savings') {
+        const report = savingsReport(this.deps.savings?.readAll() ?? []);
+        // Today's totals come from Headroom itself: the per-call ledger cannot measure Claude
+        // calls (the Agent SDK hides Headroom's response headers), so it reads 0.
+        const today = await this.headroomDay();
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(savingsReport(this.deps.savings?.readAll() ?? [])));
+        res.end(JSON.stringify(today ? withHeadroomDay(report, today) : report));
         return;
       }
 
@@ -1017,6 +1022,21 @@ export class GenesisServer {
     }
 
     this.sendJson(req, res, 400, { ok: false, error: "action must be 'add' or 'move'" });
+  }
+
+  private headroomDayCache: { at: number; day: HeadroomDay | null } | undefined;
+
+  /** Today's savings from the Headroom proxy, cached for 10 s (the tile polls every 30 s). */
+  private async headroomDay(): Promise<HeadroomDay | null> {
+    // Only when serve wires the proxy fetch in (tests never reach a real proxy).
+    const proxy = this.deps.config.compression?.proxy;
+    const fetchImpl = this.deps.headroomFetch;
+    if (!proxy || !fetchImpl) return null;
+    const now = Date.now();
+    if (this.headroomDayCache && now - this.headroomDayCache.at < 10_000) return this.headroomDayCache.day;
+    const day = await fetchHeadroomDay(proxy, fetchImpl, now);
+    this.headroomDayCache = { at: now, day };
+    return day;
   }
 
   /** Who is working, for the CEO chat; undefined without a local board (or if it cannot be read). */
