@@ -1,19 +1,22 @@
 /**
  * Laya adapter (`local-systemone`): the local decision model that answers choice, score and
- * yes/no questions with probabilities (tools/laya/server.py). Local, so it is called directly and
- * skips Headroom; the address comes from `local.laya`, never hard-coded.
+ * yes/no questions with probabilities. It is called through Ollama (`local.ollama`) with the model
+ * chosen per decision type from `local.laya`. Local, so it skips Headroom.
  *
  * Laya answers typed questions, so the dispatcher calls {@link LocalSystemOneProvider.decide}.
  * `complete` exists only to satisfy {@link ModelProvider} and always refuses.
  */
 
-import type { LayaConfig } from '../config/types.js';
+import type { LayaConfig, LocalConfig } from '../config/types.js';
 import { type ModelProvider, type ModelResponse, ProviderError } from './types.js';
 
+/** Which dispatcher decision a question serves; it picks the Ollama model. */
+export type LayaDecision = 'triage' | 'routing' | 'pass_fail';
+
 export type LayaQuestion =
-  | { kind: 'choice'; question: string; options: string[] }
-  | { kind: 'score'; question: string }
-  | { kind: 'noul'; question: string };
+  | { kind: 'choice'; decision: LayaDecision; question: string; options: string[] }
+  | { kind: 'score'; decision: LayaDecision; question: string }
+  | { kind: 'noul'; decision: LayaDecision; question: string };
 
 export type LayaAnswer =
   | { kind: 'choice'; choice: string; probability: number }
@@ -25,7 +28,23 @@ export interface LayaDecider {
   decide(question: LayaQuestion): Promise<LayaAnswer>;
 }
 
-const PATH = '/v1/systemone';
+const PATH = '/api/chat';
+
+/** The Ollama model tag for a decision type: its `models` entry, else the default `model`. */
+export function modelFor(config: LayaConfig, decision: LayaDecision): string {
+  return config.models?.[decision] ?? config.model;
+}
+
+function instructions(question: LayaQuestion): string {
+  const probability = '"probability": <number from 0 to 1 for how confident you are>';
+  if (question.kind === 'choice') {
+    return `Answer with only JSON and no other text: {"choice": <exactly one of ${JSON.stringify(question.options)}>, ${probability}}`;
+  }
+  if (question.kind === 'score') {
+    return `Answer with only JSON and no other text: {"score": <number from 0 to 1>, ${probability}}`;
+  }
+  return 'Answer with only JSON and no other text: {"probability": <number from 0 (certainly no) to 1 (certainly yes) that the answer is yes>}';
+}
 
 function malformed(detail: string): ProviderError {
   return new ProviderError('ProviderError', `Laya returned a malformed answer: ${detail}`);
@@ -61,9 +80,11 @@ function parseAnswer(question: LayaQuestion, body: unknown): LayaAnswer {
 
 export class LocalSystemOneProvider implements ModelProvider, LayaDecider {
   private readonly endpoint: string;
+  private readonly config: LayaConfig;
 
-  constructor(private readonly config: LayaConfig) {
-    this.endpoint = `${config.url.replace(/\/+$/, '')}${PATH}`;
+  constructor(local: LocalConfig & { laya: LayaConfig }) {
+    this.config = local.laya;
+    this.endpoint = `${local.ollama.replace(/\/+$/, '')}${PATH}`;
   }
 
   async decide(question: LayaQuestion): Promise<LayaAnswer> {
@@ -72,7 +93,12 @@ export class LocalSystemOneProvider implements ModelProvider, LayaDecider {
       response = await fetch(this.endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(question),
+        body: JSON.stringify({
+          model: modelFor(this.config, question.decision),
+          stream: false,
+          format: 'json',
+          messages: [{ role: 'user', content: `${question.question}\n\n${instructions(question)}` }],
+        }),
         signal: AbortSignal.timeout(this.config.timeout_ms),
       });
     } catch (error) {
@@ -93,7 +119,16 @@ export class LocalSystemOneProvider implements ModelProvider, LayaDecider {
       }
       throw malformed(`body is not JSON (${error instanceof Error ? error.message : String(error)})`);
     }
-    return parseAnswer(question, body);
+    const content = (body as { message?: { content?: unknown } } | null)?.message?.content;
+    if (typeof content !== 'string') throw malformed('no message content');
+    let fields: unknown;
+    try {
+      fields = JSON.parse(content);
+    } catch {
+      throw malformed('message content is not JSON');
+    }
+    if (typeof fields !== 'object' || fields === null) throw malformed('message content is not an object');
+    return parseAnswer(question, { ...fields, kind: question.kind });
   }
 
   async complete(): Promise<ModelResponse> {

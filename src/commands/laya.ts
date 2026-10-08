@@ -16,7 +16,15 @@ export interface LayaReportOptions {
   json?: boolean;
 }
 
+export interface ModelAgreement {
+  samples: number;
+  agreed: number;
+  rate: number | null;
+}
+
 export interface KindAgreement {
+  /** The same counts split by the Laya model that answered; rows saved before models were recorded are `unknown`. */
+  models: Record<string, ModelAgreement>;
   samples: number;
   agreed: number;
   rate: number | null;
@@ -106,7 +114,15 @@ export function buildLayaReport(rows: ShadowRow[]): LayaReport {
   for (const kind of KINDS) {
     const compared = rows.filter((row) => kindOf(row) === kind && row.agreed !== null);
     const agreed = compared.filter((row) => row.agreed === true).length;
+    const models: Record<string, ModelAgreement> = {};
+    for (const row of compared) {
+      const entry = (models[row.model ?? 'unknown'] ??= { samples: 0, agreed: 0, rate: null });
+      entry.samples += 1;
+      if (row.agreed === true) entry.agreed += 1;
+    }
+    for (const entry of Object.values(models)) entry.rate = entry.agreed / entry.samples;
     kinds[kind] = {
+      models,
       samples: compared.length,
       agreed,
       rate: compared.length === 0 ? null : agreed / compared.length,
@@ -141,12 +157,15 @@ export function buildLayaReport(rows: ShadowRow[]): LayaReport {
 export function printLayaReport(report: LayaReport, out: (line: string) => void): void {
   out(`Laya shadow report: ${report.total} shadow records`);
   for (const kind of KINDS) {
-    const { samples, agreed, rate } = report.kinds[kind];
+    const { samples, agreed, rate, models } = report.kinds[kind];
     const label = `${KIND_LABELS[kind]} agreement:`;
     if (rate === null) {
       out(`${label} no samples yet`);
     } else {
       out(`${label} ${(rate * 100).toFixed(1)}% (${agreed} of ${samples} samples)`);
+    }
+    for (const [model, entry] of Object.entries(models)) {
+      out(`  ${model}: ${((entry.rate ?? 0) * 100).toFixed(1)}% (${entry.agreed} of ${entry.samples} samples)`);
     }
   }
 

@@ -6,7 +6,7 @@
 
 import type { GenesisConfig, LayaConfig, LayaThresholds } from '../config/types.js';
 import type { GitHubIssue } from '../github/types.js';
-import { LocalSystemOneProvider, type LayaDecider } from '../providers/local-systemone.js';
+import { LocalSystemOneProvider, modelFor, type LayaDecider } from '../providers/local-systemone.js';
 import { createModelClient } from '../providers/client-factory.js';
 import { ProviderError } from '../providers/types.js';
 import { buildLayaReport, saveLayaMode } from '../commands/laya.js';
@@ -83,10 +83,12 @@ export async function triageIssue(issue: GitHubIssue, options: TriageOptions): P
     const [difficulty, risk] = await Promise.all([
       decider.decide({
         kind: 'score',
+        decision: 'triage',
         question: `How hard is this change to make, from 0 (trivial) to 1 (very hard)? ${ticketText(issue)}`,
       }),
       decider.decide({
         kind: 'noul',
+        decision: 'triage',
         question: `Does this change touch authentication, payments, data migrations or deleting data? ${ticketText(issue)}`,
       }),
     ]);
@@ -141,6 +143,7 @@ async function liveOutcome(
     try {
       live.log.saveLive({
         ticketId: issue.number,
+        model: modelFor(settings, 'triage'),
         decidedBy: result.decidedBy,
         source: reason === null ? 'laya' : 'cloud-fallback',
         fallback: reason !== null,
@@ -221,6 +224,7 @@ export function shadowRow(
     layaSize !== null && cloudSize !== null ? layaSize === cloudSize && layaRisky === cloudRisky : null;
   return {
     ticketId: issue.number,
+    model: modelFor(settings, 'triage'),
     layaSize,
     layaRisky,
     layaLatencyMs,
@@ -268,7 +272,7 @@ export function createTriage(config: GenesisConfig, options: CreateTriageOptions
   const layaSettings = config.local.laya;
   const guard = options.fallback ?? createLayaFallbackFor(config);
   const laya = layaSettings
-    ? { decider: guard.wrap(new LocalSystemOneProvider(layaSettings)), settings: layaSettings }
+    ? { decider: guard.wrap(new LocalSystemOneProvider({ ...config.local, laya: layaSettings })), settings: layaSettings }
     : undefined;
   const dbPath = options.shadowDbPath ?? defaultShadowDbPath();
   const live = layaSettings?.triage_mode === 'live' ? openLive(config, layaSettings, dbPath, options.cloud) : undefined;

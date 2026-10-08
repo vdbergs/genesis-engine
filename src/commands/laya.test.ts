@@ -105,7 +105,7 @@ describe('genesis laya report', () => {
     expect(text).toContain('Routing agreement: no samples yet');
 
     const json = JSON.parse(report(dbPath, { json: true })[0]!);
-    expect(json.kinds.triage).toEqual({ samples: 10, agreed: 8, rate: 0.8 });
+    expect(json.kinds.triage).toMatchObject({ samples: 10, agreed: 8, rate: 0.8 });
   });
 
   it('works out triage, routing and pass/fail rates on their own', () => {
@@ -120,9 +120,9 @@ describe('genesis laya report', () => {
       row(8, null, 'pass_fail', day(8)),
     ]);
     const json = JSON.parse(report(dbPath, { json: true })[0]!);
-    expect(json.kinds.triage).toEqual({ samples: 2, agreed: 1, rate: 0.5 });
-    expect(json.kinds.routing).toEqual({ samples: 4, agreed: 3, rate: 0.75 });
-    expect(json.kinds.pass_fail).toEqual({ samples: 1, agreed: 0, rate: 0 });
+    expect(json.kinds.triage).toMatchObject({ samples: 2, agreed: 1, rate: 0.5 });
+    expect(json.kinds.routing).toMatchObject({ samples: 4, agreed: 3, rate: 0.75 });
+    expect(json.kinds.pass_fail).toMatchObject({ samples: 1, agreed: 0, rate: 0 });
   });
 
   it('counts only the newest rows with --last, whatever order they were saved in', () => {
@@ -131,7 +131,7 @@ describe('genesis laya report', () => {
     const json = JSON.parse(report(dbPath, { last: 5, json: true })[0]!);
     // The 5 newest are tickets 4..8: 4 disagrees, 5..8 agree.
     expect(json.total).toBe(5);
-    expect(json.kinds.triage).toEqual({ samples: 5, agreed: 4, rate: 0.8 });
+    expect(json.kinds.triage).toMatchObject({ samples: 5, agreed: 4, rate: 0.8 });
   });
 
   it('counts only rows on or after the --since date', () => {
@@ -197,7 +197,34 @@ describe('genesis laya report', () => {
     old.close();
 
     const json = JSON.parse(report(dbPath, { json: true })[0]!);
-    expect(json.kinds.triage).toEqual({ samples: 1, agreed: 1, rate: 1 });
+    expect(json.kinds.triage).toMatchObject({ samples: 1, agreed: 1, rate: 1 });
+  });
+
+  it('groups agreement by decision type and then by model', () => {
+    const dbPath = seed([
+      { ...row(1, true, 'triage', day(1)), model: 'gemma' },
+      { ...row(2, false, 'triage', day(2)), model: 'gemma' },
+      { ...row(3, true, 'triage', day(3)), model: 'qwen' },
+      { ...row(4, true, 'routing', day(4)), model: 'qwen' },
+      { ...row(5, false, 'routing', day(5)), model: 'qwen' },
+      row(6, true, 'routing', day(6)),
+    ]);
+    const json = JSON.parse(report(dbPath, { json: true })[0]!);
+    expect(json.kinds.triage.models).toEqual({
+      gemma: { samples: 2, agreed: 1, rate: 0.5 },
+      qwen: { samples: 1, agreed: 1, rate: 1 },
+    });
+    expect(json.kinds.routing.models).toEqual({
+      qwen: { samples: 2, agreed: 1, rate: 0.5 },
+      unknown: { samples: 1, agreed: 1, rate: 1 },
+    });
+    expect(json.kinds.pass_fail.models).toEqual({});
+
+    const lines = report(dbPath);
+    expect(lines).toContain('  gemma: 50.0% (1 of 2 samples)');
+    expect(lines).toContain('  qwen: 100.0% (1 of 1 samples)');
+    expect(lines).toContain('  qwen: 50.0% (1 of 2 samples)');
+    expect(lines).toContain('  unknown: 100.0% (1 of 1 samples)');
   });
 
   it('reads --last, --since and --json from the command line', () => {

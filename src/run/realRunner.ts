@@ -325,7 +325,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
   const livePassFail = laya?.passfail_mode === 'live';
   const decider =
     laya && (laya.roles?.routing || laya.roles?.pass_fail || liveRouting || livePassFail)
-      ? fallback.wrap(new LocalSystemOneProvider(laya))
+      ? fallback.wrap(new LocalSystemOneProvider({ ...config.local, laya }))
       : undefined;
   const liveDecisions = decider && laya && (liveRouting || livePassFail) ? openLiveDecisions(config, laya) : undefined;
   const routing =

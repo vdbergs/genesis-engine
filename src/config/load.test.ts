@@ -155,6 +155,18 @@ describe('loadConfig', () => {
     expect(() => loadConfig(withLaya({ live_min_samples: 0 }))).toThrowError(/local\.laya\.live_min_samples/);
   });
 
+  it('Laya loads a model per decision type and rejects an empty one', () => {
+    const withLaya = (extra: Record<string, unknown>) =>
+      writeVariant((cfg) => {
+        cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, ...extra } };
+      });
+    expect(loadConfig(withLaya({ models: { triage: 'gemma', routing: 'qwen' } })).local.laya?.models).toEqual({
+      triage: 'gemma',
+      routing: 'qwen',
+    });
+    expect(() => loadConfig(withLaya({ models: { routing: '' } }))).toThrowError(/local\.laya\.models\.routing/);
+  });
+
   it('Laya drift watch defaults to a 5% sample, a window of 50 and 85% agreement, and rejects bad values', () => {
     expect(loadConfig(DEFAULT_PATH).local.laya).toMatchObject({
       live_sample_rate: 0.05,

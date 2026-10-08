@@ -13,6 +13,7 @@ import type { GenesisConfig } from '../config/types.js';
 import type { GitHubIssue } from '../github/types.js';
 import { ShadowStore, type ShadowRow } from './shadow.js';
 import { createTriage } from './triage.js';
+import { layaChatReply } from '../providers/laya-chat-stub.js';
 
 const issue: GitHubIssue = { number: 7, title: 'Fix the parser', body: 'Parser crashes', labels: [], state: 'open' };
 
@@ -69,7 +70,7 @@ function stubFetch(laya: (init: RequestInit) => Promise<Response>, cloud: (url: 
     'fetch',
     vi.fn(async (url: string | URL, init?: RequestInit) => {
       const target = String(url);
-      if (target.includes('/v1/systemone')) return laya(init ?? {});
+      if (target.endsWith('/api/chat')) return laya(init ?? {});
       if (target.endsWith('/api/tags')) return json({ models: [] });
       cloudUrls.push(target);
       return cloud(target);
@@ -79,10 +80,7 @@ function stubFetch(laya: (init: RequestInit) => Promise<Response>, cloud: (url: 
 }
 
 const layaAnswers = (init: RequestInit): Promise<Response> => {
-  const question = JSON.parse(String(init.body)) as { kind: string };
-  return Promise.resolve(
-    question.kind === 'score' ? json({ kind: 'score', score: 0.9, probability: 0.9 }) : json({ kind: 'noul', probability: 0.8 }),
-  );
+  return Promise.resolve(layaChatReply(init, { score: 0.9, scoreProbability: 0.9, noulProbability: 0.8 }));
 };
 const cloudSaysSmall = () =>
   Promise.resolve(json({ content: [{ type: 'text', text: '{"score": 0.1, "risky": false}' }] }));

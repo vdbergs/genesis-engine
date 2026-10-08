@@ -36,6 +36,8 @@ export interface ShadowRow {
   /** ISO time the row was saved; the store sets it when left out. */
   createdAt?: string;
   ticketId: number;
+  /** The Laya model that answered; rows saved before models were recorded have none. */
+  model?: string;
   layaSize: Size | null;
   layaRisky: boolean | null;
   layaLatencyMs: number;
@@ -53,6 +55,8 @@ export interface ShadowSink {
 /** One live triage decision; `fallback` is true when Laya failed and the cloud (or the rules) decided. */
 export interface LiveRecord {
   ticketId: number;
+  /** The Laya model that answered (or failed to). */
+  model?: string;
   decidedBy: 'laya' | 'cloud' | 'rules';
   fallback: boolean;
   /** Why Laya was passed over; null when Laya decided. */
@@ -126,6 +130,7 @@ interface ShadowDbRow {
   cloud_latency_ms: number;
   cloud_status: 'answered' | 'missing';
   agreed: number | null;
+  model: string | null;
   kind: ShadowKind;
   source: ShadowSource;
   created_at: string;
@@ -163,6 +168,9 @@ export class ShadowStore implements ShadowSink, LiveSink {
     if (!columns.some((column) => column.name === 'source')) {
       this.db.exec(`ALTER TABLE laya_shadow ADD COLUMN source TEXT NOT NULL DEFAULT 'shadow'`);
     }
+    if (!columns.some((column) => column.name === 'model')) {
+      this.db.exec('ALTER TABLE laya_shadow ADD COLUMN model TEXT');
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS laya_live (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -179,14 +187,17 @@ export class ShadowStore implements ShadowSink, LiveSink {
     if (!liveColumns.some((column) => column.name === 'source')) {
       this.db.exec(`ALTER TABLE laya_live ADD COLUMN source TEXT NOT NULL DEFAULT 'laya'`);
     }
+    if (!liveColumns.some((column) => column.name === 'model')) {
+      this.db.exec('ALTER TABLE laya_live ADD COLUMN model TEXT');
+    }
   }
 
   save(row: ShadowRow): void {
     this.db
       .prepare(
         `INSERT INTO laya_shadow (ticket_id, laya_size, laya_risky, laya_latency_ms, cloud_size, cloud_risky,
-          cloud_latency_ms, cloud_status, agreed, created_at, kind, source)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          cloud_latency_ms, cloud_status, agreed, created_at, kind, source, model)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.ticketId,
@@ -201,14 +212,15 @@ export class ShadowStore implements ShadowSink, LiveSink {
         row.createdAt ?? new Date().toISOString(),
         row.kind ?? 'triage',
         row.source ?? 'shadow',
+        row.model ?? null,
       );
   }
 
   saveLive(record: LiveRecord): void {
     this.db
       .prepare(
-        `INSERT INTO laya_live (ticket_id, decided_by, fallback, reason, size, risky, created_at, source)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO laya_live (ticket_id, decided_by, fallback, reason, size, risky, created_at, source, model)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         record.ticketId,
@@ -219,19 +231,21 @@ export class ShadowStore implements ShadowSink, LiveSink {
         Number(record.risky),
         record.createdAt ?? new Date().toISOString(),
         record.source ?? (record.fallback ? 'cloud-fallback' : 'laya'),
+        record.model ?? null,
       );
   }
 
   /** Live decisions in the order saved, fallbacks included. */
   liveDecisions(): LiveRecord[] {
     const found = this.db
-      .prepare('SELECT ticket_id, decided_by, fallback, reason, source, size, risky, created_at FROM laya_live ORDER BY id')
+      .prepare('SELECT ticket_id, decided_by, fallback, reason, source, model, size, risky, created_at FROM laya_live ORDER BY id')
       .all() as unknown as {
       ticket_id: number;
       decided_by: LiveRecord['decidedBy'];
       fallback: number;
       reason: string | null;
       source: NonNullable<LiveRecord['source']>;
+      model: string | null;
       size: Size;
       risky: number;
       created_at: string;
@@ -242,6 +256,7 @@ export class ShadowStore implements ShadowSink, LiveSink {
       fallback: row.fallback === 1,
       reason: row.reason,
       source: row.source,
+      ...(row.model !== null && { model: row.model }),
       size: row.size,
       risky: row.risky === 1,
       createdAt: row.created_at,
@@ -252,7 +267,7 @@ export class ShadowStore implements ShadowSink, LiveSink {
     const found = this.db
       .prepare(
         `SELECT ticket_id, laya_size, laya_risky, laya_latency_ms, cloud_size, cloud_risky, cloud_latency_ms,
-          cloud_status, agreed, kind, source, created_at FROM laya_shadow ORDER BY id`,
+          cloud_status, agreed, kind, source, model, created_at FROM laya_shadow ORDER BY id`,
       )
       .all() as unknown as ShadowDbRow[];
     return found.map((row) => ({
@@ -267,6 +282,7 @@ export class ShadowStore implements ShadowSink, LiveSink {
       agreed: row.agreed === null ? null : row.agreed === 1,
       kind: row.kind,
       source: row.source,
+      ...(row.model !== null && { model: row.model }),
       createdAt: row.created_at,
     }));
   }

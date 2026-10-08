@@ -1,16 +1,17 @@
 /**
  * Tests for the Laya adapter (local-systemone).
  *
- * A loopback fake decision server stands in for tools/laya/server.py: no model and no
- * network beyond 127.0.0.1. Each test scripts the reply it needs.
+ * A loopback fake Ollama server stands in for the model: no model and no network beyond
+ * 127.0.0.1. Each test scripts the reply it needs.
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testConfig } from '../config/test-config.js';
-import type { LayaConfig } from '../config/types.js';
-import { LocalSystemOneProvider, type LayaQuestion } from './local-systemone.js';
+import { createLayaFallback } from '../dispatcher/fallback.js';
+import type { LayaConfig, LocalConfig } from '../config/types.js';
+import { LocalSystemOneProvider, modelFor, type LayaQuestion } from './local-systemone.js';
 import { ProviderError } from './types.js';
 
 type Reply = (body: unknown, res: ServerResponse) => void;
@@ -22,6 +23,20 @@ let received: unknown[];
 
 function layaConfig(overrides: Partial<LayaConfig> = {}): LayaConfig {
   return { ...testConfig().local.laya!, ...overrides };
+}
+
+/** The `local` block with Ollama at the fake server; `url` overrides it for the unreachable case. */
+function local(overrides: Partial<LayaConfig> = {}, ollama = baseUrl): LocalConfig & { laya: LayaConfig } {
+  return { ollama, laya: layaConfig(overrides) };
+}
+
+/** What Ollama's /api/chat returns when the model answered with `answer`. */
+function chat(answer: unknown): unknown {
+  return { message: { role: 'assistant', content: JSON.stringify(answer) } };
+}
+
+function sentModels(): unknown[] {
+  return received.map((r) => (r as { body: { model: string } }).body.model);
 }
 
 function json(status: number, payload: unknown): Reply {
@@ -51,14 +66,13 @@ afterEach(async () => {
 });
 
 describe('LocalSystemOneProvider.decide', () => {
-  it('posts to the local Laya endpoint, not through Headroom', async () => {
-    reply = json(200, { kind: 'noul', probability: 0.5 });
-    const settings = layaConfig({ url: baseUrl });
+  it('posts to Ollama, not through Headroom', async () => {
+    reply = json(200, chat({ probability: 0.5 }));
     const spy = vi.spyOn(globalThis, 'fetch');
     try {
-      await new LocalSystemOneProvider(settings).decide({ kind: 'noul', question: 'Ok?' });
+      await new LocalSystemOneProvider(local()).decide({ kind: 'noul', decision: 'triage', question: 'Ok?' });
       const url = String(spy.mock.calls[0]?.[0]);
-      expect(url.startsWith(settings.url)).toBe(true);
+      expect(url).toBe(`${baseUrl}/api/chat`);
       expect(url).not.toContain(testConfig().compression.proxy);
     } finally {
       spy.mockRestore();
@@ -66,48 +80,53 @@ describe('LocalSystemOneProvider.decide', () => {
   });
 
   it('round-trips a choice answer', async () => {
-    reply = json(200, { kind: 'choice', choice: 'docs', probability: 0.8 });
-    const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl }));
-    const question: LayaQuestion = { kind: 'choice', question: 'What kind of change?', options: ['docs', 'code'] };
+    reply = json(200, chat({ choice: 'docs', probability: 0.8 }));
+    const provider = new LocalSystemOneProvider(local());
+    const question: LayaQuestion = { kind: 'choice', decision: 'routing', question: 'What kind of change?', options: ['docs', 'code'] };
 
     const answer = await provider.decide(question);
 
     expect(answer).toEqual({ kind: 'choice', choice: 'docs', probability: 0.8 });
-    expect(received[0]).toMatchObject({ method: 'POST', path: '/v1/systemone', body: question });
+    expect(received[0]).toMatchObject({
+      method: 'POST',
+      path: '/api/chat',
+      body: { model: layaConfig().model, stream: false, format: 'json' },
+    });
   });
 
   it('round-trips a score answer', async () => {
-    reply = json(200, { kind: 'score', score: 0.42, probability: 0.6 });
-    const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl }));
+    reply = json(200, chat({ score: 0.42, probability: 0.6 }));
+    const provider = new LocalSystemOneProvider(local());
 
-    const answer = await provider.decide({ kind: 'score', question: 'How hard?' });
+    const answer = await provider.decide({ kind: 'score', decision: 'triage', question: 'How hard?' });
 
     expect(answer).toEqual({ kind: 'score', score: 0.42, probability: 0.6 });
-    expect(received[0]).toMatchObject({ body: { kind: 'score', question: 'How hard?' } });
+    const sent = received[0] as { body: { messages: { role: string; content: string }[] } };
+    expect(sent.body.messages[0]?.content).toContain('How hard?');
   });
 
   it('round-trips a yes/no answer', async () => {
-    reply = json(200, { kind: 'noul', probability: 0.91 });
-    const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl }));
+    reply = json(200, chat({ probability: 0.91 }));
+    const provider = new LocalSystemOneProvider(local());
 
-    const answer = await provider.decide({ kind: 'noul', question: 'Is it risky?' });
+    const answer = await provider.decide({ kind: 'noul', decision: 'triage', question: 'Is it risky?' });
 
     expect(answer).toEqual({ kind: 'noul', probability: 0.91 });
   });
 
-  it('rejects an answer whose kind does not match the question', async () => {
-    reply = json(200, { kind: 'noul', probability: 0.5 });
-    const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl }));
+  it('rejects an answer that lacks the fields the question needs', async () => {
+    reply = json(200, chat({ probability: 0.5 }));
+    const provider = new LocalSystemOneProvider(local());
 
-    await expect(provider.decide({ kind: 'score', question: 'How hard?' })).rejects.toBeInstanceOf(ProviderError);
+    await expect(provider.decide({ kind: 'score', decision: 'triage', question: 'How hard?' })).rejects.toBeInstanceOf(ProviderError);
   });
 
   it('rejects a choice that is not one of the options', async () => {
-    reply = json(200, { kind: 'choice', choice: 'maybe', probability: 0.5 });
-    const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl }));
+    reply = json(200, chat({ choice: 'maybe', probability: 0.5 }));
+    const provider = new LocalSystemOneProvider(local());
 
     await expect(
-      provider.decide({ kind: 'choice', question: 'Pick', options: ['yes', 'no'] }),
+      provider.decide({ kind: 'choice', decision: 'routing', question: 'Pick', options: ['yes', 'no'] }),
     ).rejects.toThrowError(/not one of the options/);
   });
 
@@ -117,9 +136,9 @@ describe('LocalSystemOneProvider.decide', () => {
     ['a score above 1', { kind: 'score', score: 3, probability: 0.5 }],
     ['a missing probability', { kind: 'noul' }],
   ])('rejects %s as a ProviderError', async (_label, body) => {
-    reply = json(200, body);
-    const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl }));
-    const question: LayaQuestion = body.kind === 'score' ? { kind: 'score', question: 'q' } : { kind: 'noul', question: 'q' };
+    reply = json(200, chat(body));
+    const provider = new LocalSystemOneProvider(local());
+    const question: LayaQuestion = body.kind === 'score' ? { kind: 'score', decision: 'triage', question: 'q' } : { kind: 'noul', decision: 'triage', question: 'q' };
 
     await expect(provider.decide(question)).rejects.toBeInstanceOf(ProviderError);
   });
@@ -129,35 +148,81 @@ describe('LocalSystemOneProvider.decide', () => {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.end('not json');
     };
-    const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl }));
+    const provider = new LocalSystemOneProvider(local());
 
-    await expect(provider.decide({ kind: 'noul', question: 'q' })).rejects.toThrowError(/malformed/);
+    await expect(provider.decide({ kind: 'noul', decision: 'triage', question: 'q' })).rejects.toThrowError(/malformed/);
+  });
+
+  it('rejects message content that is not JSON as a ProviderError', async () => {
+    reply = json(200, { message: { role: 'assistant', content: 'sure, probably yes' } });
+    const provider = new LocalSystemOneProvider(local());
+
+    await expect(provider.decide({ kind: 'noul', decision: 'triage', question: 'q' })).rejects.toThrowError(/malformed/);
   });
 
   it('turns a non-2xx status into a ProviderError', async () => {
     reply = json(500, { error: 'model failed' });
-    const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl }));
+    const provider = new LocalSystemOneProvider(local());
 
-    await expect(provider.decide({ kind: 'noul', question: 'q' })).rejects.toThrowError(/returned 500/);
+    await expect(provider.decide({ kind: 'noul', decision: 'triage', question: 'q' })).rejects.toThrowError(/returned 500/);
   });
 
   it('turns a hanging server into a timeout ProviderError', async () => {
     reply = () => undefined;
-    const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl, timeout_ms: 50 }));
+    const provider = new LocalSystemOneProvider(local({ timeout_ms: 50 }));
 
-    await expect(provider.decide({ kind: 'noul', question: 'q' })).rejects.toThrowError(/timed out/);
+    await expect(provider.decide({ kind: 'noul', decision: 'triage', question: 'q' })).rejects.toThrowError(/timed out/);
   });
 
   it('turns an unreachable service into a ProviderError', async () => {
     const closed = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    const provider = new LocalSystemOneProvider(layaConfig({ url: closed }));
+    const provider = new LocalSystemOneProvider(local({}, closed));
 
-    await expect(provider.decide({ kind: 'noul', question: 'q' })).rejects.toThrowError(/unreachable/);
+    await expect(provider.decide({ kind: 'noul', decision: 'triage', question: 'q' })).rejects.toThrowError(/unreachable/);
+  });
+
+  it('sends each decision type its own Ollama model', async () => {
+    reply = json(200, chat({ choice: 'a', probability: 0.5, score: 0.5 }));
+    const provider = new LocalSystemOneProvider(local({ model: 'default-tag', models: { triage: 'gemma', routing: 'qwen' } }));
+
+    await provider.decide({ kind: 'score', decision: 'triage', question: 'How hard?' });
+    await provider.decide({ kind: 'choice', decision: 'routing', question: 'Which role?', options: ['a', 'b'] });
+
+    expect(sentModels()).toEqual(['gemma', 'qwen']);
+  });
+
+  it('keeps the model per decision type through the fallback wrapper', async () => {
+    reply = json(200, chat({ choice: 'a', probability: 0.5, score: 0.5 }));
+    const probe = { check: async () => ({ ok: true, reason: '' }), markFailed: () => undefined };
+    const guard = createLayaFallback({ probe, settings: {} });
+    const decider = guard.wrap(new LocalSystemOneProvider(local({ models: { triage: 'gemma', routing: 'qwen' } })));
+
+    await decider.decide({ kind: 'score', decision: 'triage', question: 'How hard?' });
+    await decider.decide({ kind: 'choice', decision: 'routing', question: 'Which role?', options: ['a', 'b'] });
+
+    expect(sentModels()).toEqual(['gemma', 'qwen']);
+  });
+
+  it('falls back to the default model for a decision type with no entry', async () => {
+    reply = json(200, chat({ probability: 0.5 }));
+    const provider = new LocalSystemOneProvider(local({ model: 'default-tag', models: { triage: 'gemma' } }));
+
+    await provider.decide({ kind: 'noul', decision: 'routing', question: 'q' });
+    await provider.decide({ kind: 'noul', decision: 'pass_fail', question: 'q' });
+    await provider.decide({ kind: 'noul', decision: 'triage', question: 'q' });
+
+    expect(sentModels()).toEqual(['default-tag', 'default-tag', 'gemma']);
+  });
+
+  it('modelFor uses the default when no models map is set', () => {
+    const config = layaConfig({ model: 'default-tag', models: undefined });
+    expect(modelFor(config, 'triage')).toBe('default-tag');
+    expect(modelFor(config, 'pass_fail')).toBe('default-tag');
   });
 
   it('complete() refuses, since Laya answers typed questions', async () => {
-    const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl }));
+    const provider = new LocalSystemOneProvider(local());
 
     await expect(provider.complete()).rejects.toBeInstanceOf(ProviderError);
   });

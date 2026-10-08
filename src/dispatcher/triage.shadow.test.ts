@@ -7,6 +7,7 @@
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { testConfig } from '../config/test-config.js';
 import type { LayaConfig } from '../config/types.js';
@@ -16,6 +17,7 @@ import { ProviderError } from '../providers/types.js';
 import { RuleClassifier } from './classify.js';
 import { type CloudAnswer, type CloudDecider, type ShadowRow, type ShadowSink, ShadowStore } from './shadow.js';
 import { createTriage, triageIssue } from './triage.js';
+import { layaChatReply } from '../providers/laya-chat-stub.js';
 
 const config = testConfig();
 const rules = config.dispatcher.rules!;
@@ -160,6 +162,45 @@ describe('shadow mode outcome', () => {
     expect(outcome).toMatchObject({ size: 'small', risky: false, decidedBy: 'laya' });
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not save the row')));
   });
+
+  it('records the triage model on the shadow row', async () => {
+    const sink = new RecordingSink();
+    await triageIssue(issue(), {
+      classifier,
+      laya: { decider: new FakeLaya(0.1, 0.1), settings: { ...settings, model: 'gemma', models: { triage: 'qwen' } } },
+      shadow: { cloud: new FakeCloud(cloudSaysLarge), sink },
+    });
+
+    await vi.waitFor(() => expect(sink.rows).toHaveLength(1));
+    expect(sink.rows[0]).toMatchObject({ model: 'qwen' });
+  });
+});
+
+describe('ShadowStore model column', () => {
+  it('reads the model back from shadow and live rows', () => {
+    const store = new ShadowStore(join(mkdtempSync(join(tmpdir(), 'laya-model-')), 'laya-shadow.db'));
+    const base = { ticketId: 1, layaSize: 'small', layaRisky: false, layaLatencyMs: 1, cloudSize: 'small', cloudRisky: false } as const;
+    store.save({ ...base, model: 'gemma', cloudLatencyMs: 1, cloudStatus: 'answered', agreed: true, source: 'live-sample' });
+    store.save({ ...base, cloudLatencyMs: 1, cloudStatus: 'answered', agreed: true });
+    store.saveLive({ ticketId: 1, model: 'qwen', decidedBy: 'laya', fallback: false, reason: null, size: 'small', risky: false });
+    expect(store.rows().map((row) => row.model)).toEqual(['gemma', undefined]);
+    expect(store.liveDecisions()[0]).toMatchObject({ model: 'qwen' });
+    store.close();
+  });
+
+  it('adds the model column to a database saved before models were recorded', () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), 'laya-model-')), 'laya-shadow.db');
+    const old = new DatabaseSync(dbPath);
+    old.exec(`CREATE TABLE laya_shadow (id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER NOT NULL,
+      laya_size TEXT, laya_risky INTEGER, laya_latency_ms INTEGER NOT NULL, cloud_size TEXT, cloud_risky INTEGER,
+      cloud_latency_ms INTEGER NOT NULL, cloud_status TEXT NOT NULL, agreed INTEGER, created_at TEXT NOT NULL)`);
+    old.close();
+    const store = new ShadowStore(dbPath);
+    store.save({ ticketId: 2, model: 'gemma', layaSize: 'small', layaRisky: false, layaLatencyMs: 1, cloudSize: 'small',
+      cloudRisky: false, cloudLatencyMs: 1, cloudStatus: 'answered', agreed: true });
+    expect(store.rows()[0]).toMatchObject({ ticketId: 2, model: 'gemma' });
+    store.close();
+  });
 });
 
 describe('createTriage shadow wiring', () => {
@@ -171,10 +212,7 @@ describe('createTriage shadow wiring', () => {
       vi.fn(async (url: string, init: RequestInit) => {
         if (url.endsWith('/api/tags')) return Response.json({ models: [] });
         urls.push(url);
-        const question = JSON.parse(init.body as string) as LayaQuestion;
-        return Response.json(
-          question.kind === 'score' ? { kind: 'score', score: 0.1, probability: 0.9 } : { kind: 'noul', probability: 0.1 },
-        );
+        return layaChatReply(init, { score: 0.1, scoreProbability: 0.9, noulProbability: 0.1 });
       }),
     );
     const off = { ...config, local: { ...config.local, laya: { ...settings, shadow: false } } };
@@ -182,7 +220,7 @@ describe('createTriage shadow wiring', () => {
     await createTriage(off, { shadowDbPath: dbPath })(issue());
 
     expect(urls.length).toBeGreaterThan(0);
-    expect(urls.every((url) => url.startsWith(settings.url))).toBe(true);
+    expect(urls.every((url) => url.startsWith(config.local.ollama))).toBe(true);
     expect(existsSync(dbPath)).toBe(false);
   });
 
@@ -197,10 +235,7 @@ describe('createTriage shadow wiring', () => {
         if (url.includes('/v1/messages')) {
           return Response.json({ content: [{ type: 'text', text: '{"score":0.9,"risky":true}' }] });
         }
-        const question = JSON.parse(init.body as string) as LayaQuestion;
-        return Response.json(
-          question.kind === 'score' ? { kind: 'score', score: 0.1, probability: 0.9 } : { kind: 'noul', probability: 0.1 },
-        );
+        return layaChatReply(init, { score: 0.1, scoreProbability: 0.9, noulProbability: 0.1 });
       }),
     );
     const on = { ...config, local: { ...config.local, laya: { ...settings, shadow: true } } };
@@ -209,12 +244,12 @@ describe('createTriage shadow wiring', () => {
 
     const proxy = config.compression.proxy.replace(/\/+$/, '');
     const cloudUrls = urls.filter((url) => url.includes('/v1/messages'));
-    const layaUrls = urls.filter((url) => url.includes('/v1/systemone'));
+    const layaUrls = urls.filter((url) => url.endsWith('/api/chat'));
     expect(cloudUrls).toHaveLength(1);
     expect(cloudUrls[0].startsWith(proxy)).toBe(true);
     expect(cloudUrls[0].endsWith('/v1/messages')).toBe(true);
     expect(layaUrls.length).toBeGreaterThan(0);
-    expect(layaUrls.every((url) => url.startsWith(settings.url.replace(/\/+$/, '')) && !url.startsWith(proxy))).toBe(true);
+    expect(layaUrls.every((url) => url.startsWith(config.local.ollama.replace(/\/+$/, '')) && !url.startsWith(proxy))).toBe(true);
     expect(outcome).toMatchObject({ size: 'small', decidedBy: 'laya' });
 
     const store = new ShadowStore(dbPath);

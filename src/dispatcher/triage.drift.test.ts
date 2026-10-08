@@ -17,6 +17,7 @@ import type { GenesisConfig } from '../config/types.js';
 import type { GitHubIssue } from '../github/types.js';
 import { ShadowStore, type CloudAnswer, type CloudDecider, type ShadowRow } from './shadow.js';
 import { createTriage, type Triage } from './triage.js';
+import { layaChatReply } from '../providers/laya-chat-stub.js';
 
 const SHIPPED_CONFIG = fileURLToPath(new URL('../../genesis.config.yaml', import.meta.url));
 
@@ -33,11 +34,8 @@ function stubLaya(): void {
     vi.fn(async (url: string | URL, init?: RequestInit) => {
       const target = String(url);
       if (target.endsWith('/api/tags')) return json({ models: [] });
-      if (!target.includes('/v1/systemone')) throw new Error(`unexpected fetch to ${target}`);
-      const question = JSON.parse(String(init?.body)) as { kind: string };
-      return question.kind === 'score'
-        ? json({ kind: 'score', score: 0.9, probability: 0.9 })
-        : json({ kind: 'noul', probability: 0.8 });
+      if (!target.endsWith('/api/chat')) throw new Error(`unexpected fetch to ${target}`);
+      return layaChatReply(init, { score: 0.9, scoreProbability: 0.9, noulProbability: 0.8 });
     }),
   );
 }
@@ -346,7 +344,7 @@ describe('agreement report', () => {
     await runTriages(triage, 1, 4);
 
     const report = buildLayaReport(sampledRows(dbPath));
-    expect(report.kinds.triage).toEqual({ samples: 4, agreed: 3, rate: 0.75 });
+    expect(report.kinds.triage).toMatchObject({ samples: 4, agreed: 3, rate: 0.75 });
     expect(report.disagreements).toEqual([
       expect.objectContaining({ ticketId: 2, kind: 'triage', laya: 'large, risky', cloud: 'small, not risky' }),
     ]);

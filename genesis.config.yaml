@@ -28,7 +28,9 @@ local:
   laya:
     # local decision model (tools/laya/), started by tools/start-laya.ps1
     url: http://127.0.0.1:8792 # 8790 is the web view, 8791 the phone gateway
-    model: convai-innovations/laya # Hugging Face repo id; confirm against the model card
+    model: gemma # default Ollama model tag, used for any decision type not listed under models
+    # Ollama model per decision type; a missing entry uses the default above.
+    # models: { triage: gemma, routing: qwen, pass_fail: qwen }
     timeout_ms: 5000
     # false (default): rules decide, Laya's answers are logged for review.
     # true: Laya decides while it is up; the rules decide when it is down.

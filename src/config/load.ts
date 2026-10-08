@@ -198,6 +198,14 @@ const layaSchema = z.object({
     .string({ error: 'local.laya.url must be a string' })
     .regex(/^https?:\/\/\S+$/i, 'local.laya.url must be an http(s) URL'),
   model: z.string({ error: 'local.laya.model must be a string' }).min(1, 'local.laya.model must be a non-empty string'),
+  models: z
+    .object({
+      triage: z.string({ error: 'local.laya.models.triage must be a string' }).min(1, 'local.laya.models.triage must be a non-empty string').optional(),
+      routing: z.string({ error: 'local.laya.models.routing must be a string' }).min(1, 'local.laya.models.routing must be a non-empty string').optional(),
+      pass_fail: z.string({ error: 'local.laya.models.pass_fail must be a string' }).min(1, 'local.laya.models.pass_fail must be a non-empty string').optional(),
+    })
+    .strict()
+    .optional(),
   timeout_ms: positiveInt('local.laya.timeout_ms'),
   authoritative: z.boolean({ error: 'local.laya.authoritative must be true or false' }),
   shadow: z.boolean({ error: 'local.laya.shadow must be true or false' }).default(false),

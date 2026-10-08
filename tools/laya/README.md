@@ -18,7 +18,11 @@ The model is downloaded on first start into `.state/laya/` (inside the repo's ig
 `.state/` folder, not the user's global Hugging Face cache). Download size: not measured yet
 (no model is downloaded in tests or CI). The owner's first-start check fills it in here:
 note the size of `.state/laya/` after the first start. Check the model card for the
-repo id before changing `local.laya.model`.
+repo id before changing the model the server loads.
+
+The dispatcher itself calls Ollama (`local.ollama`), not this server. `local.laya.model` is the
+default Ollama model tag (for example `gemma`), and `local.laya.models` can set a tag per
+decision type (`triage`, `routing`, `pass_fail`, for example `qwen`).
 
 ## Wire format
 

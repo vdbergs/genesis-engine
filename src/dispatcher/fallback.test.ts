@@ -15,6 +15,7 @@ import type { GitHubIssue } from '../github/types.js';
 import { createLayaFallbackFor, createOllamaProbe } from './fallback.js';
 import { ShadowStore, type ShadowRow } from './shadow.js';
 import { createTriage } from './triage.js';
+import { layaChatReply } from '../providers/laya-chat-stub.js';
 
 const issue: GitHubIssue = { number: 9, title: 'Fix the parser', body: 'Parser crashes', labels: [], state: 'open' };
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
@@ -75,12 +76,7 @@ function stubFetch(state: { ollamaUp: boolean }) {
         if (!state.ollamaUp) throw new TypeError('fetch failed');
         return json({ models: [] });
       }
-      if (target.includes('systemone')) {
-        const question = JSON.parse(String(init?.body)) as { kind: string };
-        return question.kind === 'score'
-          ? json({ kind: 'score', score: 0.9, probability: 0.9 })
-          : json({ kind: 'noul', probability: 0.8 });
-      }
+      if (target.endsWith('/api/chat')) return layaChatReply(init, { score: 0.9, scoreProbability: 0.9, noulProbability: 0.8 });
       cloudUrls.push(target);
       return json({ content: [{ type: 'text', text: '{"score": 0.1, "risky": false}' }] });
     }),

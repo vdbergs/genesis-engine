@@ -5,7 +5,7 @@
 
 import type { LayaConfig, RoleName, TierName } from '../config/types.js';
 import type { GitHubIssue } from '../github/types.js';
-import type { LayaDecider } from '../providers/local-systemone.js';
+import { modelFor, type LayaDecider } from '../providers/local-systemone.js';
 import { ProviderError } from '../providers/types.js';
 import type { LayaDecisionLog } from './laya-log.js';
 import type { LiveDecisions } from './spot-check.js';
@@ -47,8 +47,8 @@ export async function routeIssue(issue: GitHubIssue, options: RouteOptions): Pro
   let spotChecked = false;
   try {
     const [role, level] = await Promise.all([
-      decider.decide({ kind: 'choice', question: `Which role should handle this ticket? ${text}`, options: roles }),
-      decider.decide({ kind: 'choice', question: `Which model tier should handle this ticket? ${text}`, options: TIERS }),
+      decider.decide({ kind: 'choice', decision: 'routing', question: `Which role should handle this ticket? ${text}`, options: roles }),
+      decider.decide({ kind: 'choice', decision: 'routing', question: `Which model tier should handle this ticket? ${text}`, options: TIERS }),
     ]);
     if (role.kind !== 'choice' || level.kind !== 'choice') {
       throw new ProviderError('ProviderError', 'Laya answered the wrong question kind');
@@ -96,7 +96,8 @@ export async function routeIssue(issue: GitHubIssue, options: RouteOptions): Pro
     role: 'routing',
     fallback: result.fallback,
     detail,
-    ...(live && { model: settings.model, spotChecked, mode: 'live' as const }),
+    model: modelFor(settings, 'routing'),
+    ...(live && { spotChecked, mode: 'live' as const }),
   });
   return result;
 }

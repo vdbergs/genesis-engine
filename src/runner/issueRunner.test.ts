@@ -27,6 +27,7 @@ import type { GenesisConfig } from '../config/types.js';
 import { DatabaseSync } from 'node:sqlite';
 import { StaffLog } from '../staff/index.js';
 import { changedFiles, runIssue, runUiCheck, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
+import { layaChatReply } from '../providers/laya-chat-stub.js';
 
 // The real reviewer and critic (through the fake provider), wrapped so tests can see
 // what each was given and script a verdict the provider cannot (followups).
@@ -477,11 +478,7 @@ describe('runIssue', () => {
       vi.fn(async (url: string | URL, init?: RequestInit) => {
         if (String(url).endsWith('/api/tags')) return new Response(JSON.stringify({ models: [] }), { status: 200 });
         urls.push(String(url));
-        const kind = (JSON.parse(String(init?.body)) as { kind: string }).kind;
-        return new Response(
-          JSON.stringify(kind === 'score' ? { kind: 'score', score: 0.9, probability: 0.9 } : { kind: 'noul', probability: 0.8 }),
-          { status: 200 },
-        );
+        return layaChatReply(init, { score: 0.9, scoreProbability: 0.9, noulProbability: 0.8 });
       }),
     );
     const fixture = setupFixture({ title: 'Tidy a comment', body: 'Fix a typo in a comment' });
@@ -498,7 +495,7 @@ describe('runIssue', () => {
       expect.objectContaining({ kind: 'dispatch_decision', issue: 1, size: 'large', risky: true, decidedBy: 'laya' }),
     );
     expect(workerRequests(fixture.provider)[0]?.model).not.toBe('gemma');
-    expect(urls.every((url) => url.includes('/v1/systemone'))).toBe(true);
+    expect(urls.every((url) => url.endsWith('/api/chat'))).toBe(true);
     const check = new ShadowStore(dbPath);
     expect(check.liveDecisions()).toEqual([
       expect.objectContaining({ ticketId: 1, decidedBy: 'laya', fallback: false, size: 'large', risky: true }),

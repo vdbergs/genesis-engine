@@ -13,6 +13,7 @@ import type { Notifier } from '../notify/index.js';
 import { FakeProvider } from '../providers/fake.js';
 import type { IssueWorkspace, RunIssueParams } from '../runner/issueRunner.js';
 import { createRealIssueRunner, choosePlanReviewer, choosePlanWriter, chooseWorker, RoutingProvider } from './realRunner.js';
+import { layaChatReply } from '../providers/laya-chat-stub.js';
 
 vi.mock('../roles/agentWorker.js', () => ({
   runAgentWorker: vi.fn(async () => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 } })),
@@ -260,11 +261,8 @@ describe('createRealIssueRunner', () => {
         const target = String(url);
         if (target.endsWith('/api/tags')) return json({ models: [] });
         if (target.endsWith('/v1/messages')) return json({ content: [{ type: 'text', text: '{"score": 0.1, "risky": false}' }] });
-        if (!target.includes('/v1/systemone')) throw new Error(`unexpected fetch to ${target}`);
-        const question = JSON.parse(String(init?.body)) as { kind: string };
-        return question.kind === 'score'
-          ? json({ kind: 'score', score: 0.9, probability: 0.9 })
-          : json({ kind: 'noul', probability: 0.8 });
+        if (!target.endsWith('/api/chat')) throw new Error(`unexpected fetch to ${target}`);
+        return layaChatReply(init, { score: 0.9, scoreProbability: 0.9, noulProbability: 0.8 });
       }),
     );
     const config = testConfig();

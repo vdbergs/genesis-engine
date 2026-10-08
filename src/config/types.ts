@@ -270,8 +270,10 @@ export interface LocalConfig {
 export interface LayaConfig {
   /** Base address of the service, e.g. `http://127.0.0.1:8790`. */
   url: string;
-  /** Hugging Face repo id of the Laya model; passed to tools/laya/server.py. */
+  /** Default Ollama model tag (e.g. `gemma`) for any decision type without its own entry in `models`. */
   model: string;
+  /** Ollama model tag per decision type; a missing entry uses `model`. */
+  models?: Partial<Record<'triage' | 'routing' | 'pass_fail', string>>;
   /** Longest wait for one answer before Laya counts as unavailable. */
   timeout_ms: number;
   /** When true, Laya decides while it is up. When false, the rules decide and Laya is only logged. */

@@ -6,7 +6,7 @@
 
 import type { LayaConfig } from '../config/types.js';
 import type { GitHubIssue } from '../github/types.js';
-import type { LayaDecider } from '../providers/local-systemone.js';
+import { modelFor, type LayaDecider } from '../providers/local-systemone.js';
 import { ProviderError } from '../providers/types.js';
 import type { LayaDecisionLog } from './laya-log.js';
 import type { LiveDecisions } from './spot-check.js';
@@ -45,10 +45,11 @@ export async function checkPassFail(
     const hasTests = testOutput.trim() !== '';
     const [green, scope] = await Promise.all([
       hasTests
-        ? options.decider.decide({ kind: 'noul', question: `Does this test output show green?\n\n${testOutput}` })
+        ? options.decider.decide({ kind: 'noul', decision: 'pass_fail', question: `Does this test output show green?\n\n${testOutput}` })
         : Promise.resolve({ kind: 'noul' as const, probability: 1 }),
       options.decider.decide({
         kind: 'noul',
+        decision: 'pass_fail',
         question: `Does this diff stay inside the scope of the ticket?\n\nTicket: ${issue.title}\n\n${issue.body}\n\nDiff:\n${diff}`,
       }),
     ]);
@@ -91,7 +92,8 @@ export async function checkPassFail(
     role: 'pass_fail',
     fallback: result.fallback,
     detail: `${result.verdict}: ${result.reason}`,
-    ...(live && { model: options.settings.model, spotChecked, mode: 'live' as const }),
+    model: modelFor(options.settings, 'pass_fail'),
+    ...(live && { spotChecked, mode: 'live' as const }),
   });
   return result;
 }

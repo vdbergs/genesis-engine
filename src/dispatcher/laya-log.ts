@@ -11,7 +11,7 @@ export interface LayaDecisionRecord {
   /** True when Laya was unavailable or malformed and today's Claude path decided. */
   fallback: boolean;
   detail: string;
-  /** Set on live decisions: the Laya model, whether the drift spot-check sampled it, and the mode it ran in. */
+  /** The Laya model that answered; live decisions also set whether the drift spot-check sampled it, and the mode it ran in. */
   model?: string;
   spotChecked?: boolean;
   mode?: 'shadow' | 'live';
@@ -37,7 +37,8 @@ export async function recordLayaDecision(
     timestamp: Date.now(),
   });
   const live =
-    record.mode === 'live' ? `, model ${record.model ?? 'unknown'}, spot-checked: ${record.spotChecked ? 'yes' : 'no'}` : '';
+    (record.model !== undefined || record.mode === 'live' ? `, model ${record.model ?? 'unknown'}` : '') +
+    (record.mode === 'live' ? `, spot-checked: ${record.spotChecked ? 'yes' : 'no'}` : '');
   await github
     .comment(issue, `Laya ${record.role}: ${record.detail} (fallback: ${record.fallback ? 'yes' : 'no'}${live})`)
     .catch((error: unknown) => {

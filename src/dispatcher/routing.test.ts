@@ -22,6 +22,35 @@ function decider(answer: (q: LayaQuestion) => LayaAnswer | Error): LayaDecider {
   };
 }
 
+describe('per-decision-type model in the log', () => {
+  const perType = { ...settings, model: 'gemma', models: { routing: 'qwen' } } as LayaConfig;
+
+  it('logs the routing model on a shadow routing decision', async () => {
+    const log = vi.fn<(r: LayaDecisionRecord) => void>();
+    const d = decider(() => ({ kind: 'choice', choice: 'worker', probability: 0.9 }));
+    await routeIssue(issue, { decider: d, settings: { ...perType, authoritative: false }, tier: 'silver', roles: [...roles], log });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ role: 'routing', model: 'qwen' }));
+  });
+
+  it('logs the default model on a pass/fail decision with no entry of its own', async () => {
+    const log = vi.fn<(r: LayaDecisionRecord) => void>();
+    const d = decider(() => ({ kind: 'noul', probability: 0.9 }));
+    await checkPassFail({ issue, diff: 'diff', testOutput: 'ok' }, { decider: d, settings: perType, log });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ role: 'pass_fail', model: 'gemma' }));
+  });
+
+  it('tags every question with its decision type', async () => {
+    const asked: LayaQuestion[] = [];
+    const d = decider((q) => {
+      asked.push(q);
+      return q.kind === 'choice' ? { kind: 'choice', choice: q.options[0]!, probability: 0.9 } : { kind: 'noul', probability: 0.9 };
+    });
+    await routeIssue(issue, { decider: d, settings, tier: 'silver', roles: [...roles], log: vi.fn() });
+    await checkPassFail({ issue, diff: 'diff', testOutput: 'ok' }, { decider: d, settings, log: vi.fn() });
+    expect(asked.map((q) => q.decision)).toEqual(['routing', 'routing', 'pass_fail', 'pass_fail']);
+  });
+});
+
 describe('routeIssue', () => {
   it('uses the role and tier Laya chose, and logs the decision', async () => {
     const log = vi.fn<(r: LayaDecisionRecord) => void>();
