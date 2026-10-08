@@ -128,34 +128,50 @@ tools:
 dispatcher:
   classifier: rules
   rules:
+    # Keywords match whole words and phrases, case-insensitively, with an optional
+    # plural s/es ("password" matches "passwords", not "passwordless"). Bare "token",
+    # "charge", "delete", "drop" and "remove" were dropped on 2026-10-08: they flagged
+    # "token savings", "drop back to shadow" and "remove the unused import" as risky.
     risk_keywords:
       - auth
+      - authentication
+      - authorization
+      - oauth
+      - login
       - password
-      - token
+      - access token
+      - refresh token
+      - auth token
+      - api key
       - credential
       - secret
       - payment
       - billing
-      - charge
       - stripe
       - migration
-      - delete
-      - drop
-      - remove
+      - drop table
+      - drop column
+      - delete data
+      - data deletion
+      - hard delete
+      - purge
     risk_labels:
       - risk:auth
       - risk:payment
       - risk:migration
       - risk:delete
+    # "docs", "format", "comment", "lint" and "rename" were dropped on 2026-10-08: they
+    # appear in ordinary feature tickets ("format the date", "comments panel", "update
+    # the docs and add X") and sent them to the local rung.
     small_keywords:
       - typo
       - spelling
-      - comment
-      - docs
-      - format
-      - lint
-      - rename
       - whitespace
+      - lint error
+      - lint warning
+      - docs only
+      - documentation only
+      - code comment
     # Labels that indicate size; these override the keyword rules
     # (no explicit small_labels needed; just check for size:small label)
 

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { RuleClassifier } from './classify.js';
+import { keywordPattern, matchesKeyword, RuleClassifier } from './classify.js';
+import { testConfig } from '../config/test-config.js';
 import type { RulesClassifierConfig } from '../config/types.js';
 
 const defaultConfig: RulesClassifierConfig = {
@@ -15,8 +16,8 @@ describe('RuleClassifier', () => {
     it('marks auth issues as risky', () => {
       const issue = {
         number: 1,
-        title: 'Add authentication',
-        body: 'We need to implement OAuth.',
+        title: 'Add auth to the API',
+        body: 'We need to implement sign-in.',
         labels: [],
         state: 'open' as const,
       };
@@ -344,8 +345,8 @@ describe('RuleClassifier', () => {
     it('can be risky and normal', () => {
       const issue = {
         number: 26,
-        title: 'Implement OAuth',
-        body: 'Add authentication to the app.',
+        title: 'Implement sign-in',
+        body: 'Add auth to the app.',
         labels: [],
         state: 'open' as const,
       };
@@ -405,5 +406,74 @@ describe('RuleClassifier', () => {
       const result = classifier.classify(issue);
       expect(result.size).toBe('small');
     });
+  });
+
+  describe('whole-word matching', () => {
+    const classifier = new RuleClassifier(defaultConfig);
+    const issue = (title: string, body = '') => ({ number: 40, title, body, labels: [], state: 'open' as const });
+
+    it('does not match keywords inside other words', () => {
+      expect(classifier.classify(issue('Show the author on each card', 'Use a dropdown')).risky).toBe(false);
+      expect(classifier.classify(issue('Fix eslint config', 'Reformat nothing; informative docstring')).size).toBe('normal');
+    });
+
+    it('matches whole words case-insensitively, at punctuation and paths, and simple plurals', () => {
+      expect(classifier.classify(issue('Touch src/AUTH/index.ts')).risky).toBe(true);
+      expect(classifier.classify(issue('Hash passwords')).reasons).toContain('found risk keyword: password');
+      expect(classifier.classify(issue('Fix typos.')).size).toBe('small');
+    });
+
+    it('matches phrases across any whitespace, but not their words alone', () => {
+      expect(matchesKeyword('Run DROP\n  TABLE users', 'drop table')).toBe(true);
+      expect(matchesKeyword('drop back to shadow', 'drop table')).toBe(false);
+      expect(matchesKeyword('rotate the auth token', 'auth token')).toBe(true);
+      expect(matchesKeyword('token savings', 'auth token')).toBe(false);
+    });
+
+    it('escapes regex characters in keywords', () => {
+      expect(keywordPattern('c++').test('port to c++ now')).toBe(true);
+      expect(keywordPattern('a.b').test('axb')).toBe(false);
+    });
+  });
+
+  describe('shipped dispatcher keywords', () => {
+    const rules = testConfig().dispatcher.rules!;
+    const classifier = new RuleClassifier(rules);
+    const issue = (title: string, body = '') => ({ number: 41, title, body, labels: [], state: 'open' as const });
+
+    it.each([
+      ['Report token savings on the dashboard', 'Show how many tokens Headroom saved.'],
+      ['Laya: drop back to shadow when unsure', 'If the live gate fails, drop back to shadow mode.'],
+      ['Remove the unused import in the board', 'Delete the dead helper too.'],
+      ['Show the ticket author', 'Charge nothing; just show who wrote it.'],
+    ])('does not flag "%s" as risky', (title, body) => {
+      expect(classifier.classify(issue(title, body)).risky).toBe(false);
+    });
+
+    it.each([
+      ['Rotate the auth token on login', ''],
+      ['Add Stripe payments', ''],
+      ['Database migration for the board', ''],
+      ['Store API keys encrypted', ''],
+      ['Add OAuth sign-in', ''],
+    ])('still flags "%s" as risky', (title, body) => {
+      expect(classifier.classify(issue(title, body)).risky).toBe(true);
+    });
+
+    it.each([
+      ['Update the docs and add a retry to flights', ''],
+      ['Format the date in the ticket header', ''],
+      ['Add a comments panel to tickets', ''],
+      ['Rename the board columns and migrate their state', ''],
+    ])('does not mark "%s" as small', (title, body) => {
+      expect(classifier.classify(issue(title, body)).size).toBe('normal');
+    });
+
+    it.each([['Fix a typo in the README', ''], ['Fix lint errors in src/board', ''], ['Docs only: explain flights', '']])(
+      'marks "%s" as small',
+      (title, body) => {
+        expect(classifier.classify(issue(title, body)).size).toBe('small');
+      },
+    );
   });
 });

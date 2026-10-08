@@ -164,62 +164,37 @@ describe('startRung flags', () => {
   });
 
   it.each(['silver', 'bronze'] as TierName[])(
-    'starts risky %s issues at index 1 (second rung), skipping local',
+    'starts risky %s issues on the first rung like everyone else',
     (tier) => {
       const ladder = makeLadder();
       const start = startRung(tier, { risky: true }, ladder);
-      expect(currentAssignment(start, ladder)).toEqual({
-        kind: 'model',
-        model: 'sonnet',
-        effort: 'medium',
-      });
+      expect(start.rungIndex).toBe(0);
+      expect(currentAssignment(start, ladder)).toEqual({ kind: 'model', model: 'haiku', effort: 'medium' });
+      // It climbs the whole ladder: the first rung's rounds, then the next.
+      expect(modelAt(reject(start, ladder, 3), ladder)).toBe('sonnet');
     },
   );
 
-  it('prefers risky over small (risky work skips local)', () => {
+  it('risky small work skips the local rung but still starts on the first rung', () => {
     const ladder = makeLadder();
     const start = startRung('silver', { small: true, risky: true }, ladder);
-    expect(modelAt(start, ladder)).toBe('sonnet');
+    expect(modelAt(start, ladder)).toBe('haiku');
   });
 
-  it('starts risky at index 1 when available', () => {
+  it('starts risky on the first rung with the default ladder shape (Sonnet, then Opus)', () => {
     const base = makeLadder();
-    // With [muse, muse, needs_you], risky starts at index 1 (second muse)
     const ladder: LadderConfig = {
       escalation: [
-        { model: 'muse', effort: 'medium', max_rounds: 1 },
-        { model: 'muse', effort: 'medium', max_rounds: 1 },
+        { model: 'sonnet', effort: 'medium', max_rounds: 3 },
+        { model: 'opus', effort: 'medium', max_rounds: 2 },
         'needs_you',
       ],
       tiers: base.tiers,
       roles: base.roles,
     };
-    const start = startRung('silver', { risky: true }, ladder);
-    expect(modelAt(start, ladder)).toBe('muse');
-  });
-
-  it('starts risky at the first model rung when no rung exists at index 1', () => {
-    const base = makeLadder();
-    // With [muse, needs_you], risky falls back to index 0 (first available)
-    const ladder: LadderConfig = {
-      escalation: [{ model: 'muse', effort: 'medium', max_rounds: 2 }, 'needs_you'],
-      tiers: base.tiers,
-      roles: base.roles,
-    };
-    const start = startRung('silver', { risky: true }, ladder);
-    expect(modelAt(start, ladder)).toBe('muse');
-  });
-
-  it('starts risky at first model when only one rung exists', () => {
-    const base = makeLadder();
-    // With [opus, needs_you], risky starts at opus (the only option)
-    const ladder: LadderConfig = {
-      escalation: [{ model: 'opus', effort: 'medium', max_rounds: 2 }, 'needs_you'],
-      tiers: base.tiers,
-      roles: base.roles,
-    };
-    const start = startRung('silver', { risky: true }, ladder);
-    expect(modelAt(start, ladder)).toBe('opus');
+    expect(modelAt(startRung('silver', { risky: true }, ladder), ladder)).toBe('sonnet');
+    expect(modelAt(startRung('silver', { small: true }, ladder), ladder)).toBe('gemma');
+    expect(modelAt(startRung('gold', { risky: true }, ladder), ladder)).toBe('opus');
   });
 
   it('starts Gold at Opus even without flags', () => {

@@ -2,7 +2,7 @@
  * Tests for the issue runner.
  *
  * End-to-end happy path (approve first round, merged), two rejections then
- * approve, full climb to needs_you, risk-flagged starting at rung 3 (Sonnet),
+ * approve, full climb to needs_you, risk-flagged starting on the first rung,
  * Bronze never reaching Opus, checks failing, guard stop mid-run. All fakes:
  * no real GitHub, models or network. The worker's test step runs a real
  * allow-listed command (`node` with no script) in a real temp directory.
@@ -568,7 +568,7 @@ describe('runIssue', () => {
     });
   });
 
-  it('risk-flagged issue starts at rung 3 (Sonnet)', async () => {
+  it('risk-flagged issue starts on the first rung like everyone else (muse here)', async () => {
     const fixture = setupFixture({
       title: 'Fix auth bug',
       body: 'There is an auth vulnerability that needs fixing',
@@ -578,7 +578,7 @@ describe('runIssue', () => {
     const result = await fixture.run();
 
     expect(result.outcome).toBe('merged');
-    expect(workerRequests(fixture.provider)[0]?.model).toBe('sonnet');
+    expect(workerRequests(fixture.provider)[0]?.model).toBe('muse');
   });
 
   it('with plan review on, the approved plan becomes the worker brief and the review is logged', async () => {
