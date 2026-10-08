@@ -11,13 +11,17 @@
 
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
-import type { GenesisConfig, TierName } from '../config/types.js';
+import type { GenesisConfig, RoleName, TierName } from '../config/types.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
 import type { Notifier } from '../notify/index.js';
 import { WorktreeManager } from '../git/worktrees.js';
 import type { SavingsRecorder } from '../savings/index.js';
 import { createClaudeBackends, createProvider, type ProviderBackends } from '../providers/registry.js';
 import { createTriage } from '../dispatcher/triage.js';
+import { routeIssue } from '../dispatcher/routing.js';
+import { checkPassFail } from '../dispatcher/passfail.js';
+import type { LayaDecisionLog } from '../dispatcher/laya-log.js';
+import { LocalSystemOneProvider } from '../providers/local-systemone.js';
 import type { HeadroomGate } from '../providers/headroom-gate.js';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
 import { runAgentPlanner, runAgentWorker } from '../roles/agentWorker.js';
@@ -166,6 +170,19 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
   const worker = options.worker ?? chooseWorker(config, options.gate);
   const run = options.run ?? runIssue;
   const triage = createTriage(config);
+  // Each Laya role is built only when its switch is on, so with both off Laya is never called.
+  const laya = config.local.laya;
+  const decider = laya && (laya.roles?.routing || laya.roles?.pass_fail) ? new LocalSystemOneProvider(laya) : undefined;
+  const routing =
+    decider && laya?.roles?.routing
+      ? (issue: GitHubIssue, startTier: TierName, log: LayaDecisionLog) =>
+          routeIssue(issue, { decider, settings: laya, tier: startTier, roles: Object.keys(config.roles) as RoleName[], log })
+      : undefined;
+  const passFail =
+    decider && laya?.roles?.pass_fail
+      ? (input: { issue: GitHubIssue; diff: string; testOutput: string }, log: LayaDecisionLog) =>
+          checkPassFail(input, { decider, settings: laya, log })
+      : undefined;
 
   return {
     async run(issue: GitHubIssue, signal: AbortSignal): Promise<Outcome> {
@@ -195,6 +212,8 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         factory: factoryId,
         eventLog: options.eventLog,
         triage,
+        routing,
+        passFail,
       }).finally(() => activity?.delete(issue.number));
       console.log(`Issue #${issue.number}: ${result.outcome} (${result.message})`);
       // Workers run in their own worktree; if the main checkout moved anyway, say so loudly.

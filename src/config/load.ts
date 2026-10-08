@@ -200,6 +200,12 @@ const layaSchema = z.object({
   model: z.string({ error: 'local.laya.model must be a string' }).min(1, 'local.laya.model must be a non-empty string'),
   timeout_ms: positiveInt('local.laya.timeout_ms'),
   authoritative: z.boolean({ error: 'local.laya.authoritative must be true or false' }),
+  roles: z
+    .object({
+      routing: z.boolean({ error: 'local.laya.roles.routing must be true or false' }),
+      pass_fail: z.boolean({ error: 'local.laya.roles.pass_fail must be true or false' }),
+    })
+    .default({ routing: false, pass_fail: false }),
   thresholds: z.object({
     small_below: fractionSchema('local.laya.thresholds.small_below'),
     large_at_or_above: fractionSchema('local.laya.thresholds.large_at_or_above'),

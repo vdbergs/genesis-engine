@@ -190,6 +190,17 @@ export interface DispatchDecisionEvent {
   timestamp: number;
 }
 
+/** A Laya routing or pass/fail decision; `fallback` is true when Claude's path decided instead. */
+export interface LayaDecisionEvent {
+  kind: 'laya_decision';
+  factory: string;
+  issue: number;
+  role: 'routing' | 'pass_fail';
+  fallback: boolean;
+  detail: string;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -206,4 +217,5 @@ export type Event =
   | RunProgressEvent
   | RunScheduledEvent
   | FlightEvent
-  | DispatchDecisionEvent;
+  | DispatchDecisionEvent
+  | LayaDecisionEvent;

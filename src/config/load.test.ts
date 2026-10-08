@@ -119,6 +119,18 @@ describe('loadConfig', () => {
     expect(loadConfig(without).local.laya).toBeUndefined();
   });
 
+  it('Laya roles default to off, load when set, and reject a non-boolean', () => {
+    expect(loadConfig(DEFAULT_PATH).local.laya?.roles).toEqual({ routing: false, pass_fail: false });
+    const on = writeVariant((cfg) => {
+      cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, roles: { routing: true, pass_fail: false } } };
+    });
+    expect(loadConfig(on).local.laya?.roles).toEqual({ routing: true, pass_fail: false });
+    const bad = writeVariant((cfg) => {
+      cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, roles: { routing: 'yes', pass_fail: false } } };
+    });
+    expect(() => loadConfig(bad)).toThrowError(/local\.laya\.roles\.routing/);
+  });
+
   it('rejects a Laya URL that is not http(s), an empty model, and a bad threshold', () => {
     const badUrl = writeVariant((cfg) => {
       cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, url: 'localhost:8790' } };

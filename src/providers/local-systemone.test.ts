@@ -7,7 +7,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testConfig } from '../config/test-config.js';
 import type { LayaConfig } from '../config/types.js';
 import { LocalSystemOneProvider, type LayaQuestion } from './local-systemone.js';
@@ -51,6 +51,20 @@ afterEach(async () => {
 });
 
 describe('LocalSystemOneProvider.decide', () => {
+  it('posts to the local Laya endpoint, not through Headroom', async () => {
+    reply = json(200, { kind: 'noul', probability: 0.5 });
+    const settings = layaConfig({ url: baseUrl });
+    const spy = vi.spyOn(globalThis, 'fetch');
+    try {
+      await new LocalSystemOneProvider(settings).decide({ kind: 'noul', question: 'Ok?' });
+      const url = String(spy.mock.calls[0]?.[0]);
+      expect(url.startsWith(settings.url)).toBe(true);
+      expect(url).not.toContain(testConfig().compression.proxy);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('round-trips a choice answer', async () => {
     reply = json(200, { kind: 'choice', choice: 'docs', probability: 0.8 });
     const provider = new LocalSystemOneProvider(layaConfig({ url: baseUrl }));

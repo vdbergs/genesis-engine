@@ -423,6 +423,93 @@ describe('runIssue', () => {
     );
   });
 
+  describe('Laya routing and pass/fail', () => {
+    const laya = (rest: Partial<RunIssueParams>): Partial<RunIssueParams> => rest;
+    const routed = (fallback: boolean) =>
+      vi.fn(async (_issue: GitHubIssue, tier: string, log: (r: { role: 'routing'; fallback: boolean; detail: string }) => Promise<void> | void) => {
+        await log({ role: 'routing', fallback, detail: 'x' });
+        return fallback
+          ? { tier: tier as 'silver', decidedBy: 'claude' as const, fallback }
+          : { role: 'reviewer' as const, tier: 'gold' as const, decidedBy: 'laya' as const, fallback };
+      });
+    const checked = (v: 'pass' | 'fail', fallback = false) =>
+      vi.fn(async (_input: unknown, log: (r: { role: 'pass_fail'; fallback: boolean; detail: string }) => Promise<void> | void) => {
+        await log({ role: 'pass_fail', fallback, detail: v });
+        return { verdict: v, reason: 'tests green: 0.10; in scope: 0.90', decidedBy: 'laya' as const, fallback };
+      });
+
+    it('switches off: no Laya labels, comments or events, and the tier is unchanged', async () => {
+      const fixture = setupFixture();
+      fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+      const events: Event[] = [];
+      await fixture.run(laya({ eventLog: { record: (e) => events.push(e) } }));
+      expect(events.filter((e) => e.kind === 'laya_decision')).toEqual([]);
+      expect(fixture.github.getComments(1).join('\n')).not.toContain('Laya');
+
+      const baseline = setupFixture();
+      baseline.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+      await baseline.run({ tier: 'silver' });
+      expect(workerRequests(fixture.provider)[0]?.model).toBe(workerRequests(baseline.provider)[0]?.model);
+      expect(fixture.github.getIssue(1).labels).toEqual(['genesis:merged']);
+    });
+
+    it('a valid routing reply sets the role and tier labels and the starting tier', async () => {
+      const fixture = setupFixture();
+      fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+      const gold = setupFixture();
+      gold.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+      await gold.run({ tier: 'gold' });
+
+      const routing = routed(false);
+      const events: Event[] = [];
+      await fixture.run({ routing, eventLog: { record: (e) => events.push(e) } });
+
+      expect(workerRequests(fixture.provider)[0]?.model).toBe(workerRequests(gold.provider)[0]?.model);
+      expect(fixture.github.getIssue(1).labels).toEqual(expect.arrayContaining(['genesis:role-reviewer', 'genesis:tier-gold']));
+      expect(fixture.github.getComments(1).join('\n')).toContain('Laya routing: x (fallback: no)');
+      expect(events).toContainEqual(expect.objectContaining({ kind: 'laya_decision', role: 'routing', fallback: false }));
+    });
+
+    it('a routing fallback keeps today\'s tier, writes no role, and logs the flag', async () => {
+      const fixture = setupFixture();
+      fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+      const events: Event[] = [];
+      await fixture.run({ routing: routed(true), eventLog: { record: (e) => events.push(e) } });
+      expect(fixture.github.getIssue(1).labels.some((l) => l.startsWith('genesis:role-'))).toBe(false);
+      expect(fixture.github.getComments(1).join('\n')).toContain('(fallback: yes)');
+      expect(events).toContainEqual(expect.objectContaining({ kind: 'laya_decision', fallback: true }));
+    });
+
+    it('a pass is recorded on the ticket and the reviewer still runs', async () => {
+      const fixture = setupFixture();
+      fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+      const passFail = checked('pass');
+      const result = await fixture.run({ passFail });
+      expect(result.outcome).toBe('merged');
+      expect(passFail).toHaveBeenCalledTimes(1);
+      expect(fixture.github.getIssue(1).labels).toContain('genesis:laya-pass');
+      expect(fixture.github.getComments(1).join('\n')).toContain('Laya pass_fail: pass');
+    });
+
+    it('a fail is recorded, skips the reviewer that round and sends the reason to the next', async () => {
+      const fixture = setupFixture();
+      fixture.provider.enqueueMany([workerDone(), workerDone(), verdict('approve'), verdict('approve')]);
+      const passFail = checked('fail');
+      passFail.mockImplementationOnce(async (_input, log) => {
+        await log({ role: 'pass_fail', fallback: false, detail: 'fail' });
+        return { verdict: 'fail' as const, reason: 'tests green: 0.10; in scope: 0.90', decidedBy: 'laya' as const, fallback: false };
+      });
+      passFail.mockImplementation(async () => ({ verdict: 'pass' as const, reason: 'ok', decidedBy: 'laya' as const, fallback: false }));
+
+      const result = await fixture.run({ passFail });
+
+      expect(result.outcome).toBe('merged');
+      expect(workerRequests(fixture.provider)).toHaveLength(2);
+      expect(fixture.provider.pending).toBe(0);
+      expect(fixture.github.getComments(1).join('\n')).toContain('Laya pass_fail: fail');
+    });
+  });
+
   it('risk-flagged issue starts at rung 3 (Sonnet)', async () => {
     const fixture = setupFixture({
       title: 'Fix auth bug',

@@ -29,6 +29,9 @@ import type { ModelProvider } from '../providers/types.js';
 import type { CreatedWorktree } from '../git/worktrees.js';
 import { RuleClassifier } from '../dispatcher/classify.js';
 import { triageIssue, type TriageFn } from '../dispatcher/triage.js';
+import type { RouteResult } from '../dispatcher/routing.js';
+import type { PassFailResult } from '../dispatcher/passfail.js';
+import { recordLayaDecision, type LayaDecisionLog } from '../dispatcher/laya-log.js';
 import { buildPRTitle } from './prTitle.js';
 import {
   startRung,
@@ -95,6 +98,13 @@ export interface RunIssueParams {
   factory?: string;
   /** Sets size and risk for the ticket; defaults to the rules only. */
   triage?: TriageFn;
+  /** Laya routing (role and tier); absent when its switch is off. */
+  routing?: (issue: GitHubIssue, tier: TierName, log: LayaDecisionLog) => Promise<RouteResult>;
+  /** Laya pass/fail check on a round's diff and test output; absent when its switch is off. */
+  passFail?: (
+    input: { issue: GitHubIssue; diff: string; testOutput: string },
+    log: LayaDecisionLog,
+  ) => Promise<PassFailResult>;
 }
 
 /** Outcome of running an issue. */
@@ -195,6 +205,23 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     timestamp: Date.now(),
   });
 
+  const layaLog: LayaDecisionLog = (record) => recordLayaDecision(record, { github, issue: issue.number, factory, eventLog });
+  let startTier = tier;
+  if (params.routing) {
+    const route = await params.routing(issue, tier, layaLog);
+    startTier = route.tier;
+    if (route.role) {
+      // Swap out labels from an earlier run; the label writes are best effort like the log.
+      const labels = [`genesis:role-${route.role}`, `genesis:tier-${route.tier}`];
+      for (const old of issue.labels.filter((l) => /^genesis:(role|tier)-/.test(l) && !labels.includes(l))) {
+        await github.removeLabel(issue.number, old).catch(() => undefined);
+      }
+      await github.addLabels(issue.number, labels).catch((error: unknown) => {
+        console.warn(`Issue #${issue.number}: could not label the Laya routing: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
+  }
+
   const ladderConfig: LadderConfig = {
     escalation: config.escalation,
     tiers: config.tiers,
@@ -202,7 +229,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     limits: config.limits,
   };
   let ladderState: LadderState = startRung(
-    tier,
+    startTier,
     { small: triage.size === 'small', risky: triage.risky },
     ladderConfig,
   );
@@ -389,6 +416,16 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
           workerResult.turns,
         );
         continue;
+      }
+
+      if (params.passFail) {
+        const check = await params.passFail({ issue, diff, testOutput: workerResult.testOutput ?? '' }, layaLog);
+        await github.removeLabel(issue.number, `genesis:laya-${check.verdict === 'pass' ? 'fail' : 'pass'}`).catch(() => undefined);
+        await github.addLabels(issue.number, [`genesis:laya-${check.verdict}`]).catch(() => undefined);
+        if (check.verdict === 'fail') {
+          rejectRound(assignment.model, 'Laya mechanical check failed', [check.reason], workerResult.turns);
+          continue;
+        }
       }
 
       await worktreeManager.push(issue.number);
