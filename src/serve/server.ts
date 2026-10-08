@@ -36,6 +36,7 @@ import { savingsReport } from '../savings/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
 import { answerChat, MAX_CHAT_MESSAGE_LENGTH, type ChatContext } from '../ceo/chat.js';
 import type { PlanContext } from '../ceo/index.js';
+import { factoryHealthLines } from '../ceo/factory-stats.js';
 import { GitHubNotFoundError, GitHubValidationError } from '../github/types.js';
 import {
   addOwnerTicket,
@@ -973,7 +974,9 @@ export class GenesisServer {
     const needsYou = snapshot.factories
       .flatMap((f) => f.needsYou ?? [])
       .map((n) => (titles[String(n)] ? `#${n}: ${titles[String(n)]}` : `#${n}`));
-    return { roadmap, openIssueTitles, mergedPrTitles, needsYou, doneTitles: this.deps.board?.doneTitles() ?? [] };
+    return { roadmap, openIssueTitles, mergedPrTitles, needsYou, doneTitles: this.deps.board?.doneTitles() ?? [],
+      factoryHealth: factoryHealthLines(this.deps.eventLog, Date.now()),
+    };
   }
 
   /** Handle WebSocket connection. */

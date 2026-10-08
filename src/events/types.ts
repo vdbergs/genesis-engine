@@ -210,6 +210,16 @@ export interface LayaFallbackEvent {
   timestamp: number;
 }
 
+/** A pull request's CI went red and the Chief Engineer acted on it; `cause` says why. */
+export interface CiRedEvent {
+  kind: 'ci_red';
+  factory: string;
+  pr: number;
+  issue?: number;
+  cause: 'drift' | 'stale_lockfile' | 'other';
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -228,4 +238,5 @@ export type Event =
   | FlightEvent
   | DispatchDecisionEvent
   | LayaDecisionEvent
-  | LayaFallbackEvent;
+  | LayaFallbackEvent
+  | CiRedEvent;

@@ -49,6 +49,8 @@ export interface PlanContext {
   doneTitles?: string[];
   /** What the owner asked the CEO to plan (from the chat); the proposals focus on it. */
   request?: string;
+  /** The "Factory health" section lines (see factory-stats.ts); left out when empty or missing. */
+  factoryHealth?: string[];
 }
 
 export interface Proposal {
@@ -102,6 +104,7 @@ export function buildPrompt(context: PlanContext, max: number): string {
     '## Needs you',
     list(context.needsYou),
     '',
+    ...(context.factoryHealth?.length ? [...context.factoryHealth, ''] : []),
     '## Already proposed, waiting for the owner (do not propose these again)',
     list(context.pendingTitles ?? []),
     '',

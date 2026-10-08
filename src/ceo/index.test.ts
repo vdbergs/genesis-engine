@@ -10,6 +10,7 @@ import {
   approveProposal,
   rejectProposal,
   planProposals,
+  buildPrompt,
   shouldPlanNow,
   similarTitles,
   validateProposals,
@@ -580,5 +581,17 @@ describe('CeoSchedule', () => {
     await schedule.wake();
     await schedule.wake();
     expect(logs).toHaveLength(1);
+  });
+});
+
+describe('buildPrompt factory health', () => {
+  it('includes the Factory health section when there are stats', () => {
+    const prompt = buildPrompt({ ...context, factoryHealth: ['## Factory health (last 7 days)', '- Rescues: 2'] }, 3);
+    expect(prompt).toContain('## Factory health (last 7 days)');
+  });
+
+  it('leaves it out when there is no history', () => {
+    expect(buildPrompt({ ...context, factoryHealth: [] }, 3)).not.toContain('Factory health');
+    expect(buildPrompt(context, 3)).not.toContain('Factory health');
   });
 });

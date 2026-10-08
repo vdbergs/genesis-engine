@@ -28,6 +28,7 @@ import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../
 import { TokenLedger } from '../caps/token-ledger.js';
 import { WorktreeManager } from '../git/worktrees.js';
 import { createClaudeBackends } from '../providers/registry.js';
+import { factoryHealthLines } from '../ceo/factory-stats.js';
 import { ChiefEngineer, chiefEngineerConfig } from '../chief-engineer/index.js';
 import { createChiefEngineerActions } from '../chief-engineer/actions.js';
 import { createChiefEngineerSchedule, type ChiefEngineerSchedule } from '../chief-engineer/schedule.js';
@@ -298,6 +299,16 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
       role,
       ledger: new TokenLedger(),
       config: chiefEngineerConfig(config),
+      onDecision: (record) => {
+        if (record.item.kind !== 'ci_red' || record.outcome === 'skipped') return;
+        eventLog.record({
+          kind: 'ci_red',
+          factory: factoryId,
+          pr: record.item.pr.number,
+          cause: record.item.pr.ciCause ?? 'other',
+          timestamp: record.at,
+        });
+      },
     });
     chiefEngineer = createChiefEngineerSchedule({
       engineer,
@@ -333,6 +344,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             mergedPrTitles: await recentMergedTitles(repoRoot),
             needsYou: needsYouIssues.map((issue) => `#${issue.number}: ${issue.title}`),
             doneTitles: board?.doneTitles() ?? [],
+            factoryHealth: factoryHealthLines(eventLog, Date.now()),
           },
         };
       },

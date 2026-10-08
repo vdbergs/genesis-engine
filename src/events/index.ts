@@ -215,4 +215,33 @@ export class EventLog {
 
     return events;
   }
+
+  /**
+   * Events with `sinceMs <= timestamp <= untilMs`, read from the daily files
+   * of the UTC days in that range. Skips malformed lines with a warning.
+   */
+  readSince(sinceMs: number, untilMs: number = Date.now()): Event[] {
+    const events: Event[] = [];
+    const dayMs = 86_400_000;
+    for (let day = Math.floor(sinceMs / dayMs) * dayMs; day <= untilMs; day += dayMs) {
+      const dateStr = new Date(day).toISOString().split('T')[0];
+      const filePath = join(this.stateDir, `${this.filenamePrefix}.${dateStr}.jsonl`);
+      let content: string;
+      try {
+        content = readFileSync(filePath, 'utf8');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw err;
+      }
+      for (const line of content.split('\n').filter((l) => l.trim().length > 0)) {
+        try {
+          const event = JSON.parse(line) as Event;
+          if (event.timestamp >= sinceMs && event.timestamp <= untilMs) events.push(event);
+        } catch {
+          console.warn(`Skipped malformed event line in ${filePath}: ${line.substring(0, 100)}`);
+        }
+      }
+    }
+    return events;
+  }
 }
