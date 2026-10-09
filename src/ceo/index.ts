@@ -496,6 +496,15 @@ export async function approveProposal(
       body: formatIssueBody(stored.proposal, dependsOn),
       labels: [...stored.proposal.labels, 'ceo:proposed'],
     });
+    // On the local board the category stays with the ticket, for the rounds check.
+    const board = github as { setTicketMeta?: (number: number, meta: { category?: string }) => void };
+    if (typeof board.setTicketMeta === 'function') {
+      try {
+        board.setTicketMeta(issue.number, { category: stored.proposal.category ?? 'other' });
+      } catch {
+        // The category is information only; the issue is filed either way.
+      }
+    }
     return store.setStatus(id, 'filed', issue.number);
   } catch (error) {
     store.setStatus(id, 'proposed');

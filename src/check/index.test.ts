@@ -511,6 +511,7 @@ describe('check', () => {
       outages: { ok: true, message: 'no headroom outages in 7 days' },
       loop: { ok: true, message: 'loop: not running' },
       needsYou: { ok: true, message: 'none in the last 7 days' },
+      roundsByGroup: { ok: true, message: 'no data' },
       snapshots: { ok: true, message: 'none yet' },
       all_ok: true,
       savings_obj: {
@@ -543,6 +544,7 @@ describe('check', () => {
         headroom outages     ok    no headroom outages in 7 days
         loop                 ok    loop: not running
         needs-you            ok    none in the last 7 days
+        rounds               ok    no data
         board snapshots      ok    none yet
         "
       `);
@@ -564,6 +566,7 @@ describe('check', () => {
         headroom outages     ok    no headroom outages in 7 days
         loop                 ok    loop: not running
         needs-you            ok    none in the last 7 days
+        rounds               ok    no data
         board snapshots      ok    none yet
 
         Headroom savings:

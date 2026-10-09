@@ -273,6 +273,8 @@ export class LocalBoard implements GitHubClient {
     if (!columns.some((c) => c.name === 'archived_at')) this.db.exec('ALTER TABLE items ADD COLUMN archived_at INTEGER');
     if (!columns.some((c) => c.name === 'ticket_kind')) this.db.exec("ALTER TABLE items ADD COLUMN ticket_kind TEXT NOT NULL DEFAULT 'normal'");
     if (!columns.some((c) => c.name === 'planned_files')) this.db.exec('ALTER TABLE items ADD COLUMN planned_files TEXT');
+    if (!columns.some((c) => c.name === 'category')) this.db.exec('ALTER TABLE items ADD COLUMN category TEXT');
+    if (!columns.some((c) => c.name === 'plan_steps')) this.db.exec('ALTER TABLE items ADD COLUMN plan_steps INTEGER');
     this.repoRoot = options.repoRoot;
     this.baseBranch = options.baseBranch ?? 'main';
     this.git = options.git ?? defaultGit;
@@ -338,6 +340,21 @@ export class LocalBoard implements GitHubClient {
   plannedFiles(number: number): string[] {
     const row = this.db.prepare('SELECT planned_files FROM items WHERE number = ?').get(number) as { planned_files: string | null } | undefined;
     return row?.planned_files ? (JSON.parse(row.planned_files) as string[]) : [];
+  }
+
+  /** Save the proposal category and/or the build step count of the approved plan (the rounds check groups by them). */
+  setTicketMeta(number: number, meta: { category?: string; planSteps?: number }): void {
+    this.require(number);
+    if (meta.category !== undefined) this.db.prepare('UPDATE items SET category = ? WHERE number = ?').run(meta.category, number);
+    if (meta.planSteps !== undefined) this.db.prepare('UPDATE items SET plan_steps = ? WHERE number = ?').run(meta.planSteps, number);
+  }
+
+  /** Issues closed since `sinceMs` with the category and plan steps saved for them (null when unknown). */
+  closedTicketsSince(sinceMs: number): Array<{ number: number; category: string | null; planSteps: number | null }> {
+    const rows = this.db
+      .prepare("SELECT number, category, plan_steps FROM items WHERE kind = 'issue' AND state = 'closed' AND ticket_kind != 'incident' AND updated_at >= ? ORDER BY number")
+      .all(sinceMs) as Array<{ number: number; category: string | null; plan_steps: number | null }>;
+    return rows.map((r) => ({ number: r.number, category: r.category, planSteps: r.plan_steps }));
   }
 
   /**

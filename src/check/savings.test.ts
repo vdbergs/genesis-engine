@@ -101,6 +101,7 @@ describe('headroom savings', () => {
       laya: { ok: true, message: 'not set up' },
       loop: { ok: true, message: 'loop: not running' },
       needsYou: { ok: true, message: 'none in the last 7 days' },
+      roundsByGroup: { ok: true, message: 'no data' },
       snapshots: { ok: true, message: 'none yet' },
       all_ok: true,
     };

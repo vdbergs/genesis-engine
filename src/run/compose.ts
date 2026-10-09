@@ -300,7 +300,12 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             eventLog,
             activity,
             splits,
-            savePlannedFiles: board ? (number, paths) => board.setPlannedFiles(number, paths) : undefined,
+            savePlannedFiles: board
+              ? (number, paths, planSteps) => {
+                  board.setPlannedFiles(number, paths);
+                  board.setTicketMeta(number, { planSteps });
+                }
+              : undefined,
             staff,
             reviews: board ? new ReviewStore({ board, dir: join(stateDir, 'reviews') }) : undefined,
             savings,

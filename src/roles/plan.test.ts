@@ -8,6 +8,7 @@ import {
   planBrief,
   planIssue,
   plannedFiles,
+  planStepCount,
   planReviewerPrompt,
   planReviewerSystem,
   writerSystemWithTools,
@@ -325,5 +326,16 @@ describe('planBrief', () => {
     expect(brief).toContain('- No test for GET /status');
     expect(brief).toContain('Plan:\nTHE PLAN');
     expect(brief).toContain('Advice from the plan reviewer (optional):\n- Mention the port');
+  });
+});
+
+describe('planStepCount', () => {
+  it('counts top-level steps under Approach, not nested ones', () => {
+    const plan = '## Files\n- `a.ts`\n## Approach\n1. one\n   - sub\n2. two\n- three\n## Tests\n- t';
+    expect(planStepCount(plan)).toBe(3);
+  });
+
+  it('is 0 without an Approach section', () => {
+    expect(planStepCount('## Files\n- `a.ts`')).toBe(0);
   });
 });

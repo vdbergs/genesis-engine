@@ -24,6 +24,7 @@ import { topNeedsYouReasons } from '../needs-you/reasons.js';
 import { checkOutages } from './outages.js';
 import { checkDriftRequeue } from './drift-requeue.js';
 import { checkRounds } from './rounds.js';
+import { checkRoundsByGroup } from './rounds-by-group.js';
 import { join } from 'node:path';
 import { latestSnapshotAge, listSnapshots, verifySnapshot } from '../board/snapshot.js';
 
@@ -54,6 +55,8 @@ export interface CheckReport {
   loop: CheckResult;
   /** The top 3 needs-you reasons over the last 7 days; information only, it never fails the check. */
   needsYou: CheckResult;
+  /** The categories and plan sizes with the highest share of tickets needing 3+ rounds; information only. */
+  roundsByGroup: CheckResult;
   /** Age of the latest automatic board snapshot; old ones warn, it never fails the check. */
   snapshots: CheckResult;
   all_ok: boolean;
@@ -329,6 +332,7 @@ export async function runChecks(
     outages: checkOutages(eventsDir),
     loop: checkLoop(stateDir),
     needsYou: checkNeedsYou(eventsDir),
+    roundsByGroup: checkRoundsByGroup(stateDir, eventsDir),
     snapshots: checkSnapshots(stateDir, config?.flight?.minutes),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
@@ -382,6 +386,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('headroom outages', report.outages) + '\n');
   process.stdout.write(formatResult('loop', report.loop) + '\n');
   process.stdout.write(formatResult('needs-you', report.needsYou) + '\n');
+  process.stdout.write(formatResult('rounds', report.roundsByGroup) + '\n');
   process.stdout.write(formatResult('board snapshots', report.snapshots) + '\n');
 
   if (options.savings) {

@@ -370,3 +370,17 @@ export function plannedFiles(plan: string): string[] {
   }
   return [...paths];
 }
+
+/** The top-level numbered or bulleted steps under the plan's "Approach" heading (0 when there is none). */
+export function planStepCount(plan: string): number {
+  const lines = plan.split('\n');
+  const start = lines.findIndex((line) => /^\s*(?:#+\s*|\d+[.)]\s*|[*][*])?approach\b/i.test(line));
+  if (start === -1) return 0;
+  let steps = 0;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (/^\s*#+\s/.test(line)) break;
+    if (/^(?:\d+[.)]|[-*])\s+\S/.test(line)) steps += 1;
+  }
+  return steps;
+}

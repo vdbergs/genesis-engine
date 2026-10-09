@@ -34,7 +34,7 @@ import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.j
 import { withCheckSlot } from '../tools/check-slots.js';
 import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
-import { planBrief, planIssue, plannedFiles, type SplitChild } from '../roles/plan.js';
+import { planBrief, planIssue, plannedFiles, planStepCount, type SplitChild } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
 import type { ModelProvider } from '../providers/types.js';
@@ -159,7 +159,7 @@ export interface RunIssueParams {
   /** Write and review a plan before the first worker round (config `plan_review`). */
   planReview?: { maxRounds: number };
   /** Saves the approved plan's file list on the ticket, so the scheduler can hold overlapping tickets. */
-  savePlannedFiles?: (number: number, paths: string[]) => void;
+  savePlannedFiles?: (number: number, paths: string[], planSteps: number) => void;
   baseBranch?: string;
   /**
    * The base branch lives in this checkout (local tracker, docs/local-first-workflow.md):
@@ -663,7 +663,7 @@ ${tail(output, 1500)}`);
         if (planned) planNote = planBrief(planned);
         if (planned?.approved && savePlannedFiles) {
           try {
-            savePlannedFiles(issue.number, plannedFiles(planned.plan));
+            savePlannedFiles(issue.number, plannedFiles(planned.plan), planStepCount(planned.plan));
           } catch (error) {
             console.warn(`Issue #${issue.number}: could not save the planned files: ${errorText(error)}`);
           }
