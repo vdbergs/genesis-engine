@@ -31,7 +31,7 @@ import { checkSlots } from '../tools/check-slots.js';
 import type { QaResult } from '../roles/agentQa.js';
 import { changedFiles, isUiChange, runIssue, runUiCheck, toRoundFailureReason, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
 import { layaChatReply } from '../providers/laya-chat-stub.js';
-import { LocalBoard } from '../board/index.js';
+import { LocalBoard, boardColumn } from '../board/index.js';
 import { ReviewStore } from '../review/index.js';
 import { SplitStore } from './splits.js';
 
@@ -1852,5 +1852,124 @@ describe('waitForChecks', () => {
     await expect(
       waitForChecks(github, 1, { pollMs: 1, timeoutMs: 1000, shouldStop: async () => true }),
     ).resolves.toBe('stopped');
+  });
+});
+
+describe('owner sign-off', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  const BODY = 'Lay out the town. Reference picture: docs/visual/town-v2-plan.png';
+  let stateDir: string;
+  let board: LocalBoard;
+  let reviews: ReviewStore;
+
+  beforeEach(() => {
+    stateDir = mkdtempSync(path.join(tmpdir(), 'genesis-runner-signoff-'));
+    board = new LocalBoard({ dbPath: path.join(stateDir, 'board.db'), repoRoot: stateDir });
+    board.addTicket({ title: 'Fix issue' });
+    reviews = new ReviewStore({ board, dir: path.join(stateDir, 'reviews') });
+  });
+
+  afterEach(() => {
+    board.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  const withQa = (): GenesisConfig => {
+    const config = createTestConfig();
+    config.roles.qa = { model: 'sonnet', effort: 'medium' };
+    return config;
+  };
+  /** A QA that saves its screenshots and the reference picture in the worktree, then passes. */
+  const passingQa = (shots = ['home.png']) =>
+    vi.fn(async (args: { worktree: string }): Promise<QaResult> => {
+      mkdirSync(path.join(args.worktree, 'docs', 'visual'), { recursive: true });
+      writeFileSync(path.join(args.worktree, 'docs', 'visual', 'town-v2-plan.png'), PNG);
+      for (const shot of shots) writeFileSync(path.join(args.worktree, shot), PNG);
+      return { verdict: 'pass', notes: ['Looks fine'], files: shots };
+    });
+  const signoffFixture = (labels = ['owner-signoff']) => setupFixture({ title: 'Fix issue', body: BODY, labels });
+  /** The owner answered: moveTicket to the backlog drops needs-you only; the runner clears the rest. */
+  const repick = async (fixture: Fixture): Promise<void> => {
+    await fixture.github.removeLabel(1, 'needs-you');
+    fixture.issue = fixture.github.getIssue(1);
+  };
+
+  it('files a blocking request with the screenshots and the reference picture, and does not merge', async () => {
+    const fixture = signoffFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const notify = vi.fn(async () => {});
+
+    const result = await fixture.run({ config: withQa(), qa: passingQa(), reviews, notify });
+
+    expect(result.outcome).toBe('needs_you');
+    expect(fixture.github.getPullRequest(2).merged).toBe(false);
+    const filed = reviews.listOpen();
+    expect(filed).toHaveLength(1);
+    expect(filed[0]).toMatchObject({ ticket: 1, fromRole: 'qa', blocking: true });
+    expect(filed[0]!.files).toEqual(['home.png', 'reference-town-v2-plan.png']);
+    const labels = fixture.github.getIssue(1).labels;
+    expect(labels).toEqual(expect.arrayContaining(['needs-you', 'genesis:qa', 'genesis:signoff-wait']));
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(boardColumn({ state: 'open', labels, shippedFlight: null })).toBe('qa');
+  });
+
+  it('merges on the next run once the owner approved', async () => {
+    const fixture = signoffFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    await fixture.run({ config: withQa(), qa: passingQa(), reviews });
+    reviews.answer(reviews.listOpen()[0]!.id, { decision: 'approve' });
+    await repick(fixture);
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+
+    const result = await fixture.run({ config: withQa(), qa: passingQa(), reviews });
+
+    expect(result.outcome).toBe('merged');
+    expect(reviews.listOpen()).toHaveLength(0);
+  });
+
+  it('sends changes back as a must-fix, then asks again with one more notification', async () => {
+    const fixture = signoffFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const notify = vi.fn(async () => {});
+    await fixture.run({ config: withQa(), qa: passingQa(), reviews, notify });
+    reviews.answer(reviews.listOpen()[0]!.id, { decision: 'changes', note: 'Streets are too wide' });
+    await repick(fixture);
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const notes: Array<string[] | undefined> = [];
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      notes.push(params.rejectionNotes);
+      expect(fixture.github.getIssue(1).labels).not.toContain('genesis:signoff-wait');
+      return { outcome: 'done', turns: 1, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    const result = await fixture.run({ config: withQa(), qa: passingQa(), reviews, notify, worker });
+
+    expect(result.outcome).toBe('needs_you');
+    expect(notes[0]?.join('\n')).toContain('Streets are too wide');
+    expect(reviews.listOpen()).toHaveLength(1);
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(fixture.github.getPullRequest(2).merged).toBe(false);
+  });
+
+  it('merges a ticket without the label after QA, with no request', async () => {
+    const fixture = signoffFixture([]);
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+
+    const result = await fixture.run({ config: withQa(), qa: passingQa(), reviews });
+
+    expect(result.outcome).toBe('merged');
+    expect(reviews.listOpen()).toHaveLength(0);
+  });
+
+  it('keeps the screenshots and the reference picture within the file limit', async () => {
+    const fixture = signoffFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const shots = Array.from({ length: 14 }, (_, i) => `shot-${i}.png`);
+
+    await fixture.run({ config: withQa(), qa: passingQa(shots), reviews });
+
+    const files = reviews.listOpen()[0]!.files;
+    expect(files).toHaveLength(10);
+    expect(files).toContain('reference-town-v2-plan.png');
   });
 });

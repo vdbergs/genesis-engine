@@ -85,10 +85,10 @@ export function moveTicket(board: LocalBoard, number: number, to: string, greybo
   const without = (labels: string[]): string[] => t.labels.filter((l) => !labels.includes(l));
   switch (to) {
     case 'ideas':
-      board.setLabels(number, [...without(['needs-you', 'genesis:parked']), IDEA_LABEL]);
+      board.setLabels(number, [...without(['needs-you', 'genesis:parked', 'genesis:signoff-wait']), IDEA_LABEL]);
       break;
     case 'backlog':
-      board.setLabels(number, without([IDEA_LABEL, 'needs-you', 'genesis:parked']));
+      board.setLabels(number, without([IDEA_LABEL, 'needs-you', 'genesis:parked', 'genesis:signoff-wait']));
       board.setState(number, 'open');
       break;
     case 'parked':

@@ -89,6 +89,7 @@ describe('LocalBoard tickets', () => {
     expect(col(['genesis:critic', 'genesis:qa'])).toBe('qa');
     expect(col(['genesis:approved'])).toBe('critic-review');
     expect(col(['needs-you'])).toBe('needs-you');
+    expect(col(['needs-you', 'genesis:qa', 'genesis:signoff-wait'])).toBe('qa');
     expect(col(['needs-you', 'genesis:parked'])).toBe('parked');
     expect(col(['genesis:merged'], 'closed')).toBe('shipped');
     expect(col(['genesis:merged'], 'closed', null, 4)).toBe('warehouse');

@@ -27,6 +27,21 @@ describe('ReviewStore', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('reports a ticket sign-off from its latest blocking qa request, and keeps an approval after takeAnswered', () => {
+    const ticket = board.addTicket({ title: 'T' }).number;
+    const qa = { ...base, fromRole: 'qa', ticket, blocking: true };
+    expect(store.signoffState(ticket)).toBe('none');
+    const first = store.create(qa);
+    expect(store.signoffState(ticket)).toBe('waiting');
+    store.answer(first.id, { decision: 'changes', note: 'Wider' });
+    expect(store.signoffState(ticket)).toBe('changes');
+    const second = store.create(qa);
+    expect(store.signoffState(ticket)).toBe('waiting');
+    store.answer(second.id, { decision: 'approve' });
+    store.takeAnswered(ticket);
+    expect(store.signoffState(ticket)).toBe('approved');
+  });
+
   it('stores a request with files and lists it as open, newest first', () => {
     const ticket = board.addTicket({ title: 'T' });
     const first = store.create({ ...base, ticket: ticket.number, files: [{ name: 'shot.png', data: PNG }, { name: 'mock.html', data: Buffer.from('<p>x</p>') }] });

@@ -21,9 +21,11 @@ function formatSummary(issue: GitHubIssue, history: EscalationHistory, reason: N
   lines.push(`## Escalation Summary for #${issue.number}`);
   lines.push('');
   lines.push(
-    reason === 'owner-review'
-      ? "Waiting for the owner's review. The answer comes back to the worker in its next round."
-      : 'The escalation ladder has run out. This issue needs human review.',
+    reason === 'owner-signoff'
+      ? 'Waiting for owner sign-off. Approving merges the ticket; requesting changes sends it back to the worker.'
+      : reason === 'owner-review'
+        ? "Waiting for the owner's review. The answer comes back to the worker in its next round."
+        : 'The escalation ladder has run out. This issue needs human review.',
   );
   lines.push(`**Reason:** ${reason}`);
   lines.push('');
@@ -100,7 +102,7 @@ export async function handleNeedsYou(
     )
     .join(', ');
 
-  await notify(`Issue #${issue.number}: ${reason === 'owner-review' ? "waiting for the owner's review" : summary}`, reason);
+  await notify(`Issue #${issue.number}: ${reason === 'owner-review' ? "waiting for the owner's review" : reason === 'owner-signoff' ? 'waiting for owner sign-off' : summary}`, reason);
 }
 
 /**

@@ -170,6 +170,7 @@ function columnOf(t: Pick<BoardTicket, 'state' | 'labels'>, flight: 'ground' | '
     return flight === 'synced' ? 'github-sync' : flight === 'loaded' ? 'warehouse' : 'shipped';
   }
   if (has('genesis:parked')) return 'parked';
+  if (has('genesis:signoff-wait')) return 'qa';
   if (has('needs-you')) return 'needs-you';
   if (has('genesis:qa')) return 'qa';
   if (has('genesis:critic') || has('genesis:approved')) return 'critic-review';

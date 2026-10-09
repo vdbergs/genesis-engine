@@ -236,6 +236,7 @@ export function boardColumn(item: Pick<BoardItem, 'state' | 'labels' | 'shippedF
     return item.loadedFlight != null ? 'warehouse' : 'shipped';
   }
   if (has('genesis:parked')) return 'parked';
+  if (has('genesis:signoff-wait')) return 'qa';
   if (has('needs-you')) return 'needs-you';
   // The issue runner's stage labels (src/runner/issueRunner.ts STATE_LABELS).
   if (has('genesis:qa')) return 'qa';

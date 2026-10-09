@@ -245,6 +245,15 @@ export class ReviewStore {
     return rows.find((r) => r.status === 'approved' || r.status === 'changes_requested');
   }
 
+  /** Where a ticket's sign-off stands, from its latest blocking QA request (an approval survives `takeAnswered`). */
+  signoffState(ticket: number): 'none' | 'waiting' | 'approved' | 'changes' {
+    const latest = this.rows("SELECT * FROM review_requests WHERE ticket = ? AND from_role = 'qa' AND blocking = 1 ORDER BY id DESC LIMIT 1", ticket)[0];
+    if (!latest) return 'none';
+    if (latest.status === 'open') return 'waiting';
+    if (latest.status === 'approved') return 'approved';
+    return latest.status === 'changes_requested' ? 'changes' : 'none';
+  }
+
   answer(id: number, input: { decision: ReviewDecision; note?: string }): ReviewRequest {
     const request = this.get(id);
     if (!request) throw new ReviewError('not_found', 'no such review request');

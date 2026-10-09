@@ -34,8 +34,8 @@ import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.j
 import { withCheckSlot } from '../tools/check-slots.js';
 import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { planBrief, planIssue, plannedFiles, planStepCount, type SplitChild } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
@@ -413,6 +413,10 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         ? `Owner review of '${answered.title}': approved`
         : `Owner review of '${answered.title}': changes requested: ${answered.answer ?? ''}`,
     );
+  }
+  // The ticket is back with the worker: it no longer waits for the owner's sign-off.
+  if (issue.labels.includes(SIGNOFF_WAIT_LABEL)) {
+    await github.removeLabel(issue.number, SIGNOFF_WAIT_LABEL).catch(() => undefined);
   }
   let pendingStartNote = startNote;
   // Worker rounds this pick that only fixed a conflict with the base (not on the ladder).
@@ -1012,6 +1016,35 @@ ${tail(output, 1500)}`);
             rejectRound(assignment.model, 'QA failed', prefixNotes('QA', qaNotes.length > 0 ? qaNotes : ['failed without a reason']), workerResult.turns);
             continue;
           }
+          // An owner-signoff ticket does not merge until the owner approves what QA saw.
+          if (issue.labels.includes(OWNER_SIGNOFF_LABEL) && params.reviews) {
+            const signoff = params.reviews.signoffState(issue.number);
+            if (signoff !== 'approved') {
+              if (signoff !== 'waiting') {
+                try {
+                  params.reviews.create({
+                    ticket: issue.number,
+                    fromRole: 'qa',
+                    fromModel: qaRole.model,
+                    title: `Sign-off: #${issue.number} ${issue.title}`,
+                    question: `QA passed #${issue.number}. Approve to merge it, or request changes to send it back to the worker.`,
+                    files: signoffFiles(worktree.path, issue.body ?? '', qaResult.files),
+                    blocking: true,
+                  });
+                } catch (error) {
+                  console.warn(`Issue #${issue.number}: could not file the sign-off request: ${errorText(error)}`);
+                  return { outcome: 'error', prNumber, message: `Issue #${issue.number} could not file the sign-off request` };
+                }
+                recordProgress('review_filed', { round, model: qaRole.model, detail: 'owner sign-off' });
+              }
+              await clearStateLabels(github, issue.number);
+              await setStateLabel(github, issue.number, STATE_LABELS.qa);
+              await github.addLabels(issue.number, [SIGNOFF_WAIT_LABEL]);
+              await handleNeedsYou(issue, escalationHistory, github, notify, 'owner-signoff');
+              recordNeedsYou('owner-signoff');
+              return { outcome: 'needs_you', prNumber, message: `Issue #${issue.number} waiting for owner sign-off` };
+            }
+          }
         }
       }
 
@@ -1233,6 +1266,39 @@ async function splitTicket(github: GitHubClient, issue: GitHubIssue, children: S
     `The plan reviewer found this ticket too big for one worker round, so it is split and parked:\n${children.map((c, i) => `- #${filed[i]} ${c.title}`).join('\n')}`,
   );
   return filed;
+}
+
+const OWNER_SIGNOFF_LABEL = 'owner-signoff';
+const SIGNOFF_WAIT_LABEL = 'genesis:signoff-wait';
+
+/** The QA screenshots and the reference picture the ticket names (docs/...png), as review request files. */
+function signoffFiles(worktreePath: string, body: string, shots: string[]): { name: string; data: Buffer }[] {
+  const read = (path: string, name: string): { name: string; data: Buffer } | undefined => {
+    const safe = safeReviewFileName(name);
+    if (!safe || !reviewFileType(safe)) return undefined;
+    try {
+      const full = resolve(worktreePath, path);
+      if (!existsSync(full)) return undefined;
+      const data = readFileSync(full);
+      return data.length > REVIEW_MAX_FILE_BYTES ? undefined : { name: safe, data };
+    } catch {
+      return undefined;
+    }
+  };
+  const referencePath = /docs\/[\w./-]+\.png/.exec(body)?.[0];
+  const reference = referencePath ? read(referencePath, `reference-${referencePath.split('/').pop()}`) : undefined;
+  const seen = new Set<string>(reference ? [reference.name] : []);
+  const files: { name: string; data: Buffer }[] = [];
+  for (const shot of shots) {
+    const file = read(shot, shot.replace(/\\/g, '/').split('/').pop() ?? '');
+    if (file && !seen.has(file.name)) {
+      seen.add(file.name);
+      files.push(file);
+    }
+  }
+  // Screenshots are trimmed first so the reference picture always fits.
+  const kept = files.slice(0, REVIEW_MAX_FILES - (reference ? 1 : 0));
+  return reference ? [...kept, reference] : kept;
 }
 
 async function clearStateLabels(github: GitHubClient, issueNumber: number): Promise<void> {
