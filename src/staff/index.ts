@@ -302,9 +302,9 @@ function warn(error: unknown): void {
 /** A recorder that drops everything, for callers that have no staff log. */
 export const NO_STAFF: StaffRecorder = { line: () => {}, progress: () => {}, end: () => {} };
 
-/** The verdict line: "Approved" or "Rejected", then the notes as "- note" lines. */
-export function verdictText(verdict: 'approve' | 'reject', notes: string[]): string {
-  return [verdict === 'approve' ? 'Approved' : 'Rejected', ...notes.map((n) => `- ${n}`)].join('\n');
+/** The verdict line: "Approved", "Rejected" or "Split", then the notes as "- note" lines. */
+export function verdictText(verdict: 'approve' | 'reject' | 'split', notes: string[]): string {
+  return [verdict === 'approve' ? 'Approved' : verdict === 'split' ? 'Split' : 'Rejected', ...notes.map((n) => `- ${n}`)].join('\n');
 }
 
 export { staffLinesFromAgentMessage } from './agentLines.js';

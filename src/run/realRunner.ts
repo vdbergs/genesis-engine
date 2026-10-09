@@ -398,7 +398,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
           await github.removeLabel(issue.number, label).catch(() => undefined);
         }
       }
-      return result.outcome === 'merged' ? 'success' : 'failure';
+      return result.outcome === 'merged' || result.outcome === 'split' ? 'success' : 'failure';
     },
   };
 }

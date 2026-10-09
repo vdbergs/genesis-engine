@@ -46,8 +46,8 @@ export interface ReviewVerdictEvent {
   pass: boolean;
   /** Model that produced the verdict. */
   model?: string;
-  /** Verdict: 'approve' or 'reject'. */
-  verdict?: 'approve' | 'reject';
+  /** Verdict: 'approve' or 'reject' ('split' from the plan reviewer). */
+  verdict?: 'approve' | 'reject' | 'split';
   /** Notes from the reviewer or critic. */
   notes?: string[];
   /** Non-blocking followups from the reviewer or critic (never a reason to reject). */

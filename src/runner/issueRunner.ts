@@ -34,7 +34,7 @@ import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.j
 import { withCheckSlot } from '../tools/check-slots.js';
 import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
-import { planBrief, planIssue } from '../roles/plan.js';
+import { planBrief, planIssue, type SplitChild } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
 import type { ModelProvider } from '../providers/types.js';
@@ -162,7 +162,7 @@ export interface RunIssueParams {
 }
 
 /** Outcome of running an issue. */
-export type IssueRunnerOutcome = 'merged' | 'needs_you' | 'stopped' | 'error';
+export type IssueRunnerOutcome = 'merged' | 'needs_you' | 'stopped' | 'error' | 'split';
 
 /** Result returned by runIssue. */
 export interface IssueRunnerResult {
@@ -387,7 +387,7 @@ ${tail(output, 1500)}`);
   const recordVerdict = (
     role: 'reviewer' | 'critic' | 'plan_reviewer',
     model: string,
-    verdict: 'approve' | 'reject',
+    verdict: 'approve' | 'reject' | 'split',
     notes: string[],
     rung: number,
     followups: string[] = [],
@@ -533,6 +533,10 @@ ${tail(output, 1500)}`);
           console.warn(`Issue #${issue.number}: plan step failed, going ahead without a plan: ${errorText(error)}`);
           return null;
         });
+        if (planned?.split) {
+          const filed = await splitTicket(github, issue, planned.split);
+          return { outcome: 'split', prNumber, message: `Issue #${issue.number} split into ${filed.map((n) => `#${n}`).join(', ')}` };
+        }
         if (planned) planNote = planBrief(planned);
       }
       await setStateLabel(github, issue.number, STATE_LABELS.working);
@@ -849,6 +853,44 @@ async function setStateLabel(github: GitHubClient, issueNumber: number, label: s
     }
   }
   await github.addLabels(issueNumber, [label]);
+}
+
+/** The parent's `## Ground rules` section (heading included), or '' when it has none. */
+function groundRules(body: string): string {
+  const match = body.match(/^## Ground rules[^\n]*\n[\s\S]*?(?=^## |(?![\s\S]))/m);
+  return match ? match[0].trim() : '';
+}
+
+/**
+ * File the plan reviewer's child tickets (each after the first depends on the one before),
+ * then park the parent with a comment linking them. Returns the child numbers.
+ */
+async function splitTicket(github: GitHubClient, issue: GitHubIssue, children: SplitChild[]): Promise<number[]> {
+  const rules = groundRules(issue.body);
+  const filed: number[] = [];
+  for (const [index, child] of children.entries()) {
+    const lines = [
+      '## Why',
+      `Part ${index + 1} of ${children.length} of #${issue.number} "${issue.title}", split because it is too big for one worker round.`,
+      '',
+      '## Build',
+      `- ${child.title}`,
+      '',
+      '## Acceptance criteria',
+      ...child.acceptance.map((a) => `- ${a}`),
+    ];
+    if (rules) lines.push('', rules);
+    if (index > 0) lines.push('', `Depends on #${filed[index - 1]}`);
+    const created = await github.createIssue({ title: child.title, body: lines.join('\n'), labels: ['ceo:proposed'] });
+    filed.push(created.number);
+  }
+  await clearStateLabels(github, issue.number);
+  await github.addLabels(issue.number, ['genesis:parked', 'needs-you']);
+  await github.comment(
+    issue.number,
+    `The plan reviewer found this ticket too big for one worker round, so it is split and parked:\n${children.map((c, i) => `- #${filed[i]} ${c.title}`).join('\n')}`,
+  );
+  return filed;
 }
 
 async function clearStateLabels(github: GitHubClient, issueNumber: number): Promise<void> {

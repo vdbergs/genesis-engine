@@ -65,8 +65,15 @@ export interface Proposal {
   labels: string[];
 }
 
+/** Most acceptance criteria the prompt asks for. */
+export const MAX_ACCEPTANCE_PER_PROPOSAL = 5;
+/** A proposal with more acceptance criteria than this is too big for one round and is dropped. */
+export const MAX_ACCEPTANCE = 6;
+
 export const HOUSE_RULES = [
   `Keep each issue small: at most ${MAX_BUILD_BULLETS} build bullets.`,
+  `One change per proposal, with at most ${MAX_ACCEPTANCE_PER_PROPOSAL} acceptance criteria.`,
+  'When the work is bigger, split it into "Part 1 / Part 2" proposals, each later part listing the earlier one in dependsOn.',
   'Write acceptance criteria an agent can check with tests.',
   'Anything visual, or performance judged by eye, goes under ownerChecks, not acceptance.',
   'Do not duplicate an open issue, finished work, or a proposal already waiting for the owner, even with different wording.',
@@ -136,6 +143,10 @@ function normalise(raw: unknown): Proposal | null {
   if (!build || !acceptance || !ownerChecks || !labels) return null;
   if (build.length === 0 || build.length > MAX_BUILD_BULLETS) return null;
   if (acceptance.length === 0 && ownerChecks.length === 0) return null;
+  if (acceptance.length > MAX_ACCEPTANCE) {
+    console.warn(`CEO proposal "${r.title.trim()}" dropped: ${acceptance.length} acceptance criteria (max ${MAX_ACCEPTANCE}); it should be split`);
+    return null;
+  }
   const dependsOn = r.dependsOn ?? [];
   if (!Array.isArray(dependsOn) || !dependsOn.every((d) => typeof d === 'number' || typeof d === 'string')) return null;
   return {

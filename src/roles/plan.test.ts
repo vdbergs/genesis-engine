@@ -224,6 +224,41 @@ describe('plan reviewer prompt', () => {
   });
 });
 
+describe('plan split verdict', () => {
+  const children = [
+    { title: 'Part 1: server', acceptance: ['GET /status returns 200'] },
+    { title: 'Part 2: client', acceptance: ['The page shows it'] },
+  ];
+  const splitReply = (kids: unknown) => JSON.stringify({ verdict: 'split', notes: ['too big'], followups: [], children: kids });
+
+  it('parses a split with its children', () => {
+    expect(parsePlanVerdict(splitReply(children))).toEqual({ verdict: 'split', notes: ['too big'], followups: [], children });
+  });
+
+  it('rejects a split with 1 or 5 children, or malformed ones', () => {
+    expect(parsePlanVerdict(splitReply([children[0]]))).toBeUndefined();
+    expect(parsePlanVerdict(splitReply([...children, ...children, children[0]]))).toBeUndefined();
+    expect(parsePlanVerdict(splitReply([children[0], { title: 'x', acceptance: [] }]))).toBeUndefined();
+    expect(parsePlanVerdict(splitReply([children[0], { acceptance: ['a'] }]))).toBeUndefined();
+    expect(parsePlanVerdict(splitReply(undefined))).toBeUndefined();
+  });
+
+  it('planIssue stops after a split and returns the children', async () => {
+    const provider = new FakeProvider([plan('big plan'), createFakeResponse({ text: splitReply(children) })]);
+
+    const result = await planIssue({ issue, provider, config: testConfig(), writer, maxRounds: 3 });
+
+    expect(result.approved).toBe(false);
+    expect(result.split).toEqual(children);
+    expect(provider.requests).toHaveLength(2);
+  });
+
+  it('tells the reviewer about split', () => {
+    expect(planReviewerSystem(true)).toContain('"split"');
+    expect(planReviewerSystem(false)).toContain('about 30 turns');
+  });
+});
+
 describe('parsePlanVerdict', () => {
   it('reads followups, and accepts replies without them', () => {
     expect(parsePlanVerdict(reply('reject', ['a'], ['b']))).toEqual({ verdict: 'reject', notes: ['a'], followups: ['b'] });

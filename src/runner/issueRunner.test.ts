@@ -622,6 +622,40 @@ describe('runIssue', () => {
     expect(recorded).toContainEqual(expect.objectContaining({ kind: 'review_verdict', role: 'plan_reviewer', pass: true }));
   });
 
+  it('on a plan split, files the children, parks the parent and does not count it on the ladder', async () => {
+    const fixture = setupFixture({
+      title: 'Big ticket',
+      body: '## Why\nBecause.\n\n## Ground rules\n- Local-first: no pushes.\n- Use fakes.',
+    });
+    const children = [
+      { title: 'Part 1: server', acceptance: ['Server does X'] },
+      { title: 'Part 2: client', acceptance: ['Client shows X'] },
+    ];
+    fixture.provider.enqueueMany([
+      createFakeResponse({ text: 'PLAN: everything' }),
+      createFakeResponse({ text: JSON.stringify({ verdict: 'split', notes: ['too big'], followups: [], children }) }),
+    ]);
+    const recorded: unknown[] = [];
+
+    const result = await fixture.run({ planReview: { maxRounds: 2 }, eventLog: { record: (e) => recorded.push(e) } });
+
+    expect(result.outcome).toBe('split');
+    expect(workerRequests(fixture.provider)).toHaveLength(0);
+    const first = fixture.github.getIssue(2);
+    const second = fixture.github.getIssue(3);
+    expect(first.title).toBe('Part 1: server');
+    expect(first.body).toContain('- Server does X');
+    expect(first.body).toContain('Local-first: no pushes.');
+    expect(first.body).not.toContain('Depends on');
+    expect(second.body).toContain('- Client shows X');
+    expect(second.body).toContain('Depends on #2');
+    expect(second.body).toContain('Use fakes.');
+    expect(fixture.github.getIssue(1).labels).toEqual(expect.arrayContaining(['genesis:parked', 'needs-you']));
+    expect(fixture.github.getComments(1).join('\n')).toMatch(/#2 Part 1: server[\s\S]*#3 Part 2: client/);
+    expect(recorded).toContainEqual(expect.objectContaining({ kind: 'review_verdict', role: 'plan_reviewer', verdict: 'split' }));
+    expect(recorded).not.toContainEqual(expect.objectContaining({ kind: 'escalation' }));
+  });
+
   it('moves the ticket through the board stages: planning, plan review, working, review, critic, merging, merged', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([

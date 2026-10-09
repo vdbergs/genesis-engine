@@ -153,6 +153,24 @@ describe('duplicate proposals', () => {
     expect(kept.map((p) => p.title)).toEqual(['Add a status page']);
   });
 
+  it('drops a proposal with 8 acceptance criteria and keeps one with 5', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `Criterion ${i}`);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const kept = validateProposals(
+      JSON.stringify([{ ...good, title: 'Too big', acceptance: many(8) }, { ...good, title: 'Right size', acceptance: many(5) }]),
+      [],
+      5,
+    );
+    warn.mockRestore();
+    expect(kept.map((p) => p.title)).toEqual(['Right size']);
+  });
+
+  it('tells the planner to keep proposals small and split bigger work into parts', () => {
+    const prompt = buildPrompt(context, 3);
+    expect(prompt).toContain('at most 5 acceptance criteria');
+    expect(prompt).toContain('Part 1 / Part 2');
+  });
+
   it('gives the planner the proposals still waiting for the owner, and skips them', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ceo-'));
     try {

@@ -44,12 +44,25 @@ const MAX_PREVIOUS_PLAN_LENGTH = 6000;
 
 /** The plan reviewer's verdict: the same shape as the code reviewers' (`review.ts`). */
 export interface PlanVerdict {
-  verdict: 'approve' | 'reject';
+  verdict: 'approve' | 'reject' | 'split';
   /** Blocking problems only (empty on an approve). */
   notes: string[];
   /** Non-blocking advice: never a reason to reject; handed to the worker as optional. */
   followups: string[];
+  /** The suggested child tickets (only on a `split`). */
+  children?: SplitChild[];
 }
+
+/** A child ticket the plan reviewer suggests when one round cannot do the whole ticket. */
+export interface SplitChild {
+  title: string;
+  /** The acceptance criteria this child takes. */
+  acceptance: string[];
+}
+
+/** Fewest and most child tickets a `split` may suggest. */
+export const MIN_SPLIT_CHILDREN = 2;
+export const MAX_SPLIT_CHILDREN = 4;
 
 export interface PlanRound {
   plan: string;
@@ -65,6 +78,8 @@ export interface PlanResult {
   /** The reviewer's non-blocking advice on the last plan. */
   followups: string[];
   rounds: PlanRound[];
+  /** Set when the reviewer asked to split the ticket: the runner files these instead of building. */
+  split?: SplitChild[];
 }
 
 export interface PlanIssueOptions {
@@ -159,14 +174,18 @@ Reject ONLY when the plan:
 2. has no test for an acceptance criterion,
 3. changes things outside the ticket's scope, or
 4. is clearly infeasible or wrong in this repository (for example it relies on a module or function that does not exist, or contradicts how the code works).
+Use "split" instead when the plan shows the ticket cannot be done in one worker round of about 30 turns \
+(many files across server and client, or several independent features): suggest ${MIN_SPLIT_CHILDREN}-${MAX_SPLIT_CHILDREN} child tickets, \
+each with a title and the acceptance criteria it takes, in the order they should be built. \
 Give at most ${MAX_PLAN_BLOCKING_NOTES} blocking notes, the most important first; each must be specific and actionable. \
 Everything else (extra edge cases, requests for more detail, style, naming, caveats, docs, "worth considering", questions for the owner) goes in "followups": \
 followups are optional advice for the engineer and never a reason to reject. \
 When a requirement is ambiguous, accept any reasonable reading the plan states and put the question in followups.`;
 
 const REVIEWER_REPLY = `Reply with only a strict JSON object: \
-{ "verdict": "approve" | "reject", "notes": ["blocking problem", ...], "followups": ["optional advice", ...] }. \
-"notes" holds blocking problems only and is empty when you approve.`;
+{ "verdict": "approve" | "reject" | "split", "notes": ["blocking problem", ...], "followups": ["optional advice", ...], \
+"children": [{ "title": "Part 1: ...", "acceptance": ["criterion", ...] }, ...] }. \
+"notes" holds blocking problems only and is empty when you approve. "children" is only for "split" (then "notes" says why).`;
 
 /** The reviewer's system prompt; with a read-only session it checks the repository itself. */
 export function planReviewerSystem(withTools: boolean, maxTurns = PLAN_REVIEWER_MAX_TURNS): string {
@@ -210,6 +229,21 @@ function stringArray(value: unknown): string[] | undefined {
   return (value as string[]).map((n) => n.trim()).filter((n) => n !== '');
 }
 
+/** The 2-4 valid children of a `split` reply, or undefined when any is malformed. */
+function splitChildren(value: unknown): SplitChild[] | undefined {
+  if (!Array.isArray(value) || value.length < MIN_SPLIT_CHILDREN || value.length > MAX_SPLIT_CHILDREN) return undefined;
+  const children: SplitChild[] = [];
+  for (const raw of value as unknown[]) {
+    if (typeof raw !== 'object' || raw === null) return undefined;
+    const child = raw as { title?: unknown; acceptance?: unknown };
+    if (typeof child.title !== 'string' || child.title.trim() === '') return undefined;
+    const acceptance = stringArray(child.acceptance);
+    if (!acceptance || acceptance.length === 0) return undefined;
+    children.push({ title: child.title.trim(), acceptance });
+  }
+  return children;
+}
+
 /**
  * Parse the plan reviewer's JSON reply. `followups` is optional (older replies have none).
  * A rejection without a blocking note is an approval (a reject needs a reason), and an
@@ -225,11 +259,15 @@ export function parsePlanVerdict(text: string): PlanVerdict | undefined {
     return undefined;
   }
   if (typeof parsed !== 'object' || parsed === null) return undefined;
-  const fields = parsed as { verdict?: unknown; notes?: unknown; followups?: unknown };
-  if (fields.verdict !== 'approve' && fields.verdict !== 'reject') return undefined;
+  const fields = parsed as { verdict?: unknown; notes?: unknown; followups?: unknown; children?: unknown };
+  if (fields.verdict !== 'approve' && fields.verdict !== 'reject' && fields.verdict !== 'split') return undefined;
   const notes = stringArray(fields.notes);
   if (!notes) return undefined;
   const followups = stringArray(fields.followups) ?? [];
+  if (fields.verdict === 'split') {
+    const children = splitChildren(fields.children);
+    return children ? { verdict: 'split', notes, followups, children } : undefined;
+  }
   if (fields.verdict === 'approve' || notes.length === 0) {
     return { verdict: 'approve', notes: [], followups: fields.verdict === 'approve' ? [...notes, ...followups] : followups };
   }
@@ -296,6 +334,9 @@ export async function planIssue(options: PlanIssueOptions): Promise<PlanResult> 
     const round = { plan, verdict };
     rounds.push(round);
     options.onVerdict?.(round);
+    if (verdict.verdict === 'split') {
+      return { plan, approved: false, notes: verdict.notes, followups: verdict.followups, rounds, split: verdict.children };
+    }
     if (verdict.verdict === 'approve') return { plan, approved: true, notes: [], followups: verdict.followups, rounds };
   }
   const last = rounds[rounds.length - 1]!;
