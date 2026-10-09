@@ -23,12 +23,12 @@ import { branchForIssue, type BaseMergeResult, type BaseRebaseResult, type Creat
 import { collectFactoryStats } from '../ceo/factory-stats.js';
 import { critique, reviewDiff } from '../roles/review.js';
 import type { RunWorkerParams, WorkerResult } from '../roles/worker.js';
-import type { Event } from '../events/types.js';
+import { ROUND_FAILURE_REASONS, type Event } from '../events/types.js';
 import type { GenesisConfig } from '../config/types.js';
 import { DatabaseSync } from 'node:sqlite';
 import { StaffLog } from '../staff/index.js';
 import { checkSlots } from '../tools/check-slots.js';
-import { changedFiles, runIssue, runUiCheck, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
+import { changedFiles, runIssue, runUiCheck, toRoundFailureReason, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
 import { layaChatReply } from '../providers/laya-chat-stub.js';
 
 // The real reviewer and critic (through the fake provider), wrapped so tests can see
@@ -707,6 +707,40 @@ describe('runIssue', () => {
 
     const stages = added.mock.calls.map(([, labels]) => labels[0]);
     expect(stages.slice(0, 4)).toEqual(['genesis:working', 'genesis:review', 'genesis:critic', 'genesis:working']);
+  });
+
+  it('records exactly one round reason from the set for each failed round', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([
+      workerDone(),
+      verdict('approve'),
+      verdict('reject', ['Add a test']),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+    const events: Event[] = [];
+
+    expect((await fixture.run({ eventLog: { record: (e) => void events.push(e) }, factory: 'f1' })).outcome).toBe('merged');
+
+    const failures = events.filter((e) => e.kind === 'round_failed');
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ issue: 1, round: 1, reason: 'review_changes', step: 'critic rejected' });
+    expect(ROUND_FAILURE_REASONS).toContain((failures[0] as { reason: string }).reason);
+  });
+
+  it('maps each failure path to its reason, and an unknown failure to other', () => {
+    expect(toRoundFailureReason('reviewer rejected')).toBe('review_changes');
+    expect(toRoundFailureReason('critic rejected')).toBe('review_changes');
+    expect(toRoundFailureReason('Laya mechanical check failed')).toBe('review_changes');
+    expect(toRoundFailureReason('worker hit 40 turns without passing tests')).toBe('unit_tests');
+    expect(toRoundFailureReason('browser tests failed')).toBe('browser_tests');
+    expect(toRoundFailureReason('verify failed after merging main')).toBe('full_check');
+    expect(toRoundFailureReason('CI checks failed')).toBe('full_check');
+    expect(toRoundFailureReason('CI checks did not finish in time')).toBe('full_check');
+    expect(toRoundFailureReason('PR #3 conflicts with main')).toBe('full_check');
+    expect(toRoundFailureReason('no changes')).toBe('other');
+    expect(toRoundFailureReason('something nobody expected')).toBe('other');
   });
 
   it('starts at the rung the owner chose for a retry, and clears that label', async () => {

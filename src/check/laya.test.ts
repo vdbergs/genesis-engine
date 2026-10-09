@@ -139,6 +139,7 @@ describe('Laya line', () => {
       claude: { ok: true, message: 'c' },
       github: { ok: true, message: 'g' },
       savings: { ok: true, message: 'no data' },
+      rounds: { ok: true, message: 'no failed rounds in 7 days' },
       laya: checkLaya(configWith({}), { dbPath, eventsDir }, NOW),
       loop: { ok: true, message: 'loop: not running' },
       snapshots: { ok: true, message: 'none yet' },

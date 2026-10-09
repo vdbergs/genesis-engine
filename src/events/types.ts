@@ -194,6 +194,29 @@ export interface DispatchDecisionEvent {
   timestamp: number;
 }
 
+// Why a round ended without a merge: the pipeline part that failed.
+export const ROUND_FAILURE_REASONS = [
+  'plan_rejected',
+  'review_changes',
+  'unit_tests',
+  'browser_tests',
+  'full_check',
+  'drift',
+  'other',
+] as const;
+export type RoundFailureReason = (typeof ROUND_FAILURE_REASONS)[number];
+
+/** A round ended without a merge; `step` is the failing step in words, `round` the index in this pick. */
+export interface RoundFailedEvent {
+  kind: 'round_failed';
+  factory: string;
+  issue: number;
+  round: number;
+  reason: RoundFailureReason;
+  step: string;
+  timestamp: number;
+}
+
 /** A Laya routing or pass/fail decision; `fallback` is true when Claude's path decided instead. */
 export interface LayaDecisionEvent {
   kind: 'laya_decision';
@@ -273,4 +296,5 @@ export type Event =
   | LayaFallbackEvent
   | CiRedEvent
   | RebasedBeforeCheckEvent
-  | CeoAutoApprovedEvent;
+  | CeoAutoApprovedEvent
+  | RoundFailedEvent;

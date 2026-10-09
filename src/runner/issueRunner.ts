@@ -59,7 +59,7 @@ import { verdictText, type StaffRecorder, type StaffRole, type StaffStarter } fr
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
 import { trimNotes } from '../needs-you/trim.js';
 import type { NotifyFunction } from '../needs-you/types.js';
-import type { Event } from '../events/types.js';
+import { ROUND_FAILURE_REASONS, type Event, type RoundFailureReason } from '../events/types.js';
 
 /**
  * The worktree operations the runner needs. `WorktreeManager` from
@@ -208,6 +208,20 @@ const DEFAULT_CHECK_TIMEOUT_MS = 20 * 60 * 1000;
 /** Safety net against a misconfigured ladder that never terminates. */
 const MAX_ROUNDS = 100;
 
+/**
+ * The failure reason for the text a round ended with (the reason given to `countRound`). Anything
+ * not recognised is 'other', so a failed round is never dropped. `plan_rejected` has no path yet:
+ * a rejected plan never ends a round.
+ */
+export function toRoundFailureReason(text: string): RoundFailureReason {
+  if ((ROUND_FAILURE_REASONS as readonly string[]).includes(text)) return text as RoundFailureReason;
+  if (/^(reviewer|critic) rejected|^Laya mechanical check failed/.test(text)) return 'review_changes';
+  if (/^worker hit \d+ turns/.test(text)) return 'unit_tests';
+  if (/^browser tests failed/.test(text)) return 'browser_tests';
+  if (/^verify failed after merging|^CI checks |conflicts with /.test(text)) return 'full_check';
+  return 'other';
+}
+
 function rulesTriage(config: GenesisConfig): TriageFn {
   const classifier = new RuleClassifier(
     config.dispatcher.rules ?? { risk_keywords: [], risk_labels: [], small_keywords: [] },
@@ -349,6 +363,9 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
 
   // The main tip a drift was last reported for: a retried check does not report it twice.
   let driftReportedFor: string | undefined;
+  // The round being run, and whether its check saw drift (a failure then counts as drift).
+  let currentRound = 0;
+  let driftThisRound = false;
   /** Rebase onto local main as the full check starts; a failure never blocks the check. */
   const beforeCheck = async (): Promise<void> => {
     if (!worktreeManager.rebaseOnBase) return;
@@ -363,7 +380,10 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
           mainAfter: rebase.mainCommit,
           timestamp: Date.now(),
         });
-      } else if (rebase.status === 'drift' && driftReportedFor !== rebase.mainCommit) {
+      } else if (rebase.status === 'drift') {
+        driftThisRound = true;
+      }
+      if (rebase.status === 'drift' && driftReportedFor !== rebase.mainCommit) {
         driftReportedFor = rebase.mainCommit;
         const files = rebase.conflicted.length > 0 ? rebase.conflicted.join(', ') : 'unknown files';
         await github.comment(issue.number, `Drift: ${baseBranch} conflicts in ${files}; checking the branch as it was.`).catch(() => undefined);
@@ -373,8 +393,22 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     }
   };
 
+  /** Save why the current round ended without a merge; an unknown reason is saved as 'other'. */
+  const recordRoundFailed = (reason: string, step: string): void => {
+    eventLog?.record({
+      kind: 'round_failed',
+      factory,
+      issue: issue.number,
+      round: currentRound,
+      reason: driftThisRound ? 'drift' : toRoundFailureReason(reason),
+      step,
+      timestamp: Date.now(),
+    });
+  };
+
   /** Count a failed round on the ladder (the escalation summary keeps its notes). */
   const countRound = (model: string, reason: string, notes: string[], turns: number): void => {
+    recordRoundFailed(reason, reason);
     ladderState = onRoundResult(ladderState, { rejected: true, turnsWithoutPass: turns }, ladderConfig);
     recordAttempt(escalationHistory, model, reason, notes);
   };
@@ -502,6 +536,8 @@ ${tail(output, 1500)}`);
 
   try {
     rounds: for (let round = 1; round <= MAX_ROUNDS; round++) {
+      currentRound = round;
+      driftThisRound = false;
       if (await shouldStop()) {
         return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} stopped before round ${round}` };
       }
@@ -619,6 +655,7 @@ ${tail(output, 1500)}`);
         return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} worker stopped` };
       }
       if (workerResult.outcome === 'error') {
+        recordRoundFailed('other', `worker error: ${workerResult.errorCode ?? 'unknown'}`);
         return {
           outcome: 'error',
           prNumber,
@@ -837,6 +874,7 @@ ${tail(output, 1500)}`);
       return { outcome: 'merged', prNumber, message: `Issue #${issue.number} merged as PR #${prNumber}` };
     }
 
+    recordRoundFailed('other', `exceeded ${MAX_ROUNDS} rounds`);
     return { outcome: 'error', prNumber, message: `Issue #${issue.number} exceeded ${MAX_ROUNDS} rounds` };
   } finally {
     try {
