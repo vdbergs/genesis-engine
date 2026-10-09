@@ -116,6 +116,8 @@ const ROLE_WORDS: Record<string, string> = {
   reviewer: 'reviewer',
   critic: 'critic',
   qa: 'QA',
+  auditor: 'auditor',
+  performance_reviewer: 'performance reviewer',
 };
 
 /** The agents working right now, from the staff board: all of them run in parallel. */

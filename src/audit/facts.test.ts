@@ -1,0 +1,93 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { EventLog } from '../events/index.js';
+import type { Event } from '../events/types.js';
+import { StaffLog } from '../staff/index.js';
+import { formatAuditFacts, gatherAuditFacts } from './facts.js';
+
+const SINCE = Date.UTC(2026, 9, 9, 8, 0, 0);
+const UNTIL = SINCE + 2 * 3_600_000;
+
+describe('gatherAuditFacts', () => {
+  let dir: string;
+  let db: DatabaseSync;
+  let clock: number;
+  let eventLog: EventLog;
+  let staff: StaffLog;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'audit-facts-'));
+    db = new DatabaseSync(':memory:');
+    clock = SINCE;
+    eventLog = new EventLog({ stateDir: dir });
+    staff = new StaffLog({ db, now: () => clock });
+  });
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const progress = (issue: number, stage: string, timestamp: number, extra: object = {}) =>
+    eventLog.record({ kind: 'run_progress', factory: 'f', issue, stage, timestamp, ...extra } as Event);
+
+  const session = (role: 'worker' | 'critic', startAt: number, endAt: number, status: 'done' | 'failed', outcome: string) => {
+    clock = startAt;
+    const s = staff.start({ issue: 1, title: 'T', role, model: 'sonnet' });
+    clock = endAt;
+    s.end(status, outcome);
+  };
+
+  it('counts rounds, failures, verdicts, timings and needs-you reasons in the period', () => {
+    progress(7, 'worker_round', SINCE + 1000, { round: 1 });
+    progress(7, 'worker_round', SINCE + 2000, { round: 2 });
+    progress(7, 'worker_round', SINCE + 3000, { round: 3 });
+    progress(8, 'worker_round', SINCE + 4000, { round: 1 });
+    progress(7, 'needs_you', SINCE + 5000, { reason: 'ci-red' });
+    progress(8, 'needs_you', SINCE + 6000, { reason: 'ci-red' });
+    progress(9, 'needs_you', SINCE + 7000, { reason: 'conflict' });
+    progress(8, 'merged', SINCE + 8000);
+    session('worker', SINCE + 10_000, SINCE + 70_000, 'failed', 'turn limit');
+    session('worker', SINCE + 10_000, SINCE + 130_000, 'done', 'pr opened');
+    session('critic', SINCE + 20_000, SINCE + 50_000, 'done', 'reject');
+
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(facts.rounds.total).toBe(4);
+    expect(facts.rounds.multiRoundTickets).toEqual(['#7']);
+    expect(facts.needsYou).toEqual({ total: 3, byReason: { 'ci-red': 2, conflict: 1 } });
+    expect(facts.merged).toBe(1);
+    expect(facts.sessions.total).toBe(3);
+    expect(facts.sessions.failed).toBe(1);
+    expect(facts.sessions.byRole).toEqual({ worker: 2, critic: 1 });
+    expect(facts.sessions.byOutcome).toEqual({ 'turn limit': 1, 'pr opened': 1, reject: 1 });
+    expect(facts.timings.worker).toEqual({ count: 2, avgMs: 90_000, maxMs: 120_000 });
+
+    const text = formatAuditFacts(facts);
+    expect(text).toContain('Worker rounds: 4');
+    expect(text).toContain('ci-red 2');
+  });
+
+  it('includes since and excludes until, and ignores everything outside the period', () => {
+    progress(1, 'worker_round', SINCE - 1);
+    progress(2, 'worker_round', SINCE);
+    progress(3, 'worker_round', UNTIL - 1);
+    progress(4, 'worker_round', UNTIL);
+    session('worker', SINCE - 5000, SINCE - 1, 'failed', 'x');
+    session('worker', SINCE - 5000, SINCE, 'done', 'x');
+    session('worker', UNTIL - 5000, UNTIL, 'failed', 'x');
+
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(Object.keys(facts.rounds.byTicket).sort()).toEqual(['#2', '#3']);
+    expect(facts.sessions.total).toBe(1);
+    expect(facts.sessions.failed).toBe(0);
+  });
+
+  it('is all zeros for an empty period', () => {
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(facts.rounds.total).toBe(0);
+    expect(facts.sessions.total).toBe(0);
+    expect(formatAuditFacts(facts)).toContain('Needs-you: 0');
+  });
+});

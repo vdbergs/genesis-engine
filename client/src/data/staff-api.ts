@@ -2,7 +2,7 @@ import { DEFAULT_SERVER, type ApiOptions } from './api';
 
 /** The jobs an agent can hold (see docs/model-routing-plan.md). */
 /** `checks`: a test run Genesis does itself (browser tests, the verify after merging main). */
-export type StaffRole = 'planner' | 'plan_reviewer' | 'worker' | 'checks' | 'reviewer' | 'critic';
+export type StaffRole = 'planner' | 'plan_reviewer' | 'worker' | 'checks' | 'reviewer' | 'critic' | 'auditor' | 'performance_reviewer';
 export type StaffStatus = 'working' | 'done' | 'failed' | 'stopped';
 
 /** One agent session, as `GET /api/staff` lists it. */

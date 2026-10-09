@@ -586,3 +586,28 @@ describe('claude_auth', () => {
     expect(() => loadConfig(file)).toThrow(/claude_auth/);
   });
 });
+
+describe('audit config', () => {
+  it('loads the auditor and performance_reviewer roles, clamps their effort, and loads without the audit block', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const shipped = loadConfig(DEFAULT_PATH);
+    expect(shipped.roles.auditor?.model).toBe('haiku');
+    expect(shipped.roles.performance_reviewer?.model).toBe('sonnet');
+    expect(shipped.audit?.interval_minutes).toBe(120);
+
+    const clamped = loadConfig(
+      writeVariant((cfg) => {
+        cfg.roles.performance_reviewer.effort = 'high';
+      }),
+    );
+    expect(clamped.roles.performance_reviewer?.effort).toBe('medium');
+
+    const without = loadConfig(
+      writeVariant((cfg) => {
+        delete (cfg as unknown as { audit?: unknown }).audit;
+      }),
+    );
+    expect(without.audit).toBeUndefined();
+    warn.mockRestore();
+  });
+});

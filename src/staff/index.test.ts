@@ -168,3 +168,21 @@ describe('StaffLog', () => {
     db = new DatabaseSync(':memory:');
   });
 });
+
+describe('StaffLog.endedSince', () => {
+  it('lists sessions that ended in [since, until), and holds the auditor roles', () => {
+    const db = new DatabaseSync(':memory:');
+    let clock = 100;
+    const staff = new StaffLog({ db, now: () => clock });
+    for (const [role, endAt] of [['worker', 99], ['auditor', 100], ['performance_reviewer', 199], ['worker', 200]] as const) {
+      clock = endAt - 1;
+      const s = staff.start({ issue: 0, title: 'Audit', role, model: 'haiku' });
+      clock = endAt;
+      s.end('done', 'ok');
+    }
+    const running = staff.start({ issue: 1, title: 'Still running', role: 'worker', model: 'haiku' });
+    running.line('say', 'working');
+    expect(staff.endedSince(100, 200).map((m) => m.role)).toEqual(['auditor', 'performance_reviewer']);
+    db.close();
+  });
+});

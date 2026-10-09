@@ -14,7 +14,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 /** `checks`: a test run Genesis does itself (browser tests, the verify after merging main). */
-export type StaffRole = 'planner' | 'plan_reviewer' | 'worker' | 'checks' | 'reviewer' | 'critic' | 'qa';
+export type StaffRole = 'planner' | 'plan_reviewer' | 'worker' | 'checks' | 'reviewer' | 'critic' | 'qa' | 'auditor' | 'performance_reviewer';
 export type StaffStatus = 'working' | 'done' | 'failed' | 'stopped';
 export type StaffLineKind = 'say' | 'tool' | 'output' | 'test' | 'status' | 'verdict';
 
@@ -270,6 +270,14 @@ export class StaffLog implements StaffStarter {
       .prepare("SELECT * FROM staff_sessions WHERE status != 'working' ORDER BY ended_at DESC, id DESC LIMIT ?")
       .all(MAX_RECENT) as unknown as SessionRow[];
     return { working: working.map(toMember), recent: recent.map(toMember) };
+  }
+
+  /** Sessions that ended in [since, until), oldest first. */
+  endedSince(since: number, until: number): StaffMember[] {
+    const rows = this.db
+      .prepare('SELECT * FROM staff_sessions WHERE ended_at >= ? AND ended_at < ? ORDER BY ended_at, id')
+      .all(since, until) as unknown as SessionRow[];
+    return rows.map(toMember);
   }
 
   /** One session with its lines after the `after` cursor (all when absent), oldest first, at most 500. */

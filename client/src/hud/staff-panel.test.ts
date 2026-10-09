@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StaffApi, StaffDetail, StaffLine, StaffMember, StaffView } from '../data';
 import { FixtureStaffApi } from '../data';
-import { formatDuration, mountStaffPanel, outcomeText, roleCounts, testTone, type StaffPanel } from './staff-panel';
+import { formatDuration, mountStaffPanel, outcomeText, roleCounts, roleName, testTone, type StaffPanel } from './staff-panel';
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 0));
@@ -64,6 +64,12 @@ describe('staff panel helpers', () => {
     const crew = [member('a'), member('b'), member('c', { role: 'critic' }), member('d', { role: 'plan_reviewer' }), member('e', { role: 'reviewer' })];
     expect(roleCounts(crew)).toBe('1 ticket: 1 plan reviewer · 2 workers · 1 reviewer · 1 critic');
     expect(roleCounts([])).toBe('');
+  });
+
+  it('names the auditor and performance reviewer', () => {
+    const crew = [member('a', { role: 'auditor' }), member('b', { role: 'performance_reviewer' })];
+    expect(roleCounts(crew)).toBe('1 ticket: 1 auditor · 1 performance reviewer');
+    expect(roleName('performance_reviewer')).toBe('Performance reviewer');
   });
 
   it('formats time on task, outcomes and test lines', () => {

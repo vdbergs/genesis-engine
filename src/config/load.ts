@@ -259,6 +259,11 @@ const ceoSchema = z.object({
   auto_approve_max_per_day: positiveInt('ceo.auto_approve_max_per_day').optional(),
 }).strict();
 
+const auditSchema = z.object({
+  interval_minutes: positiveInt('audit.interval_minutes').optional(),
+  token_cap: positiveInt('audit.token_cap').optional(),
+}).strict();
+
 const approvalsSchema = z.object({
   allow: z.array(approvalRuleSchema, { error: 'approvals.allow must be an array' }),
   ask: z.array(approvalRuleSchema, { error: 'approvals.ask must be an array' }),
@@ -400,6 +405,7 @@ const configSchema = z.object({
   approvals: approvalsSchema.optional(),
   chief_engineer: chiefEngineerSchema.optional(),
   ceo: ceoSchema.optional(),
+  audit: auditSchema.optional(),
   tracker: z.enum(['local', 'github'], { error: 'tracker must be "local" or "github"' }).optional(),
   flight: z
     .object({

@@ -117,6 +117,10 @@ export type RolesConfig = Record<RoleName, RoleAssignment> & {
   swarm?: RoleAssignment;
   /** Checks the change in the running app before it merges (optional: absent, no QA step). */
   qa?: RoleAssignment;
+  /** Gathers the facts of the last period and writes the audit report (optional: absent, no audit). */
+  auditor?: RoleAssignment;
+  /** Turns the audit report into findings and at most 3 suggestions for the CEO. */
+  performance_reviewer?: RoleAssignment;
 };
 
 /** One rung of the escalation ladder: a model takes over with full rejection notes. */
@@ -236,6 +240,14 @@ export interface ApprovalsConfig {
 }
 
 /** CEO planner settings. */
+/** Auditor and performance review settings. */
+export interface AuditConfig {
+  /** Run an audit this many minutes apart (default 120). */
+  interval_minutes?: number;
+  /** The most tokens (input + output) one audit run may use (default 60000). */
+  token_cap?: number;
+}
+
 export interface CeoConfig {
   /** The most issue proposals one planning pass may keep. */
   max_proposals: number;
@@ -361,6 +373,8 @@ export interface GenesisConfig {
   chief_engineer?: ChiefEngineerConfig;
   /** CEO planner settings; built-in defaults apply when absent. */
   ceo?: CeoConfig;
+  /** Auditor and performance review; built-in defaults apply when absent. */
+  audit?: AuditConfig;
   /** Plan review before coding (see src/roles/plan.ts). Off when absent. */
   plan_review?: PlanReviewConfig;
   /** The read-only planner session (see runAgentPlanner); built-in defaults apply when absent. */

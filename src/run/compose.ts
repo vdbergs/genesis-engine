@@ -40,6 +40,8 @@ import type { GitHubIssue } from '../github/types.js';
 import type { PollerEvent } from '../usage/poller.js';
 import { ProposalStore } from '../ceo/index.js';
 import { createCeoSchedule, type CeoSchedule } from '../ceo/schedule.js';
+import { auditConfig, runAudit } from '../audit/index.js';
+import { createAuditSchedule, type AuditSchedule } from '../audit/schedule.js';
 import { GreyboxSignoffStore, greyboxIssueFilter } from '../greybox/index.js';
 import { NEEDS_YOU_LABEL } from './loop.js';
 import { checkHealth } from '../providers/headroom.js';
@@ -96,6 +98,8 @@ export interface BuildRunLoopResult {
   chiefEngineer?: ChiefEngineerSchedule;
   /** The CEO's schedule; start it with the loop. Absent on fake GitHub. */
   ceo?: CeoSchedule;
+  /** The auditor and performance review schedule; start it with the loop. Absent on fake GitHub. */
+  audit?: AuditSchedule;
   /** The local board, when `tracker: local`. */
   board?: LocalBoard;
   /** The plane's schedule; start it with the loop (local tracker only). */
@@ -312,6 +316,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   // Chief Engineer: unblocks PRs, QA, CI and agents alongside the loop (real runs only)
   let chiefEngineer: ChiefEngineerSchedule | undefined;
   let ceo: CeoSchedule | undefined;
+  let audit: AuditSchedule | undefined;
   if (useRealGitHub) {
     const provider = new RoutingProvider(config, createClaudeBackends(config), savings, gate);
     const role = config.roles.chief_engineer;
@@ -415,6 +420,27 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
       isDraining: draining,
       events: eventLog,
     });
+
+    // Auditor and performance review: every audit.interval_minutes, findings become CEO proposals
+    audit = createAuditSchedule({
+      runAudit: (since) =>
+        runAudit({
+          config,
+          provider,
+          store: proposalStore,
+          stateDir,
+          factoryId,
+          eventLog,
+          staff,
+          openIssueTitles: async () => (await github.listOpenIssues()).map((issue) => issue.title),
+          doneTitles: () => board?.doneTitles() ?? [],
+          greybox,
+          since,
+        }),
+      intervalMs: auditConfig(config).interval_minutes * 60_000,
+      isPaused: isClaudePaused,
+      isDraining: draining,
+    });
   }
 
   // The plane: every flight.minutes the warehouse (merged locally) flies to GitHub.
@@ -461,6 +487,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     poller.stop();
     await chiefEngineer?.stop();
     await ceo?.stop();
+    await audit?.stop();
     await runLoop.stop();
     // Event log writes synchronously, so no explicit flush needed
   };
@@ -473,6 +500,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     factoryStore,
     chiefEngineer,
     ceo,
+    audit,
     board,
     flights,
     cleanup,

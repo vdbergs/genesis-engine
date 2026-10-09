@@ -354,6 +354,18 @@ export interface CeoAutoApprovedEvent {
   timestamp: number;
 }
 
+/** An audit run: it started, its report was written, its suggestions went to the CEO. */
+export interface AuditEvent {
+  kind: 'audit';
+  factory: string;
+  phase: 'started' | 'report_written' | 'handed_to_ceo';
+  /** Where the report is, for `report_written`. */
+  report?: string;
+  /** How many suggestions were added as proposals, for `handed_to_ceo`. */
+  proposals?: number;
+  timestamp: number;
+}
+
 /** Genesis started draining for a restart: nothing new is picked, running tickets finish. */
 export interface DrainStartedEvent {
   kind: 'drain_started';
@@ -415,6 +427,7 @@ export type Event =
   | FullCheckResultEvent
   | RebasedBeforeCheckEvent
   | CeoAutoApprovedEvent
+  | AuditEvent
   | RoundFailedEvent
   | RoundStartedEvent
   | DrainStartedEvent
