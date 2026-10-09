@@ -6,6 +6,7 @@ import { Connection } from './connection';
 import { FixtureReferencesApi, ServerReferencesApi, type ReferencesApi } from './references-api';
 import { FixtureCeoChatApi, ServerCeoChatApi, type CeoChatApi } from './ceo-chat-api';
 import { FixtureBoardApi, ServerBoardApi, type BoardApi } from './board-api';
+import { FixtureReviewApi, ServerReviewApi, type ReviewApi } from './review-api';
 import { FixtureStaffApi, ServerStaffApi, type StaffApi } from './staff-api';
 import { FixturePlayer, isFixtureName, type FixtureName } from './fixture';
 import { WorldStore } from './store';
@@ -22,6 +23,7 @@ export * from './references-api';
 export * from './ceo-chat-api';
 export * from './board-api';
 export * from './staff-api';
+export * from './review-api';
 
 export interface WorldData {
   store: WorldStore;
@@ -35,6 +37,8 @@ export interface WorldData {
   ceoChat: CeoChatApi;
   /** The local board's tickets and flights (kept in memory in fixture mode). */
   board: BoardApi;
+  /** Visuals sent to the owner for review (kept in memory in fixture mode). */
+  reviews: ReviewApi;
   /** Every agent at work and its live terminal (a made-up crew in fixture mode). */
   staff: StaffApi;
   // GET /api/headroom/savings; rejects on any error (and always in fixture mode: no data).
@@ -94,6 +98,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
     return () => sceneListeners.delete(l);
   };
   const fixtureStaff = new FixtureStaffApi();
+  const fixtureReviews = new FixtureReviewApi();
   const playFixture = (name: FixtureName): WorldData => {
     const player = new FixturePlayer(name, store);
     player.start();
@@ -105,6 +110,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       ceoChat: fixtureChat,
       board: fixtureBoard,
       staff: fixtureStaff,
+      reviews: fixtureReviews,
       savings: () => Promise.reject(new Error('no savings data in fixture mode')),
       onSceneCommands,
       townLayout: () => Promise.reject(new Error('no town layout endpoint in fixture mode')),
@@ -126,6 +132,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
   const serverBoard = new ServerBoardApi({ baseUrl });
   const layoutApi = new ServerApi({ baseUrl });
   const serverStaff = new ServerStaffApi({ baseUrl });
+  const serverReviews = new ServerReviewApi({ baseUrl });
   let fallback: FixturePlayer | null = null;
   const connection = new Connection(server, store, {
     onInitialFailure: () => {
@@ -166,6 +173,13 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
     staff: {
       view: () => (fallback ? fixtureStaff : serverStaff).view(),
       detail: (id, after) => (fallback ? fixtureStaff : serverStaff).detail(id, after),
+    },
+    reviews: {
+      list: () => (fallback ? fixtureReviews : serverReviews).list(),
+      archive: (p) => (fallback ? fixtureReviews : serverReviews).archive(p),
+      get: (id) => (fallback ? fixtureReviews : serverReviews).get(id),
+      fileUrl: (id, name) => (fallback ? fixtureReviews : serverReviews).fileUrl(id, name),
+      answer: (id, d, n) => (fallback ? fixtureReviews : serverReviews).answer(id, d, n),
     },
     references: {
       list: () => (fallback ? fixtureReferences : serverReferences).list(),

@@ -38,6 +38,7 @@ import {
 import { spawnGitRunner } from '../git/worktrees.js';
 import { savingsReport } from '../savings/index.js';
 import { fetchHeadroomDay, withHeadroomDay, type HeadroomDay } from '../savings/headroom-day.js';
+import { handleReviewRoute } from './review-endpoint.js';
 import { StaffLog, type StaffView } from '../staff/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
 import { answerChat, MAX_CHAT_MESSAGE_LENGTH, type ChatContext } from '../ceo/chat.js';
@@ -351,6 +352,11 @@ export class GenesisServer {
 
       if (pathname === '/api/board' || pathname.startsWith('/api/board/')) {
         await this.handleBoard(req, res, pathname);
+        return;
+      }
+
+      if (pathname === '/api/reviews' || pathname.startsWith('/api/reviews/')) {
+        await this.handleReviews(req, res, pathname, new URL(req.url || '/', 'http://localhost'));
         return;
       }
 
@@ -1129,6 +1135,36 @@ export class GenesisServer {
     }
 
     this.sendJson(req, res, 400, { ok: false, error: "action must be 'add' or 'move'" });
+  }
+
+  /** The review inbox (src/review): same host/origin rules as /api/board; 404 without a store. */
+  private async handleReviews(req: IncomingMessage, res: ServerResponse, pathname: string, url: URL): Promise<void> {
+    const store = this.deps.reviews;
+    if (!store) {
+      this.sendJson(req, res, 404, { ok: false, error: 'This server has no review inbox' });
+      return;
+    }
+    const origin = req.headers.origin;
+    if (
+      !this.isAllowedHost(req.headers.host) ||
+      (origin !== undefined && !this.isAllowedOrigin(origin)) ||
+      (req.method === 'POST' && origin === undefined)
+    ) {
+      this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': origin ?? '',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Max-Age': '600',
+        Vary: 'Origin',
+      });
+      res.end();
+      return;
+    }
+    await handleReviewRoute(req, res, pathname, url, store, (status, body) => this.sendJson(req, res, status, body));
   }
 
   private headroomDayCache: { at: number; day: HeadroomDay | null } | undefined;

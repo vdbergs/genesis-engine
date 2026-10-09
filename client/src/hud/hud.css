@@ -2377,3 +2377,114 @@
     max-height: calc(100dvh - var(--ge-launch-bottom, 120px) - 6px - 44px - 16px - var(--ge-safe-bottom, 0px));
   }
 }
+
+/* Reviews: visuals sent to the owner; reuses the board's dialog, and is a bottom sheet on the phone. */
+.ge-modal-backdrop:has(.ge-review-dialog) {
+  z-index: 100;
+  pointer-events: auto;
+}
+.ge-review-dialog {
+  width: min(720px, 100%);
+  height: min(760px, 100%);
+}
+.ge-review-dialog[hidden],
+.ge-review-detail[hidden],
+.ge-review-list[hidden],
+.ge-review-tabs[hidden],
+.ge-review-answer[hidden] {
+  display: none;
+}
+.ge-review-dialog > .ge-confirm-error:empty,
+.ge-review-detail > .ge-confirm-error:empty {
+  display: none;
+}
+.ge-review-tabs {
+  display: flex;
+  gap: 6px;
+}
+.ge-review-tab {
+  font: inherit;
+  font-weight: 700;
+  color: var(--ge-ink);
+  background: var(--ge-paper-shadow);
+  border: 2px solid var(--ge-ink);
+  border-radius: 4px;
+  padding: 4px 12px;
+  min-height: 44px;
+}
+.ge-review-tab[aria-selected='true'] {
+  background: var(--ge-brass);
+}
+.ge-review-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ge-review-detail {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ge-review-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ge-review-detail-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ge-review-visual {
+  margin: 8px 0;
+}
+.ge-review-image,
+.ge-review-frame {
+  display: block;
+  max-width: 100%;
+  border: 2px solid var(--ge-ink);
+  border-radius: 4px;
+  background: #fff;
+}
+.ge-review-frame {
+  width: 100%;
+  height: 320px;
+}
+.ge-review-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+@media (max-width: 700px), (max-height: 500px) and (orientation: landscape) {
+  .ge-modal-backdrop:has(.ge-review-dialog) {
+    align-items: flex-end;
+    padding: 0;
+    overflow: hidden;
+  }
+  .ge-review-dialog {
+    width: 100%;
+    height: auto;
+    min-height: min(70vh, 100%);
+    max-height: min(85vh, 100%);
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(12px + var(--ge-safe-bottom));
+  }
+  .ge-review-dialog .ge-hq-btn,
+  .ge-review-dialog .ge-board-card {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  .ge-review-dialog .ge-board-input {
+    font-size: 16px;
+  }
+  .ge-review-frame {
+    height: 220px;
+  }
+}

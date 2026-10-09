@@ -15,6 +15,7 @@ import { mountLegendPanel } from './hud/legend-panel';
 import { mountProposalsPanel } from './hud/proposals-panel';
 import { mountCeoChatPanel } from './hud/ceo-chat-panel';
 import { mountBoardPanel } from './hud/board-panel';
+import { mountReviewPanel, REVIEW_REFRESH_MS } from './hud/review-panel';
 import { mountStaffPanel } from './hud/staff-panel';
 import type { CommandSink } from './hud/controls';
 import { mountLimitPrompt } from './hud/limit-prompt';
@@ -507,6 +508,8 @@ const unsubscribeStaff = worldData.store.subscribe('events', () => {
     staffPanel.refresh();
   }, 300);
 });
+// Reviews: visuals sent to the owner. The HQ button shows how many are open.
+const reviewPanel = mountReviewPanel(hudRoot, worldData.reviews, { onCount: (n) => hqPanel.setReviewCount(n) });
 const hqPanel = mountHqPanel(
   hudRoot,
   worldData.store,
@@ -519,7 +522,11 @@ const hqPanel = mountHqPanel(
   () => ceoChatPanel.open(),
   () => boardPanel.open(),
   () => staffPanel.open(),
+  () => reviewPanel.open(),
 );
+reviewPanel.refresh();
+// The Reviews count follows the open requests: re-read every few seconds and on live events.
+const reviewTimer = setInterval(() => reviewPanel.refresh(), REVIEW_REFRESH_MS);
 const legendPanel = mountLegendPanel(hudRoot, worldData.store, worldManager);
 const limitPrompt = mountLimitPrompt(hudRoot, worldData.store, sink);
 // The paused badge brings the raise options back after Esc.
@@ -650,6 +657,8 @@ import.meta.hot?.dispose(() => {
   unsubscribeBoard();
   if (boardNudge) clearTimeout(boardNudge);
   boardPanel.destroy();
+  clearInterval(reviewTimer);
+  reviewPanel.destroy();
   unsubscribeStaff();
   if (staffNudge) clearTimeout(staffNudge);
   staffPanel.destroy();

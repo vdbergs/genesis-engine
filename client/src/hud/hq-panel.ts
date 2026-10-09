@@ -5,6 +5,8 @@ import { makeModal } from './modal';
 import { isPhoneLayout } from './phone';
 
 export interface HqPanel {
+  /** The number on the Reviews button: open review requests. */
+  setReviewCount(count: number): void;
   destroy(): void;
 }
 
@@ -18,6 +20,7 @@ export function mountHqPanel(
   onOpenCeoChat: () => void = () => undefined,
   onOpenBoard: () => void = () => undefined,
   onOpenStaff: () => void = () => undefined,
+  onOpenReviews: () => void = () => undefined,
 ): HqPanel {
   const panel = el('section', { cls: 'ge-panel ge-hq-panel', testid: 'hq-panel' });
   panel.setAttribute('aria-label', 'HQ controls');
@@ -37,7 +40,9 @@ export function mountHqPanel(
   boardBtn.addEventListener('click', onOpenBoard);
   const staffBtn = el('button', { cls: 'ge-hq-btn', testid: 'hq-staff', text: 'Staff' });
   staffBtn.addEventListener('click', onOpenStaff);
-  controls.append(openAll, closeAll, proposalsBtn, ceoChatBtn, boardBtn, staffBtn);
+  const reviewsBtn = el('button', { cls: 'ge-hq-btn', testid: 'hq-reviews', text: 'Reviews (0)' });
+  reviewsBtn.addEventListener('click', onOpenReviews);
+  controls.append(openAll, closeAll, proposalsBtn, ceoChatBtn, boardBtn, staffBtn, reviewsBtn);
   const drainLine = el('p', { cls: 'ge-hq-drain', testid: 'hq-draining' });
   drainLine.setAttribute('role', 'status');
   const renderDrain = (): void => {
@@ -158,6 +163,9 @@ export function mountHqPanel(
   const unsubscribe = store.subscribe('factories', render);
 
   return {
+    setReviewCount(count) {
+      reviewsBtn.textContent = `Reviews (${count})`;
+    },
     destroy() {
       unsubscribe();
       unsubscribeProposals();

@@ -19,6 +19,7 @@ import type { ChatStore } from '../ceo/chat.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { SavingsStore } from '../savings/index.js';
 import type { LocalBoard } from '../board/index.js';
+import type { ReviewStore } from '../review/index.js';
 import type { GreyboxSignoffStore } from '../greybox/index.js';
 
 /** Server configuration. */
@@ -80,6 +81,8 @@ export interface ServeDependencies {
   onConfigReload?: (config: GenesisConfig, applied: string[]) => void;
   /** The local board (tracker: local); without it the /api/board routes answer 404. */
   board?: LocalBoard;
+  /** The review inbox; without it the /api/reviews routes answer 404. */
+  reviews?: ReviewStore;
   /** The greybox sign-off; without it painterly tickets stay Parked and the CEO chat drops them. */
   greybox?: GreyboxSignoffStore;
   /** How often a flight leaves (`flight.minutes`), shown with the board. */
