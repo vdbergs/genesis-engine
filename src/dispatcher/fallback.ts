@@ -14,6 +14,30 @@ import { ProviderError } from '../providers/types.js';
 export const PROBE_TTL_MS = 30_000;
 export const DEFAULT_PROBE_TIMEOUT_MS = 2000;
 
+const TIMEOUT_PREFIX = 'Laya timed out after';
+
+export const DEFAULT_DECISION_TIMEOUT_MS = { triage: 10_000, routing: 10_000, pass_fail: 20_000 } as const;
+
+/** The time limit for one decision type: its configured value, else the default. */
+export function decisionTimeoutMs(
+  settings: Pick<LayaConfig, 'decision_timeout_ms'>,
+  decision: keyof typeof DEFAULT_DECISION_TIMEOUT_MS,
+): number {
+  return settings.decision_timeout_ms?.[decision] ?? DEFAULT_DECISION_TIMEOUT_MS[decision];
+}
+
+/** Laya ran past its per-decision time limit and was cancelled. */
+export class LayaTimeoutError extends ProviderError {
+  constructor(timeoutMs: number, decision: string) {
+    super('ProviderError', `${TIMEOUT_PREFIX} ${timeoutMs}ms (${decision})`);
+  }
+}
+
+/** Why a fallback happened, read back from a logged reason text. */
+export function fallbackCause(reason: string): 'timeout' | 'unreachable' {
+  return reason.startsWith(TIMEOUT_PREFIX) ? 'timeout' : 'unreachable';
+}
+
 export type DecisionSource = 'laya' | 'cloud-fallback';
 
 export interface ProbeResult {
@@ -82,9 +106,26 @@ export interface LayaFallbackGuard {
 
 export interface LayaFallbackOptions {
   probe: OllamaProbe;
-  settings: Pick<LayaConfig, 'fallback'>;
+  settings: Pick<LayaConfig, 'fallback' | 'decision_timeout_ms'>;
   eventLog?: { record(event: Event): void };
   factory?: string;
+}
+
+/** Run one Laya call, cancelling it and throwing a LayaTimeoutError when it passes the limit. */
+async function decideWithin(inner: LayaDecider, question: LayaQuestion, limitMs: number): Promise<LayaAnswer> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new LayaTimeoutError(limitMs, question.decision));
+    }, limitMs);
+  });
+  try {
+    return await Promise.race([inner.decide(question, { signal: controller.signal }), timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function createLayaFallback(options: LayaFallbackOptions): LayaFallbackGuard {
@@ -92,13 +133,13 @@ export function createLayaFallback(options: LayaFallbackOptions): LayaFallbackGu
   const enabled = options.settings.fallback?.enabled !== false;
   let inFallback = false;
 
-  const emit = (phase: 'started' | 'recovered', reason?: string): void => {
-    eventLog?.record({ kind: 'laya_fallback', factory, phase, reason, timestamp: Date.now() });
+  const emit = (phase: 'started' | 'recovered', reason?: string, cause?: 'timeout' | 'unreachable'): void => {
+    eventLog?.record({ kind: 'laya_fallback', factory, phase, reason, cause, timestamp: Date.now() });
   };
-  const failed = (reason: string): void => {
+  const failed = (reason: string, cause: 'timeout' | 'unreachable'): void => {
     if (!enabled || inFallback) return;
     inFallback = true;
-    emit('started', reason);
+    emit('started', reason, cause);
   };
   const succeeded = (): void => {
     if (!inFallback) return;
@@ -113,20 +154,23 @@ export function createLayaFallback(options: LayaFallbackOptions): LayaFallbackGu
         async decide(question: LayaQuestion): Promise<LayaAnswer> {
           const health = await probe.check();
           if (!health.ok) {
-            failed(health.reason);
+            failed(health.reason, 'unreachable');
             throw new ProviderError(
               'ProviderError',
               enabled ? health.reason : `${health.reason} and local.laya.fallback.enabled is false`,
             );
           }
           try {
-            const answer = await inner.decide(question);
+            const answer = await decideWithin(inner, question, decisionTimeoutMs(options.settings, question.decision));
             succeeded();
             return answer;
           } catch (error) {
-            if (error instanceof ProviderError) {
+            if (error instanceof LayaTimeoutError) {
+              // Ollama is up, only slow: do not short-circuit the next decision.
+              failed(error.message, 'timeout');
+            } else if (error instanceof ProviderError) {
               probe.markFailed(error.message);
-              failed(error.message);
+              failed(error.message, 'unreachable');
             }
             throw error;
           }

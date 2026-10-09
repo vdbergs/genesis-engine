@@ -25,7 +25,7 @@ export type LayaAnswer =
 
 /** Anything that can answer a typed Laya question; the dispatcher depends on this, not the adapter. */
 export interface LayaDecider {
-  decide(question: LayaQuestion): Promise<LayaAnswer>;
+  decide(question: LayaQuestion, options?: { signal?: AbortSignal }): Promise<LayaAnswer>;
 }
 
 const PATH = '/api/chat';
@@ -87,7 +87,7 @@ export class LocalSystemOneProvider implements ModelProvider, LayaDecider {
     this.endpoint = `${local.ollama.replace(/\/+$/, '')}${PATH}`;
   }
 
-  async decide(question: LayaQuestion): Promise<LayaAnswer> {
+  async decide(question: LayaQuestion, options: { signal?: AbortSignal } = {}): Promise<LayaAnswer> {
     let response: Response;
     try {
       response = await fetch(this.endpoint, {
@@ -99,7 +99,9 @@ export class LocalSystemOneProvider implements ModelProvider, LayaDecider {
           format: 'json',
           messages: [{ role: 'user', content: `${question.question}\n\n${instructions(question)}` }],
         }),
-        signal: AbortSignal.timeout(this.config.timeout_ms),
+        signal: options.signal
+          ? AbortSignal.any([options.signal, AbortSignal.timeout(this.config.timeout_ms)])
+          : AbortSignal.timeout(this.config.timeout_ms),
       });
     } catch (error) {
       const reason = error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : 'unreachable';

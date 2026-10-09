@@ -12,7 +12,13 @@ import { testConfig } from '../config/test-config.js';
 import type { GenesisConfig } from '../config/types.js';
 import { FakeEventLog } from '../events/fake.js';
 import type { GitHubIssue } from '../github/types.js';
-import { createLayaFallbackFor, createOllamaProbe } from './fallback.js';
+import {
+  DEFAULT_DECISION_TIMEOUT_MS,
+  createLayaFallbackFor,
+  createOllamaProbe,
+  decisionTimeoutMs,
+  fallbackCause,
+} from './fallback.js';
 import { ShadowStore, type ShadowRow } from './shadow.js';
 import { createTriage } from './triage.js';
 import { layaChatReply } from '../providers/laya-chat-stub.js';
@@ -169,5 +175,71 @@ describe('Laya fallback', () => {
       /fallback\.enabled is false/,
     );
     expect(cloudUrls).toEqual([]);
+  });
+
+  it('cancels a Laya call that runs past its limit and decides from the cloud, with reason timeout', async () => {
+    const config = liveConfig();
+    config.local.laya!.decision_timeout_ms = { triage: 50 };
+    const dbPath = seededDb();
+    const cloudUrls: string[] = [];
+    let aborted = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const target = String(url);
+        if (target.endsWith('/api/tags')) return json({ models: [] });
+        if (target.endsWith('/api/chat')) {
+          return new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              aborted = true;
+              reject(new DOMException('aborted', 'AbortError'));
+            });
+          });
+        }
+        cloudUrls.push(target);
+        return json({ content: [{ type: 'text', text: '{"score": 0.1, "risky": false}' }] });
+      }),
+    );
+    const events = new FakeEventLog();
+    const fallback = createLayaFallbackFor(config, { eventLog: events });
+
+    const result = await createTriage(config, { shadowDbPath: dbPath, fallback })(issue);
+
+    expect(result).toMatchObject({ decidedBy: 'cloud' });
+    expect(cloudUrls).toHaveLength(1);
+    expect(aborted).toBe(true);
+    const live = readLive(dbPath)[0]!;
+    expect(live).toMatchObject({ source: 'cloud-fallback', fallback: true });
+    expect(live.reason).toMatch(/^Laya timed out after 50ms/);
+    expect(events.getEvents().find((e) => e.kind === 'laya_fallback')).toMatchObject({ phase: 'started', cause: 'timeout' });
+  });
+
+  it('uses a Laya answer that arrives within the limit and records no fallback', async () => {
+    const config = liveConfig();
+    config.local.laya!.decision_timeout_ms = { triage: 5_000 };
+    const dbPath = seededDb();
+    const { cloudUrls } = stubFetch({ ollamaUp: true });
+    const events = new FakeEventLog();
+    const fallback = createLayaFallbackFor(config, { eventLog: events });
+
+    const result = await createTriage(config, { shadowDbPath: dbPath, fallback })(issue);
+
+    expect(result).toMatchObject({ decidedBy: 'laya' });
+    expect(cloudUrls).toEqual([]);
+    expect(events.getEvents().filter((e) => e.kind === 'laya_fallback')).toEqual([]);
+    expect(readLive(dbPath)[0]).toMatchObject({ fallback: false, reason: null });
+  });
+
+  it('reads per-decision limits from config and applies the defaults when missing', () => {
+    const set = { decision_timeout_ms: { triage: 1, routing: 2, pass_fail: 3 } };
+    expect(decisionTimeoutMs(set, 'triage')).toBe(1);
+    expect(decisionTimeoutMs(set, 'pass_fail')).toBe(3);
+    expect(decisionTimeoutMs({ decision_timeout_ms: { routing: 2 } }, 'triage')).toBe(DEFAULT_DECISION_TIMEOUT_MS.triage);
+    expect(decisionTimeoutMs({}, 'pass_fail')).toBe(DEFAULT_DECISION_TIMEOUT_MS.pass_fail);
+  });
+
+  it('classifies a fallback reason as timeout or unreachable', () => {
+    expect(fallbackCause('Laya timed out after 10ms (triage)')).toBe('timeout');
+    expect(fallbackCause('Ollama unreachable at http://x (fetch failed)')).toBe('unreachable');
   });
 });

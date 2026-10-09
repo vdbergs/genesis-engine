@@ -308,6 +308,8 @@ export interface LayaConfig {
   fallback?: { enabled: boolean };
   /** Longest wait for the Ollama health probe, in ms; default 2000. The result is cached for 30 seconds. */
   probe_timeout_ms?: number;
+  /** Longest wait for one decision per type, in ms; a slower Laya call is cancelled and the cloud model decides. Defaults: triage 10000, routing 10000, pass_fail 20000. */
+  decision_timeout_ms?: Partial<Record<'triage' | 'routing' | 'pass_fail', number>>;
   thresholds: LayaThresholds;
 }
 

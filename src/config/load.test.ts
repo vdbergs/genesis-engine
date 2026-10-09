@@ -182,6 +182,19 @@ describe('loadConfig', () => {
     expect(() => loadConfig(withLaya({ models: { routing: '' } }))).toThrowError(/local\.laya\.models\.routing/);
   });
 
+  it('Laya loads per-decision time limits, leaves them unset when omitted, and rejects non-positive ones', () => {
+    const withLaya = (extra: Record<string, unknown>) =>
+      writeVariant((cfg) => {
+        cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, ...extra } };
+      });
+    expect(loadConfig(withLaya({ decision_timeout_ms: { triage: 5000, pass_fail: 30000 } })).local.laya?.decision_timeout_ms).toEqual({
+      triage: 5000,
+      pass_fail: 30000,
+    });
+    expect(loadConfig(DEFAULT_PATH).local.laya?.decision_timeout_ms).toBeUndefined();
+    expect(() => loadConfig(withLaya({ decision_timeout_ms: { routing: 0 } }))).toThrowError(/decision_timeout_ms\.routing/);
+  });
+
   it('Laya drift watch defaults to a 5% sample, a window of 50 and 85% agreement, and rejects bad values', () => {
     expect(loadConfig(DEFAULT_PATH).local.laya).toMatchObject({
       live_sample_rate: 0.05,

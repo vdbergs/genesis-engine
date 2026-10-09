@@ -223,6 +223,14 @@ const layaSchema = z.object({
     .strict()
     .default({ enabled: true }),
   probe_timeout_ms: positiveInt('local.laya.probe_timeout_ms').default(2000),
+  decision_timeout_ms: z
+    .object({
+      triage: positiveInt('local.laya.decision_timeout_ms.triage').optional(),
+      routing: positiveInt('local.laya.decision_timeout_ms.routing').optional(),
+      pass_fail: positiveInt('local.laya.decision_timeout_ms.pass_fail').optional(),
+    })
+    .strict()
+    .optional(),
   roles: z
     .object({
       routing: z.boolean({ error: 'local.laya.roles.routing must be true or false' }),

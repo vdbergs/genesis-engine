@@ -84,10 +84,30 @@ describe('Laya line', () => {
     const config = configWith({ triage_mode: 'live', routing_mode: 'live', passfail_mode: 'shadow' });
     const status = buildLayaLine(config, readLayaLogs(dbPath, eventsDir, NOW), NOW);
     expect(status).toEqual({
-      triage: { mode: 'live', agreement: 0.75, samples: 4, fallbacks: 2 },
-      routing: { mode: 'live', agreement: 0.9, samples: 10, fallbacks: 3 },
-      pass_fail: { mode: 'shadow', agreement: 1, samples: 1, fallbacks: 1 },
+      triage: { mode: 'live', agreement: 0.75, samples: 4, fallbacks: 2, timeouts: 0, unreachable: 2 },
+      routing: { mode: 'live', agreement: 0.9, samples: 10, fallbacks: 3, timeouts: 0, unreachable: 3 },
+      pass_fail: { mode: 'shadow', agreement: 1, samples: 1, fallbacks: 1, timeouts: 0, unreachable: 1 },
     });
+  });
+
+  it('counts timeouts separately from unreachable fallbacks', () => {
+    const dir = tempDir();
+    const dbPath = join(dir, 'laya-shadow.db');
+    const store = new ShadowStore(dbPath);
+    seedRows(store, 'triage', 1, 0);
+    const timeout = 'Laya timed out after 10000ms (triage)';
+    for (const reason of [timeout, timeout, OLLAMA_DOWN]) {
+      store.saveLive({ ticketId: 1, decidedBy: 'cloud', fallback: true, reason, size: 'small', risky: false, createdAt: hoursAgo(2) });
+    }
+    store.close();
+    const lines = [event('routing', true, 'Laya timed out after 10000ms (routing)', 1), event('routing', true, OLLAMA_DOWN, 1)];
+    writeFileSync(join(dir, 'events.2026-10-08.jsonl'), lines.join('\n') + '\n');
+
+    const status = buildLayaLine(configWith({}), readLayaLogs(dbPath, dir, NOW), NOW);
+    expect(status.triage).toMatchObject({ fallbacks: 3, timeouts: 2, unreachable: 1 });
+    expect(status.routing).toMatchObject({ fallbacks: 2, timeouts: 1, unreachable: 1 });
+    const line = checkLaya(configWith({}), { dbPath, eventsDir: dir }, NOW).message;
+    expect(line).toContain('triage shadow 100% (1 samples, 1 unreachable, 2 timeouts)');
   });
 
   it('defaults routing and pass/fail to shadow when their modes are not set', () => {
@@ -103,7 +123,7 @@ describe('Laya line', () => {
     expect(result.ok).toBe(false);
     expect(result.warn).toBe(true);
     expect(result.message).toBe(
-      '⚠ triage live 75% (4 samples, 2 fallbacks) | routing shadow 90% (10 samples, 3 fallbacks) | pass/fail shadow 100% (1 samples, 1 fallback)',
+      '⚠ triage live 75% (4 samples, 2 unreachable, 0 timeouts) | routing shadow 90% (10 samples, 3 unreachable, 0 timeouts) | pass/fail shadow 100% (1 samples, 1 unreachable, 0 timeouts)',
     );
   });
 

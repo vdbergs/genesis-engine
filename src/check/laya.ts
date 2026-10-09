@@ -15,6 +15,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MIN_AGREEMENT = 0.9;
 /** The reasons `OllamaProbe` gives when Ollama cannot be reached or does not answer properly. */
 const OLLAMA_DOWN = /Ollama (unreachable at|at \S+ answered)/;
+/** The reason the fallback guard gives when Laya runs past its per-decision time limit. */
+const LAYA_TIMEOUT = /^Laya timed out after/;
 
 const KINDS: ShadowKind[] = ['triage', 'routing', 'pass_fail'];
 const LABELS: Record<ShadowKind, string> = { triage: 'triage', routing: 'routing', pass_fail: 'pass/fail' };
@@ -37,7 +39,10 @@ export interface LayaKindStatus {
   /** Agreement (0 to 1) over the window; null when there are no samples. */
   agreement: number | null;
   samples: number;
+  /** All cloud fallbacks: timeouts plus unreachable. */
   fallbacks: number;
+  timeouts: number;
+  unreachable: number;
 }
 
 export type LayaStatus = Record<ShadowKind, LayaKindStatus>;
@@ -103,17 +108,21 @@ export function buildLayaLine(config: GenesisConfig, logs: LayaLogs | null, nowM
       (row) => (row.kind ?? 'triage') === kind && recent(row.createdAt) && row.agreed !== null,
     );
     const agreed = compared.filter((row) => row.agreed).length;
-    const fallbacks =
+    const reasons =
       kind === 'triage'
-        ? (logs?.live ?? []).filter((live) => live.fallback && recent(live.createdAt) && OLLAMA_DOWN.test(live.reason ?? ''))
-        : (logs?.decisions ?? []).filter(
-            (event) => event.role === kind && event.fallback && event.timestamp >= since && OLLAMA_DOWN.test(event.detail),
-          );
+        ? (logs?.live ?? []).filter((live) => live.fallback && recent(live.createdAt)).map((live) => live.reason ?? '')
+        : (logs?.decisions ?? [])
+            .filter((event) => event.role === kind && event.fallback && event.timestamp >= since)
+            .map((event) => event.detail);
+    const timeouts = reasons.filter((reason) => LAYA_TIMEOUT.test(reason)).length;
+    const unreachable = reasons.filter((reason) => OLLAMA_DOWN.test(reason)).length;
     status[kind] = {
       mode: modeOf(config, kind),
       agreement: compared.length > 0 ? agreed / compared.length : null,
       samples: compared.length,
-      fallbacks: fallbacks.length,
+      fallbacks: timeouts + unreachable,
+      timeouts,
+      unreachable,
     };
   }
   return status;
@@ -124,8 +133,7 @@ function describe(kind: ShadowKind, status: LayaKindStatus, low: boolean): strin
   if (status.agreement === null) {
     return `${label}, no data`;
   }
-  const fallbacks = `${status.fallbacks} fallback${status.fallbacks === 1 ? '' : 's'}`;
-  return `${label} ${Math.round(status.agreement * 100)}% (${status.samples} samples, ${fallbacks})`;
+  return `${label} ${Math.round(status.agreement * 100)}% (${status.samples} samples, ${status.unreachable} unreachable, ${status.timeouts} timeouts)`;
 }
 
 /** The message and whether any decision type's agreement is below the threshold. */

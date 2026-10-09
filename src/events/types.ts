@@ -215,6 +215,8 @@ export interface LayaFallbackEvent {
   factory: string;
   phase: 'started' | 'recovered';
   reason?: string;
+  /** Why Laya was replaced: it ran past its time limit, or Ollama could not be reached. */
+  cause?: 'timeout' | 'unreachable';
   timestamp: number;
 }
 
