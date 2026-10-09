@@ -61,6 +61,7 @@ import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/
 import type { NeedsYouReason } from '../needs-you/reasons.js';
 import { trimNotes } from '../needs-you/trim.js';
 import { collectReviewRequest, type ReviewStore } from '../review/index.js';
+import { closeFinishedParents, type SplitStore } from './splits.js';
 import type { NotifyFunction } from '../needs-you/types.js';
 import { ROUND_FAILURE_REASONS, type Event, type RoundFailureReason } from '../events/types.js';
 
@@ -112,6 +113,8 @@ export type WorkerFn = (params: RunWorkerParams) => Promise<WorkerResult>;
 
 /** Dependencies for the issue runner. */
 export interface RunIssueParams {
+  /** Links split parents to their parts; a split records them and a merged last part closes the parent. */
+  splits?: SplitStore;
   issue: GitHubIssue;
   config: GenesisConfig;
   github: GitHubClient;
@@ -654,7 +657,7 @@ ${tail(output, 1500)}`);
           return null;
         });
         if (planned?.split) {
-          const filed = await splitTicket(github, issue, planned.split);
+          const filed = await splitTicket(github, issue, planned.split, params.splits);
           return { outcome: 'split', prNumber, message: `Issue #${issue.number} split into ${filed.map((n) => `#${n}`).join(', ')}` };
         }
         if (planned) planNote = planBrief(planned);
@@ -1004,6 +1007,10 @@ ${tail(output, 1500)}`);
       await github.closeIssue(issue.number).catch(() => undefined);
       await setStateLabel(github, issue.number, STATE_LABELS.merged);
       recordProgress('merged', { pr: prNumber });
+      const splitParent = params.splits?.parentOf(issue.number);
+      if (params.splits && splitParent !== undefined) {
+        await closeFinishedParents(github, params.splits, [splitParent]).catch(() => undefined);
+      }
       if (approvedFollowups.length > 0) {
         await comment(['Follow-ups from review', '', ...approvedFollowups.map((f) => `- ${f}`)].join('\n'));
       }
@@ -1086,7 +1093,7 @@ function groundRules(body: string): string {
  * File the plan reviewer's child tickets (each after the first depends on the one before),
  * then park the parent with a comment linking them. Returns the child numbers.
  */
-async function splitTicket(github: GitHubClient, issue: GitHubIssue, children: SplitChild[]): Promise<number[]> {
+async function splitTicket(github: GitHubClient, issue: GitHubIssue, children: SplitChild[], splits?: SplitStore): Promise<number[]> {
   const rules = groundRules(issue.body);
   const filed: number[] = [];
   for (const [index, child] of children.entries()) {
@@ -1105,6 +1112,7 @@ async function splitTicket(github: GitHubClient, issue: GitHubIssue, children: S
     const created = await github.createIssue({ title: child.title, body: lines.join('\n'), labels: ['ceo:proposed'] });
     filed.push(created.number);
   }
+  splits?.record(issue.number, filed);
   await clearStateLabels(github, issue.number);
   await github.addLabels(issue.number, ['genesis:parked', 'needs-you']);
   await github.comment(

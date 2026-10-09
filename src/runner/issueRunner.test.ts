@@ -33,6 +33,7 @@ import { changedFiles, isUiChange, runIssue, runUiCheck, toRoundFailureReason, w
 import { layaChatReply } from '../providers/laya-chat-stub.js';
 import { LocalBoard } from '../board/index.js';
 import { ReviewStore } from '../review/index.js';
+import { SplitStore } from './splits.js';
 
 // The real reviewer and critic (through the fake provider), wrapped so tests can see
 // what each was given and script a verdict the provider cannot (followups).
@@ -634,6 +635,41 @@ describe('runIssue', () => {
     expect(systemPrompt(workerRequests(fixture.provider)[0])).toContain('Approved plan');
     expect(systemPrompt(workerRequests(fixture.provider)[0])).toContain('PLAN: change src/a.ts');
     expect(recorded).toContainEqual(expect.objectContaining({ kind: 'review_verdict', role: 'plan_reviewer', pass: true }));
+  });
+
+  describe('split parent', () => {
+    // The fixture ticket (#1) is part of parent #2; #3 is its other part.
+    async function setupSplit(otherPartClosed: boolean): Promise<{ fixture: Fixture; splits: SplitStore }> {
+      const fixture = setupFixture();
+      await fixture.github.createIssue({ title: 'Parent', body: '', labels: ['genesis:parked', 'needs-you'] });
+      await fixture.github.createIssue({ title: 'Other part', body: '' });
+      if (otherPartClosed) await fixture.github.closeIssue(3);
+      const dir = mkdtempSync(path.join(tmpdir(), 'genesis-runner-splits-'));
+      const splits = new SplitStore(dir);
+      splits.record(2, [1, 3]);
+      fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+      return { fixture, splits };
+    }
+
+    it('is closed with a comment when its last part merges', async () => {
+      const { fixture, splits } = await setupSplit(true);
+
+      const result = await fixture.run({ splits });
+
+      expect(result.outcome).toBe('merged');
+      expect(fixture.github.getIssue(2).state).toBe('closed');
+      expect(fixture.github.getComments(2)).toContain('All parts merged: #1, #3');
+    });
+
+    it('stays open when only the first part merges', async () => {
+      const { fixture, splits } = await setupSplit(false);
+
+      const result = await fixture.run({ splits });
+
+      expect(result.outcome).toBe('merged');
+      expect(fixture.github.getIssue(2).state).toBe('open');
+      expect(fixture.github.getComments(2)).toEqual([]);
+    });
   });
 
   it('on a plan split, files the children, parks the parent and does not count it on the ladder', async () => {

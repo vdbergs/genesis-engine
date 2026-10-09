@@ -41,6 +41,7 @@ import { runWorker } from '../roles/worker.js';
 import { runIssue, STATE_LABELS, type IssueWorkspace, type RunIssueParams, type WorkerFn } from '../runner/issueRunner.js';
 import type { StaffStarter } from '../staff/index.js';
 import type { ReviewStore } from '../review/index.js';
+import type { SplitStore } from '../runner/splits.js';
 import type { IssueRunner, Outcome } from './loop.js';
 
 /** Labels that mean Genesis is working an issue; cleared when a run ends without a result. */
@@ -264,6 +265,8 @@ export interface RealIssueRunnerOptions {
   reviews?: ReviewStore;
   /** Saves an approved plan's file list on the ticket (local tracker). */
   savePlannedFiles?: RunIssueParams['savePlannedFiles'];
+  /** Links split parents to their parts. */
+  splits?: SplitStore;
   run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
   /** Branch checked out in the main checkout; defaults to asking git. */
   mainBranch?: () => Promise<string>;
@@ -417,6 +420,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         staff: options.staff,
         reviews: options.reviews,
         savePlannedFiles: options.savePlannedFiles,
+        splits: options.splits,
         triage,
         routing,
         passFail,

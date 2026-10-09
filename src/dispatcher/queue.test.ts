@@ -1,4 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { SplitStore } from '../runner/splits.js';
 import { parseDependencies, pickNextIssue } from './queue.js';
 import type { GitHubClient } from '../github/types.js';
 
@@ -137,6 +141,33 @@ describe('pickNextIssue', () => {
     const github = createMockGitHub([5]); // #3 is closed
     const next = await pickNextIssue([issue], github);
     expect(next?.number).toBe(5);
+  });
+
+  describe('split parents', () => {
+    const dependent = { number: 5, title: 'Test', body: 'Depends on #1', labels: [], state: 'open' as const };
+    const dirs: string[] = [];
+    afterEach(() => {
+      for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    });
+    function splitOfOneAndTwo(): SplitStore {
+      const dir = mkdtempSync(path.join(tmpdir(), 'genesis-queue-'));
+      dirs.push(dir);
+      const store = new SplitStore(dir);
+      store.record(1, [2, 3]);
+      return store;
+    }
+
+    it('picks a ticket whose open split parent has all its parts closed', async () => {
+      const github = createMockGitHub([1, 5]); // the parent is still open and parked
+      const next = await pickNextIssue([dependent], github, splitOfOneAndTwo());
+      expect(next?.number).toBe(5);
+    });
+
+    it('skips a ticket while a part of its split parent is still open', async () => {
+      const github = createMockGitHub([1, 3, 5]);
+      const next = await pickNextIssue([dependent], github, splitOfOneAndTwo());
+      expect(next).toBeUndefined();
+    });
   });
 
   it('picks blockers before dependent issues', async () => {

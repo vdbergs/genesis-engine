@@ -7,6 +7,10 @@ import {
   type CanStartNewIssueFn,
   type IsClaudePausedFn,
 } from './loop.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { SplitStore } from '../runner/splits.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
 import type { Event } from '../events/types.js';
 
@@ -576,6 +580,49 @@ describe('RunLoop', () => {
 
       await loop.tickOnce();
       expect(run).not.toHaveBeenCalled();
+    });
+
+    describe('split parent sweep', () => {
+      const parent: GitHubIssue = { number: 1, title: 'Parent', body: '', labels: ['genesis:parked', 'needs-you'], state: 'open' };
+      let dir: string;
+      let splits: SplitStore;
+      beforeEach(() => {
+        dir = mkdtempSync(path.join(tmpdir(), 'genesis-loop-splits-'));
+        splits = new SplitStore(dir);
+        splits.record(1, [2, 3]);
+      });
+      afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+      function tickWith(open: GitHubIssue[]): Promise<void> {
+        mockGitHub.listOpenIssues = vi.fn(async () => open);
+        const loop = new RunLoop({
+          factoryId: 'f',
+          github: mockGitHub,
+          runner: new FakeIssueRunner('success'),
+          canStartNewIssue,
+          isClaudePaused,
+          maxConcurrent: 1,
+          issueFilter: () => false,
+          splits,
+        });
+        return loop.tickOnce();
+      }
+
+      it('closes a stale parked parent whose parts are all closed', async () => {
+        await tickWith([parent]);
+
+        expect(mockGitHub.removeLabel).toHaveBeenCalledWith(1, 'genesis:parked');
+        expect(mockGitHub.removeLabel).toHaveBeenCalledWith(1, 'needs-you');
+        expect(mockGitHub.comment).toHaveBeenCalledWith(1, 'All parts merged: #2, #3');
+        expect(mockGitHub.closeIssue).toHaveBeenCalledWith(1);
+      });
+
+      it('leaves a parent with an open part alone', async () => {
+        await tickWith([parent, issue(3)]);
+
+        expect(mockGitHub.closeIssue).not.toHaveBeenCalled();
+        expect(mockGitHub.comment).not.toHaveBeenCalled();
+      });
     });
 
     it('waitForIdle resolves only after the running issue finishes', async () => {

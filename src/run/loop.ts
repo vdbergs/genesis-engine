@@ -14,6 +14,7 @@
 
 import type { GitHubIssue } from '../github/types.js';
 import { pickNextIssue } from '../dispatcher/queue.js';
+import { closeFinishedParents, type SplitStore } from '../runner/splits.js';
 import type { GitHubClient } from '../github/types.js';
 import type { Event } from '../events/types.js';
 
@@ -88,6 +89,8 @@ export interface RunLoopOptions {
   now?: () => number;
   /** Claims each running issue and releases the ones whose worker went silent (local board). */
   claims?: ClaimStore;
+  /** Split links: parents whose parts have all merged are closed on each tick. */
+  splits?: SplitStore;
   /** Hold back a ticket whose planned files overlap a claimed ticket (config `scheduler.serialise_overlaps`). Default true. */
   serialiseOverlaps?: boolean;
   /** Worker id written on claims. Default `<factoryId>-<pid>`. */
@@ -303,6 +306,7 @@ export class RunLoop {
     try {
       this.sweepClaims();
       this.sweepArchive();
+      await this.sweepSplits();
       if (await this.proxyHealthy()) {
         await this.pickNext();
       }
@@ -349,7 +353,7 @@ export class RunLoop {
         !this.state.finished.has(issue.number) &&
         filter(issue),
     );
-    const nextIssue = await pickNextIssue(this.withoutHeld(availableIssues), this.options.github);
+    const nextIssue = await pickNextIssue(this.withoutHeld(availableIssues), this.options.github, this.options.splits);
 
     if (!nextIssue) {
       return; // Nothing to do.
@@ -513,6 +517,17 @@ export class RunLoop {
       for (const number of claims.sweepArchive(this.options.archiveAfterMs ?? 2 * 60 * 60 * 1000)) console.log(`Archived ticket #${number}`);
     } catch (error) {
       console.error('Archive sweep failed:', error);
+    }
+  }
+
+  // Close split parents whose parts have all merged, so nothing waits on them forever.
+  private async sweepSplits(): Promise<void> {
+    const splits = this.options.splits;
+    if (!splits) return;
+    try {
+      for (const number of await closeFinishedParents(this.options.github, splits)) console.log(`Closed split parent #${number}`);
+    } catch (error) {
+      console.error('Split sweep failed:', error);
     }
   }
 

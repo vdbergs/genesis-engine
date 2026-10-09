@@ -29,6 +29,7 @@ import { openLedger } from '../savings/ledger.js';
 import { ConsoleNotifier, type Notifier } from '../notify/index.js';
 import { isDraining } from './drain.js';
 import { RunLoop, type CanStartNewIssueFn, type IsClaudePausedFn, FakeIssueRunner, type IssueRunner } from './loop.js';
+import { SplitStore } from '../runner/splits.js';
 import { chooseWorker, createRealIssueRunner, RoutingProvider } from './realRunner.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../approvals/index.js';
 import { TokenLedger } from '../caps/token-ledger.js';
@@ -277,6 +278,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   const activity = new Map<number, number>();
   // Painterly and final-art work waits for the greybox sign-off, then runs one at a time.
   const greybox = new GreyboxSignoffStore({ stateDir });
+  const splits = new SplitStore(stateDir);
   const greyboxGate: ((issue: GitHubIssue) => boolean) | undefined = board
     ? greyboxIssueFilter(board, (): Array<{ issue: number }> => runLoop.inFlight(), greybox)
     : undefined;
@@ -297,6 +299,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             shouldPause: isClaudePaused,
             eventLog,
             activity,
+            splits,
             savePlannedFiles: board ? (number, paths) => board.setPlannedFiles(number, paths) : undefined,
             staff,
             reviews: board ? new ReviewStore({ board, dir: join(stateDir, 'reviews') }) : undefined,
@@ -307,6 +310,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             shadowDbPath: options.shadowDbPath,
           })
         : new FakeIssueRunner('success')),
+    splits,
     canStartNewIssue,
     isClaudePaused,
     isDraining: draining,
