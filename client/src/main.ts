@@ -39,6 +39,7 @@ import { BOUNDS_MARGIN, fitBounds, fitHq } from './world/camera-fit';
 import { isPhoneLayout } from './hud/phone';
 import { warehouseCrateIds } from './world/flights';
 import { parseStyle } from './world/assets';
+import { fogRange, viewReach } from './render/fog';
 import { greyboxMaterials } from './world/greybox/palette';
 
 /** Frame and scene stats read by QA's Playwright checks. */
@@ -77,6 +78,8 @@ export interface GenesisStats {
   readonly town: { labels: string[]; roads: number };
   /** Check bays drawn in the town, how many hold a check, and the queue outside, for QA. */
   readonly checks: { bays: number; occupied: number; queue: number };
+  /** Fog distances, ground disc radius, camera far plane and camera distance, QA. */
+  readonly view: { fogNear: number; fogFar: number; groundRadius: number; cameraFar: number; distance: number };
   /** Feed a world event through the store, for QA (a fixture flight, say). */
   applyEvent(event: WorldEvent): void;
 }
@@ -94,8 +97,7 @@ const GROUND = 0x9fae84;
 const SUN = 0xfff1d6;
 const PAD = 0xd8cfb8;
 
-// The ground disc runs well past the fog so its edge is never visible.
-const GROUND_RADIUS = 600;
+// The ground disc is a unit circle scaled to run well past the furthest fog (see viewReach).
 
 const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="world-canvas"]');
 if (!canvas) throw new Error('world canvas missing from index.html');
@@ -121,7 +123,7 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 90, 260);
+scene.fog = new THREE.Fog(SKY, 90, 260); // distances follow the camera, see updateFog
 
 const camera = new THREE.PerspectiveCamera(45, 1, 0.5, 1000);
 camera.position.set(40, 32, 40);
@@ -150,11 +152,12 @@ sun.shadow.camera.far = 250;
 scene.add(sun);
 
 const ground = new THREE.Mesh(
-  new THREE.CircleGeometry(GROUND_RADIUS, 64),
+  new THREE.CircleGeometry(1, 64),
   greybox ? greyboxMaterials.ground : createPainterlyMaterial(GROUND),
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
+ground.scale.setScalar(viewReach(180).groundRadius);
 scene.add(ground);
 
 // Low plinth marking where HQ will stand; gives the orbit a reference point.
@@ -237,7 +240,9 @@ function frameTown(): void {
   }
   // A big town must still fit: let the owner zoom out a bit past the framing, and see that far.
   controls.maxDistance = Math.max(180, fitted * 1.5);
-  camera.far = Math.max(1000, controls.maxDistance * 2);
+  const reach = viewReach(controls.maxDistance);
+  camera.far = reach.cameraFar;
+  ground.scale.setScalar(reach.groundRadius);
   // The phone starts close on HQ; the owner can still zoom out to the whole town.
   const hq = worldManager.hqCentre;
   if (bounds && hq && isPhoneLayout()) ({ target, distance: fitted } = fitHq(hq, camera.fov, camera.aspect, HOME_DIRECTION));
@@ -414,6 +419,16 @@ const genesis: GenesisStats = {
     const { occupied, queue } = worldManager.checkBays;
     return { bays, occupied, queue: queue.length };
   },
+  get view() {
+    const fog = scene.fog as THREE.Fog;
+    return {
+      fogNear: fog.near,
+      fogFar: fog.far,
+      groundRadius: ground.scale.x,
+      cameraFar: camera.far,
+      distance: camera.position.distanceTo(controls.target),
+    };
+  },
   get hq() {
     const { hq } = worldManager;
     return {
@@ -429,6 +444,13 @@ resize();
 if (framed) frameTown();
 applyQuality();
 
+// The fog tracks the camera's distance from its target, so the town in view is always clear.
+function updateFog(): void {
+  const fog = scene.fog as THREE.Fog;
+  ({ near: fog.near, far: fog.far } = fogRange(camera.position.distanceTo(controls.target)));
+}
+updateFog();
+
 let lastTourFrame: number | null = null;
 function frame(now: number): void {
   if (worldData.tour) {
@@ -437,6 +459,7 @@ function frame(now: number): void {
     lastTourFrame = now;
   }
   controls.update();
+  updateFog();
   worldManager.update(now);
   effects.render();
   Object.assign(genesis, frameStats.tick(now), {
