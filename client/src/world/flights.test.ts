@@ -2,7 +2,83 @@ import { describe, expect, it } from 'vitest';
 import { busySnapshot } from '@world/fixtures';
 import { distanceToFootprint, footprintsOverlap, planTown } from './town';
 import { placeFactories } from './layout';
-import { AWAY_MS, CRATE_CAP, FlightDirector, TAKEOFF_MS, TAXI_MS, countdownSeconds, crateCount, formatClock } from './flights';
+import {
+  AWAY_MS,
+  CRATE_CAP,
+  FlightDirector,
+  TAKEOFF_MS,
+  TAXI_MS,
+  countdownSeconds,
+  crateCount,
+  formatClock,
+  warehouseCrateIds,
+} from './flights';
+import type { BoardCard, BoardData, BoardFlight } from '../data/board-api';
+
+type FlownFlight = Extract<BoardFlight, { kind: 'flight' }>;
+const card = (number: number): BoardCard => ({ number, title: `t${number}`, labels: [], column: 'shipped', updatedAt: 0, source: 'owner' });
+const flight = (id: number, status: FlownFlight['status'], items: number[]): FlownFlight => ({
+  kind: 'flight',
+  id,
+  status,
+  items,
+  finishedAt: null,
+  message: '',
+});
+const boardOf = (shipped: number[], flights: BoardFlight[]): Pick<BoardData, 'columns' | 'flights'> => ({
+  columns: [{ id: 'shipped', title: 'Shipped', items: shipped.map(card) }],
+  flights,
+});
+
+describe('warehouse crates from the board', () => {
+  it('3 Shipped with 1 already flown leaves the 2 unflown ids', () => {
+    expect(warehouseCrateIds(boardOf([3, 1, 2], [flight(1, 'shipped', [2])]))).toEqual([1, 3]);
+  });
+
+  it('boarding, grounded and skipped flights do not take crates away', () => {
+    const flights: BoardFlight[] = [flight(1, 'boarding', [1]), flight(2, 'grounded', [2]), { kind: 'skipped', count: 3 }];
+    expect(warehouseCrateIds(boardOf([1, 2, 3], flights))).toEqual([1, 2, 3]);
+    expect(warehouseCrateIds(boardOf([], []))).toEqual([]);
+  });
+
+  it('a cold start builds the same crates as replaying the history', () => {
+    const board = boardOf([4, 5, 6], [flight(1, 'shipped', [1, 2, 3])]);
+    const cold = new FlightDirector();
+    cold.setCrates(warehouseCrateIds(board));
+
+    // The history: tickets 1-3 ship one by one and fly, then 4-6 ship and wait.
+    const replay = new FlightDirector();
+    for (const f of board.flights) {
+      if (f.kind !== 'flight') continue;
+      replay.setWarehouse(f.items.length);
+      if (f.status === 'shipped') replay.handleFlight('shipped', 0, f.items.length);
+      replay.setWarehouse(0);
+    }
+    replay.setWarehouse(3);
+
+    const now = 1_000_000;
+    // The flight restarted the replay's countdown; the crates are what must agree.
+    expect({ ...replay.view(now), countdown: null }).toEqual({ ...cold.view(now), countdown: null });
+    expect(cold.crateTickets).toEqual([4, 5, 6]);
+  });
+
+  it('a stale crate set is corrected by the next snapshot', () => {
+    const d = new FlightDirector();
+    d.setCrates([9, 10, 11, 12]);
+    d.setCrates(warehouseCrateIds(boardOf([1, 2], [])));
+    expect(d.view(0).crates).toBe(2);
+    expect(d.crateTickets).toEqual([1, 2]);
+  });
+
+  it('a stale set past the cap loses its overflow sign on the next snapshot', () => {
+    const d = new FlightDirector();
+    d.setCrates(Array.from({ length: CRATE_CAP + 4 }, (_, i) => 100 + i));
+    expect(d.view(0)).toMatchObject({ crates: CRATE_CAP, overflow: 4 });
+    d.setCrates(warehouseCrateIds(boardOf([], [])));
+    expect(d.view(0)).toMatchObject({ crates: 0, overflow: 0 });
+    expect(d.crateTickets).toEqual([]);
+  });
+});
 
 describe('crate count', () => {
   it('follows the warehouse count up to the cap, the rest goes on the sign', () => {
@@ -79,6 +155,16 @@ describe('flights', () => {
     expect(d.view(1000 + TAXI_MS / 2)).toMatchObject({ phase: 'taxi', crates: 5, planeCrates: 3 });
     d.setWarehouse(2);
     expect(d.view(1000 + TAXI_MS / 2)).toMatchObject({ crates: 2, planeCrates: 3 });
+  });
+
+  it('once the board sets the crates, a shipped flight takes its cargo out of them, oldest first', () => {
+    const d = new FlightDirector();
+    d.setCrates([7, 3, 5]);
+    d.handleFlight('shipped', 1000, 2);
+    expect(d.view(1000 + TAXI_MS / 2)).toMatchObject({ phase: 'taxi', crates: 1, planeCrates: 2 });
+    expect(d.crateTickets).toEqual([7]);
+    d.handleFlight('grounded', 2000, 1);
+    expect(d.crateTickets).toEqual([7]);
   });
 
   it('a grounded flight keeps the plane and shows the sign until the next flight', () => {

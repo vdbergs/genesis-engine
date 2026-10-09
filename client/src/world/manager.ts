@@ -228,6 +228,11 @@ export class WorldManager extends EventTarget {
     this.flights.setWarehouse(count);
   }
 
+  /** The tickets the board has Shipped and not yet flown: one crate each. */
+  setWarehouseCrates(ids: readonly number[]): void {
+    this.flights.setCrates(ids);
+  }
+
   /** When the next flight leaves (epoch ms) and how many shipped tickets it carries. */
   setNextFlight(nextDeparture: number | null, pendingCrates: number): void {
     this.flights.setNextDeparture(nextDeparture);

@@ -2,6 +2,7 @@
  * The warehouse and the plane, as pure state: how many crates stand in the warehouse and on the
  * plane, and where the plane is along its strip while it taxis and takes off. No three.js in here.
  */
+import type { BoardData } from '../data/board-api';
 
 /** Crates drawn in the warehouse (and on the plane); a number sign carries the rest. */
 export const CRATE_CAP = 12;
@@ -14,6 +15,19 @@ export const AWAY_MS = 3000;
 export function crateCount(count: number): { crates: number; overflow: number } {
   const n = Math.max(0, Math.floor(count));
   return { crates: Math.min(n, CRATE_CAP), overflow: Math.max(0, n - CRATE_CAP) };
+}
+
+/**
+ * The tickets standing in the warehouse: those in the Shipped column that no departed flight
+ * carried. Sorted, so the same board always gives the same crates.
+ */
+export function warehouseCrateIds(board: Pick<BoardData, 'columns' | 'flights'>): number[] {
+  const flown = new Set<number>();
+  for (const flight of board.flights) {
+    if (flight.kind === 'flight' && flight.status === 'shipped') for (const n of flight.items) flown.add(n);
+  }
+  const shipped = board.columns.find((c) => c.id === 'shipped')?.items ?? [];
+  return [...new Set(shipped.map((c) => c.number))].filter((n) => !flown.has(n)).sort((a, b) => a - b);
 }
 
 /** The 30-minute rhythm: a flight (or a skipped one) is followed by the next after this long. */
@@ -95,18 +109,42 @@ export class FlightDirector {
     this.nextAt = epochMs + intervalMs;
   }
 
-  /** The warehouse count from the snapshot. */
+  private crateIds = new Set<number>();
+  /** True once the board's crates rule; false while the snapshot's count stands in. */
+  private fromBoard = false;
+
+  /** The warehouse count from the snapshot; it carries no ticket ids, so it drops the id set. */
   setWarehouse(count: number): void {
+    this.crateIds.clear();
+    this.fromBoard = false;
     this.warehouse = Math.max(0, Math.floor(count));
+  }
+
+  /** The tickets the board says are in the warehouse. Replaces whatever stood there before. */
+  setCrates(ids: readonly number[]): void {
+    this.crateIds = new Set(ids);
+    this.fromBoard = true;
+    this.warehouse = this.crateIds.size;
+  }
+
+  /** The ticket ids behind the crates, when the board has told us (sorted). */
+  get crateTickets(): number[] {
+    return [...this.crateIds].sort((a, b) => a - b);
   }
 
   /**
    * A flight event: shipped loads the plane with the flight's `items` and sends it off, grounded
-   * keeps it on the strip. The warehouse count comes only from `setWarehouse` (the store's).
+   * keeps it on the strip. The snapshot's count comes from `setWarehouse` (the store's); once the
+   * board's crates rule, the flight takes its cargo out of them, oldest tickets first, until the
+   * next board read.
    */
   handleFlight(status: 'shipped' | 'grounded' | 'skipped', nowMs: number, items: number, epochMs: number = Date.now()): void {
     this.restartCountdown(epochMs);
     if (status === 'shipped') {
+      if (this.fromBoard) {
+        this.crateIds = new Set(this.crateTickets.slice(Math.max(0, Math.floor(items))));
+        this.warehouse = this.crateIds.size;
+      }
       this.planeCrates = crateCount(items).crates;
       this.grounded = false;
       this.startedAt = nowMs;

@@ -33,6 +33,7 @@ import {
 import { createTestScene, disposeTestScene } from './render/test-scene';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
 import { WorldManager } from './world/manager';
+import { warehouseCrateIds } from './world/flights';
 import { parseStyle } from './world/assets';
 import { greyboxMaterials } from './world/greybox/palette';
 
@@ -237,9 +238,11 @@ const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().u
 const syncProxy = (): void => {
   const { proxyHealthy, warehouse, nextDeparture, pendingCrates } = worldData.store.getState();
   worldManager.setProxyHealthy(proxyHealthy);
-  worldManager.setWarehouse(warehouse);
+  // Until the board has loaded, the snapshot's count stands in; after that the board's crates rule.
+  if (!boardLoaded) worldManager.setWarehouse(warehouse);
   worldManager.setNextFlight(nextDeparture, pendingCrates);
 };
+let boardLoaded = false;
 // A usage_alert that arrives live rings the CEO's phone; alerts in a snapshot are history.
 let lastAlertAt = -Infinity;
 const ringOnAlert = (): void => {
@@ -272,10 +275,17 @@ const unsubscribeWorld = [
 // Re-read it every few seconds and soon after a live event (a pick, a verdict) moves a card.
 const syncBoard = (): void => {
   worldData.board.board().then(
-    (board) => worldManager.setBoard(board),
+    (board) => {
+      worldManager.setBoard(board);
+      boardLoaded = true;
+      // A board read can predate the flight that is taking off; the crates are on the plane then.
+      if (worldManager.flight.phase === 'parked') worldManager.setWarehouseCrates(warehouseCrateIds(board));
+    },
     () => {},
   );
 };
+// Every live snapshot (a reconnect included) reconciles the crates with the board.
+unsubscribeWorld.push(worldData.store.subscribe('hq', syncBoard));
 const boardTimer = setInterval(syncBoard, 5000);
 let worldBoardNudge: ReturnType<typeof setTimeout> | null = null;
 unsubscribeWorld.push(

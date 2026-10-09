@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { busySnapshot, limitReachedSnapshot } from '@world/fixtures';
-import type { Factory, Usage } from '@world/types';
+import type { Factory, Usage, WorldEvent } from '@world/types';
 import { WorldManager, type SelectDetail } from './manager';
 import { FactoryMesh, gaugeAngle, HIGHLIGHT, HQMesh, plateScale } from './meshes';
 import { nameplateLook, needsYouPulse } from './nameplate';
@@ -11,6 +11,7 @@ import { WorldStore } from '../data/store';
 import type { AgentFigure } from './figures';
 import { roadLength } from './roads';
 import { isVisitor } from './visits';
+import { warehouseCrateIds } from './flights';
 import { figureSpot, pressSpot, REVIEW_PRESS_POS } from './visuals';
 
 /** A canvas stand-in for Node: records the text drawn on it. */
@@ -581,6 +582,65 @@ describe('World with the busy fixture', () => {
     expect(figure.group.position.x).toBeCloseTo(rest.x, 1);
     expect(figure.group.position.z).toBeCloseTo(rest.z, 1);
     expect(figure.group.position.distanceTo(start)).toBeGreaterThan(1);
+  });
+});
+
+describe('warehouse crates from the board', () => {
+  const T = 1_000_000;
+  const board = {
+    columns: [
+      {
+        id: 'shipped' as const,
+        title: 'Shipped',
+        items: [4, 5, 6].map((number) => ({ number, title: `t${number}`, labels: [], column: 'shipped' as const, updatedAt: 0, source: 'owner' })),
+      },
+    ],
+    flights: [{ kind: 'flight' as const, id: 1, status: 'shipped' as const, items: [1, 2, 3], finishedAt: T, message: '' }],
+  };
+  const crates = (world: WorldManager) => {
+    const { phase, crates, overflow, planeCrates, planeVisible } = world.flight;
+    return { phase, crates, overflow, planeCrates, planeVisible };
+  };
+
+  it('a cold start builds the same crates as replaying the full event history', () => {
+    // The history, as main.ts feeds it before the board loads: 1-3 merge and fly, then 4-6 merge.
+    const store = new WorldStore();
+    store.applySnapshot({ ...busySnapshot, generatedAt: 0, hq: { ...busySnapshot.hq, warehouse: 0 } });
+    const merged = (issue: number, at: number): WorldEvent => ({ kind: 'issue_finished', factory: busy.id, issue, timestamp: at });
+    const history: WorldEvent[] = [
+      merged(1, T + 1),
+      merged(2, T + 2),
+      merged(3, T + 3),
+      { kind: 'flight', factory: busy.id, flight: 1, status: 'shipped', items: 3, timestamp: T + 4 },
+      merged(4, T + 5),
+      merged(5, T + 6),
+      merged(6, T + 7),
+    ];
+    const replay = setup().world;
+    for (const [i, e] of history.entries()) {
+      store.applyEvent(e);
+      replay.setWarehouse(store.getState().warehouse);
+      if (e.kind === 'flight') replay.handleEvent(e, i * 100);
+    }
+
+    const cold = setup().world;
+    cold.setWarehouseCrates(warehouseCrateIds(board));
+
+    const later = 60_000;
+    replay.update(later);
+    cold.update(later);
+    expect(crates(replay)).toEqual(crates(cold));
+    expect(crates(cold)).toMatchObject({ phase: 'parked', crates: 3, planeCrates: 0 });
+  });
+
+  it('a stale crate set is corrected to the board-derived set on the next snapshot', () => {
+    const { world } = setup();
+    world.setWarehouseCrates([9, 10, 11, 12, 13]);
+    world.update(0);
+    expect(world.flight.crates).toBe(5);
+    world.setWarehouseCrates(warehouseCrateIds(board));
+    world.update(10);
+    expect(world.flight).toMatchObject({ crates: 3, overflow: 0 });
   });
 });
 
