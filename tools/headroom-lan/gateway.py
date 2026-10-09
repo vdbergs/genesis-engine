@@ -4,7 +4,8 @@ Headroom, cubefarm and the Genesis view only listen on 127.0.0.1 and have no log
 binding them to the network, this gateway:
 
 - listens on the LAN and accepts only private-range clients
-- requires a password (HTTP Basic auth)
+- requires a password: a login page that sets a long-lived session cookie (so a phone's
+  home-screen web app stays signed in and Keychain can fill the form), or HTTP Basic auth
 - forwards an allowlist of paths to the app on 127.0.0.1, so the app's own
   loopback-only rules still hold
 
@@ -24,9 +25,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hashlib
 import hmac
+import html
 import ipaddress
 import secrets
+import time
+from string import Template
+from urllib.parse import parse_qs, quote
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +40,12 @@ import aiohttp
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
+
+# The gateway's own pages; never forwarded to the app.
+LOGIN_PATH = "/__gateway/login"
+LOGOUT_PATH = "/__gateway/logout"
+SESSION_COOKIE = "gateway_session"
+DEFAULT_SESSION_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -129,23 +141,135 @@ def is_private_client(addr: str | None) -> bool:
     return ip.is_private or ip.is_loopback
 
 
-def make_app(profile: Profile, password: str) -> web.Application:
+def session_key(profile: Profile, password: str) -> bytes:
+    """Signs session cookies. Derived from the password, so changing it signs everyone out."""
+    return hashlib.sha256(f"gateway-session:{profile.user}:{password}".encode()).digest()
+
+
+def make_session(key: bytes, expires_at: int) -> str:
+    sig = hmac.new(key, str(expires_at).encode(), hashlib.sha256).hexdigest()
+    return f"{expires_at}.{sig}"
+
+
+def session_valid(key: bytes, value: str, now: float) -> bool:
+    expires, _, sig = value.partition(".")
+    if not expires.isdigit() or not sig:
+        return False
+    good = hmac.new(key, expires.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig.encode(), good.encode()) and int(expires) > now
+
+
+def safe_next(target: str | None) -> str:
+    """Only a path on this gateway: no other host, no scheme."""
+    if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
+        return "/"
+    return target
+
+
+LOGIN_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>$title sign in</title>
+<style>
+  body { font: 17px -apple-system, system-ui, sans-serif; background: #15181d; color: #e8e8e8;
+         display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 16px; box-sizing: border-box; }
+  form { width: 100%; max-width: 340px; display: grid; gap: 12px; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  label { display: grid; gap: 4px; font-size: 14px; color: #b8bcc4; }
+  input { font-size: 17px; padding: 12px; border-radius: 10px; border: 1px solid #3a3f48; background: #20242b; color: inherit; }
+  button { font-size: 17px; padding: 12px; border-radius: 10px; border: 0; background: #3b82f6; color: white; }
+  .err { color: #f87171; margin: 0; }
+  .note { font-size: 13px; color: #8a8f98; margin: 0; }
+</style></head>
+<body><form method="post" action="$action">
+  <h1>$title</h1>
+  $error
+  <input type="hidden" name="next" value="$next">
+  <label>User <input name="username" autocomplete="username" autocapitalize="none" value="$user" required></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" autofocus required></label>
+  <button type="submit">Sign in</button>
+  <p class="note">This device stays signed in for $days days.</p>
+</form></body></html>"""
+
+
+def login_page(profile: Profile, next_path: str, failed: bool, days: int) -> str:
+    return Template(LOGIN_HTML).substitute(
+        title=html.escape(profile.user.capitalize()),
+        action=LOGIN_PATH,
+        error='<p class="err">That password is not right.</p>' if failed else "",
+        next=html.escape(next_path),
+        user=html.escape(profile.user),
+        days=days,
+    )
+
+
+def make_app(profile: Profile, password: str, session_days: int = DEFAULT_SESSION_DAYS) -> web.Application:
     expected = base64.b64encode(f"{profile.user}:{password}".encode()).decode()
+    key = session_key(profile, password)
+    max_age = session_days * 24 * 3600
+
+    def signed_in(request: web.Request) -> bool:
+        cookie = request.cookies.get(SESSION_COOKIE, "")
+        if cookie and session_valid(key, cookie, time.time()):
+            return True
+        header = request.headers.get("Authorization", "")
+        supplied = header[6:] if header.startswith("Basic ") else ""
+        return bool(supplied) and hmac.compare_digest(supplied.encode(), expected.encode())
+
+    def page(next_path: str, failed: bool, status: int = 200) -> web.Response:
+        return web.Response(
+            status=status,
+            text=login_page(profile, next_path, failed, session_days),
+            content_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def login(request: web.Request) -> web.StreamResponse:
+        if request.method != "POST":
+            return page(safe_next(request.query.get("next")), False)
+        form = parse_qs((await request.read()).decode("utf-8", "replace"))
+        next_path = safe_next((form.get("next") or ["/"])[0])
+        user = (form.get("username") or [""])[0].strip()
+        supplied = (form.get("password") or [""])[0]
+        user_ok = hmac.compare_digest(user.encode(), profile.user.encode())
+        password_ok = hmac.compare_digest(supplied.encode(), password.encode())
+        if not (user_ok and password_ok):
+            await asyncio.sleep(1)  # slow down password guessing
+            return page(next_path, True, status=401)
+        response = web.HTTPFound(next_path)
+        response.set_cookie(
+            SESSION_COOKIE,
+            make_session(key, int(time.time()) + max_age),
+            max_age=max_age,
+            httponly=True,
+            samesite="Lax",
+            path="/",
+        )
+        raise response
+
+    async def logout(request: web.Request) -> web.StreamResponse:
+        response = web.HTTPFound(LOGIN_PATH)
+        response.del_cookie(SESSION_COOKIE, path="/")
+        raise response
 
     @web.middleware
     async def guard(request: web.Request, handler):
         if not is_private_client(request.remote):
             return web.Response(status=403, text="Forbidden")
-        header = request.headers.get("Authorization", "")
-        supplied = header[6:] if header.startswith("Basic ") else ""
-        if not hmac.compare_digest(supplied.encode(), expected.encode()):
-            await asyncio.sleep(1)  # slow down password guessing
-            return web.Response(
-                status=401,
-                text="Password required",
-                headers={"WWW-Authenticate": f'Basic realm="{profile.user}"'},
-            )
-        return await handler(request)
+        if request.path == LOGIN_PATH:
+            return await login(request)
+        if request.path == LOGOUT_PATH:
+            return await logout(request)
+        if signed_in(request):
+            return await handler(request)
+        if request.headers.get("Authorization", "").startswith("Basic "):
+            await asyncio.sleep(1)  # a wrong Basic password: slow down guessing
+        # A page load goes to the login page. Anything else (API calls, the live event stream)
+        # gets a plain 401, without the Basic header that makes a browser pop up its own dialog.
+        if request.method == "GET" and "text/html" in request.headers.get("Accept", ""):
+            raise web.HTTPFound(f"{LOGIN_PATH}?next={quote(request.rel_url.path_qs, safe='/?=&')}")
+        return web.Response(status=401, text="Sign in first")
 
     async def relay_websocket(request: web.Request) -> web.StreamResponse:
         session: ClientSession = request.app["session"]
@@ -225,6 +349,10 @@ def main() -> None:
     parser.add_argument("--profile", choices=sorted(PROFILES), default="headroom")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, help="override the profile's LAN port")
+    parser.add_argument(
+        "--session-days", type=int, default=DEFAULT_SESSION_DAYS,
+        help=f"how long a sign-in lasts (default {DEFAULT_SESSION_DAYS} days)",
+    )
     args = parser.parse_args()
 
     profile = PROFILES[args.profile]
@@ -232,7 +360,8 @@ def main() -> None:
     password = load_password(profile.password_file)
     print(f"{args.profile} LAN gateway on http://{args.host}:{port}{profile.landing}")
     print(f"User: {profile.user}   Password: in {profile.password_file}")
-    web.run_app(make_app(profile, password), host=args.host, port=port, print=None)
+    print(f"Sign-ins last {args.session_days} days (sign out at {LOGOUT_PATH})")
+    web.run_app(make_app(profile, password, args.session_days), host=args.host, port=port, print=None)
 
 
 if __name__ == "__main__":
