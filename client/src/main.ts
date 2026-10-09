@@ -248,8 +248,14 @@ const syncFactories = (): void => {
   }
 };
 const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().usage);
+let binRestored = false;
 const syncProxy = (): void => {
-  const { proxyHealthy, warehouse, nextDeparture, pendingCrates } = worldData.store.getState();
+  const { proxyHealthy, warehouse, nextDeparture, pendingCrates, recyclingBin } = worldData.store.getState();
+  // The bin's count comes with the first snapshot; later live rejections add to it.
+  if (!binRestored && recyclingBin !== undefined) {
+    binRestored = true;
+    worldManager.restoreRecyclingBin(recyclingBin);
+  }
   worldManager.setProxyHealthy(proxyHealthy);
   syncGate();
   // Until the board has loaded, the snapshot's count stands in; after that the board's crates rule.
@@ -274,7 +280,9 @@ const sendCrew = (): void => {
     (e) =>
       ((e.kind === 'compact' || e.kind === 'clear' || e.kind === 'flight') && e.timestamp > after) ||
       // A check's queue, start and end can share a millisecond; the bays ignore a repeat of one they saw.
-      (e.kind === 'check_slot' && e.timestamp >= after),
+      (e.kind === 'check_slot' && e.timestamp >= after) ||
+      // A rejection in the snapshot is already in the restored bin count; only newer ones send a figure.
+      (e.kind === 'proposal_rejected' && e.timestamp > after),
   );
   for (const e of fresh.reverse()) {
     lastCrewEventAt = Math.max(lastCrewEventAt, e.timestamp);

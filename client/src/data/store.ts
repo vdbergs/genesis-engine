@@ -19,6 +19,8 @@ export interface WorldState {
   /** Shipped, unflown tickets the next flight carries. */
   pendingCrates: number;
   nextDeparture: number | null;
+  /** Rejected proposals in the recycling yard bin as of the snapshot; undefined when the server does not say. */
+  recyclingBin?: number;
   /** Set while Genesis drains for a restart: tickets still finishing, no new work. */
   draining: { tickets: number } | null;
   /** Changes merged to main since the running build started, waiting to go live. */
@@ -275,6 +277,7 @@ export class WorldStore {
       warehouse: snapshot.hq.warehouse ?? 0,
       pendingCrates: snapshot.hq.pendingCrates ?? 0,
       nextDeparture: snapshot.hq.nextDeparture ?? null,
+      ...(snapshot.hq.recyclingBin !== undefined ? { recyclingBin: snapshot.hq.recyclingBin } : {}),
       draining: snapshot.hq.draining ?? null,
       pendingChanges: snapshot.hq.pendingChanges ?? null,
       replay: snapshot.hq.replay ?? null,
@@ -308,6 +311,7 @@ export class WorldStore {
       warehouse: snapshot.hq.warehouse ?? 0,
       pendingCrates: snapshot.hq.pendingCrates ?? 0,
       nextDeparture: snapshot.hq.nextDeparture ?? null,
+      ...(snapshot.hq.recyclingBin !== undefined ? { recyclingBin: snapshot.hq.recyclingBin } : {}),
       draining: keep(prev.draining, snapshot.hq.draining ?? null),
       pendingChanges: keep(prev.pendingChanges, snapshot.hq.pendingChanges ?? null),
       usage: keep(prev.usage, snapshot.hq.usage),
@@ -321,6 +325,7 @@ export class WorldStore {
       next.warehouse === prev.warehouse &&
       next.pendingCrates === prev.pendingCrates &&
       next.nextDeparture === prev.nextDeparture &&
+      next.recyclingBin === prev.recyclingBin &&
       next.draining === prev.draining &&
       next.pendingChanges === prev.pendingChanges &&
       next.usage === prev.usage &&
@@ -371,6 +376,7 @@ export class WorldStore {
             prev.warehouse !== next.warehouse ||
             prev.pendingCrates !== next.pendingCrates ||
             prev.nextDeparture !== next.nextDeparture ||
+            prev.recyclingBin !== next.recyclingBin ||
             prev.draining !== next.draining ||
             prev.pendingChanges !== next.pendingChanges ||
             prev.gateClosed !== next.gateClosed ||

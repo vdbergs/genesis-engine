@@ -769,6 +769,10 @@ describe('handleCommand', () => {
       expect(result.ok).toBe(true);
       const stored = proposalStore.get(proposalId);
       expect(stored?.status).toBe('rejected');
+      // One event, recorded, so the recycling yard can show it.
+      const rejected = eventLog.getAll().filter((e) => e.kind === 'proposal_rejected');
+      expect(rejected).toEqual([{ kind: 'proposal_rejected', proposalId, title: 'Add feature X', timestamp: expect.any(Number) }]);
+      if (result.ok) expect(result.events.filter((e) => e.kind === 'proposal_rejected')).toHaveLength(1);
     });
 
     it('returns error when proposal not found', async () => {
@@ -795,6 +799,7 @@ describe('handleCommand', () => {
           reason: 'proposal_not_found',
         });
       }
+      expect(eventLog.getAll().filter((e) => e.kind === 'proposal_rejected')).toEqual([]);
     });
   });
 });

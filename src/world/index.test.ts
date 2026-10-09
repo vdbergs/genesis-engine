@@ -57,6 +57,13 @@ describe('World snapshot', () => {
       expect(snapshot.hq.proxyHealthy).toBe(true);
       expect(snapshot.factories).toBeInstanceOf(Array);
       expect(snapshot.events).toBeInstanceOf(Array);
+      expect(snapshot.hq.recyclingBin).toBeUndefined();
+    });
+
+    it('sends how many rejected proposals sit in the recycling bin: the total modulo 5', () => {
+      const base = { raiseOptions: [], factoryStore: { factories: {} } as unknown as FactoryStoreState, usageLimits: { weeklyLimit: 0.5, weeklyAlertsSentThisWeek: [], pendingAlertBeforeRaisedLimit: false, factoryOpen: true, closedReason: null, lastWeeklyResetsAtMs: 1 } as UsageLimitsState, escalation: [], queuedIssues: [], activeIssues: [], eventLog: [], factoryTiers: {}, headroomTokensSavedToday: 0, proxyHealthy: true, nowMs: 1 };
+      expect(buildSnapshot({ ...base, rejectedProposals: 7 }).hq.recyclingBin).toBe(2);
+      expect(buildSnapshot({ ...base, rejectedProposals: 5 }).hq.recyclingBin).toBe(0);
     });
 
     it('puts summaries from the summariser on the matching agents', () => {
@@ -320,6 +327,15 @@ describe('World snapshot', () => {
         phase: 'ended',
         id: 4,
         timestamp: 6,
+      });
+    });
+
+    it('maps a rejected proposal', () => {
+      expect(mapEventToWorldEvent({ kind: 'proposal_rejected', proposalId: 'p1', title: 'T', timestamp: 4 })).toEqual({
+        kind: 'proposal_rejected',
+        proposalId: 'p1',
+        title: 'T',
+        timestamp: 4,
       });
     });
 

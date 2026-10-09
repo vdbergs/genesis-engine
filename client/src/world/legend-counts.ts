@@ -50,6 +50,7 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'review-office': 1,
     'qa-lab': 1,
     archive: 1,
+    'recycling-yard': 1,
     'review-crate': sum(factories.map((f) => Math.min(f.dockQueue.length, MAX_CRATES))),
     'marker.needs-you': factories.filter((f) => f.nameplate === 'needs-you').length,
     // The reason labels are sprites inside the marker mesh, not tagged pieces.

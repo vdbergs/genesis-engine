@@ -54,6 +54,7 @@ describe('legendCounts', () => {
       'laya-desk': 1,
       'laya-desk.local': 1,
       'laya-desk.fallback': 1,
+      'recycling-yard': 1,
       'marker.held': 1,
       'marker.headroom-down': 0,
     });

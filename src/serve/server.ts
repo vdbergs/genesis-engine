@@ -442,6 +442,7 @@ export class GenesisServer {
       needsYouIssues: live?.needsYouIssues,
       issueTitles: live?.issueTitles,
       eventLog: this.deps.eventLog.getAll(),
+      ...(this.deps.proposalStore ? { rejectedProposals: this.deps.proposalStore.rejectedCount() } : {}),
       factoryTiers,
       headroomTokensSavedToday: live?.headroomTokensSavedToday ?? 0,
       proxyHealthy: live?.proxyHealthy ?? true,

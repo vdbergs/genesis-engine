@@ -16,7 +16,7 @@ import { FactoryStore } from '../factory/store.js';
 import { EventLog } from '../events/index.js';
 import type { LadderConfig } from '../escalation/ladder.js';
 import { testConfig } from '../config/test-config.js';
-import { ProposalStore } from '../ceo/index.js';
+import { ProposalStore, rejectProposal } from '../ceo/index.js';
 import { FakeGitHub } from '../github/fake.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../approvals/index.js';
 
@@ -353,6 +353,21 @@ describe('GenesisServer', () => {
       };
       expect(snap.autoFiled).toEqual([expect.objectContaining({ id: today.id, title: 'Add parser tests', issue: 7 })]);
       expect(snap.proposals.map((p) => p.id)).toEqual([waiting.id]);
+    });
+
+    it.each([
+      [0, 0],
+      [5, 0],
+      [7, 2],
+    ])('after a restart with %i rejected proposals the recycling bin holds %i', async (rejected, bin) => {
+      const before = new ProposalStore({ stateDir: tempDir });
+      const base = { why: 'W', build: ['a'], acceptance: ['t'], ownerChecks: [], dependsOn: [], labels: [] };
+      const stored = before.add(Array.from({ length: rejected }, (_, i) => ({ ...base, title: `Idea ${i}` })));
+      for (const p of stored) rejectProposal(before, p.id);
+      server = new GenesisServer(config, { ...deps, github: new FakeGitHub(), proposalStore: new ProposalStore({ stateDir: tempDir }) });
+      await server.start();
+      const snap = await (await fetch(`http://127.0.0.1:${port}/api/snapshot`)).json() as { hq: { recyclingBin?: number } };
+      expect(snap.hq.recyclingBin).toBe(bin);
     });
 
     it('returns an error result, not a 500, for an unknown id', async () => {

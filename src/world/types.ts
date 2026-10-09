@@ -205,8 +205,16 @@ export type WorldEvent =
       timestamp: number;
     }
   | { kind: 'check_slot'; phase: 'queued' | 'started' | 'ended'; id: number; ticket?: number; timestamp: number }
+  | { kind: 'proposal_rejected'; proposalId: string; title: string; timestamp: number }
   | { kind: 'laya_decision'; factory: string; issue: number; role: 'routing' | 'pass_fail' | 'triage'; fallback: boolean; timestamp: number }
   | { kind: 'audit'; factory: string; phase: 'started' | 'report_written' | 'handed_to_ceo'; report?: string; proposals?: number; timestamp: number };
+
+/**
+ * Rejections the recycling yard bin holds before the dumpster truck empties it.
+ * The truck always empties exactly this many, so after a restart the bin holds
+ * `rejected % RECYCLING_BIN_CAPACITY`; a truck still on its way at shutdown counts as done.
+ */
+export const RECYCLING_BIN_CAPACITY = 5;
 
 /** Snapshot of the factory state at a point in time. */
 export interface WorldSnapshot {
@@ -232,6 +240,8 @@ export interface WorldSnapshot {
     pendingChanges?: { count: number; urgent: number; oldestAt: number } | null;
     /** Set when the server is replaying a recording (`genesis serve --replay`) rather than running live. */
     replay?: { speed: number };
+    /** Rejected proposals sitting in the recycling yard bin (it is emptied at 5). */
+    recyclingBin?: number;
   };
   /** All factories and their current state. */
   factories: Factory[];

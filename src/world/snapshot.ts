@@ -27,6 +27,7 @@ import type {
   AgentSummary,
   ProposalSummary,
 } from './types.js';
+import { RECYCLING_BIN_CAPACITY } from './types.js';
 import type { SummarySource } from '../summariser/index.js';
 import { LineAssigner } from './lines.js';
 
@@ -137,6 +138,8 @@ export interface SnapshotDeps {
   lineCount?: number;
   /** Remembers which line each running ticket holds across snapshots; a fresh one per snapshot when absent. */
   lines?: LineAssigner;
+  /** Rejected proposals so far (`ProposalStore.rejectedCount()`); the snapshot sends how many sit in the recycling bin. */
+  rejectedProposals?: number;
   /** Current time in epoch ms. */
   nowMs: number;
 }
@@ -234,6 +237,9 @@ export function mapEventToWorldEvent(
 
     case 'check_slot':
       return { kind: 'check_slot', phase: event.phase, id: event.id, ...(event.ticket !== undefined ? { ticket: event.ticket } : {}), timestamp: event.timestamp };
+
+    case 'proposal_rejected':
+      return { kind: 'proposal_rejected', proposalId: event.proposalId, title: event.title, timestamp: event.timestamp };
 
     case 'laya_decision':
       return { kind: 'laya_decision', factory: event.factory, issue: event.issue, role: event.role, fallback: event.fallback, timestamp: event.timestamp };
@@ -519,6 +525,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
       ...(deps.draining ? { draining: deps.draining } : {}),
       ...(deps.pendingChanges ? { pendingChanges: deps.pendingChanges } : {}),
       ...(deps.replay ? { replay: deps.replay } : {}),
+      ...(deps.rejectedProposals !== undefined ? { recyclingBin: deps.rejectedProposals % RECYCLING_BIN_CAPACITY } : {}),
     },
     factories,
     proposals: deps.proposals ?? [],

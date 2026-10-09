@@ -246,6 +246,16 @@ describe('ProposalStore', () => {
     expect(reread[0]).toMatchObject({ id: added.id, status: 'filed', issue: 42 });
   });
 
+  it('counts rejected proposals, and still does after a restart', () => {
+    const store = new ProposalStore({ stateDir: dir });
+    const added = store.add([good, { ...good, title: 'Second' }, { ...good, title: 'Third' }], 1000);
+    expect(store.rejectedCount()).toBe(0);
+    store.setStatus(added[0]!.id, 'rejected');
+    store.setStatus(added[1]!.id, 'filed', 7);
+    expect(store.rejectedCount()).toBe(1);
+    expect(new ProposalStore({ stateDir: dir }).rejectedCount()).toBe(1);
+  });
+
   it('survives a missing file', () => {
     expect(new ProposalStore({ stateDir: dir }).list()).toEqual([]);
   });

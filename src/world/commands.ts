@@ -380,12 +380,14 @@ export async function handleCommand(
         };
       }
       try {
-        if (!rejectProposal(deps.proposalStore, cmd.proposalId, cmd.reason)) {
+        const rejected = rejectProposal(deps.proposalStore, cmd.proposalId, cmd.reason);
+        if (!rejected) {
           return {
             ok: false,
             error: { command: 'ceo.reject', reason: 'proposal_not_found' },
           };
         }
+        events.push({ kind: 'proposal_rejected', proposalId: rejected.id, title: rejected.proposal.title, timestamp: Date.now() });
       } catch (error) {
         if (!(error instanceof ProposalStateError)) throw error;
         return {

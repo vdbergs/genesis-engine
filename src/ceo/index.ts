@@ -378,6 +378,15 @@ export class ProposalStore {
       .map((p) => p.proposal.title);
   }
 
+  /**
+   * How many proposals the owner has rejected. The recycling yard bin empties at every
+   * 5th, so this modulo 5 is what a restart puts back in the bin. Rejections from before
+   * the bin existed count too.
+   */
+  rejectedCount(): number {
+    return this.list().filter((p) => p.status === 'rejected').length;
+  }
+
   /** Titles of rejected proposals, for the planner's context. */
   rejectedTitles(): string[] {
     return this.list().filter((p) => p.status === 'rejected').map((p) => p.proposal.title);

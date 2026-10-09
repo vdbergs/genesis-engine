@@ -93,6 +93,8 @@ export function eventIcon(event: WorldEvent): string {
       return '✔';
     case 'check_slot':
       return '▣';
+    case 'proposal_rejected':
+      return '♻';
     case 'laya_decision':
       return event.fallback ? '☁' : '◉';
     case 'audit':
@@ -199,6 +201,8 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
       const what = event.ticket === undefined ? "A flight's full check" : `The full check for issue ${ref(event.ticket)}`;
       return `${what} ${event.phase === 'queued' ? 'is waiting for a check bay' : event.phase === 'started' ? 'took a check bay' : 'left its check bay'}`;
     }
+    case 'proposal_rejected':
+      return `Rejected proposal "${event.title}": a box goes to the recycling yard`;
     case 'laya_decision':
       return `Laya ${event.fallback ? 'fell back to the cloud for' : 'decided'} ${LAYA_ROLE_LABEL[event.role]} on issue ${ref(event.issue)}`;
     case 'audit':

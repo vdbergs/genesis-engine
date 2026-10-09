@@ -297,6 +297,14 @@ export interface LayaDecisionEvent {
   timestamp: number;
 }
 
+/** The owner rejected a CEO proposal; the world carries it to the recycling yard. */
+export interface ProposalRejectedEvent {
+  kind: 'proposal_rejected';
+  proposalId: string;
+  title: string;
+  timestamp: number;
+}
+
 /** Laya fell back to the cloud model (`started`, with the reason) or came back (`recovered`). */
 export interface LayaFallbackEvent {
   kind: 'laya_fallback';
@@ -437,6 +445,7 @@ export type Event =
   | DispatchDecisionEvent
   | LayaDecisionEvent
   | LayaFallbackEvent
+  | ProposalRejectedEvent
   | CiRedEvent
   | DriftRequeueEvent
   | FullCheckResultEvent

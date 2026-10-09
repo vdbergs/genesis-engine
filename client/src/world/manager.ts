@@ -32,6 +32,8 @@ import { AuditRound } from './audit-round';
 import { AuditRoundMesh } from './greybox/audit-round';
 import { LayaDesk, type LayaDeskView } from './laya-desk';
 import { LayaDeskMesh } from './greybox/laya-desk';
+import { RecyclingBin } from './recycling';
+import { RecyclingMesh } from './greybox/recycling';
 import { ReviewOfficeMesh } from './greybox/review-office';
 import { QaLabMesh, testerWorking } from './greybox/qa-lab';
 import { ArchiveMesh } from './greybox/archive';
@@ -82,6 +84,9 @@ export class WorldManager extends EventTarget {
   /** Laya's decisions: local and cloud-fallback counts and the last type; drawn by the greybox town only. */
   private readonly laya = new LayaDesk();
   private readonly layaMesh: LayaDeskMesh | null;
+  /** Rejected proposals on their way to the recycling yard bin; drawn by the greybox town only. */
+  private readonly recycling = new RecyclingBin();
+  private readonly recyclingMesh: RecyclingMesh | null;
   /** The audit round: the auditor's car, the auditor and the reviewer; drawn by the greybox town only. */
   private readonly audit = new AuditRound();
   private readonly auditMesh: AuditRoundMesh | null;
@@ -160,6 +165,8 @@ export class WorldManager extends EventTarget {
     if (this.checksMesh) scene.add(this.checksMesh.group);
     this.layaMesh = style === 'greybox' ? new LayaDeskMesh() : null;
     if (this.layaMesh) scene.add(this.layaMesh.group);
+    this.recyclingMesh = style === 'greybox' ? new RecyclingMesh() : null;
+    if (this.recyclingMesh) scene.add(this.recyclingMesh.group);
     this.auditMesh = style === 'greybox' ? new AuditRoundMesh() : null;
     if (this.auditMesh) scene.add(this.auditMesh.group);
     this.officeMesh = style === 'greybox' ? new ReviewOfficeMesh() : null;
@@ -366,6 +373,16 @@ export class WorldManager extends EventTarget {
     return this.checks.view();
   }
 
+  /** Put back the bin's count after a restart; the server sends it once, with the snapshot. */
+  restoreRecyclingBin(count: number): void {
+    this.recycling.restore(count);
+  }
+
+  /** How many rejected proposals the recycling yard bin holds now, for QA. */
+  get recyclingCount(): number {
+    return this.recycling.count;
+  }
+
   /** What the Laya desk shows now, for QA. */
   get layaDesk(): LayaDeskView {
     return this.laya.view();
@@ -421,6 +438,11 @@ export class WorldManager extends EventTarget {
       this.checks.apply(event);
       return;
     }
+    if (event.kind === 'proposal_rejected') {
+      // History from a snapshot is already in the restored count; only live rejections send a figure.
+      if (!history) this.recycling.apply(event, true);
+      return;
+    }
     if (event.kind === 'laya_decision') {
       // History from a snapshot is counted without a flash; a repeat counts nothing.
       this.laya.apply(event, !history);
@@ -458,6 +480,8 @@ export class WorldManager extends EventTarget {
     this.commutersMesh?.update(this.commuters.states(), timeMs);
     this.checksMesh?.update(this.checks.view(), dt);
     this.layaMesh?.update(this.laya.view(), dt);
+    this.recycling.step(dt);
+    this.recyclingMesh?.update(this.recycling.count, this.recycling.states());
     this.audit.step(dt);
     this.auditMesh?.update(this.audit.view(), this.audit.graph, timeMs);
     this.hq.setHeadroomDown?.(this.headroomDownSince, this.clock());
@@ -572,6 +596,13 @@ export class WorldManager extends EventTarget {
     const { warehouse, strip, park, heading } = plan.airfield;
     this.checksMesh?.place(plan.checkYard.centre.x, plan.checkYard.centre.z, plan.checkYard.yaw);
     this.layaMesh?.place(plan.layaDesk.centre.x, plan.layaDesk.centre.z, plan.layaDesk.yaw);
+    const yard = plan.plots.find((p) => p.id === 'recycling-yard');
+    if (yard) {
+      // The road ends at the plot's front, facing HQ; the bin stands there.
+      const { centre, halfDepth } = yard.footprint;
+      const dist = Math.hypot(centre.x, centre.z) || 1;
+      this.recyclingMesh?.place(centre.x - (centre.x / dist) * halfDepth, centre.z - (centre.z / dist) * halfDepth);
+    }
     this.officeMesh?.place(plan.reviewOffice.centre.x, plan.reviewOffice.centre.z, plan.reviewOffice.yaw);
     const lab = plan.plots.find((p) => p.id === 'qa-lab');
     if (lab) this.labMesh?.place(lab.footprint.centre.x, lab.footprint.centre.z, lab.footprint.yaw);
@@ -656,6 +687,7 @@ export class WorldManager extends EventTarget {
       const plan = planTown(this.placements);
       this.commuters.graph = roadGraph(plan);
       this.trips.graph = roadGraph(plan);
+      this.recycling.graph = this.trips.graph;
       this.archiveTruck.graph = this.trips.graph;
       this.flow.graph = this.trips.graph;
       this.audit.graph = this.trips.graph;
@@ -711,6 +743,7 @@ export class WorldManager extends EventTarget {
     this.flowMesh?.dispose();
     this.checksMesh?.dispose();
     this.layaMesh?.dispose();
+    this.recyclingMesh?.dispose();
     this.auditMesh?.dispose();
     this.officeMesh?.dispose();
     this.labMesh?.dispose();
