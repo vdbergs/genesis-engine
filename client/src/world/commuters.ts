@@ -33,7 +33,9 @@ export function hasEdge(graph: RoadGraph, a: string, b: string): boolean {
  * The roads as a graph: HQ in the middle, and per factory a gate where its road meets
  * HQ and a yard where it meets the factory's front. Every road is a spoke from HQ.
  */
-export function roadGraph(plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan, 'airfield'>>): RoadGraph {
+export function roadGraph(
+  plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan, 'airfield' | 'checkYard' | 'reviewOffice'>>,
+): RoadGraph {
   const nodes = new Map<string, Vec2>([[HQ_NODE, { x: 0, z: 0 }]]);
   const edges = new Set<string>();
   const link = (a: string, b: string): void => {
@@ -58,6 +60,20 @@ export function roadGraph(plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan,
     nodes.set('yard:warehouse', front);
     link(HQ_NODE, 'gate:warehouse');
     link('gate:warehouse', 'yard:warehouse');
+  }
+  // The check bays and the review office get the same kind of spoke: a yard at their front, a gate halfway.
+  for (const [name, footprint] of [
+    ['bays', plan.checkYard],
+    ['office', plan.reviewOffice],
+  ] as const) {
+    if (!footprint) continue;
+    const { x, z } = footprint.centre;
+    const dist = Math.hypot(x, z) || 1;
+    const front = { x: x - (x / dist) * footprint.halfDepth, z: z - (z / dist) * footprint.halfDepth };
+    nodes.set(`gate:${name}`, { x: front.x / 2, z: front.z / 2 });
+    nodes.set(`yard:${name}`, front);
+    link(HQ_NODE, `gate:${name}`);
+    link(`gate:${name}`, `yard:${name}`);
   }
   return { nodes, edges };
 }

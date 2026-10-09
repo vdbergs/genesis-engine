@@ -32,6 +32,7 @@ describe('legendCounts', () => {
       airstrip: 1,
       plane: 1,
       'review-crate': 3,
+      'review-office': 1,
       'marker.needs-you': 2,
       'marker.fuel-limit': 1,
       'marker.warehouse-overflow': 1,

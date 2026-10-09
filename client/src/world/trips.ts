@@ -6,7 +6,9 @@
  */
 
 import type { BoardColumnId, BoardData } from '../data/board-api';
+import type { StaffMember } from '../data/staff-api';
 import { HQ_NODE, hasEdge, type RoadGraph } from './commuters';
+import { lineStage } from './line-stage';
 import { makeRoute, pointAt, VisitTimeline } from './visits';
 
 /** Cars drive faster than workers walk. */
@@ -14,34 +16,46 @@ export const CAR_SPEED = 8;
 /** A reloaded client only rebuilds cars for moves newer than this; older ones have long arrived. */
 export const RECENT_MS = 60_000;
 
-export type Building = 'hq' | 'factory' | 'warehouse';
+export type Building = 'hq' | 'factory' | 'warehouse' | 'bays' | 'office';
 
 export interface LaneTrip {
   from: Building;
   to: Building;
 }
 
-/** Lanes where a ticket waits at HQ to be built (the last two are rework sent back to build). */
-const READY: readonly string[] = ['backlog', 'planning', 'plan-review', 'critic-review', 'needs-you'];
+/** Lanes where a ticket waits at HQ to be built. */
+const READY: readonly string[] = ['backlog', 'planning', 'plan-review', 'needs-you'];
+/** Lanes where a ticket waits at the review office. */
+const AT_OFFICE: readonly string[] = ['review', 'critic-review'];
 
 /**
  * The trip a ticket makes when it moves from lane `from` to lane `to`, or null when the
  * move is not a trip: a reorder within a lane, parking, and moves between lanes that
- * both sit at HQ (such as review to critic review, or shipped to warehouse, which the
- * plane handles).
+ * share a stop (such as review to critic review, both at the office, or shipped to
+ * warehouse, which the plane handles). Test runs come from the staff stream instead.
  */
 export function laneTrip(from: string, to: string): LaneTrip | null {
   if (to === 'in-progress' && READY.includes(from)) return { from: 'hq', to: 'factory' };
-  if (from === 'in-progress' && to === 'review') return { from: 'factory', to: 'hq' };
-  if (from === 'review' && to === 'warehouse') return { from: 'hq', to: 'warehouse' };
+  if (from === 'in-progress' && to === 'review') return { from: 'factory', to: 'office' };
+  // A rejected round drives back to the line.
+  if (AT_OFFICE.includes(from) && to === 'in-progress') return { from: 'office', to: 'factory' };
+  if (AT_OFFICE.includes(from) && to === 'warehouse') return { from: 'office', to: 'warehouse' };
   return null;
+}
+
+/** Where a ticket in `lane` stands. */
+export function laneSite(lane: string): Building {
+  if (lane === 'in-progress') return 'factory';
+  if (AT_OFFICE.includes(lane)) return 'office';
+  if (lane === 'warehouse') return 'warehouse';
+  return 'hq';
 }
 
 /** Lanes whose newest trip a ticket is still on its way through: the lane a trip ends in. */
 const TRIP_LANE: Partial<Record<BoardColumnId, LaneTrip>> = {
   'in-progress': { from: 'hq', to: 'factory' },
-  review: { from: 'factory', to: 'hq' },
-  warehouse: { from: 'hq', to: 'warehouse' },
+  review: { from: 'factory', to: 'office' },
+  warehouse: { from: 'office', to: 'warehouse' },
 };
 
 export interface Trip {
@@ -94,6 +108,10 @@ export function shortestPath(graph: RoadGraph, a: string, b: string): string[] |
 }
 
 export const WAREHOUSE_NODE = 'yard:warehouse';
+export const BAYS_NODE = 'yard:bays';
+export const OFFICE_NODE = 'yard:office';
+/** Yards that belong to no factory. */
+const SHARED_YARDS = [WAREHOUSE_NODE, BAYS_NODE, OFFICE_NODE];
 
 export interface CarState {
   key: string;
@@ -125,6 +143,11 @@ export class TripTracker {
   /** Each known ticket's lane and the newest trip that led there. */
   private known = new Map<number, { lane: BoardColumnId; last: Trip | null }>();
   private seq = 0;
+  /** Where each ticket stands now, once its car has arrived (or would have). */
+  private sites = new Map<number, Building>();
+  /** Tickets whose car is at the test bays: a test run is on. */
+  private testing = new Set<number>();
+  private board: BoardData | null = null;
   /** A Headroom outage is open: cloud-bound trips (HQ to a factory) stand still. */
   private halted = false;
 
@@ -136,6 +159,7 @@ export class TripTracker {
 
   /** Queue one trip per ticket that moved between `prev` and `next`; forget tickets that left the board. */
   diff(prev: BoardData | null, next: BoardData | null): void {
+    this.board = next;
     const before = columns(prev);
     const after = columns(next);
     for (const ticket of before.keys()) if (!after.has(ticket)) this.remove(ticket);
@@ -144,15 +168,47 @@ export class TripTracker {
       if (was === undefined) {
         // First seen: no car (it did not move in front of us), but it counts like a rebuild would count it.
         const arrived = TRIP_LANE[lane];
-        if (!this.known.has(ticket)) this.known.set(ticket, { lane, last: arrived ? { ticket, ...arrived, lane } : null });
+        if (!this.known.has(ticket)) {
+          this.known.set(ticket, { lane, last: arrived ? { ticket, ...arrived, lane } : null });
+          this.sites.set(ticket, laneSite(lane));
+        }
         continue;
       }
       if (was === lane) continue;
       const move = laneTrip(was, lane);
-      const trip: Trip | null = move ? { ticket, ...move, lane } : null;
+      // A car still at the test bays leaves from there.
+      const from = move && this.testing.has(ticket) && move.from === 'factory' ? 'bays' : move?.from;
+      const trip: Trip | null = move ? { ticket, from: from!, to: move.to, lane } : null;
       if (trip) this.enqueue(trip);
-      this.known.set(ticket, { lane, last: trip ?? (this.known.get(ticket)?.last ?? null) });
+      this.testing.delete(ticket);
+      this.sites.set(ticket, laneSite(lane));
+      // The newest trip is kept as the lane's own (a rejection and a first build both end at the line).
+      const own = TRIP_LANE[lane];
+      this.known.set(ticket, { lane, last: trip && own ? { ticket, ...own, lane } : (trip ?? this.known.get(ticket)?.last ?? null) });
     }
+  }
+
+  /**
+   * The staff sessions at work: a ticket whose checks start drives from its line to the test bays,
+   * and back when they end (if it is still being built; otherwise the lane move carries it on).
+   * Needs the board seen by `diff` or `restore`.
+   */
+  setStaff(staff: readonly StaffMember[]): void {
+    for (const [ticket, { lane }] of this.known) {
+      if (lane !== 'in-progress') continue;
+      const running = lineStage(ticket, this.board, staff) === 'Tests';
+      const was = this.testing.has(ticket);
+      if (running === was) continue;
+      if (running) this.testing.add(ticket);
+      else this.testing.delete(ticket);
+      this.sites.set(ticket, running ? 'bays' : 'factory');
+      this.enqueue(running ? { ticket, from: 'factory', to: 'bays', lane } : { ticket, from: 'bays', to: 'factory', lane });
+    }
+  }
+
+  /** Where `ticket` stands now: the stop of its stage, or null if the tracker does not know it. */
+  siteOf(ticket: number): Building | null {
+    return this.sites.get(ticket) ?? null;
   }
 
   /**
@@ -160,10 +216,13 @@ export class TripTracker {
    * The rebuild matches the live stream in *active trips* (activeTrips); only recent ones get a visible car,
    * so older ones are deliberately counted but not drawn.
    */
-  restore(board: BoardData | null, nowMs: number): void {
+  restore(board: BoardData | null, nowMs: number, staff: readonly StaffMember[] = []): void {
     this.queues.clear();
     this.running.clear();
     this.known.clear();
+    this.sites.clear();
+    this.testing.clear();
+    this.board = board;
     const updated = new Map<number, number>();
     for (const column of board?.columns ?? []) for (const card of column.items) updated.set(card.number, card.updatedAt);
     for (const trip of activeTrips(board)) {
@@ -175,6 +234,10 @@ export class TripTracker {
     }
     for (const [ticket, lane] of columns(board)) {
       if (!this.known.has(ticket)) this.known.set(ticket, { lane, last: null });
+      // Every ticket stands at the stop of its stage; trips that ended long ago leave no car on a road.
+      const testing = lane === 'in-progress' && lineStage(ticket, board, staff) === 'Tests';
+      if (testing) this.testing.add(ticket);
+      this.sites.set(ticket, testing ? 'bays' : laneSite(lane));
     }
   }
 
@@ -198,6 +261,8 @@ export class TripTracker {
     this.queues.delete(ticket);
     this.running.delete(ticket);
     this.known.delete(ticket);
+    this.sites.delete(ticket);
+    this.testing.delete(ticket);
   }
 
   /** The newest trip of each ticket that is still in the lane it ends in. */
@@ -211,10 +276,12 @@ export class TripTracker {
   private nodeOf(building: Building, ticket: number): string | null {
     if (building === 'hq') return HQ_NODE;
     if (building === 'warehouse') return WAREHOUSE_NODE;
+    if (building === 'bays') return BAYS_NODE;
+    if (building === 'office') return OFFICE_NODE;
     const held = this.factoryFor(ticket);
     if (held !== null && this.graph.nodes.has(`yard:${held}`)) return `yard:${held}`;
     for (const node of this.graph.nodes.keys()) {
-      if (node.startsWith('yard:') && node !== WAREHOUSE_NODE) return node;
+      if (node.startsWith('yard:') && !SHARED_YARDS.includes(node)) return node;
     }
     return null;
   }

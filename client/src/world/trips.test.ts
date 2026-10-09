@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import type { BoardColumnId, BoardData } from '../data/board-api';
+import type { StaffMember } from '../data/staff-api';
 import { hasEdge, HQ_NODE, roadGraph } from './commuters';
 import { CarsMesh } from './greybox/cars';
 import { greyboxMaterials as M } from './greybox/palette';
@@ -9,7 +10,9 @@ import { planTown } from './town';
 import {
   activeTrips,
   CAR_SPEED,
+  BAYS_NODE,
   laneTrip,
+  OFFICE_NODE,
   RECENT_MS,
   shortestPath,
   TripTracker,
@@ -79,10 +82,12 @@ describe('laneTrip', () => {
     ['backlog', 'in-progress', { from: 'hq', to: 'factory' }],
     ['planning', 'in-progress', { from: 'hq', to: 'factory' }],
     ['plan-review', 'in-progress', { from: 'hq', to: 'factory' }],
-    ['critic-review', 'in-progress', { from: 'hq', to: 'factory' }],
+    ['critic-review', 'in-progress', { from: 'office', to: 'factory' }],
+    ['review', 'in-progress', { from: 'office', to: 'factory' }],
     ['needs-you', 'in-progress', { from: 'hq', to: 'factory' }],
-    ['in-progress', 'review', { from: 'factory', to: 'hq' }],
-    ['review', 'warehouse', { from: 'hq', to: 'warehouse' }],
+    ['in-progress', 'review', { from: 'factory', to: 'office' }],
+    ['review', 'warehouse', { from: 'office', to: 'warehouse' }],
+    ['critic-review', 'warehouse', { from: 'office', to: 'warehouse' }],
     ['backlog', 'planning', null],
     ['review', 'critic-review', null],
     ['in-progress', 'needs-you', null],
@@ -100,8 +105,8 @@ describe('TripTracker.diff', () => {
   it('queues exactly one trip per transition, between the expected buildings', () => {
     const moves: [BoardColumnId, BoardColumnId, string, string, string, string][] = [
       ['backlog', 'in-progress', 'hq', 'factory', HQ_NODE, 'yard:o/f1'],
-      ['in-progress', 'review', 'factory', 'hq', 'yard:o/f1', HQ_NODE],
-      ['review', 'warehouse', 'hq', 'warehouse', HQ_NODE, WAREHOUSE_NODE],
+      ['in-progress', 'review', 'factory', 'office', 'yard:o/f1', OFFICE_NODE],
+      ['review', 'warehouse', 'office', 'warehouse', OFFICE_NODE, WAREHOUSE_NODE],
     ];
     for (const [from, to, a, b, start, end] of moves) {
       const t = tracker();
@@ -227,7 +232,7 @@ describe('a ticket\'s queue', () => {
       last = end;
     }
     expect(t.states()).toEqual([]);
-    expect(ends).toEqual(['yard:o/f1', HQ_NODE, WAREHOUSE_NODE]);
+    expect(ends).toEqual(['yard:o/f1', OFFICE_NODE, WAREHOUSE_NODE]);
   });
 
   it('keeps cars of different tickets apart in the queues, not in one line', () => {
@@ -334,6 +339,114 @@ describe('rebuilding from a board', () => {
     t.restore(null, 0);
     expect(t.active()).toEqual([]);
     expect(activeTrips(null)).toEqual([]);
+  });
+});
+
+describe('a ticket through the stages', () => {
+  const session = (issue: number, role: StaffMember['role'], lastLine: string | null = null): StaffMember => ({
+    id: `s-${issue}-${role}`,
+    role,
+    model: 'sonnet',
+    issue,
+    title: `#${issue}`,
+    round: 1,
+    status: 'working',
+    startedAt: 0,
+    endedAt: null,
+    lastActivityAt: 0,
+    turns: 0,
+    tokens: { input: 0, output: 0 },
+    lastLine,
+    outcome: null,
+  });
+
+  /** Runs every queued trip to its end and lists the trips in order. */
+  function drain(t: TripTracker): string[] {
+    const seen: string[] = [];
+    for (let i = 0; i < 2000; i++) {
+      const run = (t as unknown as { running: Map<number, { trip: Trip }> }).running.get(1);
+      if (run) {
+        const label = `${run.trip.from}->${run.trip.to}`;
+        if (seen.at(-1) !== label) seen.push(label);
+      }
+      t.step(100);
+    }
+    return seen;
+  }
+
+  it('plans, builds, tests, reviews, critiques and merges as five trips', () => {
+    const t = tracker();
+    const first = board({ 1: 'backlog' });
+    t.restore(first, 0);
+    const checks = [session(1, 'checks')];
+    let previous = first;
+    const step = (lane: BoardColumnId): void => {
+      const next = board({ 1: lane });
+      t.diff(previous, next);
+      previous = next;
+    };
+    const trips: string[] = [];
+    const collect = (): void => {
+      trips.push(...drain(t));
+    };
+    step('planning');
+    step('in-progress');
+    collect();
+    t.setStaff(checks);
+    collect();
+    t.setStaff([]);
+    collect();
+    step('review');
+    collect();
+    step('critic-review');
+    collect();
+    step('warehouse');
+    collect();
+    expect(trips).toEqual(['hq->factory', 'factory->bays', 'bays->factory', 'factory->office', 'office->warehouse']);
+  });
+
+  it('drives the test run to the bays and the review to the office', () => {
+    const t = tracker();
+    t.restore(board({ 1: 'in-progress' }), 1_000_000);
+    t.setStaff([session(1, 'checks')]);
+    t.step(0);
+    expect(t.paths().get(1)?.at(-1)).toBe(BAYS_NODE);
+    expect(t.siteOf(1)).toBe('bays');
+  });
+
+  it.each(['review', 'critic-review'] as const)('sends a rejection from %s back to the line', (lane) => {
+    const t = tracker();
+    t.diff(board({ 1: lane }), board({ 1: 'in-progress' }));
+    t.step(0);
+    expect(t.paths().get(1)?.[0]).toBe(OFFICE_NODE);
+    expect(t.paths().get(1)?.at(-1)).toBe(`yard:${factoryFor(1)}`);
+    expect(t.siteOf(1)).toBe('factory');
+  });
+
+  it('leaves the bays from the bays when the ticket moves on before the checks end', () => {
+    const t = tracker();
+    t.restore(board({ 1: 'in-progress' }), 1_000_000);
+    t.setStaff([session(1, 'checks')]);
+    t.diff(board({ 1: 'in-progress' }), board({ 1: 'review' }));
+    t.setStaff([]);
+    expect(drain(t)).toEqual(['factory->bays', 'bays->office']);
+  });
+
+  it('places every ticket at the stop of its stage after a restart, with no car on a road', () => {
+    const t = tracker();
+    const b = board({ 1: 'backlog', 2: 'planning', 3: 'in-progress', 4: 'in-progress', 5: 'review', 6: 'critic-review', 7: 'warehouse' });
+    t.restore(b, 1_000_000, [session(4, 'checks')]);
+    expect(Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [n, t.siteOf(n)]))).toEqual({
+      1: 'hq',
+      2: 'hq',
+      3: 'factory',
+      4: 'bays',
+      5: 'office',
+      6: 'office',
+      7: 'warehouse',
+    });
+    expect(t.states()).toEqual([]);
+    expect(t.siteOf(99)).toBeNull();
   });
 });
 

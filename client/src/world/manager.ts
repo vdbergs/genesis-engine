@@ -26,6 +26,7 @@ import { FlightDirector, type FlightView } from './flights';
 import type { HeldTicket } from './held-lane';
 import { CheckBays, type CheckBaysView } from './check-bays';
 import { CheckBaysMesh } from './greybox/check-bays';
+import { ReviewOfficeMesh } from './greybox/review-office';
 import { buildGreyboxCountdown, buildGreyboxStrip } from './greybox/airfield';
 import { tagEntity, type EntityType } from './entities';
 import { EntityHighlighter } from './highlight';
@@ -69,6 +70,7 @@ export class WorldManager extends EventTarget {
   private readonly checks = new CheckBays();
   private held: readonly HeldTicket[] = [];
   private readonly checksMesh: CheckBaysMesh | null;
+  private readonly officeMesh: ReviewOfficeMesh | null;
   private readonly strip = buildGreyboxStrip();
   private readonly countdownLabel = buildGreyboxCountdown();
   private airfield: Airfield | null = null;
@@ -133,6 +135,8 @@ export class WorldManager extends EventTarget {
     if (this.commutersMesh) scene.add(this.commutersMesh.group);
     this.checksMesh = style === 'greybox' ? new CheckBaysMesh() : null;
     if (this.checksMesh) scene.add(this.checksMesh.group);
+    this.officeMesh = style === 'greybox' ? new ReviewOfficeMesh() : null;
+    if (this.officeMesh) scene.add(this.officeMesh.group);
     this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
     if (this.carsMesh) scene.add(this.carsMesh.group);
     this.markersMesh = style === 'greybox' ? new MarkersMesh() : null;
@@ -185,6 +189,7 @@ export class WorldManager extends EventTarget {
   /** The staff sessions at work: a test run shows as the Tests stage on its line's sign. */
   setStaff(working: readonly StaffMember[]): void {
     this.staffWorking = [...working];
+    this.trips.setStaff(this.staffWorking);
     this.syncLines();
   }
 
@@ -242,7 +247,7 @@ export class WorldManager extends EventTarget {
     if (this.carsMesh) {
       // The first board rebuilds cars that are mid-trip; later ones queue a trip per lane move.
       if (this.boardSeen) this.trips.diff(previous, board);
-      else if (board) this.trips.restore(board, Date.now());
+      else if (board) this.trips.restore(board, Date.now(), this.staffWorking);
       this.boardSeen = this.boardSeen || board !== null;
     }
     this.syncCommuters();
@@ -496,6 +501,7 @@ export class WorldManager extends EventTarget {
     const plan = planTown(placements);
     const { warehouse, strip, park, heading } = plan.airfield;
     this.checksMesh?.place(plan.checkYard.centre.x, plan.checkYard.centre.z, plan.checkYard.yaw);
+    this.officeMesh?.place(plan.reviewOffice.centre.x, plan.reviewOffice.centre.z, plan.reviewOffice.yaw);
     this.airfield = { warehouse, strip, park, heading };
     this.warehouseAsset.object.position.set(warehouse.centre.x, 0, warehouse.centre.z);
     this.warehouseAsset.object.rotation.y = warehouse.yaw;
@@ -621,6 +627,7 @@ export class WorldManager extends EventTarget {
     this.commutersMesh?.dispose();
     this.carsMesh?.dispose();
     this.checksMesh?.dispose();
+    this.officeMesh?.dispose();
     if (this.markersMesh) {
       this.scene.remove(this.markersMesh.group);
       this.markersMesh.dispose();

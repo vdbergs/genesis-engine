@@ -41,6 +41,7 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     plane: flight.planeVisible ? 1 : 0,
     'check-bay': CHECK_BAYS,
     'check-queue': Math.min(input.checks.queue.length, CHECK_QUEUE_CAP),
+    'review-office': 1,
     'review-crate': sum(factories.map((f) => Math.min(f.dockQueue.length, MAX_CRATES))),
     'marker.needs-you': factories.filter((f) => f.nameplate === 'needs-you').length,
     // The reason labels are sprites inside the marker mesh, not tagged pieces.
