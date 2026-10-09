@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:e2e:verify": "playwright test --workers=1 --grep-invert @perf"
+    "test:e2e:verify": "playwright test --workers=1 --grep-invert \"@perf|@endurance\"",
+    "test:e2e:endurance": "playwright test --workers=1 --grep @endurance"
   },
   "dependencies": {
     "three": "^0.186.1"

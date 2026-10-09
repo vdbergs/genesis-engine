@@ -42,7 +42,8 @@ test('limit: red gauge, CEO waiting with the phone out, baler stops when the pro
   await balerBecomes(page, true);
 });
 
-test('looping fixture state in one page does not leak geometries', async ({ page }) => {
+// @endurance: a leak check over many fixture loops (about 60 s); the flight runs it, tickets' checks skip it.
+test('looping fixture state in one page does not leak geometries @endurance', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/?style=painterly&fixture=limit');
   await page.waitForFunction(() => window.__genesis?.fps > 0);

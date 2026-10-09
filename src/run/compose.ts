@@ -536,7 +536,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             await checker.check();
           },
           intervalMs: foremanSettings.interval_minutes * 60_000,
-          isDraining: draining,
+          // No isDraining: a lunch break is when a quiet board most needs explaining.
           log: (line) => console.log(line.replace(/^Audit/, 'Foreman')),
         });
       })()

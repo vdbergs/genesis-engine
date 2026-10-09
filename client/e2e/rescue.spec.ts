@@ -7,7 +7,8 @@ const kinds = async (page: Page) => (await visits(page)).map((v) => v.kind).sort
 // The rescue fixture loops every minute; poll for each state well inside that.
 const poll = { timeout: 50_000, intervals: [250] };
 
-test('rescue: senior, chief and crew appear, work and leave', async ({ page }) => {
+// @endurance: plays the whole rescue out (about 50 s); the flight runs it, tickets' checks skip it.
+test('rescue: senior, chief and crew appear, work and leave @endurance', async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto('/?style=painterly&fixture=rescue');
   await page.waitForFunction(() => window.__genesis?.fps > 0);
@@ -24,7 +25,8 @@ test('rescue: senior, chief and crew appear, work and leave', async ({ page }) =
   await expect.poll(async () => (await tidying(page)).crew, poll).toBe(0);
 });
 
-test('adding and removing rescues and factories 20 times leaves GPU counts where they began', async ({
+// @endurance: a leak check over 20 rounds (about 70 s); the flight runs it, tickets' checks skip it.
+test('adding and removing rescues and factories 20 times leaves GPU counts where they began @endurance', async ({
   page,
 }) => {
   test.setTimeout(180_000);

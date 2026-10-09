@@ -212,7 +212,7 @@ flight:
   minutes: 30
   remote: origin
   branch: main
-  verify_command: verify # the full check (typecheck, lint, tests, build) before anything flies
+  verify_command: verify:flight # the full check (typecheck, lint, tests, build) and the endurance browser tests (@endurance) before anything flies
   snapshot_keep: 48 # board snapshots kept (one is taken before every flight)
 
 plan_review:

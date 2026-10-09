@@ -10,6 +10,12 @@ function portFor(dir: string): number {
   return 5300 + (hash % 600);
 }
 
+/**
+ * Chromium draws on the graphics card. Headless Chromium falls back to software drawing
+ * (SwiftShader), which took 5-7 CPU cores per browser test run on 2026-10-09 and slowed every check.
+ */
+const GPU_ARGS = ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11'];
+
 const port = Number(process.env.E2E_PORT) || portFor(process.cwd());
 const baseURL = `http://127.0.0.1:${port}`;
 
@@ -20,7 +26,7 @@ export default defineConfig({
   reporter: 'list',
   use: { baseURL },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: /phone\.spec\.ts/ },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'], launchOptions: { args: GPU_ARGS } }, testIgnore: /phone\.spec\.ts/ },
     // The owner's iPhone: touch, 390x844, Safari's engine. Runs the phone flows.
     { name: 'webkit-iphone', use: { ...devices['iPhone 14'] }, testMatch: /phone\.spec\.ts/ },
   ],

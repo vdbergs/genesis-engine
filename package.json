@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit && npm run typecheck -w client",
     "lint": "eslint .",
     "verify": "npm run typecheck && npm run lint && npm test && npm run build",
+    "verify:flight": "npm run verify && npm run test:e2e:endurance -w client",
     "test": "vitest run && npm test -w client",
     "test:e2e": "npm run test:e2e -w client",
     "test:e2e:verify": "npm run test:e2e:verify -w client",
