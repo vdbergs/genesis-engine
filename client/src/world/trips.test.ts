@@ -181,9 +181,9 @@ describe('TripTracker.diff', () => {
 });
 
 describe('road paths', () => {
-  it('has a connected warehouse road', () => {
-    expect(hasEdge(graph, HQ_NODE, 'gate:warehouse')).toBe(true);
-    expect(shortestPath(graph, HQ_NODE, WAREHOUSE_NODE)).toEqual([HQ_NODE, 'gate:warehouse', WAREHOUSE_NODE]);
+  it('has a connected warehouse road, and no road from HQ straight to it', () => {
+    expect(hasEdge(graph, HQ_NODE, WAREHOUSE_NODE)).toBe(false);
+    expect(shortestPath(graph, HQ_NODE, WAREHOUSE_NODE)).not.toBeNull();
   });
 
   it('uses only edges of the road graph, for every kind of trip', () => {
@@ -209,14 +209,11 @@ describe('road paths', () => {
     expect(shortestPath(graph, 'nowhere', HQ_NODE)).toBeNull();
   });
 
-  it('finds the shortest path between two factories through HQ', () => {
-    expect(shortestPath(graph, 'yard:o/f0', 'yard:o/f1')).toEqual([
-      'yard:o/f0',
-      'gate:o/f0',
-      HQ_NODE,
-      'gate:o/f1',
-      'yard:o/f1',
-    ]);
+  it('finds the path between two factories along the street, not through HQ', () => {
+    const path = shortestPath(graph, 'yard:o/f0', 'yard:o/f1')!;
+    expect(path[0]).toBe('yard:o/f0');
+    expect(path.at(-1)).toBe('yard:o/f1');
+    expect(path).not.toContain(HQ_NODE);
   });
 });
 

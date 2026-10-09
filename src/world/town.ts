@@ -1,10 +1,11 @@
 /**
- * Town plan: where HQ, factories, roads, lamps and trees stand. Pure maths on top of
- * the slot layout, so tests can check it without a scene. HQ is at the origin; every
- * factory faces HQ (its local +z points at it, as `lookAt(0, 0, 0)` leaves it).
+ * Town plan: where HQ, the lines, the plots, the streets and the trees stand. Pure maths on
+ * top of the slot layout, so tests can check it without a scene. The town is a street grid:
+ * HQ sits on the outside corner (south-west) with its one road and the parking lot beside it,
+ * the lines stand in the middle, and every building has one driveway onto its street.
  */
 import type { FactoryPlacement } from './layout.js';
-import { ROAD_END_Z, ROAD_HQ_GAP, ROAD_WIDTH } from './road-consts.js';
+import { STREET_WIDTH } from './road-consts.js';
 
 export interface Vec2 {
   x: number;
@@ -19,12 +20,13 @@ export interface Footprint {
   yaw: number;
 }
 
-/** HQ's block: 14 by 10 m, axis aligned, plus a margin for its plinth. */
-export const HQ_FOOTPRINT: Footprint = { centre: { x: 0, z: 0 }, halfWidth: 8, halfDepth: 6, yaw: 0 };
-/** A factory: 16 m wide, 8 m deep across its door, plus the yard behind the building. */
+/** HQ's block: 16 by 12 m, axis aligned, on the south-west corner of the town. */
+export const HQ_FOOTPRINT: Footprint = { centre: { x: -75.9, z: 41.4 }, halfWidth: 8, halfDepth: 6, yaw: 0 };
+/** A line: 16 m wide, 9 m deep across its door. */
 const FACTORY_HALF_WIDTH = 8;
 const FACTORY_HALF_DEPTH = 4.5;
 
+/** A line's driveway, from its door to its street, as the drawing code takes it. */
 export interface TownRoad {
   factoryId: string;
   from: Vec2;
@@ -35,6 +37,32 @@ export interface TownProp {
   name: string;
   x: number;
   z: number;
+}
+
+/** A street: a straight strip between two points, `width` wide. */
+export interface TownStreet {
+  id: string;
+  a: Vec2;
+  b: Vec2;
+  width: number;
+}
+
+export type Approach = 'north' | 'south' | 'east' | 'west';
+
+/** Where two streets cross, with a stop sign (at `at`) on every approach. */
+export interface TownCrossing {
+  id: string;
+  at: Vec2;
+  streets: [string, string];
+  stops: { approach: Approach; at: Vec2 }[];
+}
+
+/** A building's one driveway: from its door to the point on its street where it joins. */
+export interface TownDriveway {
+  building: string;
+  street: string;
+  door: Vec2;
+  end: Vec2;
 }
 
 export interface TownPlan {
@@ -52,8 +80,11 @@ export interface TownPlan {
   gates: { a: Footprint; b: Footprint };
   /** The staff parking lot beside Gate B. */
   lot: ParkingLot;
-  /** The six plots south of HQ: art room, archive, recycling yard, auditor's office, performance review office, QA lab. */
+  /** The plots: art room, archive, QA lab, recycling yard, auditor's, review office, canteen, and the spare line plots. */
   plots: { id: string; footprint: Footprint }[];
+  streets: TownStreet[];
+  crossings: TownCrossing[];
+  driveways: TownDriveway[];
 }
 
 /** The parking lot: its block and the centre of each of its spaces. */
@@ -62,9 +93,10 @@ export interface ParkingLot {
   spaces: Vec2[];
 }
 
-/** The warehouse beside HQ and the airstrip with the plane parked at its near end. */
+/** The warehouse, the apron beside the runway and the runway with the plane parked at its north end. */
 export interface Airfield {
   warehouse: Footprint;
+  apron: Footprint;
   strip: Footprint;
   /** Where the plane parks, and the unit direction it taxis and takes off along. */
   park: Vec2;
@@ -74,61 +106,74 @@ export interface Airfield {
 /** A gate: 4 m wide, 2 m deep, a hair outside HQ's edge. */
 export const GATE_HALF = { width: 2, depth: 1 };
 const GATE_GAP = 0.2;
-/** Gate A stands in HQ's north wall, facing the factory grid, at this x; Gate B faces east from its east wall. */
-const GATE_A_X = -4;
-/**
- * The lot: 20 spaces in 2 rows of 10, beside Gate B and just south of its road, in the wedge
- * between the factory roads from the north, the plot roads from the south and the warehouse road.
- */
+/** Gate A stands in HQ's north wall, this far west of its centre (the HQ road is east of it); Gate B faces east from its east wall. */
+const GATE_A_DX = -4;
+/** Where HQ's one road leaves its north wall. */
+const HQ_ROAD_X = -71;
+/** The lot: 20 spaces in 2 rows of 10, north driveway onto the south street. */
 export const PARKING_SPACES = 20;
 const LOT_HALF = { width: 12, depth: 4 };
-/** How far south of Gate B's road the lot's north edge stands. */
-const LOT_ROAD_GAP = 2;
+const LOT_CENTRE: Vec2 = { x: -26.4, z: 41.1 };
 const LOT_SPACE_PITCH = 2.4;
-/** The seven plots stand in a row south of HQ, facing it; each is a 12 m by 10 m block. */
-export const PLOT_IDS = [
-  'art-room',
-  'archive',
-  'recycling-yard',
-  'auditors-office',
-  'performance-review-office',
-  'qa-lab',
-  'canteen',
-] as const;
 export const PLOT_HALF = { width: 6, depth: 5 };
-const PLOT_Z = 60;
-const PLOT_PITCH = 20;
-/** The warehouse and airfield stand at least this far out. */
-export const OUTLYING_RADIUS = 120;
 
-/** The shed: 10 m wide, 6 m deep, open front facing HQ. */
+/** The plots with their fixed centres and the way their door faces. */
+const PLOT_SITES = [
+  { id: 'art-room', x: -75, z: -57, facing: 'east' },
+  { id: 'archive', x: -75, z: -42, facing: 'east' },
+  { id: 'recycling-yard', x: -75, z: 6.3, facing: 'east' },
+  { id: 'auditors-office', x: 18.9, z: 36.9, facing: 'north' },
+  { id: 'performance-review-office', x: 42.3, z: 36.9, facing: 'north' },
+  { id: 'qa-lab', x: -75, z: -14.7, facing: 'east' },
+  { id: 'canteen', x: -7.5, z: 36.9, facing: 'north' },
+] as const;
+export const PLOT_IDS = PLOT_SITES.map((s) => s.id);
+
+/** The warehouse: 10 m wide, 6 m deep, its door south onto the north street. */
 export const WAREHOUSE_HALF = { width: 5, depth: 3 };
-/** The strip: 6 m wide, 44 m long along its local z. */
-export const STRIP_HALF = { width: 3, length: 22 };
-const AIRFIELD_CLEARANCE = 3;
-/** The review office: 10 m wide, 7 m deep, front facing HQ. */
+const WAREHOUSE_CENTRE: Vec2 = { x: 78.9, z: -52.5 };
+/** The cargo road runs south from the warehouse door to the apron at this x. */
+const CARGO_X = 75.4;
+/** The apron: 12 by 13.2 m. */
+export const APRON_HALF = { width: 6, depth: 6.6 };
+const APRON_CENTRE: Vec2 = { x: 70.2, z: -14.1 };
+/** The runway: 6 m wide, 60 m long along its local z (north-south). */
+export const STRIP_HALF = { width: 3, length: 30 };
+const STRIP_CENTRE: Vec2 = { x: 85.5, z: 10 };
 
-/**
- * The check yard: 17 m wide, 26 m deep. In its local frame the bays stand in a row along x at
- * `CHECK_BAY_Z`, and the queue runs from `CHECK_QUEUE_Z` towards local +z (facing HQ) every
- * `CHECK_QUEUE_PITCH` m, so the first car waits next to the bays.
- */
+/** The check yard: 17 m wide, 26 m deep, south of the lot. */
 export const CHECK_YARD_HALF = { width: 8.5, depth: 13 };
 export const CHECK_BAY_Z = -8;
 export const CHECK_BAY_PITCH = 5.5;
 export const CHECK_QUEUE_Z = -1;
 export const CHECK_QUEUE_PITCH = 3;
+const CHECK_YARD_CENTRE: Vec2 = { x: -40, z: 76 };
 
-/** The Laya desk: 5 m wide, 3 m deep, its front towards HQ. */
+/** The Laya desk: 5 m wide, 3 m deep, west of HQ, its front towards HQ. */
 export const LAYA_DESK_HALF = { width: 2.5, depth: 1.5 };
+const LAYA_DESK_CENTRE: Vec2 = { x: -91, z: 41.4 };
 
-/** Lamps stand this far beside a road's centre line and this far apart. */
-const LAMP_OFFSET = ROAD_WIDTH / 2 + 1;
-const LAMP_PITCH = 12;
-/** Clear space around a prop and the thing it must avoid. */
-const PROP_CLEARANCE = 2.5;
-/** A lamp keeps at least this much space from a building's walls. */
-const LAMP_CLEARANCE = 1;
+/** The streets: H1 and H2 run west-east, V1-V3 north-south. */
+const STREET_X0 = -93;
+const STREET_X1 = 96;
+const H1_Z = -29.4;
+const H2_Z = 18.6;
+const H2_X1 = 61.2;
+const V_XS = [-54.9, 2.1, 59.1];
+const V_Z0 = -64.5;
+const V_Z1 = 58.5;
+/** From a line's centre to the street its driveway joins, for the north row and for each row beyond. */
+const ROW_STREET_DZ = 23.1;
+/** Slots per row and the spacing of rows, as `slotPosition` lays them out. */
+const SLOTS_PER_ROW = 4;
+/** A stop sign stands this far from the crossing's centre. */
+const STOP_OFFSET = STREET_WIDTH / 2 + 1;
+/** Rows of lines north of the grid's first row get a street of their own; the verticals reach this far past it. */
+const VERTICAL_OVERSHOOT = 10;
+/** The line slots that are spare plots until a line takes them. */
+const SPARE_SLOTS = [6, 7];
+
+/** Props keep this far from streets and buildings. */
 const TREE_RADIUS = 1.2;
 const TREE_CLEARANCE = 2;
 /** Trees grow on a grid this coarse, a deterministic scatter. */
@@ -137,13 +182,7 @@ const TREE_JITTER = 4;
 
 function factoryFootprint(placement: FactoryPlacement): Footprint {
   const { x, z } = placement.position;
-  return {
-    centre: { x, z },
-    halfWidth: FACTORY_HALF_WIDTH,
-    halfDepth: FACTORY_HALF_DEPTH,
-    // `lookAt` turns local +z towards the origin.
-    yaw: Math.atan2(-x, -z),
-  };
+  return { centre: { x, z }, halfWidth: FACTORY_HALF_WIDTH, halfDepth: FACTORY_HALF_DEPTH, yaw: 0 };
 }
 
 /** Local axes of a footprint in world space: [right, forward]. */
@@ -218,19 +257,6 @@ export function distanceToFootprint(p: Vec2, f: Footprint): number {
   );
 }
 
-/** The road from a factory's front yard to HQ's edge, in world coordinates (as `RoadMesh` lays it). */
-function roadFor(placement: FactoryPlacement): TownRoad {
-  const { x, z } = placement.position;
-  const distance = Math.hypot(x, z);
-  const ux = x / distance;
-  const uz = z / distance;
-  return {
-    factoryId: placement.factoryId,
-    from: { x: x - ux * ROAD_END_Z, z: z - uz * ROAD_END_Z },
-    to: { x: ux * ROAD_HQ_GAP, z: uz * ROAD_HQ_GAP },
-  };
-}
-
 /** Deterministic pseudo-random number in [0, 1) from two integers. */
 function noise(i: number, j: number): number {
   let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263);
@@ -238,146 +264,27 @@ function noise(i: number, j: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** True if `f` clears HQ, every factory and every road by `AIRFIELD_CLEARANCE`. */
-function clearOfTown(
-  f: Footprint,
-  hq: Footprint,
-  factories: readonly { footprint: Footprint }[],
-  roads: readonly TownRoad[],
-): boolean {
-  if (footprintsOverlap(f, hq, 2 * AIRFIELD_CLEARANCE)) return false;
-  if (factories.some((o) => footprintsOverlap(f, o.footprint, 2 * AIRFIELD_CLEARANCE))) return false;
-  return roads.every((r) => {
-    const steps = Math.max(1, Math.ceil(Math.hypot(r.to.x - r.from.x, r.to.z - r.from.z)));
-    for (let k = 0; k <= steps; k++) {
-      const t = k / steps;
-      const p = { x: r.from.x + (r.to.x - r.from.x) * t, z: r.from.z + (r.to.z - r.from.z) * t };
-      if (distanceToFootprint(p, f) < ROAD_WIDTH / 2 + AIRFIELD_CLEARANCE) return false;
-    }
-    return true;
-  });
+/** The yaw that turns a footprint's local +z towards HQ. */
+function yawTowardsHq(c: Vec2): number {
+  return Math.atan2(HQ_FOOTPRINT.centre.x - c.x, HQ_FOOTPRINT.centre.z - c.z);
 }
 
-/**
- * The first free spot for a footprint of the given half sizes: rings outward from `startRadius`,
- * angles round each ring. Deterministic, and it always ends: far enough out nothing is in the way.
- */
-function findSpot(
-  halfWidth: number,
-  halfDepth: number,
-  startRadius: number,
-  yawAt: (angle: number) => number,
-  ok: (f: Footprint) => boolean,
-): Footprint {
-  for (let radius = startRadius; ; radius += 4) {
-    const steps = Math.max(12, Math.ceil((radius * Math.PI * 2) / 6));
-    for (let k = 0; k < steps; k++) {
-      const angle = (k / steps) * Math.PI * 2;
-      const f: Footprint = {
-        centre: { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius },
-        halfWidth,
-        halfDepth,
-        yaw: yawAt(angle),
-      };
-      if (ok(f)) return f;
-    }
-  }
-}
-
-/** Warehouse near HQ (open front towards it), strip further out; neither touches HQ, factories or roads. */
-function planAirfield(
-  hq: Footprint,
-  factories: readonly { footprint: Footprint }[],
-  roads: readonly TownRoad[],
-  startRadius: number,
-): Airfield {
-  const warehouse = findSpot(
-    WAREHOUSE_HALF.width,
-    WAREHOUSE_HALF.depth,
-    startRadius,
-    // Local +z faces HQ, as a factory's does.
-    (a) => Math.atan2(-Math.cos(a), -Math.sin(a)),
-    (f) => clearOfTown(f, hq, factories, roads),
-  );
-  const strip = findSpot(
-    STRIP_HALF.width,
-    STRIP_HALF.length,
-    Math.hypot(warehouse.centre.x, warehouse.centre.z) + 12,
-    // Local z runs along the length, tangent to the ring.
-    (a) => Math.atan2(-Math.sin(a), Math.cos(a)),
-    (f) =>
-      clearOfTown(f, hq, factories, roads) &&
-      !footprintsOverlap(f, warehouse, 2 * AIRFIELD_CLEARANCE),
-  );
-  // The plane parks near the strip's -z end and heads along +z.
-  const [, heading] = axes(strip);
-  const back = strip.halfDepth - 4;
-  const park = { x: strip.centre.x - heading.x * back, z: strip.centre.z - heading.z * back };
-  return { warehouse, strip, park, heading };
-}
-
-/** The check yard: clear of HQ, factories, roads and the airfield. */
-function planCheckYard(
-  hq: Footprint,
-  factories: readonly { footprint: Footprint }[],
-  roads: readonly TownRoad[],
-  airfield: Airfield,
-): Footprint {
-  return findSpot(
-    CHECK_YARD_HALF.width,
-    CHECK_YARD_HALF.depth,
-    hq.halfWidth + 6,
-    // Local +z faces HQ, as the warehouse's does.
-    (a) => Math.atan2(-Math.cos(a), -Math.sin(a)),
-    (f) =>
-      clearOfTown(f, hq, factories, roads) &&
-      !footprintsOverlap(f, airfield.warehouse, 2 * AIRFIELD_CLEARANCE) &&
-      !footprintsOverlap(f, airfield.strip, 2 * AIRFIELD_CLEARANCE),
-  );
-}
-
-/** The Laya desk: close to HQ, clear of factories, roads, the airfield, the check yard. */
-function planLayaDesk(
-  hq: Footprint,
-  factories: readonly { footprint: Footprint }[],
-  roads: readonly TownRoad[],
-  airfield: Airfield,
-  checkYard: Footprint,
-): Footprint {
-  return findSpot(
-    LAYA_DESK_HALF.width,
-    LAYA_DESK_HALF.depth,
-    hq.halfWidth + 4,
-    (a) => Math.atan2(-Math.cos(a), -Math.sin(a)),
-    (f) =>
-      clearOfTown(f, hq, factories, roads) &&
-      !footprintsOverlap(f, airfield.warehouse, 2 * AIRFIELD_CLEARANCE) &&
-      !footprintsOverlap(f, airfield.strip, 2 * AIRFIELD_CLEARANCE) &&
-      !footprintsOverlap(f, checkYard, 2 * AIRFIELD_CLEARANCE),
-  );
-}
-
-/** Gate A and Gate B on HQ's edge, and the lot beside Gate B. */
+/** Gate A and Gate B on HQ's edge, and the parking lot. */
 function planGatesAndLot(hq: Footprint): { gates: TownPlan['gates']; lot: ParkingLot } {
   const a: Footprint = {
-    centre: { x: GATE_A_X, z: -(hq.halfDepth + GATE_GAP + GATE_HALF.depth) },
+    centre: { x: hq.centre.x + GATE_A_DX, z: hq.centre.z - (hq.halfDepth + GATE_GAP + GATE_HALF.depth) },
     halfWidth: GATE_HALF.width,
     halfDepth: GATE_HALF.depth,
     yaw: 0,
   };
   // Turned a quarter so its local +z points east, out of HQ's east wall.
   const b: Footprint = {
-    centre: { x: hq.halfWidth + GATE_GAP + GATE_HALF.depth, z: 0 },
+    centre: { x: hq.centre.x + hq.halfWidth + GATE_GAP + GATE_HALF.depth, z: hq.centre.z },
     halfWidth: GATE_HALF.width,
     halfDepth: GATE_HALF.depth,
     yaw: Math.PI / 2,
   };
-  const footprint: Footprint = {
-    centre: { x: b.centre.x + GATE_HALF.depth + 0.4 + LOT_HALF.width, z: LOT_ROAD_GAP + LOT_HALF.depth },
-    halfWidth: LOT_HALF.width,
-    halfDepth: LOT_HALF.depth,
-    yaw: 0,
-  };
+  const footprint: Footprint = { centre: { ...LOT_CENTRE }, halfWidth: LOT_HALF.width, halfDepth: LOT_HALF.depth, yaw: 0 };
   const spaces: Vec2[] = [];
   for (const row of [-1, 1]) {
     for (let i = 0; i < PARKING_SPACES / 2; i++) {
@@ -390,27 +297,163 @@ function planGatesAndLot(hq: Footprint): { gates: TownPlan['gates']; lot: Parkin
   return { gates: { a, b }, lot: { footprint, spaces } };
 }
 
-/** The six plots in a row, and the road that runs from each straight to HQ. */
-function planPlots(): { plots: TownPlan['plots']; roads: TownRoad[] } {
-  const plots = PLOT_IDS.map((id, i) => ({
-    id: id as string,
+/** The plots, their doors facing the street. */
+function planPlots(): TownPlan['plots'] {
+  return PLOT_SITES.map((s) => ({
+    id: s.id as string,
     footprint: {
-      centre: { x: (i - (PLOT_IDS.length - 1) / 2) * PLOT_PITCH, z: PLOT_Z },
+      centre: { x: s.x, z: s.z },
       halfWidth: PLOT_HALF.width,
       halfDepth: PLOT_HALF.depth,
-      yaw: 0,
+      // East: local +z points east (west column, onto V1); north: it points north (onto H2).
+      yaw: s.facing === 'east' ? Math.PI / 2 : Math.PI,
     } satisfies Footprint,
   }));
-  const roads = plots.map((plot): TownRoad => {
-    const { x, z } = plot.footprint.centre;
-    const distance = Math.hypot(x, z);
-    return {
-      factoryId: plot.id,
-      from: { x, z },
-      to: { x: (x / distance) * ROAD_HQ_GAP, z: (z / distance) * ROAD_HQ_GAP },
-    };
-  });
-  return { plots, roads };
+}
+
+/** The warehouse, apron and runway. */
+function planAirfield(): Airfield {
+  const warehouse: Footprint = {
+    centre: { ...WAREHOUSE_CENTRE },
+    halfWidth: WAREHOUSE_HALF.width,
+    halfDepth: WAREHOUSE_HALF.depth,
+    yaw: 0,
+  };
+  const apron: Footprint = { centre: { ...APRON_CENTRE }, halfWidth: APRON_HALF.width, halfDepth: APRON_HALF.depth, yaw: 0 };
+  const strip: Footprint = { centre: { ...STRIP_CENTRE }, halfWidth: STRIP_HALF.width, halfDepth: STRIP_HALF.length, yaw: 0 };
+  // The plane parks near the runway's north end and heads south along it.
+  const heading = { x: 0, z: 1 };
+  const back = strip.halfDepth - 4;
+  const park = { x: strip.centre.x - heading.x * back, z: strip.centre.z - heading.z * back };
+  return { warehouse, apron, strip, park, heading };
+}
+
+/** The point on a footprint's wall its door is in: `distance` from the centre along its local +z. */
+function doorOf(f: Footprint, distance = f.halfDepth): Vec2 {
+  const [, fw] = axes(f);
+  return { x: f.centre.x + fw.x * distance, z: f.centre.z + fw.z * distance };
+}
+
+/** The id of the street north of lines beyond the second row. */
+function rowStreetId(row: number): string {
+  return `h-row-${row}`;
+}
+
+/** The streets, crossings and driveways for these placements. */
+function planStreets(
+  placements: readonly FactoryPlacement[],
+  hq: Footprint,
+  lot: ParkingLot,
+  plots: TownPlan['plots'],
+  airfield: Airfield,
+): Pick<TownPlan, 'streets' | 'crossings' | 'driveways'> {
+  const maxRow = Math.max(1, ...placements.map((p) => Math.floor(p.slot / SLOTS_PER_ROW)));
+  // Row 0 is the north line row (street H1), row 1 the south one (H2); rows 2.. go north, one street each.
+  const rowZ = (row: number): number => (row === 0 ? -52.5 : row === 1 ? -7.5 : -52.5 - 45 * (row - 1));
+  const extraRows: number[] = [];
+  for (let row = 2; row <= maxRow; row++) extraRows.push(row);
+  const topZ = extraRows.length > 0 ? rowZ(maxRow) + ROW_STREET_DZ : H1_Z;
+  const vZ0 = extraRows.length > 0 ? topZ - VERTICAL_OVERSHOOT : V_Z0;
+
+  const streets: TownStreet[] = [
+    { id: 'h1', a: { x: STREET_X0, z: H1_Z }, b: { x: STREET_X1, z: H1_Z }, width: STREET_WIDTH },
+    { id: 'h2', a: { x: STREET_X0, z: H2_Z }, b: { x: H2_X1, z: H2_Z }, width: STREET_WIDTH },
+    ...extraRows.map((row) => ({
+      id: rowStreetId(row),
+      a: { x: STREET_X0, z: rowZ(row) + ROW_STREET_DZ },
+      b: { x: STREET_X1, z: rowZ(row) + ROW_STREET_DZ },
+      width: STREET_WIDTH,
+    })),
+    ...V_XS.map((x, i) => ({ id: `v${i + 1}`, a: { x, z: vZ0 }, b: { x, z: V_Z1 }, width: STREET_WIDTH })),
+  ];
+  const horizontals = streets.filter((s) => s.a.z === s.b.z);
+  const verticals = streets.filter((s) => s.a.x === s.b.x);
+
+  const crossings: TownCrossing[] = [];
+  const addCrossing = (h: TownStreet, v: TownStreet, at: Vec2): void => {
+    crossings.push({
+      id: `cross:${h.id}-${v.id}`,
+      at,
+      streets: [h.id, v.id],
+      stops: [
+        { approach: 'north', at: { x: at.x, z: at.z - STOP_OFFSET } },
+        { approach: 'south', at: { x: at.x, z: at.z + STOP_OFFSET } },
+        { approach: 'west', at: { x: at.x - STOP_OFFSET, z: at.z } },
+        { approach: 'east', at: { x: at.x + STOP_OFFSET, z: at.z } },
+      ],
+    });
+  };
+  for (const h of horizontals) {
+    for (const v of verticals) {
+      if (v.a.x >= Math.min(h.a.x, h.b.x) && v.a.x <= Math.max(h.a.x, h.b.x)) addCrossing(h, v, { x: v.a.x, z: h.a.z });
+    }
+  }
+
+  const cargo: TownStreet = {
+    id: 'cargo',
+    a: { x: CARGO_X, z: airfield.warehouse.centre.z + airfield.warehouse.halfDepth },
+    b: { x: CARGO_X, z: airfield.apron.centre.z - airfield.apron.halfDepth },
+    width: STREET_WIDTH,
+  };
+  const h1 = streets[0]!;
+  addCrossing(h1, cargo, { x: CARGO_X, z: H1_Z });
+  const airport: TownStreet = {
+    id: 'airport',
+    a: { x: V_XS[2]!, z: airfield.apron.centre.z },
+    b: { x: airfield.apron.centre.x - airfield.apron.halfWidth, z: airfield.apron.centre.z },
+    width: STREET_WIDTH,
+  };
+  const taxiway: TownStreet = {
+    id: 'taxiway',
+    a: { x: airfield.apron.centre.x + airfield.apron.halfWidth, z: airfield.apron.centre.z },
+    b: { x: airfield.strip.centre.x - airfield.strip.halfWidth, z: airfield.apron.centre.z },
+    width: STREET_WIDTH,
+  };
+  streets.push(cargo, airport, taxiway);
+
+  const driveways: TownDriveway[] = [];
+  const south = (id: string, f: Footprint, street: string, z: number): void => {
+    const door = doorOf(f);
+    driveways.push({ building: id, street, door, end: { x: door.x, z } });
+  };
+  for (const p of placements) {
+    const f = factoryFootprint(p);
+    const row = Math.floor(p.slot / SLOTS_PER_ROW);
+    south(p.factoryId, f, row === 0 ? 'h1' : row === 1 ? 'h2' : rowStreetId(row), row === 0 ? H1_Z : row === 1 ? H2_Z : rowZ(row) + ROW_STREET_DZ);
+  }
+  // Spare line plots stand where no line has taken the slot; they get the same driveway.
+  for (const plot of plots) {
+    if (PLOT_IDS.includes(plot.id as (typeof PLOT_IDS)[number])) {
+      const door = doorOf(plot.footprint);
+      const east = Math.abs(Math.sin(plot.footprint.yaw)) > 0.5;
+      driveways.push({
+        building: plot.id,
+        street: east ? 'v1' : 'h2',
+        door,
+        end: east ? { x: V_XS[0]!, z: door.z } : { x: door.x, z: H2_Z },
+      });
+    } else {
+      south(plot.id, plot.footprint, 'h2', H2_Z);
+    }
+  }
+  driveways.push(
+    { building: 'hq', street: 'h2', door: { x: HQ_ROAD_X, z: hq.centre.z - hq.halfDepth }, end: { x: HQ_ROAD_X, z: H2_Z } },
+    {
+      building: 'parking',
+      street: 'h2',
+      door: { x: lot.footprint.centre.x, z: lot.footprint.centre.z - lot.footprint.halfDepth },
+      end: { x: lot.footprint.centre.x, z: H2_Z },
+    },
+    {
+      building: 'warehouse',
+      street: 'cargo',
+      door: { x: CARGO_X, z: cargo.a.z },
+      end: { x: CARGO_X, z: H1_Z },
+    },
+    { building: 'apron', street: 'airport', door: airport.b, end: airport.a },
+    { building: 'airstrip', street: 'taxiway', door: taxiway.b, end: taxiway.a },
+  );
+  return { streets, crossings, driveways };
 }
 
 /** A string that changes exactly when the set of factories or any slot changes. */
@@ -424,69 +467,69 @@ export function placementsKey(placements: readonly FactoryPlacement[]): string {
 export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
   const hq = HQ_FOOTPRINT;
   const factories = placements.map((p) => ({ factoryId: p.factoryId, footprint: factoryFootprint(p) }));
-  const factoryRoads = placements.map(roadFor);
   const { gates, lot } = planGatesAndLot(hq);
-  const { plots, roads: plotRoads } = planPlots();
-  // What everything else keeps clear of: the factories, the lot, the gates and the plots.
-  const fixed = [
-    ...factories,
-    { footprint: lot.footprint },
-    { footprint: gates.a },
-    { footprint: gates.b },
-    ...plots,
+  const taken = new Set(placements.map((p) => p.slot));
+  const plots = [
+    ...planPlots(),
+    // Lines 7 and 8 are empty plots until a line takes their slot.
+    ...SPARE_SLOTS.filter((s) => !taken.has(s)).map((s) => ({
+      id: `line-${s + 1}-spare`,
+      footprint: {
+        centre: { x: spareX(s), z: -7.5 },
+        halfWidth: FACTORY_HALF_WIDTH,
+        halfDepth: FACTORY_HALF_DEPTH,
+        yaw: 0,
+      } satisfies Footprint,
+    })),
   ];
-  const roads = [...factoryRoads, ...plotRoads];
-  const airfield = planAirfield(hq, fixed, roads, Math.max(OUTLYING_RADIUS, townRadius(placements) + 14));
-  const checkYard = planCheckYard(hq, fixed, roads, airfield);
-  const layaDesk = planLayaDesk(hq, fixed, roads, airfield, checkYard);
+  const airfield = planAirfield();
+  const checkYard: Footprint = {
+    centre: { ...CHECK_YARD_CENTRE },
+    halfWidth: CHECK_YARD_HALF.width,
+    halfDepth: CHECK_YARD_HALF.depth,
+    yaw: yawTowardsHq(CHECK_YARD_CENTRE),
+  };
+  const layaDesk: Footprint = {
+    centre: { ...LAYA_DESK_CENTRE },
+    halfWidth: LAYA_DESK_HALF.width,
+    halfDepth: LAYA_DESK_HALF.depth,
+    yaw: yawTowardsHq(LAYA_DESK_CENTRE),
+  };
+  const net = planStreets(placements, hq, lot, plots, airfield);
 
+  const fixed = [
+    hq,
+    ...factories.map((f) => f.footprint),
+    lot.footprint,
+    gates.a,
+    gates.b,
+    ...plots.map((p) => p.footprint),
+    airfield.warehouse,
+    airfield.apron,
+    airfield.strip,
+    checkYard,
+    layaDesk,
+  ];
   const blocked = (p: Vec2, clearance: number): boolean =>
-    roads.some((r) => distanceToSegment(p, r.from, r.to) < ROAD_WIDTH / 2 + clearance) ||
-    distanceToFootprint(p, hq) < clearance ||
-    distanceToFootprint(p, airfield.warehouse) < clearance ||
-    distanceToFootprint(p, airfield.strip) < clearance ||
-    distanceToFootprint(p, checkYard) < clearance ||
-    distanceToFootprint(p, layaDesk) < clearance ||
-    fixed.some((f) => distanceToFootprint(p, f.footprint) < clearance);
+    net.streets.some((s) => distanceToSegment(p, s.a, s.b) < s.width / 2 + clearance) ||
+    net.driveways.some((d) => distanceToSegment(p, d.door, d.end) < STREET_WIDTH / 2 + clearance) ||
+    fixed.some((f) => distanceToFootprint(p, f) < clearance);
 
-  const lamps: TownProp[] = [];
-  for (const road of roads) {
-    const dx = road.to.x - road.from.x;
-    const dz = road.to.z - road.from.z;
-    const length = Math.hypot(dx, dz);
-    if (length < LAMP_PITCH / 2) continue;
-    const ux = dx / length;
-    const uz = dz / length;
-    const count = Math.max(1, Math.floor(length / LAMP_PITCH));
-    for (let k = 0; k < count; k++) {
-      const along = ((k + 0.5) / count) * length;
-      const p = {
-        x: road.from.x + ux * along - uz * LAMP_OFFSET,
-        z: road.from.z + uz * along + ux * LAMP_OFFSET,
-      };
-      // Lamps stand on one side of the road; a neighbouring road may need the spot.
-      if (blocked(p, LAMP_CLEARANCE) || roads.some((r) => r !== road && distanceToSegment(p, r.from, r.to) < ROAD_WIDTH / 2 + PROP_CLEARANCE)) continue;
-      lamps.push({ name: `lamp-${road.factoryId}-${k}`, ...p });
-    }
-  }
-
-  // Trees: a jittered grid across the town, out of the way of roads, buildings and lamps.
-  const extent = Math.max(
-    60,
-    ...placements.map((p) => Math.hypot(p.position.x, p.position.z) + 22),
-  );
-  const cells = Math.ceil(extent / TREE_GRID);
+  // Trees: a jittered grid across the town, out of the way of streets and buildings.
+  const zs = [...fixed.map((f) => f.centre.z), ...net.streets.flatMap((s) => [s.a.z, s.b.z])];
+  const zMin = Math.min(...zs) - 20;
+  const zMax = Math.max(...zs) + 20;
+  const cellsX = Math.ceil(120 / TREE_GRID);
   const trees: TownProp[] = [];
-  for (let i = -cells; i <= cells; i++) {
-    for (let j = -cells; j <= cells; j++) {
+  for (let i = -cellsX; i <= cellsX; i++) {
+    for (let j = Math.floor(zMin / TREE_GRID); j <= Math.ceil(zMax / TREE_GRID); j++) {
       const p = {
         x: i * TREE_GRID + (noise(i, j) - 0.5) * 2 * TREE_JITTER,
         z: j * TREE_GRID + (noise(j + 91, i - 17) - 0.5) * 2 * TREE_JITTER,
       };
-      if (Math.hypot(p.x, p.z) > extent) continue;
+      if (p.z < zMin || p.z > zMax) continue;
       if (noise(i + 7, j + 3) < 0.4) continue;
       if (blocked(p, TREE_RADIUS + TREE_CLEARANCE)) continue;
-      if (lamps.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < TREE_RADIUS + PROP_CLEARANCE)) continue;
       trees.push({ name: `tree-${i}-${j}`, ...p });
     }
   }
@@ -494,8 +537,10 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
   return {
     hq,
     factories,
-    roads: factoryRoads,
-    lamps,
+    roads: net.driveways
+      .filter((d) => factories.some((f) => f.factoryId === d.building))
+      .map((d) => ({ factoryId: d.building, from: d.door, to: d.end })),
+    lamps: [],
     trees,
     airfield,
     checkYard,
@@ -503,25 +548,33 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
     gates,
     lot,
     plots,
+    ...net,
   };
 }
 
-/** Radius of the circle round HQ that holds every factory, for camera framing. */
+/** The x of a line slot in the south row (the spare plots' x). */
+function spareX(slot: number): number {
+  return slot === 6 ? 18.9 : 42.3;
+}
+
+/** Radius of the circle round the origin that holds HQ and every line, for camera framing. */
 export function townRadius(placements: readonly FactoryPlacement[]): number {
   return Math.max(
-    HQ_FOOTPRINT.halfWidth,
+    Math.hypot(HQ_FOOTPRINT.centre.x, HQ_FOOTPRINT.centre.z) + HQ_FOOTPRINT.halfWidth,
     ...placements.map((p) => Math.hypot(p.position.x, p.position.z) + FACTORY_HALF_WIDTH),
   );
 }
 
-/** Radius of the circle round HQ that holds the whole town, outlying sites included, for camera framing. */
+/** Radius of the circle round the origin that holds the whole town, outlying sites included, for camera framing. */
 export function wholeTownRadius(plan: TownPlan, placements: readonly FactoryPlacement[]): number {
   const far = (f: Footprint): number => Math.hypot(f.centre.x, f.centre.z) + Math.max(f.halfWidth, f.halfDepth);
   return Math.max(
     townRadius(placements),
     far(plan.airfield.warehouse),
+    far(plan.airfield.apron),
     far(plan.airfield.strip),
     far(plan.lot.footprint),
+    far(plan.checkYard),
     ...plan.plots.map((p) => far(p.footprint)),
   );
 }

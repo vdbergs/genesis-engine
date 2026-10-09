@@ -25,21 +25,22 @@ export interface FactoryPlacement {
 }
 
 /** Slots per grid row; fixed, so a slot's position never depends on the line count. */
-export const GRID_COLUMNS = 6;
-/** Distance between neighbouring slot centres along a row (x) and between rows (z). */
-export const GRID_PITCH_X = 22;
-export const GRID_PITCH_Z = 22;
-/** Where row 0 stands: north of HQ and Gate A; further rows step north (-z). */
-export const GRID_FIRST_ROW_Z = -40;
+export const GRID_COLUMNS = 4;
+/** The x of each column, shared by every row. */
+const COLUMN_X = [-38.1, -14.7, 18.9, 42.3];
+/** Row 0 (Lines 1-4) and row 1 (Lines 5-8), with the south street between them. */
+const ROW_Z = [-52.5, -7.5];
+/** Distance between rows north of row 0, each on a street of its own. */
+export const GRID_PITCH_Z = 45;
 
-/** World position of a global slot number: a row-major grid centred on x = 0. */
+/** World position of a global slot number: Lines 1-4 north, Lines 5-8 south, further rows go north. */
 export function slotPosition(slot: number): Position {
   const column = slot % GRID_COLUMNS;
   const row = Math.floor(slot / GRID_COLUMNS);
   return {
-    x: (column - (GRID_COLUMNS - 1) / 2) * GRID_PITCH_X,
+    x: COLUMN_X[column]!,
     y: 0,
-    z: GRID_FIRST_ROW_Z - row * GRID_PITCH_Z,
+    z: row < ROW_Z.length ? ROW_Z[row]! : ROW_Z[0]! - (row - 1) * GRID_PITCH_Z,
   };
 }
 

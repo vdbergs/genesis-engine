@@ -4,3 +4,5 @@
 export const ROAD_HQ_GAP = 8;
 export const ROAD_END_Z = 4.5;
 export const ROAD_WIDTH = 2.4;
+/** The width of a street in the town's street grid. */
+export const STREET_WIDTH = 5;

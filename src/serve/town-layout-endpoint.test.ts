@@ -9,7 +9,7 @@ import { FactoryStore } from '../factory/store.js';
 import { testConfig } from '../config/test-config.js';
 import type { LadderConfig } from '../escalation/ladder.js';
 import type { Factory } from '../world/types.js';
-import { OUTLYING_RADIUS, PLOT_IDS } from '../world/town.js';
+import { PLOT_IDS } from '../world/town.js';
 import { buildTownLayout, townReachability, workerSlotIds, type TownLayout } from '../world/town-layout.js';
 import { GenesisServer } from './server.js';
 import type { ServeDependencies } from './types.js';
@@ -94,11 +94,13 @@ describe('/api/town-layout', () => {
     for (const type of ['hq', 'warehouse', 'airstrip', 'gate', 'parking', 'plot']) expect(types).toContain(type);
     const buildingIds = layout.buildings.map((b) => b.id);
     for (const id of ['gate-a', 'gate-b', 'parking', ...PLOT_IDS]) expect(buildingIds).toContain(id);
-    expect(layout.buildings.filter((b) => b.type === 'plot')).toHaveLength(7);
-    for (const id of ['warehouse', 'airstrip']) {
-      const b = layout.buildings.find((x) => x.id === id)!;
-      expect(Math.hypot(b.position.x, b.position.z), id).toBeGreaterThanOrEqual(OUTLYING_RADIUS);
-    }
+    // Seven plots, and Lines 7 and 8 as spare plots while no line takes them.
+    expect(layout.buildings.filter((b) => b.type === 'plot')).toHaveLength(9);
+    expect(layout.streets.map((s) => s.id)).toEqual(
+      expect.arrayContaining(['h1', 'h2', 'v1', 'v2', 'v3', 'cargo', 'airport', 'taxiway']),
+    );
+    expect(layout.crossings).toHaveLength(7);
+    expect(layout.driveways.length).toBeGreaterThan(0);
     for (const id of ['gate-a', 'gate-b', 'parking', ...PLOT_IDS, 'warehouse', 'airstrip']) {
       expect(layout.roads.some((r) => r.from === id), id + ' has a road').toBe(true);
     }

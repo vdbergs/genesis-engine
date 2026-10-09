@@ -72,16 +72,21 @@ describe('commuterWants', () => {
     }
   });
 
-  it('links the warehouse to HQ like a factory spoke', () => {
+  it('links the warehouse to HQ through the streets, not by a road of its own', () => {
     const { graph } = town(2);
-    expect(pathBetween(graph, HQ_NODE, 'yard:warehouse')).toEqual([HQ_NODE, 'gate:warehouse', 'yard:warehouse']);
+    const path = pathBetween(graph, HQ_NODE, 'yard:warehouse')!;
+    expect(path[0]).toBe(HQ_NODE);
+    expect(path.at(-1)).toBe('yard:warehouse');
+    expect(hasEdge(graph, HQ_NODE, 'yard:warehouse')).toBe(false);
     expect(followsRoads({ path: pathBetween(graph, 'yard:warehouse', 'yard:o/f0')! } as CommuterWant, graph)).toBe(true);
   });
 
-  it('links the check bays and the QA lab to HQ like factory spokes', () => {
+  it('links the check bays and the QA lab to HQ through the streets', () => {
     const { graph } = town(2);
     for (const name of ['bays', 'qa-lab']) {
-      expect(pathBetween(graph, HQ_NODE, `yard:${name}`)).toEqual([HQ_NODE, `gate:${name}`, `yard:${name}`]);
+      const path = pathBetween(graph, HQ_NODE, `yard:${name}`)!;
+      expect(path.at(-1)).toBe(`yard:${name}`);
+      expect(path.some((node) => node.startsWith('cross:'))).toBe(true);
     }
   });
 
@@ -125,17 +130,14 @@ describe('commuterWants', () => {
 });
 
 describe('pathBetween', () => {
-  it('goes through HQ between factories and never doubles back', () => {
+  it('goes along the street between factories, not through HQ, and never doubles back', () => {
     const { placements, graph } = town(2);
     const [a, b] = placements.map((p) => p.factoryId);
-    expect(pathBetween(graph, `yard:${a}`, `yard:${b}`)).toEqual([
-      `yard:${a}`,
-      `gate:${a}`,
-      HQ_NODE,
-      `gate:${b}`,
-      `yard:${b}`,
-    ]);
-    expect(pathBetween(graph, `yard:${a}`, `gate:${a}`)).toEqual([`yard:${a}`, `gate:${a}`]);
+    const path = pathBetween(graph, `yard:${a}`, `yard:${b}`)!;
+    expect(path).not.toContain(HQ_NODE);
+    expect(path.at(-1)).toBe(`yard:${b}`);
+    expect(new Set(path).size).toBe(path.length);
+    expect(pathBetween(graph, `yard:${a}`, `end:${a}`)).toEqual([`yard:${a}`, `end:${a}`]);
     expect(pathBetween(graph, `yard:${a}`, 'yard:nowhere')).toBeNull();
   });
 });
@@ -145,8 +147,8 @@ describe('CommuterTracker', () => {
     const { factories, tickets, placements, graph } = town(1);
     const tracker = new CommuterTracker(graph);
     tracker.sync(commuterWants(factories, board(tickets), placements, graph));
-    expect(tracker.states()[0]).toMatchObject({ x: 0, z: 0, walking: true });
-    for (let i = 0; i < 400; i++) tracker.step(100);
+    expect(tracker.states()[0]).toMatchObject({ ...graph.nodes.get(HQ_NODE)!, walking: true });
+    for (let i = 0; i < 1000; i++) tracker.step(100);
     const yard = graph.nodes.get(`yard:${factories[0]!.id}`)!;
     expect(tracker.states()[0]).toMatchObject({ walking: false });
     expect(tracker.states()[0]!.x).toBeCloseTo(yard.x);
@@ -155,8 +157,8 @@ describe('CommuterTracker', () => {
     tracker.sync(commuterWants(factories, board({ 100: 'review' }), placements, graph));
     tracker.step(100);
     expect(tracker.states()[0]).toMatchObject({ target: 'hq', walking: true });
-    for (let i = 0; i < 400; i++) tracker.step(100);
-    expect(tracker.states()[0]).toMatchObject({ x: 0, z: 0, walking: false });
+    for (let i = 0; i < 1000; i++) tracker.step(100);
+    expect(tracker.states()[0]).toMatchObject({ ...graph.nodes.get(HQ_NODE)!, walking: false });
   });
 
   it('removes a worker within one tick of its session ending', () => {
@@ -204,7 +206,7 @@ describe('drain gate', () => {
     tracker.sync(commuterWants(factories, board(tickets), placements, graph));
     tracker.step(500);
     const gate = closed(['o/f0:worker-0']);
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 1000; i++) {
       tracker.sync(commuterWants(factories, board(tickets), placements, graph, gate));
       tracker.step(100);
     }

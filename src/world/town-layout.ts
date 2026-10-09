@@ -1,19 +1,21 @@
 /**
- * The greybox town as plain data: every building's id, type, position and size, and the
- * road graph with HQ as the hub. Built from the same `placeFactories` and `planTown` the
- * visual client draws, so tests, the server and the client share one source.
+ * The greybox town as plain data: every building's id, type, position and size, the streets
+ * with their crossings and driveways, and the road graph for routing over them. Built from the
+ * same `placeFactories` and `planTown` the visual client draws, so tests, the server and the
+ * client share one source.
  */
 import { placeFactories, type FactoryPlacement } from './layout.js';
-import { ROAD_HQ_GAP, ROAD_WIDTH } from './road-consts.js';
 import {
   HQ_FOOTPRINT,
-  distanceToFootprint,
   planTown,
   type Footprint,
+  type TownCrossing,
+  type TownDriveway,
+  type TownStreet,
   type Vec2,
 } from './town.js';
 
-export type BuildingType = 'hq' | 'factory' | 'warehouse' | 'airstrip' | 'gate' | 'parking' | 'plot';
+export type BuildingType = 'hq' | 'factory' | 'warehouse' | 'apron' | 'airstrip' | 'gate' | 'parking' | 'plot';
 
 export interface TownBuilding {
   id: string;
@@ -25,7 +27,12 @@ export interface TownBuilding {
   spaces?: Vec2[];
 }
 
-/** A road between two buildings, with its end points on the ground. */
+/**
+ * One edge of the routing graph: a street segment between two consecutive nodes, a driveway
+ * or a footpath, with its end points on the ground. Nodes are crossings (`cross:h1-v2`),
+ * driveway ends (`end:line`) and building doors (the building's id); a building with more than
+ * one way in (the apron) has several edges, each with its own end point.
+ */
 export interface TownLayoutRoad {
   from: string;
   to: string;
@@ -35,11 +42,16 @@ export interface TownLayoutRoad {
 
 export interface TownLayout {
   buildings: TownBuilding[];
+  /** The routing graph over the streets, driveways and footpaths. */
   roads: TownLayoutRoad[];
+  streets: TownStreet[];
+  crossings: TownCrossing[];
+  driveways: TownDriveway[];
 }
 
 export const HQ_ID = 'hq';
 export const WAREHOUSE_ID = 'warehouse';
+export const APRON_ID = 'apron';
 export const AIRSTRIP_ID = 'airstrip';
 /** Gate A is HQ's backlog queue entrance; Gate B is the staff gate beside the parking lot. */
 export const GATE_A_ID = 'gate-a';
@@ -57,125 +69,95 @@ function building(id: string, type: BuildingType, f: Footprint): TownBuilding {
   };
 }
 
-const SPOKE_STEP = 0.25;
+const EPSILON = 1e-6;
 
-/** How far from a footprint's centre, going along (ux, uz), its edge lies. */
-function edgeDistance(f: Footprint, ux: number, uz: number): number {
-  let out = 0;
-  while (distanceToFootprint({ x: f.centre.x + ux * out, z: f.centre.z + uz * out }, f) <= 0) out += SPOKE_STEP;
-  return out;
+function samePoint(p: Vec2, q: Vec2): boolean {
+  return Math.abs(p.x - q.x) < EPSILON && Math.abs(p.z - q.z) < EPSILON;
+}
+
+/** Whether `p` lies on the straight street `s`. */
+function onStreet(p: Vec2, s: TownStreet): boolean {
+  const withinX = p.x >= Math.min(s.a.x, s.b.x) - EPSILON && p.x <= Math.max(s.a.x, s.b.x) + EPSILON;
+  const withinZ = p.z >= Math.min(s.a.z, s.b.z) - EPSILON && p.z <= Math.max(s.a.z, s.b.z) + EPSILON;
+  return withinX && withinZ && (Math.abs(p.x - s.a.x) < EPSILON || Math.abs(p.z - s.a.z) < EPSILON);
 }
 
 /**
- * A road on the line between two footprints' centres: it leaves `f` at its edge and ends at
- * `g`'s edge, or `ROAD_HQ_GAP` short of HQ's centre where the roads meet its plinth.
+ * The routing graph: street segments between consecutive crossings and driveway ends, every
+ * driveway from its door to its street, the cargo road, and the footpaths between the gates and
+ * the lot. HQ has the one HQ road and nothing else.
  */
-function roadBetween(fromId: string, f: Footprint, toId: string, g: Footprint): TownLayoutRoad {
-  const dx = g.centre.x - f.centre.x;
-  const dz = g.centre.z - f.centre.z;
-  const distance = Math.hypot(dx, dz);
-  const ux = dx / distance;
-  const uz = dz / distance;
-  const out = edgeDistance(f, ux, uz);
-  const back = toId === HQ_ID ? ROAD_HQ_GAP : edgeDistance(g, -ux, -uz);
-  return {
-    from: fromId,
-    to: toId,
-    a: { x: f.centre.x + ux * out, z: f.centre.z + uz * out },
-    b: { x: g.centre.x - ux * back, z: g.centre.z - uz * back },
+function roadGraph(
+  streets: readonly TownStreet[],
+  crossings: readonly TownCrossing[],
+  driveways: readonly TownDriveway[],
+  buildings: readonly TownBuilding[],
+): TownLayoutRoad[] {
+  const roads: TownLayoutRoad[] = [];
+  const seen = new Set<string>();
+  const link = (from: string, to: string, a: Vec2, b: Vec2): void => {
+    if (from === to || seen.has(`${from}|${to}`) || seen.has(`${to}|${from}`)) return;
+    seen.add(`${from}|${to}`);
+    roads.push({ from, to, a: { ...a }, b: { ...b } });
   };
-}
-
-/** Whether a road runs clear of every footprint in `obstacles`. */
-function roadIsClear(road: TownLayoutRoad, obstacles: readonly Footprint[]): boolean {
-  const length = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z);
-  const steps = Math.max(1, Math.ceil(length / SPOKE_STEP));
-  for (let k = 0; k <= steps; k++) {
-    const p = {
-      x: road.a.x + ((road.b.x - road.a.x) * k) / steps,
-      z: road.a.z + ((road.b.z - road.a.z) * k) / steps,
-    };
-    if (obstacles.some((o) => distanceToFootprint(p, o) <= ROAD_WIDTH / 2)) return false;
+  // The node a driveway joins: a crossing it ends in, the apron for the taxiway, else its own end.
+  const endNode = (d: TownDriveway): string => {
+    if (d.street === 'taxiway') return APRON_ID;
+    return crossings.find((c) => samePoint(c.at, d.end))?.id ?? `end:${d.building}`;
+  };
+  // The cargo road, the airport road and the taxiway are linked by their driveways, not by node lists.
+  const gridStreets = streets.filter((s) => s.id !== 'cargo' && s.id !== 'airport' && s.id !== 'taxiway');
+  const pointsOnStreets = new Map<string, { id: string; at: Vec2 }[]>(gridStreets.map((s) => [s.id, []]));
+  const addToStreets = (id: string, at: Vec2): void => {
+    for (const s of gridStreets) if (onStreet(at, s)) pointsOnStreets.get(s.id)!.push({ id, at });
+  };
+  for (const c of crossings) addToStreets(c.id, c.at);
+  for (const d of driveways) {
+    link(d.building, endNode(d), d.door, d.end);
+    if (d.street !== 'taxiway') addToStreets(endNode(d), d.end);
   }
-  return true;
-}
-
-/**
- * The road that links an airfield building into the graph: straight to HQ when that is clear,
- * otherwise to the nearest building it can reach without crossing another (that one has its
- * own road, so the graph still leads to HQ).
- */
-function spokeFor(
-  id: string,
-  f: Footprint,
-  targets: readonly { id: string; footprint: Footprint }[],
-  all: readonly { id: string; footprint: Footprint }[],
-): TownLayoutRoad {
-  const hq = { id: HQ_ID, footprint: HQ_FOOTPRINT };
-  const nearest = [...targets].sort(
-    (p, q) =>
-      Math.hypot(p.footprint.centre.x - f.centre.x, p.footprint.centre.z - f.centre.z) -
-      Math.hypot(q.footprint.centre.x - f.centre.x, q.footprint.centre.z - f.centre.z),
-  );
-  for (const t of [hq, ...nearest]) {
-    const road = roadBetween(id, f, t.id, t.footprint);
-    const others = all.filter((o) => o.id !== id && o.id !== t.id).map((o) => o.footprint);
-    if (roadIsClear(road, others)) return road;
+  for (const s of gridStreets) {
+    const horizontal = s.a.z === s.b.z;
+    const points = [...new Map(pointsOnStreets.get(s.id)!.map((p) => [p.id, p])).values()].sort((p, q) =>
+      horizontal ? p.at.x - q.at.x : p.at.z - q.at.z,
+    );
+    for (let i = 0; i + 1 < points.length; i++) {
+      link(points[i]!.id, points[i + 1]!.id, points[i]!.at, points[i + 1]!.at);
+    }
   }
-  return roadBetween(id, f, HQ_ID, HQ_FOOTPRINT);
+  // The cargo road continues south from the warehouse driveway, across the north street, to the apron.
+  const cargo = streets.find((s) => s.id === 'cargo');
+  const cargoCrossing = crossings.find((c) => c.streets[1] === 'cargo');
+  if (cargo && cargoCrossing) link(cargoCrossing.id, APRON_ID, cargoCrossing.at, cargo.b);
+  // The gates are doors on HQ's walls: Gate A reaches Gate B along the wall, and a footpath from
+  // Gate B crosses the west street to the lot.
+  const at = (id: string): TownBuilding => buildings.find((b) => b.id === id)!;
+  const lot = at(PARKING_ID);
+  link(GATE_A_ID, GATE_B_ID, at(GATE_A_ID).position, at(GATE_B_ID).position);
+  link(GATE_B_ID, PARKING_ID, at(GATE_B_ID).position, {
+    x: lot.position.x - lot.size.width / 2,
+    z: at(GATE_B_ID).position.z,
+  });
+  return roads;
 }
 
 /** The layout for the given factory placements. */
 export function townLayoutFor(placements: readonly FactoryPlacement[]): TownLayout {
   const plan = planTown(placements);
-  const { warehouse, strip } = plan.airfield;
+  const { warehouse, apron, strip } = plan.airfield;
   const buildings: TownBuilding[] = [
     building(HQ_ID, 'hq', HQ_FOOTPRINT),
     ...plan.factories.map((f) => building(f.factoryId, 'factory', f.footprint)),
     building(WAREHOUSE_ID, 'warehouse', warehouse),
+    building(APRON_ID, 'apron', apron),
     building(AIRSTRIP_ID, 'airstrip', strip),
     building(GATE_A_ID, 'gate', plan.gates.a),
     building(GATE_B_ID, 'gate', plan.gates.b),
     { ...building(PARKING_ID, 'parking', plan.lot.footprint), spaces: plan.lot.spaces.map((v) => ({ ...v })) },
     ...plan.plots.map((p) => building(p.id, 'plot', p.footprint)),
   ];
-  const factories = plan.factories.map((f) => ({ id: f.factoryId, footprint: f.footprint }));
-  const all = [
-    { id: HQ_ID, footprint: HQ_FOOTPRINT },
-    ...factories,
-    { id: WAREHOUSE_ID, footprint: warehouse },
-    { id: AIRSTRIP_ID, footprint: strip },
-    { id: PARKING_ID, footprint: plan.lot.footprint },
-    ...plan.plots,
-    // Not a building of the layout, but roads keep out of it.
-    { id: 'check-yard', footprint: plan.checkYard },
-    { id: 'laya-desk', footprint: plan.layaDesk },
-  ];
-  const warehouseRoad = spokeFor(WAREHOUSE_ID, warehouse, factories, all);
-  const roads: TownLayoutRoad[] = [
-    ...plan.roads.map((r): TownLayoutRoad => {
-      const own = { from: r.factoryId, to: HQ_ID, a: r.from, b: r.to };
-      const obstacles = all.filter((o) => o.id !== r.factoryId && o.id !== HQ_ID).map((o) => o.footprint);
-      if (roadIsClear(own, obstacles)) return own;
-      // Its straight road runs through another factory or the lot: link to a nearer factory, or
-      // to the lot (its road leads to Gate B), instead (no cycles).
-      const self = factories.find((f) => f.id === r.factoryId)!;
-      const inner = factories.filter(
-        (f) =>
-          f.id !== self.id &&
-          Math.hypot(f.footprint.centre.x, f.footprint.centre.z) < Math.hypot(self.footprint.centre.x, self.footprint.centre.z),
-      );
-      return spokeFor(self.id, self.footprint, [...inner, { id: PARKING_ID, footprint: plan.lot.footprint }], all);
-    }),
-    warehouseRoad,
-    // The gates are HQ's entrances; the lot's road leads to the staff gate.
-    roadBetween(GATE_A_ID, plan.gates.a, HQ_ID, HQ_FOOTPRINT),
-    roadBetween(GATE_B_ID, plan.gates.b, HQ_ID, HQ_FOOTPRINT),
-    roadBetween(PARKING_ID, plan.lot.footprint, GATE_B_ID, plan.gates.b),
-    ...plan.plots.map((p) => spokeFor(p.id, p.footprint, factories, all)),
-    spokeFor(AIRSTRIP_ID, strip, [{ id: WAREHOUSE_ID, footprint: warehouse }, ...factories], all),
-  ];
-  return { buildings, roads };
+  const roads = roadGraph(plan.streets, plan.crossings, plan.driveways, buildings);
+  return { buildings, roads, streets: plan.streets, crossings: plan.crossings, driveways: plan.driveways };
 }
 
 /** The layout for a roster of factory ids; the same ids always give the same layout. */
@@ -251,5 +233,7 @@ export function townReachability(layout: TownLayout): Set<string> {
       }
     }
   }
-  return reached;
+  // The walk passes through crossings and driveway ends; only buildings are reported.
+  const buildingIds = new Set(layout.buildings.map((b) => b.id));
+  return new Set([...reached].filter((id) => buildingIds.has(id)));
 }

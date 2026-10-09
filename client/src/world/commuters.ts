@@ -8,7 +8,7 @@
 import type { Factory } from '@world/types';
 import type { BoardData } from '../data/board-api';
 import type { FactoryPlacement } from './layout';
-import type { Footprint, TownPlan, Vec2 } from './town';
+import type { TownPlan, TownStreet, Vec2 } from './town';
 import { makeRoute, pointAt, VisitTimeline, type Route } from './visits';
 
 /** A worker strolls: slower than a car, a little slower than the cleaning crew. */
@@ -33,96 +33,131 @@ export function hasEdge(graph: RoadGraph, a: string, b: string): boolean {
   return graph.edges.has(edgeKey(a, b));
 }
 
+const SAME = 1e-6;
+
+/** Whether `p` lies on the straight street `s`. */
+function onStreet(p: Vec2, s: TownStreet): boolean {
+  const withinX = p.x >= Math.min(s.a.x, s.b.x) - SAME && p.x <= Math.max(s.a.x, s.b.x) + SAME;
+  const withinZ = p.z >= Math.min(s.a.z, s.b.z) - SAME && p.z <= Math.max(s.a.z, s.b.z) + SAME;
+  return withinX && withinZ && (Math.abs(p.x - s.a.x) < SAME || Math.abs(p.z - s.a.z) < SAME);
+}
+
+/** The point on the straight street `s` nearest to `p`. */
+function nearestOn(p: Vec2, s: TownStreet): Vec2 {
+  const clamp = (v: number, a: number, b: number): number => Math.min(Math.max(v, Math.min(a, b)), Math.max(a, b));
+  return { x: clamp(p.x, s.a.x, s.b.x), z: clamp(p.z, s.a.z, s.b.z) };
+}
+
+/** The node a building's driveway starts from: HQ, the lot, or the building's yard. */
+function doorNode(building: string): string {
+  if (building === 'hq') return HQ_NODE;
+  if (building === 'parking') return LOT_NODE;
+  return `yard:${building}`;
+}
+
 /**
- * The roads as a graph: HQ in the middle, and per factory a gate where its road meets
- * HQ and a yard where it meets the factory's front. Every road is a spoke from HQ.
+ * The roads as a graph over the street network: crossings, the end of each driveway on its
+ * street, and per building a yard at its door (HQ's door is `hq`). Street segments join
+ * consecutive points on a street; HQ's only road is its driveway onto the south street, and
+ * Gate B's footpath leads to the lot.
  */
 export function roadGraph(
-  plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan, 'airfield' | 'checkYard' | 'gates' | 'lot' | 'plots'>>,
+  plan: Partial<Pick<TownPlan, 'roads' | 'streets' | 'crossings' | 'driveways' | 'checkYard' | 'gates' | 'lot'>>,
 ): RoadGraph {
-  const nodes = new Map<string, Vec2>([[HQ_NODE, { x: 0, z: 0 }]]);
+  const nodes = new Map<string, Vec2>();
   const edges = new Set<string>();
   const link = (a: string, b: string): void => {
+    if (a === b) return;
     edges.add(edgeKey(a, b));
     edges.add(edgeKey(b, a));
   };
-  for (const road of plan.roads) {
-    const gate = `gate:${road.factoryId}`;
-    const yard = `yard:${road.factoryId}`;
-    nodes.set(gate, road.to);
-    nodes.set(yard, road.from);
-    link(HQ_NODE, gate);
-    link(gate, yard);
+  const streets = plan.streets ?? [];
+  const crossings = plan.crossings ?? [];
+  // The taxiway and the airport road end at the apron; the grid and the cargo road carry the rest.
+  const grid = streets.filter((s) => s.id !== 'airport' && s.id !== 'taxiway');
+  const onStreets = new Map<string, Map<string, Vec2>>(grid.map((s) => [s.id, new Map()]));
+  const addToStreets = (id: string, at: Vec2): void => {
+    for (const s of grid) if (onStreet(at, s)) onStreets.get(s.id)!.set(id, at);
+  };
+  for (const c of crossings) {
+    nodes.set(c.id, c.at);
+    addToStreets(c.id, c.at);
   }
-  // The warehouse has a straight road to HQ too (drawn by the town decor): a yard at its front, a gate halfway.
-  const warehouse = plan.airfield?.warehouse;
-  if (warehouse) {
-    const { x, z } = warehouse.centre;
-    const dist = Math.hypot(x, z) || 1;
-    const front = { x: x - (x / dist) * warehouse.halfDepth, z: z - (z / dist) * warehouse.halfDepth };
-    nodes.set('gate:warehouse', { x: front.x / 2, z: front.z / 2 });
-    nodes.set('yard:warehouse', front);
-    link(HQ_NODE, 'gate:warehouse');
-    link('gate:warehouse', 'yard:warehouse');
+  const ends = new Map<string, Vec2>(crossings.map((c) => [c.id, c.at]));
+  const endAt = (name: string, at: Vec2): string => {
+    for (const [id, p] of ends) if (Math.abs(p.x - at.x) < SAME && Math.abs(p.z - at.z) < SAME) return id;
+    ends.set(name, at);
+    nodes.set(name, at);
+    addToStreets(name, at);
+    return name;
+  };
+  for (const d of plan.driveways ?? []) {
+    const door = doorNode(d.building);
+    nodes.set(door, d.door);
+    link(door, endAt(`end:${d.building}`, d.end));
   }
-  // The check bays, the review office and the archive get the same kind of spoke: a yard at their front, a gate halfway.
-  // The auditor's and performance review offices and the recycling yard are plots; they get a spoke too.
-  const plot = (id: string): Footprint | undefined => plan.plots?.find((p) => p.id === id)?.footprint;
-  for (const [name, footprint] of [
-    ['bays', plan.checkYard],
-    ['qa-lab', plot('qa-lab')],
-    ['archive', plot('archive')],
-    ['art-room', plot('art-room')],
-    ['auditors-office', plot('auditors-office')],
-    ['performance-review-office', plot('performance-review-office')],
-    ['recycling-yard', plot('recycling-yard')],
-    ['canteen', plot('canteen')],
-  ] as const) {
-    if (!footprint) continue;
-    const { x, z } = footprint.centre;
-    const dist = Math.hypot(x, z) || 1;
-    const front = { x: x - (x / dist) * footprint.halfDepth, z: z - (z / dist) * footprint.halfDepth };
-    nodes.set(`gate:${name}`, { x: front.x / 2, z: front.z / 2 });
-    nodes.set(`yard:${name}`, front);
-    link(HQ_NODE, `gate:${name}`);
-    link(`gate:${name}`, `yard:${name}`);
+  // The check bays have no driveway in the plan; they join the nearest street.
+  if (plan.checkYard && grid.length > 0) {
+    const at = plan.checkYard.centre;
+    const street = [...grid].sort((s, t) => distance(at, nearestOn(at, s)) - distance(at, nearestOn(at, t)))[0]!;
+    nodes.set(BAYS, at);
+    link(BAYS, endAt('end:bays', nearestOn(at, street)));
   }
-  // Gate A and Gate B are HQ's entrances; the lot's road leads to Gate B.
+  for (const s of grid) {
+    const horizontal = Math.abs(s.a.z - s.b.z) < SAME;
+    const points = [...onStreets.get(s.id)!].sort(([, p], [, q]) => (horizontal ? p.x - q.x : p.z - q.z));
+    for (let i = 0; i + 1 < points.length; i++) link(points[i]![0], points[i + 1]![0]);
+  }
+  // The cargo road runs on south of the north street to the apron's yard.
+  const cargo = streets.find((s) => s.id === 'cargo');
+  const cargoCrossing = crossings.find((c) => c.streets.includes('cargo'));
+  if (cargo && cargoCrossing && nodes.has('yard:apron')) link(cargoCrossing.id, 'yard:apron');
+  // The taxiway leaves the apron for the runway.
+  for (const d of plan.driveways ?? []) if (d.street === 'taxiway' && nodes.has('yard:apron')) link(`end:${d.building}`, 'yard:apron');
+  // Gate A and Gate B are doors on HQ's walls; a footpath leads from Gate B to the lot.
   if (plan.gates) {
     nodes.set(GATE_A_NODE, plan.gates.a.centre);
     nodes.set(GATE_B_NODE, plan.gates.b.centre);
     link(HQ_NODE, GATE_A_NODE);
     link(HQ_NODE, GATE_B_NODE);
     if (plan.lot) {
-      nodes.set(LOT_NODE, plan.lot.footprint.centre);
+      if (!nodes.has(LOT_NODE)) nodes.set(LOT_NODE, plan.lot.footprint.centre);
       link(GATE_B_NODE, LOT_NODE);
     }
   }
   return { nodes, edges };
 }
 
-/** The nodes from `node` back to HQ, following the spoke it is on. */
-function towardsHq(graph: RoadGraph, node: string): string[] | null {
-  if (!graph.nodes.has(node)) return null;
-  if (node === HQ_NODE) return [HQ_NODE];
-  const id = node.slice(node.indexOf(':') + 1);
-  const gate = `gate:${id}`;
-  return node === gate ? [gate, HQ_NODE] : [node, gate, HQ_NODE];
+const BAYS = 'yard:bays';
+
+function distance(p: Vec2, q: Vec2): number {
+  return Math.hypot(p.x - q.x, p.z - q.z);
 }
 
-/** The nodes walked from `a` to `b` along road edges, or null if either is not on the map. */
+/** The nodes walked from `a` to `b` along road edges (the shortest by distance), or null if there is no way. */
 export function pathBetween(graph: RoadGraph, a: string, b: string): string[] | null {
-  const up = towardsHq(graph, a);
-  const down = towardsHq(graph, b);
-  if (!up || !down) return null;
-  const path = [...up, ...down.reverse().slice(1)];
-  // Two spokes share HQ; on one spoke, drop the detour to HQ and back.
-  for (let i = 1; i < path.length - 1; i++) {
-    if (path[i - 1] === path[i + 1]) {
-      path.splice(i, 2);
-      i = Math.max(i - 2, 0);
+  if (!graph.nodes.has(a) || !graph.nodes.has(b)) return null;
+  const best = new Map<string, number>([[a, 0]]);
+  const previous = new Map<string, string>();
+  const done = new Set<string>();
+  for (;;) {
+    let node: string | null = null;
+    for (const [n, d] of best) if (!done.has(n) && (node === null || d < best.get(node)!)) node = n;
+    if (node === null) return null;
+    if (node === b) break;
+    done.add(node);
+    const from = graph.nodes.get(node)!;
+    for (const [next, at] of graph.nodes) {
+      if (done.has(next) || !hasEdge(graph, node, next)) continue;
+      const d = best.get(node)! + distance(from, at);
+      if (d < (best.get(next) ?? Infinity)) {
+        best.set(next, d);
+        previous.set(next, node);
+      }
     }
   }
+  const path = [b];
+  while (path[0] !== a) path.unshift(previous.get(path[0]!)!);
   return path;
 }
 

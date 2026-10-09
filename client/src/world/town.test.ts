@@ -28,12 +28,13 @@ describe.each([1, 4, 10])('town with %i factories', (n) => {
     }
   });
 
-  it('gives every factory a road that reaches from its yard to HQ', () => {
-    expect(plan.roads.map((r) => r.factoryId).sort()).toEqual(ids(n).sort());
-    for (const road of plan.roads) {
-      const factory = plan.factories.find((f) => f.factoryId === road.factoryId)!;
-      expect(distanceToFootprint(road.from, factory.footprint)).toBeLessThan(ROAD_WIDTH * 2);
-      expect(distanceToFootprint(road.to, plan.hq)).toBeLessThan(ROAD_WIDTH * 2);
+  it('gives every factory a driveway from its door onto a street', () => {
+    for (const f of plan.factories) {
+      const drives = plan.driveways.filter((d) => d.building === f.factoryId);
+      expect(drives).toHaveLength(1);
+      expect(distanceToFootprint(drives[0]!.door, f.footprint)).toBeLessThan(0.01);
+      const street = plan.streets.find((x) => x.id === drives[0]!.street)!;
+      expect(distanceToSegment(drives[0]!.end, street.a, street.b)).toBeLessThan(0.01);
     }
   });
 
@@ -85,9 +86,8 @@ describe.each([1, 4, 10])('town with %i factories', (n) => {
     expect(graph.nodes.has('yard:art-room')).toBe(true);
   });
 
-  it('plants trees and lamps', () => {
+  it('plants trees', () => {
     expect(plan.trees.length).toBeGreaterThan(0);
-    expect(plan.lamps.length).toBeGreaterThan(0);
   });
 
   it('is deterministic', () => {

@@ -19,6 +19,8 @@ export interface LegendInput {
   checks: Pick<CheckBaysView, 'queue'>;
   /** HQ's drain gate is shut. */
   gateClosed?: boolean;
+  /** The factory roads the town shows; one per factory unless the layout routes them along the streets. */
+  roads?: number;
   /** The production lines' states, for the round badges. */
   lines: readonly Pick<LineState, 'round' | 'roundWarning'>[];
   /** Tickets the file-overlap scheduler holds at the gate. */
@@ -34,7 +36,7 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
   return {
     hq: 1,
     factory: factories.length,
-    road: factories.length,
+    road: input.roads ?? factories.length,
     car: input.visits.filter((v) => v.kind === 'chief').length,
     worker: input.commuters.length,
     agent: sum(factories.map((f) => sum(f.zones.map((z) => z.agents.filter((a) => !isVisitor(a) && !atPress(a)).length)))),

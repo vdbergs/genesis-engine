@@ -442,6 +442,7 @@ export class WorldManager extends EventTarget {
   legendInput(): LegendInput {
     return {
       gateClosed: this.gate.closed,
+      roads: [...this.factories.keys()].filter((id) => !this.rerouted.has(id)).length,
       lines: [...this.lineState.values()],
       held: this.held,
       headroomDown: this.headroomDownSince !== null,
@@ -626,7 +627,7 @@ export class WorldManager extends EventTarget {
     if (key === this.airfieldKey) return;
     this.airfieldKey = key;
     const plan = planTown(placements);
-    const { warehouse, strip, park, heading } = plan.airfield;
+    const { warehouse, apron, strip, park, heading } = plan.airfield;
     this.checksMesh?.place(plan.checkYard.centre.x, plan.checkYard.centre.z, plan.checkYard.yaw);
     this.layaMesh?.place(plan.layaDesk.centre.x, plan.layaDesk.centre.z, plan.layaDesk.yaw);
     const yard = plan.plots.find((p) => p.id === 'recycling-yard');
@@ -646,7 +647,7 @@ export class WorldManager extends EventTarget {
     if (art) this.artMesh?.place(art.centre.x, art.centre.z, Math.atan2(-art.centre.x, -art.centre.z));
     const canteen = plan.plots.find((p) => p.id === 'canteen')?.footprint;
     if (canteen) this.canteenMesh?.place(canteen.centre.x, canteen.centre.z, Math.atan2(-canteen.centre.x, -canteen.centre.z));
-    this.airfield = { warehouse, strip, park, heading };
+    this.airfield = { warehouse, apron, strip, park, heading };
     this.warehouseAsset.object.position.set(warehouse.centre.x, 0, warehouse.centre.z);
     this.warehouseAsset.object.rotation.y = warehouse.yaw;
     this.strip.position.set(strip.centre.x, 0, strip.centre.z);

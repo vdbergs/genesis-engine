@@ -32,14 +32,16 @@ describe('slotPosition', () => {
     for (const p of row) expect(p.y).toBe(0);
     expect(new Set(row.map((p) => p.z)).size).toBe(1);
     expect(new Set(row.map((p) => p.x)).size).toBe(GRID_COLUMNS);
-    // The next row stands further out from HQ.
-    expect(Math.abs(slotPosition(GRID_COLUMNS).z)).toBeGreaterThan(Math.abs(row[0]!.z));
+    // Lines 5-8 stand south of Lines 1-4; further rows go north of them.
+    expect(slotPosition(GRID_COLUMNS).z).toBeGreaterThan(row[0]!.z);
+    expect(slotPosition(2 * GRID_COLUMNS).z).toBeLessThan(row[0]!.z);
   });
 
   it('keeps every slot at least MIN_SPACING from every other and from HQ', () => {
     const positions = Array.from({ length: 60 }, (_, s) => slotPosition(s));
     expect(minPairwiseDistance(positions)).toBeGreaterThanOrEqual(MIN_SPACING);
-    for (const p of positions) expect(Math.hypot(p.x, p.z)).toBeGreaterThan(20);
+    // HQ stands on the south-west corner of the town.
+    for (const p of positions) expect(Math.hypot(p.x + 75.9, p.z - 41.4)).toBeGreaterThan(20);
   });
 });
 

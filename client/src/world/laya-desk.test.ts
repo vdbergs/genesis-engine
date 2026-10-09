@@ -67,7 +67,7 @@ describe('Laya desk in the town', () => {
   it('puts the desk beside HQ, clear of everything else', () => {
     const plan = planTown(placeFactories(['a', 'b', 'c']));
     const { layaDesk: desk } = plan;
-    expect(Math.hypot(desk.centre.x, desk.centre.z)).toBeLessThan(plan.hq.halfWidth + 30);
+    expect(Math.hypot(desk.centre.x - plan.hq.centre.x, desk.centre.z - plan.hq.centre.z)).toBeLessThan(plan.hq.halfWidth + 30);
     const others = [plan.hq, plan.airfield.warehouse, plan.airfield.strip, plan.checkYard, ...plan.factories.map((f) => f.footprint)];
     for (const o of others) expect(footprintsOverlap(desk, o)).toBe(false);
     for (const r of plan.roads) expect(distanceToSegment(desk.centre, r.from, r.to)).toBeGreaterThan(ROAD_WIDTH / 2 + desk.halfWidth);
