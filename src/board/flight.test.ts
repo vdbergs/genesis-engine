@@ -183,6 +183,24 @@ describe('createFlightSchedule', () => {
     expect(board.nextDeparture()).toBe(schedule.nextDeparture()); // a restart keeps the timetable
   });
 
+  it('starts no new flight while draining', async () => {
+    const { repo, board } = setup();
+    mergeLocally(repo, board, 'b.txt');
+    const seen: string[] = [];
+    const schedule = createFlightSchedule({
+      board,
+      repoRoot: repo,
+      minutes: 30,
+      isDraining: () => true,
+      runVerify: () => ({ ok: true, output: '' }),
+      onFlight: (f) => seen.push(f.status),
+      ...quiet,
+    });
+    expect(await schedule.flyNow()).toBeNull();
+    expect(seen).toEqual([]);
+    await schedule.landed(); // nothing in the air
+  });
+
   describe('across restarts (injected clock)', () => {
     const clock = Date.UTC(2026, 9, 8, 10, 0, 0);
     const minute = 60_000;

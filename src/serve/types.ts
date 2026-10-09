@@ -33,6 +33,8 @@ export interface ServeDependencies {
   /** Fetch for the Headroom proxy's `/stats-history` (today's savings); tests inject a fake. */
   headroomFetch?: typeof fetch;
   config: GenesisConfig;
+  /** State dir shared with `genesis run`; holds the drain request. Without it POST /api/drain answers 501. */
+  stateDir?: string;
   factoryStore: FactoryStore;
   eventLog: EventLog;
   usageState: UsageLimitsState;

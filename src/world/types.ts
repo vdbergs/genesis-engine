@@ -209,6 +209,8 @@ export interface WorldSnapshot {
     pendingCrates?: number;
     /** Epoch ms of the next scheduled flight, or null if none is scheduled. */
     nextDeparture?: number | null;
+    /** Set while Genesis drains for a restart: tickets still finishing, no new work. */
+    draining?: { tickets: number } | null;
     /** Set when the server is replaying a recording (`genesis serve --replay`) rather than running live. */
     replay?: { speed: number };
   };

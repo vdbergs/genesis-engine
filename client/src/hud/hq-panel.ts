@@ -38,6 +38,17 @@ export function mountHqPanel(
   const staffBtn = el('button', { cls: 'ge-hq-btn', testid: 'hq-staff', text: 'Staff' });
   staffBtn.addEventListener('click', onOpenStaff);
   controls.append(openAll, closeAll, proposalsBtn, ceoChatBtn, boardBtn, staffBtn);
+  const drainLine = el('p', { cls: 'ge-hq-drain', testid: 'hq-draining' });
+  drainLine.setAttribute('role', 'status');
+  const renderDrain = (): void => {
+    const draining = store.getState().draining;
+    drainLine.hidden = !draining;
+    drainLine.textContent = draining
+      ? `Draining: ${draining.tickets} ${draining.tickets === 1 ? 'ticket' : 'tickets'} finishing, no new work`
+      : '';
+  };
+  renderDrain();
+  const unsubscribeDrain = store.subscribe('hq', renderDrain);
   const list = el('ul', { cls: 'ge-factory-issues-list', testid: 'factory-list' });
   list.setAttribute('aria-label', 'Factories');
   // Phones only (CSS hides it elsewhere): the title becomes a tab that opens the panel.
@@ -61,7 +72,7 @@ export function mountHqPanel(
   // Inside the title, so the badge adds no height and the panel does not grow over the agent panel.
   const title = el('h2', { cls: 'ge-hq-title', text: 'HQ' });
   title.append(' ', mode);
-  panel.append(toggle, title, controls, list);
+  panel.append(toggle, title, controls, drainLine, list);
   root.append(panel);
 
   const { backdrop, dialog } = modalShell(root, {
@@ -150,6 +161,7 @@ export function mountHqPanel(
     destroy() {
       unsubscribe();
       unsubscribeProposals();
+      unsubscribeDrain();
       unsubscribeMode();
       modal.close();
       panel.remove();

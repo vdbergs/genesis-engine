@@ -160,6 +160,8 @@ export interface FlightSchedule {
   /** Epoch ms of the next scheduled departure. */
   nextDeparture(): number;
   stop(): void;
+  /** Resolves once no flight is in the air (a drain waits for this). */
+  landed(): Promise<void>;
 }
 
 /** An overdue stored departure flies this long after start, so the run loop settles first. */
@@ -176,7 +178,13 @@ export function describeNextFlight(at: number, nowMs: number, minutes: number): 
 
 /** Departs every `minutes`, keeping a stored departure across restarts; one flight at a time; reports each finished flight and each skipped (empty) slot. */
 export function createFlightSchedule(
-  options: FlightOptions & { minutes: number; onFlight?: (flight: Flight) => void; onSkip?: () => void; now?: () => number },
+  options: FlightOptions & {
+    minutes: number;
+    onFlight?: (flight: Flight) => void;
+    onSkip?: () => void;
+    now?: () => number;
+    isDraining?: () => boolean;
+  },
 ): FlightSchedule {
   const now = options.now ?? Date.now;
   const every = options.minutes * 60_000;
@@ -196,6 +204,7 @@ export function createFlightSchedule(
     if (flying) return null;
     next = now() + every;
     options.board.setNextDeparture(next);
+    if (options.isDraining?.()) return null; // nothing new leaves while draining; the timer waits a full period
     flying = runFlight(options);
     try {
       const flight = await flying;
@@ -226,6 +235,9 @@ export function createFlightSchedule(
     },
     flyNow,
     nextDeparture: () => next,
+    async landed() {
+      await flying?.catch(() => undefined);
+    },
     stop() {
       if (timer) clearTimeout(timer);
       timer = null;

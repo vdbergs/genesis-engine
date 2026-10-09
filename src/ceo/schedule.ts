@@ -46,6 +46,8 @@ export interface CeoScheduleOptions {
   log?: (line: string) => void;
   /** Current time function for testing (default Date.now). */
   now?: () => number;
+  /** True while Genesis drains for a restart: no new planning starts. */
+  isDraining?: () => boolean;
 }
 
 export interface CeoSchedule {
@@ -68,6 +70,7 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
     pollMs = 60_000,
     log = console.log,
     now = Date.now,
+    isDraining,
   } = options;
 
   let timer: NodeJS.Timeout | null = null;
@@ -81,6 +84,11 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
 
   const runOnce = async (): Promise<void> => {
     if (stopped) return;
+    if (isDraining?.()) {
+      if (lastSkip !== 'draining') log('CEO: draining, no new planning');
+      lastSkip = 'draining';
+      return;
+    }
     const { queue, context } = await getState();
     const config_ceo = ceoConfig(config);
     const timeSinceLastPlan = lastPlanAt === null ? null : now() - lastPlanAt;

@@ -94,7 +94,12 @@ export interface RunLoopOptions {
   lastActivity?: (issueNumber: number) => number | undefined;
   /** Headroom health probe, run before each tick; the tick is skipped when it fails. */
   healthCheck?: () => Promise<boolean>;
+  /** True while a drain is requested: nothing new is picked, running issues finish, then start() resolves 'drained'. */
+  isDraining?: () => boolean;
 }
+
+/** Why start() resolved: shutdown, or a finished drain (the caller exits for a restart). */
+export type RunLoopEnd = 'stopped' | 'drained';
 
 const HEADROOM_DOWN_TITLE = 'Headroom down';
 
@@ -152,16 +157,20 @@ export class RunLoop {
 
   /**
    * Start polling the queue with the given interval (ms).
-   * Returns a promise that resolves when polling stops (via stop() call or error).
+   * Returns a promise that resolves when polling stops (via stop() call or error),
+   * or with 'drained' once a drain is requested and nothing is running any more.
    */
-  start(intervalMs: number = 1000): Promise<void> {
+  start(intervalMs: number = 1000): Promise<RunLoopEnd> {
     return new Promise((resolve, reject) => {
       this.pollingInterval = setInterval(async () => {
         try {
           await this.tickOnce();
           if (this.state.isShuttingDown && this.state.activeCount === 0) {
             this.stopPolling();
-            resolve();
+            resolve('stopped');
+          } else if (this.isDraining() && this.state.activeCount === 0 && !this.picking) {
+            this.stopPolling();
+            resolve('drained');
           }
         } catch (error) {
           this.stopPolling();
@@ -169,6 +178,15 @@ export class RunLoop {
         }
       }, intervalMs);
     });
+  }
+
+  /** Draining now, and how many issues are still finishing. */
+  drainStatus(): { draining: boolean; tickets: number } {
+    return { draining: this.isDraining(), tickets: this.state.activeCount };
+  }
+
+  private isDraining(): boolean {
+    return this.options.isDraining?.() ?? false;
   }
 
   /** Resolve once no issue is running (used by `--once` to let the picked issue finish). */
@@ -228,6 +246,11 @@ export class RunLoop {
   private async pickNext(): Promise<void> {
     // Don't take new work if shutting down.
     if (this.state.isShuttingDown) {
+      return;
+    }
+
+    // Draining: running issues finish (no timeout), nothing new starts.
+    if (this.isDraining()) {
       return;
     }
 

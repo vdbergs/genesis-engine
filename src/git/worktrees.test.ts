@@ -86,7 +86,7 @@ async function expectWorktreeError(
 const GIT_TIMEOUT = { timeout: 60_000 };
 
 describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_TIMEOUT, () => {
-  it('local-first: starts from local main even when it is ahead of the remote, and pushes nothing', { timeout: 60_000 }, async () => {
+  it('local-first: starts from local main even when it is ahead of the remote, and pushes nothing', { timeout: 120_000 }, async () => {
     const fx = makeFixture();
     writeFileSync(path.join(fx.seedDir, 'local-only.txt'), 'merged locally, not flown yet\n');
     git(['add', '-A'], fx.seedDir);

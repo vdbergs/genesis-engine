@@ -13,6 +13,8 @@ export interface ChiefEngineerScheduleOptions {
   snapshot: () => Promise<Snapshot>;
   pollMs?: number;
   log?: (line: string) => void;
+  /** True while Genesis drains for a restart: the engineer starts no new work. */
+  isDraining?: () => boolean;
 }
 
 export interface ChiefEngineerSchedule {
@@ -28,7 +30,7 @@ export function describeDecision(record: DecisionRecord): string {
 }
 
 export function createChiefEngineerSchedule(options: ChiefEngineerScheduleOptions): ChiefEngineerSchedule {
-  const { engineer, snapshot, pollMs = 60_000, log = console.log } = options;
+  const { engineer, snapshot, pollMs = 60_000, log = console.log, isDraining } = options;
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<DecisionRecord[]> = Promise.resolve([]);
   let pending = 0;
@@ -39,6 +41,8 @@ export function createChiefEngineerSchedule(options: ChiefEngineerScheduleOption
     pending++;
     running = running.then(async () => {
       try {
+        // Checked here, not in wake(), so a tick queued before the drain began is skipped too.
+        if (isDraining?.()) return [];
         const records = await engineer.tick(await snapshot(), { signal: stopping.signal });
         for (const record of records) log(describeDecision(record));
         return records;

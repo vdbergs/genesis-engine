@@ -720,6 +720,85 @@ describe('RunLoop', () => {
       expect(mockGitHub.createIssue).not.toHaveBeenCalled();
     });
   });
+
+  describe('drain', () => {
+    const issue = (number: number): GitHubIssue =>
+      ({ number, title: `Issue ${number}`, body: '', labels: [], state: 'open' }) as unknown as GitHubIssue;
+
+    afterEach(() => vi.useRealTimers());
+
+    function setup(run: IssueRunner['run'], draining: { value: boolean }) {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(1), issue(2)]);
+      return new RunLoop({
+        factoryId: 'f',
+        github: mockGitHub,
+        runner: { run },
+        canStartNewIssue,
+        isClaudePaused,
+        maxConcurrent: 1,
+        isDraining: () => draining.value,
+      });
+    }
+
+    it('picks nothing new while draining, and picks again after a cancel', async () => {
+      const run = vi.fn(async () => 'success' as const);
+      const draining = { value: true };
+      const loop = setup(run, draining);
+
+      await loop.tickOnce();
+      expect(mockGitHub.listOpenIssues).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+
+      draining.value = false;
+      await loop.tickOnce();
+      await loop.waitForIdle(1);
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for running issues however long they take, then resolves drained', async () => {
+      vi.useFakeTimers();
+      let finish: () => void = () => undefined;
+      const run = vi.fn(
+        () => new Promise<'success'>((resolve) => (finish = () => resolve('success'))),
+      );
+      const draining = { value: false };
+      const loop = setup(run, draining);
+
+      let end: string | undefined;
+      void loop.start(1000).then((result) => (end = result));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(run).toHaveBeenCalledTimes(1);
+
+      draining.value = true;
+      expect(loop.drainStatus()).toEqual({ draining: true, tickets: 1 });
+      // A day later it is still running, still waited for, and nothing else was picked.
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(end).toBeUndefined();
+      expect(run).toHaveBeenCalledTimes(1);
+
+      finish();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(end).toBe('drained');
+      expect(loop.drainStatus()).toEqual({ draining: true, tickets: 0 });
+    });
+
+    it('keeps running when the drain is cancelled before the issues finish', async () => {
+      vi.useFakeTimers();
+      const run = vi.fn(async () => 'success' as const);
+      const draining = { value: false };
+      const loop = setup(run, draining);
+
+      let end: string | undefined;
+      void loop.start(1000).then((result) => (end = result));
+      draining.value = true;
+      draining.value = false;
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(end).toBeUndefined();
+      expect(run).toHaveBeenCalled();
+      await loop.stop();
+    });
+  });
+
   describe('claims', () => {
     const issue = (number: number): GitHubIssue =>
       ({ number, title: `Issue ${number}`, body: '', labels: [], state: 'open' }) as unknown as GitHubIssue;

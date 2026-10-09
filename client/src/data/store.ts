@@ -19,6 +19,8 @@ export interface WorldState {
   /** Shipped, unflown tickets the next flight carries. */
   pendingCrates: number;
   nextDeparture: number | null;
+  /** Set while Genesis drains for a restart: tickets still finishing, no new work. */
+  draining: { tickets: number } | null;
   /** Set when the server is replaying a recording: the playback speed. Null when live. */
   replay: { speed: number } | null;
   usage: Usage | null;
@@ -48,6 +50,7 @@ export function initialState(): WorldState {
     warehouse: 0,
     pendingCrates: 0,
     nextDeparture: null,
+    draining: null,
     replay: null,
     usage: null,
     factories: [],
@@ -213,6 +216,7 @@ export class WorldStore {
       warehouse: snapshot.hq.warehouse ?? 0,
       pendingCrates: snapshot.hq.pendingCrates ?? 0,
       nextDeparture: snapshot.hq.nextDeparture ?? null,
+      draining: snapshot.hq.draining ?? null,
       replay: snapshot.hq.replay ?? null,
       usage: snapshot.hq.usage,
       factories: snapshot.factories,
@@ -243,6 +247,7 @@ export class WorldStore {
       warehouse: snapshot.hq.warehouse ?? 0,
       pendingCrates: snapshot.hq.pendingCrates ?? 0,
       nextDeparture: snapshot.hq.nextDeparture ?? null,
+      draining: keep(prev.draining, snapshot.hq.draining ?? null),
       usage: keep(prev.usage, snapshot.hq.usage),
       factories: keep(prev.factories, snapshot.factories),
       proposals: keep(prev.proposals, snapshot.proposals ?? []),
@@ -253,6 +258,7 @@ export class WorldStore {
       next.warehouse === prev.warehouse &&
       next.pendingCrates === prev.pendingCrates &&
       next.nextDeparture === prev.nextDeparture &&
+      next.draining === prev.draining &&
       next.usage === prev.usage &&
       next.factories === prev.factories &&
       next.proposals === prev.proposals &&
@@ -295,6 +301,7 @@ export class WorldStore {
             prev.warehouse !== next.warehouse ||
             prev.pendingCrates !== next.pendingCrates ||
             prev.nextDeparture !== next.nextDeparture ||
+            prev.draining !== next.draining ||
             prev.replay?.speed !== next.replay?.speed
           );
       }

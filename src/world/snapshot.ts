@@ -107,6 +107,8 @@ export interface SnapshotDeps {
   pendingCrates?: number;
   /** Epoch ms of the next scheduled flight departure, or null if none is scheduled. */
   nextDeparture?: number | null;
+  /** Set while a drain is requested: how many tickets are still finishing. */
+  draining?: { tickets: number } | null;
   /** Set in replay mode: the playback speed. */
   replay?: { speed: number };
   /** Current time in epoch ms. */
@@ -395,6 +397,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
       ...(deps.warehouse !== undefined ? { warehouse: deps.warehouse } : {}),
       ...(deps.pendingCrates !== undefined ? { pendingCrates: deps.pendingCrates } : {}),
       ...(deps.nextDeparture !== undefined ? { nextDeparture: deps.nextDeparture } : {}),
+      ...(deps.draining ? { draining: deps.draining } : {}),
       ...(deps.replay ? { replay: deps.replay } : {}),
     },
     factories,

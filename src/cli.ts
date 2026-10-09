@@ -15,6 +15,7 @@ import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { createRunSchedule } from './run/scheduler.js';
 import { buildRunLoop } from './run/compose.js';
+import { clearDrain, DRAIN_RESTART_EXIT_CODE, requestDrain } from './run/drain.js';
 import { acquireRunLockOrReport, boardStateDir, installRunLock } from './run/lock.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
 import { SavingsRecorder, SavingsStore } from './savings/index.js';
@@ -203,7 +204,18 @@ async function main(): Promise<void> {
         flights?.start();
         if (flights) console.log(`Flights: ${describeNextFlight(flights.nextDeparture(), Date.now(), config.flight?.minutes ?? 0)}, the warehouse flies to GitHub`);
         // Check for new work every 10 s: issues take minutes, and each check calls GitHub.
-        await runLoop.start(10_000);
+        const end = await runLoop.start(10_000);
+        if (end === 'drained') {
+          // Nothing is running: let a flight in the air land, stop the helpers, then ask the
+          // start script for a restart. exitCode (not process.exit) lets open handles close first.
+          clearDrain(stateDir);
+          flights?.stop();
+          await flights?.landed();
+          await cleanup();
+          lock.release();
+          console.log('Drained: restarting on the new build.');
+          process.exitCode = DRAIN_RESTART_EXIT_CODE;
+        }
       }
     } catch (error) {
       const message =
@@ -212,6 +224,19 @@ async function main(): Promise<void> {
       process.stderr.write(`config error: ${message}\n`);
       process.exitCode = 1;
       return;
+    }
+    return;
+  }
+
+  if (args[0] === 'drain') {
+    // Finish running tickets, take nothing new, then `genesis run` exits for a restart.
+    const stateDir = boardStateDir();
+    if (args.includes('--cancel')) {
+      clearDrain(stateDir);
+      process.stdout.write('Drain cancelled: Genesis takes new work again.\n');
+    } else {
+      requestDrain(stateDir);
+      process.stdout.write('Drain requested: running tickets finish, nothing new starts, then Genesis restarts.\n');
     }
     return;
   }
@@ -312,6 +337,7 @@ async function main(): Promise<void> {
         { port, staticDir },
         {
           config,
+          stateDir,
           factoryStore: new FactoryStore({ stateDir }),
           savings,
           headroomFetch: fetch,

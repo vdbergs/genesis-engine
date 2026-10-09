@@ -102,6 +102,29 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
   openBtn.title = 'Shift+M';
   launcher.append(openBtn);
 
+  // Drain and restart: finish running tickets, take nothing new, restart on the new build.
+  const drainBtn = el('button', { cls: 'ge-btn', testid: 'console-drain' });
+  drainBtn.type = 'button';
+  const renderDrainBtn = (): void => {
+    drainBtn.textContent = store.getState().draining ? 'Cancel drain' : 'Drain and restart';
+  };
+  renderDrainBtn();
+  const unsubscribeDrain = store.subscribe('hq', renderDrainBtn);
+  drainBtn.addEventListener('click', () => {
+    const cancel = store.getState().draining !== null;
+    drainBtn.disabled = true;
+    void api.requestDrain?.(cancel).then(
+      () => {
+        drainBtn.disabled = false;
+      },
+      (err: unknown) => {
+        drainBtn.disabled = false;
+        drainBtn.title = err instanceof Error ? err.message : String(err);
+      },
+    );
+  });
+  if (api.requestDrain) launcher.append(drainBtn);
+
   const backdrop = el('div', { cls: 'ge-con-backdrop', testid: 'console-backdrop' });
   backdrop.hidden = true;
   const dialog = el('section', { cls: 'ge-panel ge-console', testid: 'manager-console' });
@@ -701,6 +724,7 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
     destroy() {
       document.removeEventListener('keydown', onShortcut);
       document.removeEventListener('keydown', onDialogKey, true);
+      unsubscribeDrain();
       launcher.remove();
       backdrop.remove();
     },

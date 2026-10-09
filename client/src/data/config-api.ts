@@ -21,6 +21,8 @@ export interface ConfigApi {
   getConfig(): Promise<ConfigPayload>;
   /** Resolves with the server's verdict, including a refusal; rejects only if it cannot be reached. */
   saveConfig(request: ConfigSaveRequest): Promise<ConfigSaveResult>;
+  /** Asks Genesis to finish its running tickets and restart (or, with `cancel`, to carry on). Absent in fakes. */
+  requestDrain?(cancel?: boolean): Promise<void>;
 }
 
 /** Typed client for `GET/PUT /api/config` on `genesis serve`. */
@@ -37,6 +39,18 @@ export class ServerConfigApi implements ConfigApi {
     const res = await this.fetchImpl(`${this.baseUrl}/api/config`);
     if (!res.ok) throw new Error(`config failed: HTTP ${res.status}`);
     return (await res.json()) as ConfigPayload;
+  }
+
+  async requestDrain(cancel = false): Promise<void> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/drain`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(cancel ? { cancel: true } : {}),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `drain failed: HTTP ${res.status}`);
+    }
   }
 
   async saveConfig(request: ConfigSaveRequest): Promise<ConfigSaveResult> {

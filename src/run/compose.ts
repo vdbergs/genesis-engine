@@ -24,6 +24,7 @@ import { EventLog } from '../events/index.js';
 import { SavingsRecorder, SavingsStore } from '../savings/index.js';
 import { openLedger } from '../savings/ledger.js';
 import { ConsoleNotifier, type Notifier } from '../notify/index.js';
+import { isDraining } from './drain.js';
 import { RunLoop, type CanStartNewIssueFn, type IsClaudePausedFn, FakeIssueRunner, type IssueRunner } from './loop.js';
 import { chooseWorker, createRealIssueRunner, RoutingProvider } from './realRunner.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../approvals/index.js';
@@ -247,6 +248,9 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   const isClaudePaused: IsClaudePausedFn = () =>
     claudePauseState.pausedByFiveHour || claudePauseState.pausedByWeekly;
 
+  // A drain request in the state dir stops all new work; read fresh on every call.
+  const draining = () => isDraining(stateDir);
+
   // Issues the Chief Engineer is fixing in a worktree; the loop leaves them alone meanwhile.
   const fixing = new Set<number>();
   // Last progress per running issue, written by the runner and read by the Chief Engineer.
@@ -283,6 +287,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
         : new FakeIssueRunner('success')),
     canStartNewIssue,
     isClaudePaused,
+    isDraining: draining,
     maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
     issueFilter: (issue) =>
       !fixing.has(issue.number) && (issueFilter?.(issue) ?? true) && (greyboxGate?.(issue) ?? true),
@@ -347,6 +352,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     chiefEngineer = createChiefEngineerSchedule({
       engineer,
       snapshot: () => buildSnapshot({ github, inFlight: () => runLoop.inFlight(), activity, local }),
+      isDraining: draining,
     });
 
     // CEO: plans automatically when the queue runs low (real runs only)
@@ -391,6 +397,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
       factoryId,
       isPaused: isClaudePaused,
       log: console.log,
+      isDraining: draining,
     });
   }
 
@@ -401,6 +408,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
           board,
           repoRoot,
           minutes: config.flight.minutes,
+          isDraining: draining,
           remote: config.flight.remote,
           branch: config.flight.branch,
           verifyCommand: config.flight.verify_command,

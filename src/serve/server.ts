@@ -9,6 +9,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { WebSocketServer, type WebSocket } from 'ws';
 import { readFileSync, statSync } from 'node:fs';
 import nodePath from 'node:path';
+import { clearDrain, isDraining, requestDrain } from '../run/drain.js';
 import { buildSnapshot, mapEventToWorldEvent } from '../world/snapshot.js';
 import type { LocalBoard } from '../board/index.js';
 import { handleCommand } from '../world/commands.js';
@@ -324,6 +325,11 @@ export class GenesisServer {
         return;
       }
 
+      if (pathname === '/api/drain' && ['POST', 'OPTIONS'].includes(req.method ?? '')) {
+        await this.handleDrain(req, res);
+        return;
+      }
+
       if (pathname === '/api/config' && ['GET', 'PUT', 'OPTIONS'].includes(req.method ?? '')) {
         await this.handleConfig(req, res);
         return;
@@ -409,6 +415,9 @@ export class GenesisServer {
           ? { warehouse: live.warehouse }
           : {}),
       ...(live?.rescueIssues ? { rescueIssues: live.rescueIssues } : {}),
+      ...(this.deps.stateDir && isDraining(this.deps.stateDir)
+        ? { draining: { tickets: (live?.activeIssues ?? []).length } }
+        : {}),
       ...(this.deps.replay ? { replay: this.deps.replay } : {}),
       nowMs: Date.now(),
     });
@@ -468,6 +477,62 @@ export class GenesisServer {
     }
     res.writeHead(status, headers);
     res.end(JSON.stringify(body));
+  }
+
+  /** POST /api/drain {cancel?: true}: asks `genesis run` to drain for a restart, or ends the drain. */
+  private async handleDrain(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const origin = req.headers.origin;
+    if (!this.isAllowedHost(req.headers.host) || (origin !== undefined && !this.isAllowedOrigin(origin))) {
+      this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+    if (req.method === 'OPTIONS') {
+      if (!origin) {
+        this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+        return;
+      }
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Max-Age': '600',
+        Vary: 'Origin',
+      });
+      res.end();
+      return;
+    }
+    if (!origin) {
+      this.sendJson(req, res, 403, { ok: false, error: 'Origin not allowed' });
+      return;
+    }
+    if (!this.deps.stateDir) {
+      this.sendJson(req, res, 501, { ok: false, error: 'This server has no state dir to put a drain request in' });
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > 1024) {
+        this.sendJson(req, res, 413, { ok: false, error: 'Request body too large' });
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    }
+    let cancel = false;
+    if (chunks.length > 0) {
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as { cancel?: unknown } | null;
+        cancel = body?.cancel === true;
+      } catch {
+        this.sendJson(req, res, 400, { ok: false, error: 'Invalid JSON' });
+        return;
+      }
+    }
+    if (cancel) clearDrain(this.deps.stateDir);
+    else requestDrain(this.deps.stateDir);
+    this.sendJson(req, res, 200, { ok: true, draining: !cancel });
   }
 
   /** Handle OPTIONS, GET and PUT on /api/config. */
