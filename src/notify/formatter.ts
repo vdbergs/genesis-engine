@@ -4,6 +4,7 @@
 
 import type {
   ApprovalNeededNotification,
+  CeoNoticeNotification,
   CeoProposalsNotification,
   FiveHourPauseNotification,
   LimitReachedNotification,
@@ -84,6 +85,11 @@ export function formatCeoProposals(msg: CeoProposalsNotification): string {
   return `CEO proposed ${msg.count} new issue${msg.count !== 1 ? 's' : ''}: ${titleList}`;
 }
 
+/** Format a CEO notice: its own words. */
+export function formatCeoNotice(msg: CeoNoticeNotification): string {
+  return msg.text;
+}
+
 /** Format any notification to plain-text. */
 export function formatNotification(msg: Notification): string {
   switch (msg.type) {
@@ -101,5 +107,7 @@ export function formatNotification(msg: Notification): string {
       return formatProxyDown(msg);
     case 'ceo_proposals':
       return formatCeoProposals(msg);
+    case 'ceo_notice':
+      return formatCeoNotice(msg);
   }
 }

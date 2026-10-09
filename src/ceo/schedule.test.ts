@@ -151,3 +151,79 @@ describe('CeoSchedule auto-approve', () => {
     expect(t.store.autoFiledSince(today + 24 * 3_600_000)).toHaveLength(0);
   });
 });
+
+describe('CeoSchedule lunch', () => {
+  const queue: QueueInfo = { availableCount: 5, pendingProposalCount: 0 };
+  type Lunch = NonNullable<Parameters<typeof createCeoSchedule>[0]['lunch']>;
+  const build = (lunch: Lunch, draining = false) => {
+    const logs: string[] = [];
+    const getState = vi.fn(async () => ({ queue, context }));
+    const schedule = createCeoSchedule({
+      getState,
+      provider: new FakeProvider([]),
+      config: testConfig(),
+      github: new FakeGitHub(),
+      store: new ProposalStore({ stateDir: mkdtempSync(join(tmpdir(), 'ceo-lunch-')) }),
+      notifier: { send: vi.fn() },
+      factoryId: 'test',
+      isPaused: () => false,
+      log: (line) => logs.push(line),
+      isDraining: () => draining,
+      lunch,
+    });
+    return { schedule, getState, logs };
+  };
+
+  it('starts the lunch break once the decision says yes, and plans nothing that tick', async () => {
+    const lunch = {
+      check: vi.fn(async () => ({ lunch: true, reason: 'an urgent change is waiting' })),
+      start: vi.fn(async () => undefined),
+      back: vi.fn(async () => undefined),
+    };
+    const { schedule, getState } = build(lunch);
+    await schedule.wake();
+    expect(lunch.start).toHaveBeenCalledTimes(1);
+    expect(lunch.start).toHaveBeenCalledWith('an urgent change is waiting');
+    expect(getState).not.toHaveBeenCalled();
+  });
+
+  it('posts the back notice before checking, and plans on when the decision says no', async () => {
+    const order: string[] = [];
+    const lunch = {
+      check: vi.fn(async () => {
+        order.push('check');
+        return { lunch: false, reason: 'quiet' };
+      }),
+      start: vi.fn(async () => undefined),
+      back: vi.fn(async () => void order.push('back')),
+    };
+    const { schedule, getState } = build(lunch);
+    await schedule.wake();
+    expect(order).toEqual(['back', 'check']);
+    expect(lunch.start).not.toHaveBeenCalled();
+    expect(getState).toHaveBeenCalled();
+  });
+
+  it('does not check or start while draining', async () => {
+    const lunch = { check: vi.fn(), start: vi.fn(), back: vi.fn() };
+    const { schedule } = build(lunch, true);
+    await schedule.wake();
+    expect(lunch.check).not.toHaveBeenCalled();
+    expect(lunch.start).not.toHaveBeenCalled();
+    expect(lunch.back).not.toHaveBeenCalled();
+  });
+
+  it('logs a failing lunch step and carries on planning', async () => {
+    const lunch = {
+      check: vi.fn(async () => {
+        throw new Error('git broke');
+      }),
+      start: vi.fn(),
+      back: vi.fn(async () => undefined),
+    };
+    const { schedule, getState, logs } = build(lunch);
+    await schedule.wake();
+    expect(logs).toContain('CEO: lunch failed: git broke');
+    expect(getState).toHaveBeenCalled();
+  });
+});

@@ -65,6 +65,13 @@ export interface CeoScheduleOptions {
   events?: { record(event: Event): void };
   /** Decides what counts as risky; default is the dispatcher's rules from config. */
   classifier?: IssueClassifier;
+  /** Lunch breaks: polled each tick; without it the CEO never starts one. */
+  lunch?: {
+    check(): Promise<{ lunch: boolean; reason: string }>;
+    start(reason: string): Promise<void>;
+    /** Posts the back-from-lunch notice once, after a restart. */
+    back(): Promise<void>;
+  };
 }
 
 export interface CeoSchedule {
@@ -112,6 +119,20 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
       if (lastSkip !== 'draining') log('CEO: draining, no new planning');
       lastSkip = 'draining';
       return;
+    }
+    if (options.lunch) {
+      // Lunch trouble must not stop the planning below.
+      try {
+        await options.lunch.back();
+        const lunch = await options.lunch.check();
+        if (lunch.lunch) {
+          log(`CEO: lunch break (${lunch.reason})`);
+          await options.lunch.start(lunch.reason);
+          return;
+        }
+      } catch (error) {
+        log(`CEO: lunch failed: ${message(error)}`);
+      }
     }
     const { queue, context } = await getState();
     const config_ceo = ceoConfig(config);

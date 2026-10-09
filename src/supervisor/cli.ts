@@ -8,6 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../config/load.js';
+import { LunchStateStore } from '../lunch/state.js';
 import { FileNotifier } from '../notify/file.js';
 import type { Notifier } from '../notify/types.js';
 import { boardStateDir } from '../run/lock.js';
@@ -18,10 +19,13 @@ export interface NoticeDeps {
   /** Short hash of the commit that failed. */
   commit(): string;
   factory: string;
+  /** Marks the saved lunch state as rolled back, so the old build says so when it is back. */
+  lunch?: { markRolledBack(failure: string): void };
 }
 
 /** Files the Needs-you notice for a failed restart, naming the failed commit. */
 export async function fileRestartNotice(failure: string, deps: NoticeDeps): Promise<void> {
+  deps.lunch?.markRolledBack(failure);
   await deps.notifier.send({
     type: 'needs_you',
     factory: deps.factory,
@@ -59,6 +63,7 @@ export async function main(argv: string[]): Promise<number> {
         notifier: new FileNotifier({ stateDir: boardStateDir() }),
         commit: gitCommit,
         factory: owner && repo ? `${owner}/${repo}` : 'local',
+        lunch: new LunchStateStore(boardStateDir()),
       });
       return 0;
     }

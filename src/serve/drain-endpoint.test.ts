@@ -12,7 +12,7 @@ import { EventLog } from '../events/index.js';
 import { FactoryStore } from '../factory/store.js';
 import { loadConfig } from '../config/load.js';
 import type { LadderConfig } from '../escalation/ladder.js';
-import { isDraining } from '../run/drain.js';
+import { clearDrain, isDraining, requestDrain } from '../run/drain.js';
 import { GenesisServer } from './server.js';
 import type { ServeDependencies } from './types.js';
 
@@ -23,6 +23,7 @@ describe('/api/drain', () => {
   let dir: string;
   let port: number;
   let server: GenesisServer;
+  let deps: ServeDependencies;
 
   const post = (body: unknown, headers: Record<string, string> = { Origin: ORIGIN }): Promise<Response> =>
     fetch(`http://127.0.0.1:${port}/api/drain`, {
@@ -40,7 +41,7 @@ describe('/api/drain', () => {
     const file = join(dir, 'genesis.config.yaml');
     copyFileSync(SHIPPED, file);
     const config = loadConfig(file);
-    const deps: ServeDependencies = {
+    deps = {
       config,
       stateDir: dir,
       factoryStore: new FactoryStore({ stateDir: dir }),
@@ -92,6 +93,29 @@ describe('/api/drain', () => {
     expect(cancel.status).toBe(200);
     expect(isDraining(dir)).toBe(false);
     expect((await snapshotHq()).draining).toBeUndefined();
+  });
+
+  it('starts and cancels a lunch break through the lunch dependency', async () => {
+    const calls: string[] = [];
+    deps.lunch = {
+      start: async (reason) => {
+        calls.push(`start: ${reason}`);
+        requestDrain(dir);
+      },
+      cancel: () => {
+        calls.push('cancel');
+        clearDrain(dir);
+      },
+    };
+
+    expect(((await post({})).status)).toBe(200);
+    expect(calls).toEqual(['start: the owner asked for a restart from the console']);
+    expect(isDraining(dir)).toBe(true);
+
+    expect((await post({ cancel: true })).status).toBe(200);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toBe('cancel');
+    expect(isDraining(dir)).toBe(false);
   });
 
   it('refuses a request without a loopback Origin', async () => {

@@ -375,6 +375,16 @@ export interface DrainStartedEvent {
   timestamp: number;
 }
 
+/** The CEO announced a lunch break: a drain for a restart, started by the CEO or the owner. */
+export interface LunchStartedEvent {
+  kind: 'lunch_started';
+  factory: string;
+  reason: string;
+  /** Tickets whose changes wait for the restart. */
+  tickets: number[];
+  timestamp: number;
+}
+
 /** The last running ticket is done; the drain is over and the process exits for its restart. */
 export interface DrainFinishedEvent {
   kind: 'drain_finished';
@@ -431,6 +441,7 @@ export type Event =
   | RoundFailedEvent
   | RoundStartedEvent
   | DrainStartedEvent
+  | LunchStartedEvent
   | DrainFinishedEvent
   | TicketHeldEvent
   | TicketReleasedEvent;

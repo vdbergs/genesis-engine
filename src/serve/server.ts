@@ -573,8 +573,20 @@ export class GenesisServer {
         return;
       }
     }
-    if (cancel) clearDrain(this.deps.stateDir);
-    else requestDrain(this.deps.stateDir);
+    const { lunch, stateDir } = this.deps;
+    try {
+      if (cancel) {
+        if (lunch) lunch.cancel();
+        else clearDrain(stateDir);
+      } else if (lunch) {
+        await lunch.start('the owner asked for a restart from the console');
+      } else {
+        requestDrain(stateDir);
+      }
+    } catch (error) {
+      this.sendJson(req, res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+      return;
+    }
     this.sendJson(req, res, 200, { ok: true, draining: !cancel });
   }
 

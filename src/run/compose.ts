@@ -3,7 +3,9 @@
  * Every dependency is injectable for testing with fakes.
  */
 
-import { LocalBoard, boardDbPath } from '../board/index.js';
+import { LocalBoard, boardColumn, boardDbPath } from '../board/index.js';
+import { ChatStore } from '../ceo/chat.js';
+import { createLunchController } from './lunch.js';
 import { StaffLog } from '../staff/index.js';
 import { ReviewStore } from '../review/index.js';
 import { ticketLine } from '../board/owner.js';
@@ -385,8 +387,40 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     // CEO: plans automatically when the queue runs low (real runs only)
     const ceoReviews = board ? new ReviewStore({ board, dir: join(stateDir, 'reviews') }) : undefined;
     const proposalStore = new ProposalStore({ stateDir, onResolved: (id) => ceoReviews?.archiveProposal(id) });
+    // Lunch breaks: the CEO restarts Genesis on its own when decideLunch says so (local board only).
+    const lunch =
+      board && pending
+        ? createLunchController({
+            deps: {
+              stateDir,
+              factory: factoryId,
+              chat: new ChatStore({ stateDir }),
+              events: eventLog,
+              notifier,
+              reviews: ceoReviews,
+              provider,
+              config,
+              titleOf: (ticket) => board.get(ticket)?.title,
+            },
+            config,
+            pending,
+            busy: () => {
+              const columns = board.list('issue').map((item) => boardColumn(item));
+              const count = (column: string): number => columns.filter((c) => c === column).length;
+              return {
+                review: count('review'),
+                critic: count('critic-review'),
+                qa: count('qa'),
+                // A merge has no board column of its own: its ticket still sits in review, QA or in progress.
+                merging: 0,
+                flights: board.flights(5).filter((flight) => flight.status === 'boarding').length,
+              };
+            },
+          })
+        : undefined;
     // Reuse the provider instance created for the Chief Engineer
     ceo = createCeoSchedule({
+      lunch,
       getState: async () => {
         const allIssues = await github.listOpenIssues();
         const needsYouIssues = allIssues.filter((issue) =>

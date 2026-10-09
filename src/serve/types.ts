@@ -36,6 +36,8 @@ export interface ServeDependencies {
   config: GenesisConfig;
   /** State dir shared with `genesis run`; holds the drain request. Without it POST /api/drain answers 501. */
   stateDir?: string;
+  /** Starts and cancels a lunch break (announcement included); without it POST /api/drain only writes the drain request. */
+  lunch?: { start(reason: string): Promise<unknown>; cancel(): void };
   factoryStore: FactoryStore;
   eventLog: EventLog;
   usageState: UsageLimitsState;

@@ -9,7 +9,7 @@ import { moveTicket } from './board/owner.js';
 import { parseSpeed } from './replay/index.js';
 import { buildReplayDeps } from './replay/serve.js';
 import { describeNextFlight } from './board/flight.js';
-import { readFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkHealth, headroomLaunchArgs, headroomLaunchEnv, proxyPort, RESTART_TIMEOUT_MS } from './providers/headroom.js';
@@ -20,7 +20,7 @@ import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { createRunSchedule } from './run/scheduler.js';
 import { buildRunLoop } from './run/compose.js';
-import { clearDrain, DRAIN_RESTART_EXIT_CODE, requestDrain } from './run/drain.js';
+import { clearDrain, DRAIN_RESTART_EXIT_CODE } from './run/drain.js';
 import { acquireRunLockOrReport, boardStateDir, installRunLock } from './run/lock.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
 import { SavingsRecorder, SavingsStore } from './savings/index.js';
@@ -48,6 +48,8 @@ import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from './a
 import { CeoCommand } from './commands/ceo.js';
 import { ProposalStore } from './ceo/index.js';
 import { ChatStore } from './ceo/chat.js';
+import { cancelLunch, startLunch, type LunchDeps } from './lunch/announce.js';
+import { FileNotifier } from './notify/file.js';
 import { RoutingProvider } from './run/realRunner.js';
 import { createClaudeBackends } from './providers/registry.js';
 import type { ModelProvider } from './providers/types.js';
@@ -306,16 +308,30 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (args[0] === 'drain') {
-    // Finish running tickets, take nothing new, then `genesis run` exits for a restart.
+  if (args[0] === 'lunch' || args[0] === 'drain') {
+    // The CEO's lunch break: announce it, finish running tickets, take nothing new, then
+    // `genesis run` exits for a restart. `drain` is the old name for the same command.
     const stateDir = boardStateDir();
+    mkdirSync(stateDir, { recursive: true });
+    const dbPath = boardDbPath(stateDir);
+    const board = existsSync(dbPath) ? new LocalBoard({ dbPath, repoRoot: process.cwd() }) : undefined;
+    const deps: LunchDeps = {
+      stateDir,
+      factory: `${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,
+      chat: new ChatStore({ stateDir }),
+      events: new EventLog({ stateDir }),
+      notifier: new FileNotifier({ stateDir }),
+      reviews: board ? new ReviewStore({ board, dir: join(stateDir, 'reviews') }) : undefined,
+    };
     if (args.includes('--cancel')) {
-      clearDrain(stateDir);
-      process.stdout.write('Drain cancelled: Genesis takes new work again.\n');
+      cancelLunch(deps);
+      process.stdout.write('Lunch cancelled: Genesis takes new work again.\n');
+    } else if (await startLunch(deps, 'the owner asked for a restart')) {
+      process.stdout.write('Lunch announced: running tickets finish, nothing new starts, then Genesis restarts.\n');
     } else {
-      requestDrain(stateDir);
-      process.stdout.write('Drain requested: running tickets finish, nothing new starts, then Genesis restarts.\n');
+      process.stdout.write('Genesis is already heading to lunch.\n');
     }
+    board?.close();
     return;
   }
 
@@ -425,6 +441,20 @@ async function main(): Promise<void> {
       }
 
       const savings = new SavingsStore({ stateDir });
+      const chatStore = replay ? undefined : new ChatStore({ stateDir });
+      // Built on the first chat message, so a server without Headroom settings still starts.
+      const provider = replay ? undefined : lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings, openLedger())));
+      // The console's drain button starts a lunch break: the same announcement as the CEO's own.
+      const lunchDeps: LunchDeps | undefined = chatStore && {
+        stateDir,
+        factory: factoryId,
+        chat: chatStore,
+        events: eventLog,
+        notifier: new FileNotifier({ stateDir }),
+        reviews,
+        provider,
+        config,
+      };
       const server = new GenesisServer(
         { port, staticDir },
         {
@@ -467,9 +497,9 @@ async function main(): Promise<void> {
           }),
           github,
           proposalStore: new ProposalStore({ stateDir, onResolved: (id) => reviews?.archiveProposal(id) }),
-          chatStore: replay ? undefined : new ChatStore({ stateDir }),
-          // Built on the first chat message, so a server without Headroom settings still starts.
-          provider: replay ? undefined : lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings, openLedger()))),
+          chatStore,
+          provider,
+          lunch: lunchDeps && { start: (reason) => startLunch(lunchDeps, reason), cancel: () => cancelLunch(lunchDeps) },
           configPath: resolveConfigPath(configPath),
           board,
           reviews,

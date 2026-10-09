@@ -62,6 +62,12 @@ export interface CeoProposalsNotification {
   titles: string[];
 }
 
+/** The CEO tells the owner something in its own words, e.g. a lunch break announcement. */
+export interface CeoNoticeNotification {
+  type: 'ceo_notice';
+  text: string;
+}
+
 /** Union of all notification types. */
 export type Notification =
   | UsageAlertNotification
@@ -70,7 +76,8 @@ export type Notification =
   | NeedsYouNotification
   | ApprovalNeededNotification
   | ProxyDownNotification
-  | CeoProposalsNotification;
+  | CeoProposalsNotification
+  | CeoNoticeNotification;
 
 /** Notifier interface: implementations send notifications to various outputs. */
 export interface Notifier {

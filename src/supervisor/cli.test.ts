@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Notification, Notifier } from '../notify/types.js';
 import { fileRestartNotice } from './cli.js';
 
@@ -11,5 +11,12 @@ describe('fileRestartNotice', () => {
     expect(sent[0]).toMatchObject({ type: 'needs_you', factory: 'acme/web', reason: 'other' });
     expect(JSON.stringify(sent[0])).toContain('abc1234');
     expect(JSON.stringify(sent[0])).toContain('build failed: TS2304');
+  });
+
+  it('marks the saved lunch state as rolled back with the failure', async () => {
+    const markRolledBack = vi.fn();
+    const notifier: Notifier = { send: async () => undefined };
+    await fileRestartNotice('check failed', { notifier, commit: () => 'abc1234', factory: 'acme/web', lunch: { markRolledBack } });
+    expect(markRolledBack).toHaveBeenCalledWith('check failed');
   });
 });
