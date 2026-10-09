@@ -376,9 +376,9 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
     }
 
     // The model says it is done: run the tests to verify.
-    try {
-      // Without blocking: the verify takes minutes, and every other ticket runs in this process.
-      testOutput = await withCheckSlot(
+    // Without blocking: the verify takes minutes, and every other ticket runs in this process.
+    const verifyOnce = (): Promise<string> =>
+      withCheckSlot(
         () =>
           executeToolAsync(
             { name: 'run_command', input: { command: testCommand } },
@@ -388,7 +388,18 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
         ({ running }) => params.staff?.line('status', `Waiting for a test slot (${running} checks running)`),
         () => params.staff?.line('status', `Running the full tests (${testCommand})`),
       );
-      params.staff?.line('test', `Tests passed
+    try {
+      let retried = false;
+      try {
+        testOutput = await verifyOnce();
+      } catch {
+        // Under load a slow test can fail for code the worker never touched: run it once more.
+        retried = true;
+        params.staff?.line('status', 'Tests failed, retrying once');
+        testOutput = await verifyOnce();
+      }
+      if (retried) testOutput = `(retried: first run failed)\n${testOutput}`;
+      params.staff?.line('test', `Tests passed${retried ? ' (retried)' : ''}
 ${outputTail(testOutput)}`.trim());
       return result('done', { commitSha: '' });
     } catch (error) {

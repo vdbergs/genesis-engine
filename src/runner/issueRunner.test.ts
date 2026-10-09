@@ -26,6 +26,7 @@ import type { Event } from '../events/types.js';
 import type { GenesisConfig } from '../config/types.js';
 import { DatabaseSync } from 'node:sqlite';
 import { StaffLog } from '../staff/index.js';
+import { checkSlots } from '../tools/check-slots.js';
 import { changedFiles, runIssue, runUiCheck, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
 import { layaChatReply } from '../providers/laya-chat-stub.js';
 
@@ -770,6 +771,31 @@ describe('runIssue', () => {
     expect(vi.mocked(critique).mock.calls[0]?.[2]).toBe('all 12 tests passed');
   });
 
+  it('runs the browser tests only after a reviewer approval, before the critic, and gives the critic their output', async () => {
+    const fixture = setupFixture();
+    fixture.workspace.diffText = FAKE_DIFF.replaceAll('src/fix.ts', 'client/src/fix.ts');
+    const config = createTestConfig();
+    config.tools = { ...config.tools, ui_verify_command: 'test:e2e:verify', ui_paths: ['client/'] };
+    const dir = path.join(fixture.workspace.root, 'issue-1');
+    const script = "const fs=require('fs');if(fs.existsSync('ran'))process.exit(0);fs.writeFileSync('ran','1');console.log('e2e output');process.exit(1)";
+    const worker = vi.fn(async (): Promise<WorkerResult> => {
+      writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'wt', scripts: { 'test:e2e:verify': 'node -e "' + script + '"' } }));
+      return { outcome: 'done', turns: 1, usage: { input: 0, output: 0 }, testOutput: 'unit ok' };
+    });
+    // Round 1: the reviewer rejects, so no browser tests. Round 2: approved, then the critic.
+    fixture.provider.enqueueMany([verdict('reject', ['nope']), verdict('approve'), verdict('approve')]);
+    const events: Event[] = [];
+
+    expect((await fixture.run({ config, worker, eventLog: { record: (e) => void events.push(e) } })).outcome).toBe('merged');
+
+    const order = events.flatMap((e) => (e.kind === 'run_progress' && e.stage === 'browser_tests' ? ['browser_tests'] : e.kind === 'review_verdict' ? [e.role + ':' + e.verdict] : []));
+    expect(order).toEqual(['reviewer:reject', 'reviewer:approve', 'browser_tests', 'critic:approve']);
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'run_progress', stage: 'browser_tests', detail: 'passed (retried)' }));
+    expect(vi.mocked(critique).mock.calls.at(-1)?.[2]).toContain('Browser tests:');
+    expect(vi.mocked(critique).mock.calls.at(-1)?.[2]).toContain('unit ok');
+    expect(checkSlots().running).toBe(0);
+  });
+
   it('sends process reasons to the next worker round only, never to the judges', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
@@ -1157,7 +1183,10 @@ describe('browser tests for UI changes', () => {
       expect(result?.ok).toBe(false);
       expect(result?.output.length).toBeGreaterThan(0);
       // The staff board hears when the browser run actually starts.
-      expect(said).toEqual(['running']);
+      expect(said).toEqual(['running', 'running']);
+      // The failure was retried once, each attempt in its own check slot.
+      expect(result?.retried).toBe(true);
+      expect(checkSlots().running).toBe(0);
     } finally {
       rmSync(empty, { recursive: true, force: true });
     }

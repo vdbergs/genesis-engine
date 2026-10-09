@@ -599,40 +599,6 @@ ${tail(output, 1500)}`);
 
       await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (round ${round})`);
       const diff = await worktreeManager.diff(issue.number);
-      // The browser tests are Genesis's own step: a 'checks' card on the staff board shows them.
-      let uiSession: StaffRecorder | undefined;
-      const uiCheck = await runUiCheck(config.tools, diff, worktree.path, {
-        onWait: ({ running }) => {
-          uiSession ??= startStaff('checks', 'tests', round);
-          uiSession?.line('status', `Waiting for a test slot (${running} checks running)`);
-        },
-        onStart: () => {
-          uiSession ??= startStaff('checks', 'tests', round);
-          uiSession?.line('status', `Running the browser tests (${config.tools.ui_verify_command}) for round ${round}`);
-        },
-      });
-      if (uiSession && uiCheck) {
-        uiSession.line('test', uiCheck.ok ? 'Browser tests passed' : `Browser tests failed: ${firstFailure(uiCheck.output)}\n${tail(uiCheck.output, 1500)}`);
-        uiSession.end(uiCheck.ok ? 'done' : 'failed', uiCheck.ok ? 'tests passed' : 'tests failed');
-      }
-      if (uiCheck) {
-        // A visible step: the browser tests take minutes and a failure sends the ticket back
-        // without a review, which looked like nothing happening (2026-10-08).
-        recordProgress('browser_tests', { detail: uiCheck.ok ? 'passed' : `failed: ${firstFailure(uiCheck.output)}` });
-        if (!uiCheck.ok) {
-          await github.comment(issue.number, `Browser tests failed (round ${round}), so the change goes back to the worker before review:\n${tail(uiCheck.output, 1500)}`).catch(() => undefined);
-        }
-      }
-      if (uiCheck && !uiCheck.ok) {
-        rejectRound(
-          assignment.model,
-          'browser tests failed',
-          [`The browser tests (npm run ${config.tools.ui_verify_command}) failed. Fix what fails:\n${tail(uiCheck.output)}`],
-          workerResult.turns,
-        );
-        continue;
-      }
-      if (uiCheck) workerResult.testOutput = `${workerResult.testOutput ?? ''}\n\nBrowser tests:\n${tail(uiCheck.output)}`;
       if (diff.trim() === '') {
         rejectRound(
           assignment.model,
@@ -689,6 +655,44 @@ ${tail(output, 1500)}`);
       }
       reviewerOpen = [];
       keepFollowups(reviewVerdict);
+
+      // The browser tests take minutes, so they run once the reviewer approves, before the critic.
+      // They are Genesis's own step: a 'checks' card on the staff board shows them.
+      let uiSession: StaffRecorder | undefined;
+      const uiCheck = await runUiCheck(config.tools, diff, worktree.path, {
+        onWait: ({ running }) => {
+          uiSession ??= startStaff('checks', 'tests', round);
+          uiSession?.line('status', `Waiting for a test slot (${running} checks running)`);
+        },
+        onStart: () => {
+          uiSession ??= startStaff('checks', 'tests', round);
+          uiSession?.line('status', `Running the browser tests (${config.tools.ui_verify_command}) for round ${round}`);
+        },
+        onRetry: () => uiSession?.line('status', 'Browser tests failed, retrying once'),
+      });
+      const retriedNote = uiCheck?.retried ? ' (retried)' : '';
+      if (uiSession && uiCheck) {
+        uiSession.line('test', uiCheck.ok ? `Browser tests passed${retriedNote}` : `Browser tests failed${retriedNote}: ${firstFailure(uiCheck.output)}\n${tail(uiCheck.output, 1500)}`);
+        uiSession.end(uiCheck.ok ? 'done' : 'failed', uiCheck.ok ? 'tests passed' : 'tests failed');
+      }
+      if (uiCheck) {
+        // A visible step: the browser tests take minutes and a failure sends the ticket back,
+        // which looked like nothing happening (2026-10-08).
+        recordProgress('browser_tests', { detail: uiCheck.ok ? `passed${retriedNote}` : `failed${retriedNote}: ${firstFailure(uiCheck.output)}` });
+        if (!uiCheck.ok) {
+          await github.comment(issue.number, `Browser tests failed (round ${round}), so the change goes back to the worker before the critic:\n${tail(uiCheck.output, 1500)}`).catch(() => undefined);
+        }
+      }
+      if (uiCheck && !uiCheck.ok) {
+        rejectRound(
+          assignment.model,
+          'browser tests failed',
+          [`The browser tests (npm run ${config.tools.ui_verify_command}) failed. Fix what fails:\n${tail(uiCheck.output)}`],
+          workerResult.turns,
+        );
+        continue;
+      }
+      if (uiCheck) workerResult.testOutput = `${workerResult.testOutput ?? ''}\n\nBrowser tests:\n${tail(uiCheck.output)}`;
 
       await setStateLabel(github, issue.number, STATE_LABELS.critic);
       const criticVerdict = await judged(
@@ -956,23 +960,31 @@ export async function runUiCheck(
   tools: ToolsConfig,
   diff: string,
   worktree: string,
-  hooks: { onWait?: (state: { running: number }) => void; onStart?: () => void } = {},
-): Promise<{ ok: boolean; output: string } | null> {
+  hooks: { onWait?: (state: { running: number }) => void; onStart?: () => void; onRetry?: () => void } = {},
+): Promise<{ ok: boolean; output: string; retried?: true } | null> {
   const command = tools.ui_verify_command;
   const paths = tools.ui_paths ?? [];
   if (!command || !changedFiles(diff).some((f) => paths.some((p) => f.startsWith(p)))) return null;
-  try {
-    return {
-      ok: true,
-      output: await withCheckSlot(
-        () => executeToolAsync({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command)),
-        hooks.onWait,
-        hooks.onStart,
-      ),
-    };
-  } catch (error) {
-    return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
-  }
+  const attempt = async (): Promise<{ ok: boolean; output: string }> => {
+    try {
+      return {
+        ok: true,
+        // Each attempt takes its own check slot.
+        output: await withCheckSlot(
+          () => executeToolAsync({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command)),
+          hooks.onWait,
+          hooks.onStart,
+        ),
+      };
+    } catch (error) {
+      return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
+    }
+  };
+  const first = await attempt();
+  if (first.ok) return first;
+  // Under load a slow test can fail for code the worker never touched: run it once more.
+  hooks.onRetry?.();
+  return { ...(await attempt()), retried: true };
 }
 
 /** The last part of long command output, where test failures are reported. */

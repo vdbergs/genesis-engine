@@ -245,6 +245,37 @@ describe('runAgentWorker', () => {
     expect(result).toMatchObject({ outcome: 'done', turns: 4 });
   });
 
+  it('retries a failed test run once and counts a pass as done, with a retried note', async () => {
+    const worktree = tempDir();
+    // Fails on the first run, passes on the second.
+    const script = "const fs=require('fs');if(fs.existsSync('ran'))process.exit(0);fs.writeFileSync('ran','1');process.exit(1)";
+    writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ name: 'wt', scripts: { test: `node -e "${script}"` } }));
+    const { query, calls } = scripted(() => [assistant('m'), success()]);
+    const staff = fakeStaff();
+    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, staff });
+    expect(result.outcome).toBe('done');
+    expect(calls).toHaveLength(1);
+    expect(result.testOutput).toContain('(retried: first run failed)');
+    expect(staff.lines.some(([kind, text]) => kind === 'status' && text === 'Tests failed, retrying once')).toBe(true);
+    expect(staff.lines.some(([kind, text]) => kind === 'test' && text.startsWith('Tests passed (retried)'))).toBe(true);
+  });
+
+  it('treats a test run that fails twice as a failure and resumes the session', async () => {
+    const worktree = worktreeWithTest(1);
+    const { query, calls } = scripted((_call, index) => {
+      if (index === 1) {
+        writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ name: 'wt', scripts: { test: 'node -e "process.exit(0)"' } }));
+      }
+      return [assistant(`m${index}`), success()];
+    });
+    const staff = fakeStaff();
+    await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, staff });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prompt).toContain('Test command failed');
+    expect(staff.lines.filter(([, text]) => text === 'Tests failed, retrying once')).toHaveLength(1);
+    expect(staff.lines.filter(([kind, text]) => kind === 'status' && text.startsWith('Running the full tests'))).toHaveLength(3);
+  });
+
   it('stops before starting when the stop signal is already aborted', async () => {
     const { query, calls } = scripted(() => [success()]);
     const result = await runAgentWorker({
@@ -401,12 +432,14 @@ describe('runAgentWorker on the staff board', () => {
 
     expect(result.outcome).toBe('done');
     // Each test run is announced ("Running the full tests") before its result.
-    expect(staff.lines.map(([kind]) => kind)).toEqual(['say', 'tool', 'output', 'status', 'test', 'say', 'status', 'test']);
+    expect(staff.lines.map(([kind]) => kind)).toEqual(['say', 'tool', 'output', 'status', 'status', 'status', 'test', 'say', 'status', 'test']);
     expect(staff.lines[1]).toEqual(['tool', 'Read: src/a.ts']);
     expect(staff.lines[2]).toEqual(['output', 'export const a = 1;']);
     expect(staff.lines[3]![1]).toMatch(/^Running the full tests/);
-    expect(staff.lines[4]![1]).toMatch(/^Tests failed/);
-    expect(staff.lines[7]![1]).toMatch(/^Tests passed/);
+    expect(staff.lines[4]![1]).toBe('Tests failed, retrying once');
+    expect(staff.lines[5]![1]).toMatch(/^Running the full tests/);
+    expect(staff.lines[6]![1]).toMatch(/^Tests failed/);
+    expect(staff.lines[9]![1]).toMatch(/^Tests passed/);
     expect(staff.progressed).toContainEqual({ turns: 1 });
     expect(staff.progressed.at(-1)).toEqual({ turns: 2, tokens: { input: 200, output: 40 } });
     expect(staff.ended).toEqual([['done', 'tests passed']]);
