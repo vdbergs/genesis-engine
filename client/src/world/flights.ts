@@ -62,6 +62,8 @@ export interface FlightView {
   planeCrates: number;
   /** The red sign shows on the plane until the next flight. */
   grounded: boolean;
+  /** The last flight was skipped (nothing to carry); the plane stays parked until the next flight time. */
+  skipped: boolean;
   /** Metres the plane has rolled from its parking spot along the strip's heading, and its height. */
   along: number;
   altitude: number;
@@ -80,6 +82,8 @@ export class FlightDirector {
   private warehouse = 0;
   private planeCrates = 0;
   private grounded = false;
+  /** Epoch ms when a skipped flight's marker lapses; null when the last flight was not skipped. */
+  private skippedUntil: number | null = null;
   private startedAt: number | null = null;
   private nextAt: number | null = null;
   private pending = 0;
@@ -140,6 +144,7 @@ export class FlightDirector {
    */
   handleFlight(status: 'shipped' | 'grounded' | 'skipped', nowMs: number, items: number, epochMs: number = Date.now()): void {
     this.restartCountdown(epochMs);
+    this.skippedUntil = status === 'skipped' ? epochMs + FLIGHT_INTERVAL_MS : null;
     if (status === 'shipped') {
       if (this.fromBoard) {
         this.crateIds = new Set(this.crateTickets.slice(Math.max(0, Math.floor(items))));
@@ -167,6 +172,7 @@ export class FlightDirector {
         this.planeCrates = 0;
       }
     }
+    if (this.skippedUntil !== null && epochMs >= this.skippedUntil) this.skippedUntil = null;
     let along = 0;
     let altitude = 0;
     if (phase === 'taxi') {
@@ -182,6 +188,7 @@ export class FlightDirector {
       overflow,
       planeCrates: phase === 'parked' ? 0 : this.planeCrates,
       grounded: this.grounded,
+      skipped: this.skippedUntil !== null,
       along,
       altitude,
       planeVisible: phase !== 'away',

@@ -29,7 +29,7 @@ import { CheckBaysMesh } from './greybox/check-bays';
 import { LayaDesk, type LayaDeskView } from './laya-desk';
 import { LayaDeskMesh } from './greybox/laya-desk';
 import { ReviewOfficeMesh } from './greybox/review-office';
-import { buildGreyboxCountdown, buildGreyboxStrip } from './greybox/airfield';
+import { buildGreyboxCountdown, buildGreyboxSkipped, buildGreyboxStrip } from './greybox/airfield';
 import { tagEntity, type EntityType } from './entities';
 import { EntityHighlighter } from './highlight';
 import type { LegendInput } from './legend-counts';
@@ -78,6 +78,7 @@ export class WorldManager extends EventTarget {
   private readonly officeMesh: ReviewOfficeMesh | null;
   private readonly strip = buildGreyboxStrip();
   private readonly countdownLabel = buildGreyboxCountdown();
+  private readonly skippedMarker = buildGreyboxSkipped();
   private airfield: Airfield | null = null;
   private airfieldKey = '';
   private decor: TownDecor | null = null;
@@ -135,7 +136,7 @@ export class WorldManager extends EventTarget {
     this.planeAsset = getSlot('vehicle.plane', style)({});
     tagEntity(this.warehouseAsset.object, 'warehouse');
     tagEntity(this.planeAsset.object, 'plane');
-    scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object, this.countdownLabel.object);
+    scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object, this.countdownLabel.object, this.skippedMarker.object);
     this.commutersMesh = style === 'greybox' ? new CommutersMesh() : null;
     if (this.commutersMesh) scene.add(this.commutersMesh.group);
     this.checksMesh = style === 'greybox' ? new CheckBaysMesh() : null;
@@ -579,9 +580,11 @@ export class WorldManager extends EventTarget {
     const plane = this.planeAsset.object;
     plane.visible = view.planeVisible;
     this.countdownLabel.set(view.countdown);
+    this.skippedMarker.set(view.skipped);
     if (!this.airfield) return;
     const { park, heading, strip } = this.airfield;
     this.countdownLabel.object.position.set(strip.centre.x, 6, strip.centre.z);
+    this.skippedMarker.object.position.set(strip.centre.x, 9, strip.centre.z);
     plane.position.set(park.x + heading.x * view.along, view.altitude, park.z + heading.z * view.along);
     plane.rotation.set(-0.3 * Math.min(1, view.altitude / 10), strip.yaw, 0, 'YXZ');
   }
@@ -663,6 +666,7 @@ export class WorldManager extends EventTarget {
     this.warehouseAsset.dispose();
     this.planeAsset.dispose();
     this.countdownLabel.dispose();
+    this.skippedMarker.dispose();
     this.hqAsset.dispose();
   }
 

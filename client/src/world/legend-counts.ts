@@ -14,7 +14,7 @@ export interface LegendInput {
   factories: readonly Factory[];
   commuters: readonly CommuterState[];
   visits: readonly Pick<VisitState, 'kind'>[];
-  flight: Pick<FlightView, 'crates' | 'planeCrates' | 'overflow' | 'grounded' | 'planeVisible' | 'countdown'>;
+  flight: Pick<FlightView, 'crates' | 'planeCrates' | 'overflow' | 'grounded' | 'skipped' | 'planeVisible' | 'countdown'>;
   usage: Usage | null;
   checks: Pick<CheckBaysView, 'queue'>;
   /** HQ's drain gate is shut. */
@@ -62,6 +62,7 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'marker.fuel-limit': input.usage ? 1 : 0,
     'marker.warehouse-overflow': flight.overflow > 0 ? 1 : 0,
     'marker.plane-grounded': flight.grounded ? 1 : 0,
+    'marker.flight-skipped': flight.skipped ? 1 : 0,
     'marker.countdown': flight.countdown ? 1 : 0,
     'marker.held': Math.min(input.held?.length ?? 0, HELD_LANE_CAP),
     'marker.drain-gate': input.gateClosed ? 1 : 0,

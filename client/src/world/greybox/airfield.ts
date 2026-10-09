@@ -144,3 +144,23 @@ export function buildGreyboxCountdown(): CountdownLabel {
     dispose: () => board.dispose(),
   };
 }
+
+/** The amber "SKIPPED" board above the countdown: the last flight had nothing to carry. */
+export interface SkippedMarker {
+  readonly object: THREE.Mesh;
+  set(skipped: boolean): void;
+  dispose(): void;
+}
+
+export function buildGreyboxSkipped(): SkippedMarker {
+  const board = createSignBoard('airstrip.skipped', [new THREE.Vector3(0, 0, 0)], 6);
+  tagEntity(board.object, 'marker.flight-skipped').visible = false;
+  board.set(0, { kind: 'idle', text: 'SKIPPED | no crates', stateColor: GE.ochre });
+  return {
+    object: board.object,
+    set(skipped) {
+      board.object.visible = skipped;
+    },
+    dispose: () => board.dispose(),
+  };
+}

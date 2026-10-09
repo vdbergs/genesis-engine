@@ -81,6 +81,10 @@ export const ENTITY_REGISTRY = {
     name: 'Grounded sign',
     meaning: 'The last flight was grounded; it stays until the next one.',
   },
+  'marker.flight-skipped': {
+    name: 'Skipped flight',
+    meaning: 'The last flight had nothing to carry and was skipped; the plane stays parked until the next flight.',
+  },
   ...NEEDS_YOU_REASON_ENTRIES,
 } as const satisfies Record<string, EntityEntry>;
 

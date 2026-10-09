@@ -37,6 +37,7 @@ describe('legendCounts', () => {
       'marker.fuel-limit': 1,
       'marker.warehouse-overflow': 1,
       'marker.plane-grounded': 0,
+      'marker.flight-skipped': 0,
       'marker.countdown': 0,
       'marker.needs-you.unknown': 0,
       'marker.needs-you.rounds-exhausted': 0,
@@ -99,6 +100,21 @@ describe('legendCounts', () => {
     world.setNextFlight(Date.now() + 60_000, 2);
     world.update(2000);
     expect(legendCounts(world.legendInput())['marker.countdown']).toBe(1);
+  });
+
+  it('counts the skipped marker after a skipped flight, until the next flight event', () => {
+    const { scene, world } = seededTown();
+    world.update(1000);
+    expect(shown(scene, 'marker.flight-skipped')).toBe(0);
+    world.handleEvent({ kind: 'flight', factory: 'owner/repo', flight: 1, status: 'skipped', items: 0, timestamp: 1 });
+    world.update(2000);
+    expect(world.flight).toMatchObject({ skipped: true, phase: 'parked' });
+    expect(legendCounts(world.legendInput())['marker.flight-skipped']).toBe(1);
+    expect(shown(scene, 'marker.flight-skipped')).toBe(1);
+    world.handleEvent({ kind: 'flight', factory: 'owner/repo', flight: 2, status: 'shipped', items: 1, timestamp: 2 });
+    world.update(3000);
+    expect(world.flight.skipped).toBe(false);
+    expect(shown(scene, 'marker.flight-skipped')).toBe(0);
   });
 
   it('counts the warehouse crates and hides the overflow sign when everything fits', () => {

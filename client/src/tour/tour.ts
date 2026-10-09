@@ -398,7 +398,7 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   ],
   limits: ['marker.fuel-limit'],
   shipped: ['warehouse', 'crate', 'marker.warehouse-overflow'],
-  flight: ['airstrip', 'plane', 'marker.plane-grounded', 'marker.countdown'],
+  flight: ['airstrip', 'plane', 'marker.plane-grounded', 'marker.flight-skipped', 'marker.countdown'],
   checks: ['check-bay', 'check-queue'],
   drain: ['marker.drain-gate'],
 };

@@ -5,6 +5,7 @@ import { placeFactories } from './layout';
 import {
   AWAY_MS,
   CRATE_CAP,
+  FLIGHT_INTERVAL_MS,
   FlightDirector,
   TAKEOFF_MS,
   TAXI_MS,
@@ -183,6 +184,30 @@ describe('flights', () => {
     const parked = { phase: 'parked', grounded: false, crates: 2, planeVisible: true };
     expect(d.view(10)).toMatchObject(parked);
     expect(d.view(10 * 60_000)).toMatchObject(parked);
+  });
+
+  const T0 = 1_000_000;
+
+  it('a skipped flight shows the skipped state and resets the countdown', () => {
+    const d = new FlightDirector();
+    d.handleFlight('skipped', 0, 0, T0);
+    expect(d.view(10, T0 + 1000)).toMatchObject({ skipped: true, phase: 'parked', planeVisible: true });
+    expect(d.countdown(T0)?.seconds).toBe(FLIGHT_INTERVAL_MS / 1000);
+  });
+
+  it('the skipped state clears at the next flight time and on the next flight event', () => {
+    const d = new FlightDirector();
+    d.handleFlight('skipped', 0, 0, T0);
+    expect(d.view(0, T0 + FLIGHT_INTERVAL_MS - 1).skipped).toBe(true);
+    expect(d.view(0, T0 + FLIGHT_INTERVAL_MS).skipped).toBe(false);
+    for (const status of ['shipped', 'grounded'] as const) {
+      d.handleFlight('skipped', 0, 0, T0);
+      d.handleFlight(status, 0, 1, T0 + 1000);
+      expect(d.view(0, T0 + 2000).skipped).toBe(false);
+    }
+    d.handleFlight('skipped', 0, 0, T0);
+    d.handleFlight('skipped', 0, 0, T0 + 60_000);
+    expect(d.view(0, T0 + FLIGHT_INTERVAL_MS + 1000).skipped).toBe(true);
   });
 });
 
