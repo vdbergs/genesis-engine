@@ -61,6 +61,8 @@ export interface ClaimStore {
   overlappingClaim?(number: number): { number: number; paths: string[] } | undefined;
   /** Note on the board that the ticket is held back by `blocker`. */
   holdTicket?(number: number, blocker: number): void;
+  /** Note on the board that the drain time limit stopped the ticket; its work is saved. */
+  noteDrainStopped?(number: number, minutes: number): void;
   /** Note on the board that the ticket is cooling down after a failure, so serve can show why. */
   setCooldown?(number: number, failedAt: number, until: number): void;
   /** Drop the cooldown row (the owner handed the ticket back, or the cooldown ended). */
@@ -248,6 +250,16 @@ export class RunLoop {
     if (limit === undefined || this.drainStopped || this.drainStartedAt === null || !this.isDraining()) return;
     if ((this.options.now ?? Date.now)() - this.drainStartedAt < limit) return;
     this.drainStopped = true;
+    const now = (this.options.now ?? Date.now)();
+    const minutes = Math.floor((now - this.drainStartedAt) / 60_000);
+    for (const ticket of this.state.issueControllers.keys()) {
+      this.options.eventLog?.record({ kind: 'drain_stopped', factory: this.options.factoryId, ticket, minutes, timestamp: now });
+      try {
+        this.options.claims?.noteDrainStopped?.(ticket, minutes);
+      } catch (error) {
+        console.error(`Could not note the lunch break stop of issue #${ticket} on the board:`, error);
+      }
+    }
     this.stopRemaining();
   }
 

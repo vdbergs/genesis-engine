@@ -155,6 +155,7 @@ export type WorldEvent =
   | { kind: 'issue_finished'; factory: string; issue: number; timestamp: number }
   | { kind: 'drain_started'; factory: string; tickets?: number; timestamp: number }
   | { kind: 'drain_finished'; factory: string; timestamp: number }
+  | { kind: 'drain_stopped'; factory: string; ticket: number; minutes: number; timestamp: number }
   | { kind: 'ticket_held'; factory: string; ticket: number; blocker: number; timestamp: number }
   | { kind: 'ticket_released'; factory: string; ticket: number; timestamp: number }
   | { kind: 'headroom_outage_start'; factory: string; timestamp: number }

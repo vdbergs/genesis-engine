@@ -103,6 +103,8 @@ export function eventIcon(event: WorldEvent): string {
       return '🚧';
     case 'drain_finished':
       return '🏁';
+    case 'drain_stopped':
+      return '🚧';
     case 'ticket_held':
       return '⏳';
     case 'ticket_released':
@@ -165,6 +167,8 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
       return 'Lunch break: running tickets finish, nothing new starts';
     case 'drain_finished':
       return 'Back from lunch: restarting on the new build';
+    case 'drain_stopped':
+      return `Lunch break: stopped ${ref(event.ticket)} after ${event.minutes} minutes, its work is saved`;
     case 'ticket_held':
       return `Issue ${ref(event.ticket)} is waiting on files that ${ref(event.blocker)} is using`;
     case 'ticket_released':

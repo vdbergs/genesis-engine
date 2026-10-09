@@ -407,6 +407,16 @@ export interface DrainFinishedEvent {
   timestamp: number;
 }
 
+/** The drain time limit stopped a ticket that was still running; its work is saved and it returns to the backlog. */
+export interface DrainStoppedEvent {
+  kind: 'drain_stopped';
+  factory: string;
+  ticket: number;
+  /** Whole minutes the drain had lasted when the ticket was stopped. */
+  minutes: number;
+  timestamp: number;
+}
+
 /** The file-overlap scheduler holds a ticket back because `blocker` is running on the same files. */
 export interface TicketHeldEvent {
   kind: 'ticket_held';
@@ -469,6 +479,7 @@ export type Event =
   | DrainStartedEvent
   | LunchStartedEvent
   | DrainFinishedEvent
+  | DrainStoppedEvent
   | TicketHeldEvent
   | TicketReleasedEvent
   | ForemanFixEvent;

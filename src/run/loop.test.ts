@@ -1001,7 +1001,7 @@ describe('RunLoop', () => {
         return { run, stopped };
       }
 
-      function withLimit(run: IssueRunner['run'], draining: { value: boolean }) {
+      function withLimit(run: IssueRunner['run'], draining: { value: boolean }, record?: (event: unknown) => void, noteDrainStopped?: (n: number, m: number) => void) {
         mockGitHub.listOpenIssues = vi.fn(async () => [issue(1), issue(2)]);
         return new RunLoop({
           factoryId: 'f',
@@ -1012,8 +1012,41 @@ describe('RunLoop', () => {
           maxConcurrent: 2,
           isDraining: () => draining.value,
           maxDrainMs: MAX_DRAIN,
+          eventLog: record ? ({ record } as never) : undefined,
+          claims: noteDrainStopped
+            ? ({ noteDrainStopped, claim() {}, heartbeat() {}, releaseClaimRow() {}, resetReleaseCount() {}, sweepStaleClaims: () => [] } as never)
+            : undefined,
         });
       }
+
+      it('records drain_stopped for each ticket it stops, without cooling them down', async () => {
+        vi.useFakeTimers();
+        const { run } = stoppable();
+        const draining = { value: false };
+        const record = vi.fn();
+        const note = vi.fn();
+        const loop = withLimit(run, draining, record, note);
+
+        let end: string | undefined;
+        void loop.start(1000).then((result) => (end = result));
+        await vi.advanceTimersByTimeAsync(3000);
+        draining.value = true;
+        await vi.advanceTimersByTimeAsync(MAX_DRAIN + 2000);
+
+        expect(note.mock.calls.map(([n]) => n).sort()).toEqual([1, 2]);
+        expect(note).toHaveBeenCalledWith(1, 45);
+        const stoppedEvents = record.mock.calls.map(([e]) => e).filter((e) => e.kind === 'drain_stopped');
+        expect(stoppedEvents.map((e) => e.ticket).sort()).toEqual([1, 2]);
+        expect(stoppedEvents[0]).toMatchObject({ factory: 'f', minutes: 45 });
+        expect(end).toBe('drained');
+
+        // Not cooled down: with the drain over, both are picked again at once.
+        draining.value = false;
+        await loop.tickOnce();
+        await loop.tickOnce();
+        expect(run).toHaveBeenCalledTimes(4);
+        loop.stopRemaining();
+      });
 
       it('keeps waiting before the limit, then stops the remaining tickets and resolves drained', async () => {
         vi.useFakeTimers();
