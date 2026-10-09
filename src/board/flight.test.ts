@@ -268,7 +268,7 @@ describe('createFlightSchedule', () => {
     expect(board.nextDeparture()).toBe(schedule.nextDeparture()); // a restart keeps the timetable
   });
 
-  it('starts no new flight while draining', async () => {
+  it('departs a flight that comes due during a drain', async () => {
     const { repo, board } = setup();
     mergeLocally(repo, board, 'b.txt');
     const seen: string[] = [];
@@ -276,14 +276,43 @@ describe('createFlightSchedule', () => {
       board,
       repoRoot: repo,
       minutes: 30,
-      isDraining: () => true,
       runVerify: () => ({ ok: true, output: '' }),
       onFlight: (f) => seen.push(f.status),
       ...quiet,
     });
-    expect(await schedule.flyNow()).toBeNull();
-    expect(seen).toEqual([]);
-    await schedule.landed(); // nothing in the air
+    const flight = await schedule.flyNow(); // the schedule no longer looks at the drain
+    expect(flight).not.toBeNull();
+    expect(seen).toEqual(['shipped']);
+    schedule.stop();
+  });
+
+  it('makes the drained exit wait until a flight in the air has landed', async () => {
+    const { repo, board } = setup();
+    mergeLocally(repo, board, 'b.txt');
+    const seen: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const schedule = createFlightSchedule({
+      board,
+      repoRoot: repo,
+      minutes: 30,
+      runVerify: async () => {
+        await gate;
+        return { ok: true, output: '' };
+      },
+      onFlight: (f) => seen.push(f.status),
+      ...quiet,
+    });
+    const flight = schedule.flyNow();
+    schedule.stop();
+    let landed = false;
+    const landing = schedule.landed().then(() => (landed = true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(landed).toBe(false); // still in the air
+    release();
+    await landing;
+    await flight;
+    expect(seen).toEqual(['shipped']);
   });
 
   describe('across restarts (injected clock)', () => {

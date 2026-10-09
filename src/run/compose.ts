@@ -592,7 +592,6 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
           board,
           repoRoot,
           minutes: config.flight.minutes,
-          isDraining: draining,
           remote: config.flight.remote,
           branch: config.flight.branch,
           verifyCommand: config.flight.verify_command,
