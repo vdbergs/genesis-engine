@@ -12,7 +12,9 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { GenesisConfig } from '../config/types.js';
 import type { ModelProvider } from '../providers/types.js';
-import { planProposals, type PlanContext, type ProposalStore } from './index.js';
+import type { ReviewStore } from '../review/store.js';
+import { fileChatDiagram, fileProposalDiagram } from '../review/ceo-request.js';
+import { parseDiagram, planProposals, type PlanContext, type ProposalDiagram, type ProposalStore } from './index.js';
 
 /** The most messages the chat file keeps. */
 export const MAX_CHAT_MESSAGES = 50;
@@ -97,6 +99,19 @@ export interface ChatContext {
 /** The model starts its answer with this when the owner asked for work to be planned. */
 export const PLAN_PREFIX = 'PLAN:';
 
+/** Ends a `DIAGRAM:` block at the start of a chat reply. */
+export const DIAGRAM_END = 'END DIAGRAM';
+
+/**
+ * Splits a reply that starts with a `DIAGRAM: <name>` block into the diagram (undefined when its
+ * name, type or size is not allowed) and the text after it, so raw markup never reaches the chat.
+ */
+export function splitDiagram(reply: string): { diagram?: ProposalDiagram; text: string } {
+  const match = /^\s*DIAGRAM:[ \t]*(\S+)[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*END DIAGRAM[ \t]*(?:\r?\n|$)([\s\S]*)$/i.exec(reply);
+  if (!match) return { text: reply };
+  return { diagram: parseDiagram({ name: match[1], content: match[2] }), text: match[3]!.trim() };
+}
+
 function list(items: string[]): string {
   return items.length ? items.map((i) => `- ${i}`).join('\n') : '(none)';
 }
@@ -108,6 +123,8 @@ export function buildChatPrompt(context: ChatContext, history: ChatMessage[], me
     'Answer questions about what is going on from the state below, briefly and plainly. Say so when the state does not tell you.',
     'Write plain text only: the chat shows text as it is, so no markdown (no **bold**, no # headings, no - or * bullets, no tables). '
       + 'Use short sentences; put each item on its own line, starting with the issue number and its title.',
+    'A picture may help (a flow, a layout, a comparison). Then start the reply with a block "DIAGRAM: <file>.svg" (or .html), the whole SVG or HTML on the next lines, '
+      + `then a line "${DIAGRAM_END}", then your plain text answer. The picture goes to the owner's review inbox; do not put markup anywhere else.`,
     `If, and only if, the owner asks you to plan, propose or file new work, do not answer: reply with one line "${PLAN_PREFIX} <what to plan, in the owner's words>".`,
     'Questions about existing work, progress or what comes next are questions, not planning requests.',
     '',
@@ -147,6 +164,8 @@ export interface AnswerChatOptions {
   planContext?: () => Promise<PlanContext>;
   /** The greybox sign-off; while it is missing, painterly and final-art proposals are dropped. */
   greybox?: { signedOff: () => boolean };
+  /** Where a diagram is filed as a review request; without it diagrams are dropped. */
+  reviews?: ReviewStore;
   now?: () => number;
 }
 
@@ -174,7 +193,9 @@ export async function answerChat(options: AnswerChatOptions): Promise<ChatAnswer
     prompt: buildChatPrompt(context, store.list(), message),
   });
 
-  let reply = response.text.trim();
+  const split = splitDiagram(response.text.trim());
+  let reply = split.text;
+  if (split.diagram) fileChatDiagram(options.reviews, message.length > 80 ? `${message.slice(0, 77)}...` : message, split.diagram);
   let titles: string[] = [];
   const request = planningRequest(reply);
   if (request !== null) {
@@ -189,7 +210,9 @@ export async function answerChat(options: AnswerChatOptions): Promise<ChatAnswer
         store: proposals,
         greybox: options.greybox,
       });
-      titles = planned.length ? proposals.add(planned).map((p) => p.proposal.title) : [];
+      const added = planned.length ? proposals.add(planned) : [];
+      for (const proposal of added) fileProposalDiagram(options.reviews, proposal);
+      titles = added.map((p) => p.proposal.title);
       reply = titles.length
         ? `I proposed ${titles.length} issue${titles.length === 1 ? '' : 's'} for "${request || message}":\n${titles
             .map((t) => `- ${t}`)

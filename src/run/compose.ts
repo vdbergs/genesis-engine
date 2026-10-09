@@ -378,7 +378,8 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     });
 
     // CEO: plans automatically when the queue runs low (real runs only)
-    const proposalStore = new ProposalStore({ stateDir });
+    const ceoReviews = board ? new ReviewStore({ board, dir: join(stateDir, 'reviews') }) : undefined;
+    const proposalStore = new ProposalStore({ stateDir, onResolved: (id) => ceoReviews?.archiveProposal(id) });
     // Reuse the provider instance created for the Chief Engineer
     ceo = createCeoSchedule({
       getState: async () => {
@@ -414,6 +415,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
       config,
       github,
       store: proposalStore,
+      reviews: ceoReviews,
       greybox,
       notifier,
       factoryId,

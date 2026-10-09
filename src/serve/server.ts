@@ -971,6 +971,7 @@ export class GenesisServer {
           proposals: this.deps.proposalStore,
           planContext: async () => ({ ...(await this.planContext(snapshot, openIssues)), openTickets: open.lines }),
           greybox: this.deps.greybox,
+          reviews: this.deps.reviews,
         });
       });
       this.sendJson(req, res, 200, { ok: true, reply: answer.reply, proposals: answer.proposals, messages: answer.messages });

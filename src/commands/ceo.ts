@@ -16,6 +16,8 @@ export interface CeoCommandOptions {
   stateDir?: string;
   /** Files the issue on approve; without it approve explains it needs GitHub access. */
   github?: GitHubClient;
+  /** Called when a proposal is filed or rejected, e.g. to archive its review request. */
+  onResolved?: (id: string) => void;
 }
 
 function formatProposal(p: StoredProposal): string {
@@ -33,7 +35,7 @@ export class CeoCommand {
 
   constructor(options: CeoCommandOptions = {}) {
     const stateDir = options.stateDir ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..', '.state');
-    this.store = new ProposalStore({ stateDir });
+    this.store = new ProposalStore({ stateDir, onResolved: options.onResolved });
     this.github = options.github;
   }
 

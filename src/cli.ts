@@ -406,6 +406,20 @@ async function main(): Promise<void> {
       // The same board `genesis run` works from (local-first), or GitHub.
       const board = !replay && config.tracker === 'local' ? new LocalBoard({ dbPath: boardDbPath(stateDir), repoRoot: process.cwd() }) : undefined;
       const github = replay ? undefined : board ?? (process.env.GITHUB_TOKEN ? new OctokitGitHubClient({ owner, repo }) : undefined);
+      const reviews = board
+        ? new ReviewStore({
+            board,
+            dir: join(stateDir, 'reviews'),
+            // A blocking request's ticket waits in Needs you; the answer reopens it.
+            onBlockingAnswered: (ticket) => {
+              try {
+                moveTicket(board, ticket, 'backlog', { signedOff: new GreyboxSignoffStore({ stateDir }).signedOff() });
+              } catch (error) {
+                console.warn(`Could not return #${ticket} to the backlog: ${error instanceof Error ? error.message : String(error)}`);
+              }
+            },
+          })
+        : undefined;
       if (!github && !replay) {
         console.warn(`GITHUB_TOKEN is not set: ${factoryId} shows no in-flight issue or open PRs.`);
       }
@@ -452,26 +466,13 @@ async function main(): Promise<void> {
             events: replay?.deps.eventLog ?? eventLog,
           }),
           github,
-          proposalStore: new ProposalStore({ stateDir }),
+          proposalStore: new ProposalStore({ stateDir, onResolved: (id) => reviews?.archiveProposal(id) }),
           chatStore: replay ? undefined : new ChatStore({ stateDir }),
           // Built on the first chat message, so a server without Headroom settings still starts.
           provider: replay ? undefined : lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings, openLedger()))),
           configPath: resolveConfigPath(configPath),
           board,
-          reviews: board
-            ? new ReviewStore({
-                board,
-                dir: join(stateDir, 'reviews'),
-                // A blocking request's ticket waits in Needs you; the answer reopens it.
-                onBlockingAnswered: (ticket) => {
-                  try {
-                    moveTicket(board, ticket, 'backlog', { signedOff: new GreyboxSignoffStore({ stateDir }).signedOff() });
-                  } catch (error) {
-                    console.warn(`Could not return #${ticket} to the backlog: ${error instanceof Error ? error.message : String(error)}`);
-                  }
-                },
-              })
-            : undefined,
+          reviews,
           greybox: new GreyboxSignoffStore({ stateDir }),
           flightMinutes: config.flight?.minutes,
           references: {
@@ -652,9 +653,13 @@ async function main(): Promise<void> {
 
   if (args[0] === 'ceo') {
     const ceoConfig = loadConfig(resolveConfigPath(undefined));
+    const ceoStateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+    const ceoBoard = ceoConfig.tracker === 'local' ? new LocalBoard({ dbPath: join(ceoStateDir, 'board.db'), repoRoot: process.cwd() }) : undefined;
+    const ceoReviews = ceoBoard ? new ReviewStore({ board: ceoBoard, dir: join(ceoStateDir, 'reviews') }) : undefined;
     const ceo = new CeoCommand({
-      github: ceoConfig.tracker === 'local'
-        ? new LocalBoard({ dbPath: join(dirname(fileURLToPath(import.meta.url)), '..', '.state', 'board.db'), repoRoot: process.cwd() })
+      onResolved: (id) => ceoReviews?.archiveProposal(id),
+      github: ceoBoard
+        ? ceoBoard
         : process.env.GITHUB_TOKEN
         ? new OctokitGitHubClient({
             owner: process.env.GITHUB_OWNER || 'vdbergs',

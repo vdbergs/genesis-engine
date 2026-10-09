@@ -36,6 +36,8 @@ export interface ReviewRequest {
   files: string[];
   /** The asker waits for the answer (its ticket is in Needs you until then). */
   blocking: boolean;
+  /** The CEO proposal this request illustrates; it stays open until that proposal is filed or rejected. */
+  proposal: string | null;
   createdAt: number;
   answeredAt: number | null;
   archivedAt: number | null;
@@ -58,6 +60,7 @@ export interface ReviewNewRequest {
   question: string;
   files?: { name: string; data: Buffer | Uint8Array }[];
   blocking?: boolean;
+  proposal?: string | null;
 }
 
 interface Row {
@@ -71,6 +74,7 @@ interface Row {
   answer: string | null;
   files: string;
   blocking: number;
+  proposal: string | null;
   created_at: number;
   answered_at: number | null;
   archived_at: number | null;
@@ -125,6 +129,7 @@ export class ReviewStore {
     // Older databases lack these columns; CREATE TABLE IF NOT EXISTS does not add them.
     const columns = (this.db.prepare('PRAGMA table_info(review_requests)').all() as Array<{ name: string }>).map((c) => c.name);
     if (!columns.includes('blocking')) this.db.exec('ALTER TABLE review_requests ADD COLUMN blocking INTEGER NOT NULL DEFAULT 0');
+    if (!columns.includes('proposal')) this.db.exec('ALTER TABLE review_requests ADD COLUMN proposal TEXT');
     if (!columns.includes('delivered')) this.db.exec('ALTER TABLE review_requests ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0');
   }
 
@@ -147,8 +152,8 @@ export class ReviewStore {
     let id: number;
     try {
       const result = this.db
-        .prepare('INSERT INTO review_requests (ticket, from_role, from_model, title, question, files, blocking, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(input.ticket ?? null, input.fromRole, input.fromModel, input.title.trim(), input.question.trim(), JSON.stringify([...names]), input.blocking ? 1 : 0, this.now());
+        .prepare('INSERT INTO review_requests (ticket, from_role, from_model, title, question, files, blocking, proposal, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(input.ticket ?? null, input.fromRole, input.fromModel, input.title.trim(), input.question.trim(), JSON.stringify([...names]), input.blocking ? 1 : 0, input.proposal ?? null, this.now());
       id = Number(result.lastInsertRowid);
       this.db.exec('COMMIT');
     } catch (error) {
@@ -174,9 +179,14 @@ export class ReviewStore {
         `UPDATE review_requests SET status = 'archived', archived_at = ?
          WHERE status != 'archived' AND (
            (ticket IS NOT NULL AND ticket IN (SELECT number FROM items WHERE state = 'closed'))
-           OR (ticket IS NULL AND status IN ('approved', 'changes_requested', 'dismissed')))`,
+           OR (ticket IS NULL AND proposal IS NULL AND status IN ('approved', 'changes_requested', 'dismissed')))`,
       )
       .run(this.now());
+  }
+
+  /** Archives the requests of a CEO proposal once it is filed or rejected. */
+  archiveProposal(id: string): void {
+    this.db.prepare("UPDATE review_requests SET status = 'archived', archived_at = ? WHERE proposal = ? AND status != 'archived'").run(this.now(), id);
   }
 
   listOpen(): ReviewRequest[] {
@@ -268,6 +278,7 @@ export class ReviewStore {
       answer: row.answer,
       files: JSON.parse(row.files) as string[],
       blocking: row.blocking === 1,
+      proposal: row.proposal,
       createdAt: row.created_at,
       answeredAt: row.answered_at,
       archivedAt: row.archived_at,

@@ -12,6 +12,8 @@ import type { GenesisConfig } from '../config/types.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { GitHubClient } from '../github/types.js';
 import type { Event } from '../events/types.js';
+import type { ReviewStore } from '../review/store.js';
+import { fileProposalDiagram } from '../review/ceo-request.js';
 import { RuleClassifier, type IssueClassifier } from '../dispatcher/classify.js';
 import {
   ceoConfig,
@@ -43,6 +45,8 @@ export interface CeoScheduleOptions {
   store: ProposalStore;
   /** The greybox sign-off; while it is missing, painterly and final-art proposals are dropped. */
   greybox?: { signedOff: () => boolean };
+  /** Where a proposal's diagram is filed as a review request; without it diagrams are not filed. */
+  reviews?: ReviewStore;
   /** Notifier for owner alerts. */
   notifier: Notifier;
   /** Factory ID for logging. */
@@ -140,6 +144,8 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
     }
 
     const stored = store.add(proposals);
+    // Before auto-approve, so a proposal filed at once archives its request right away.
+    for (const proposal of stored) fileProposalDiagram(options.reviews, proposal);
     log(`CEO: planned, got ${stored.length} proposal${stored.length !== 1 ? 's' : ''}`);
 
     const waiting: StoredProposal[] = [];

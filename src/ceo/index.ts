@@ -15,6 +15,7 @@ import type { ModelProvider } from '../providers/types.js';
 import type { GitHubClient } from '../github/types.js';
 import { isGated } from '../greybox/index.js';
 import type { IssueClassifier } from '../dispatcher/classify.js';
+import { REVIEW_MAX_FILE_BYTES, reviewFileType, safeReviewFileName } from '../review/store.js';
 import { PROPOSAL_CATEGORIES, type ProposalCategory } from './categories.js';
 
 export const DEFAULT_CEO_CONFIG: CeoConfig = {
@@ -70,6 +71,25 @@ export interface Proposal {
   /** Proposal indexes or existing issue numbers. */
   dependsOn: Array<number | string>;
   labels: string[];
+  /** An SVG or HTML picture for the owner, filed as a review request linked to the proposal. */
+  diagram?: ProposalDiagram;
+}
+
+export interface ProposalDiagram {
+  /** A safe file name ending in .svg or .html. */
+  name: string;
+  data: string;
+}
+
+/** A diagram from raw model output, or undefined when the name, type or size is not allowed. */
+export function parseDiagram(raw: unknown): ProposalDiagram | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const { name, content } = raw as Record<string, unknown>;
+  if (typeof name !== 'string' || typeof content !== 'string' || !content.trim()) return undefined;
+  const safe = safeReviewFileName(name.trim());
+  if (!safe || safe !== name.trim() || !/\.(svg|html)$/i.test(safe) || !reviewFileType(safe)) return undefined;
+  if (Buffer.byteLength(content) > REVIEW_MAX_FILE_BYTES) return undefined;
+  return { name: safe, data: content };
 }
 
 /** Most acceptance criteria the prompt asks for. */
@@ -106,6 +126,7 @@ export function buildPrompt(context: PlanContext, max: number): string {
     'Reply with strict JSON only: an array of objects with keys',
     'title (string), category (string), why (string), build (string[]), acceptance (string[]), ownerChecks (string[]),',
     'dependsOn (array of proposal indexes or existing issue numbers), labels (string[]).',
+    'A proposal may also have a diagram: { "name": "<file>.svg" or "<file>.html", "content": "<the whole SVG or HTML>" }, a picture that helps the owner decide.',
     `category is exactly one of: ${PROPOSAL_CATEGORIES.join(', ')} (tests = only adds tests, docs = only documentation,`,
     'greybox = placeholder visuals, small-fix = a small bug fix, other = anything else).',
     '',
@@ -159,6 +180,7 @@ function normalise(raw: unknown): Proposal | null {
   const dependsOn = r.dependsOn ?? [];
   if (!Array.isArray(dependsOn) || !dependsOn.every((d) => typeof d === 'number' || typeof d === 'string')) return null;
   const category = typeof r.category === 'string' ? r.category.trim().toLowerCase() : '';
+  const diagram = parseDiagram(r.diagram);
   return {
     title: r.title.trim(),
     category: (PROPOSAL_CATEGORIES as readonly string[]).includes(category) ? (category as ProposalCategory) : 'other',
@@ -168,6 +190,7 @@ function normalise(raw: unknown): Proposal | null {
     ownerChecks: [...ownerChecks, ...acceptance.filter((a) => VISUAL.test(a))],
     dependsOn: dependsOn as Array<number | string>,
     labels,
+    ...(diagram ? { diagram } : {}),
   };
 }
 
@@ -308,13 +331,15 @@ export interface StoredProposal {
 export interface ProposalStoreOptions {
   /** The state directory; the file is `<stateDir>/ceo/proposals.json`. */
   stateDir: string;
+  /** Called when a proposal is filed or rejected, e.g. to archive its review request. */
+  onResolved?: (id: string) => void;
 }
 
 /** Proposals persisted to `.state/ceo/proposals.json`; reads go to disk, writes are atomic. */
 export class ProposalStore {
   private readonly filePath: string;
 
-  constructor(options: ProposalStoreOptions) {
+  constructor(private readonly options: ProposalStoreOptions) {
     this.filePath = join(options.stateDir, 'ceo', 'proposals.json');
   }
 
@@ -380,6 +405,13 @@ export class ProposalStore {
     if (issue !== undefined) found.issue = issue;
     if (rejectReason) found.rejectReason = rejectReason;
     this.save(all);
+    if (status === 'filed' || status === 'rejected') {
+      try {
+        this.options.onResolved?.(id);
+      } catch (error) {
+        console.warn(`Could not archive the review request of proposal ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     return found;
   }
 
