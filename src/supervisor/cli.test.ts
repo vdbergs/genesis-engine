@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Notification, Notifier } from '../notify/types.js';
-import { fileRestartNotice } from './cli.js';
+import { fileRestartNotice, main } from './cli.js';
 
 describe('fileRestartNotice', () => {
   it('files a needs_you notice naming the failed commit and the failure', async () => {
@@ -27,5 +27,14 @@ describe('fileRestartNotice', () => {
     const notifier: Notifier = { send: async () => undefined };
     await fileRestartNotice('check failed', { notifier, commit: () => 'abc1234', factory: 'acme/web', lunch: { markRolledBack } });
     expect(markRolledBack).toHaveBeenCalledWith('check failed');
+  });
+});
+
+describe('crash command', () => {
+  it("reads 'none' as an empty history, since Windows PowerShell drops empty arguments", async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await main(['crash', '--history', 'none', '--now', '1000']);
+    expect(JSON.parse(String(log.mock.calls[0][0]))).toEqual({ action: 'restart', history: [1000] });
+    log.mockRestore();
   });
 });

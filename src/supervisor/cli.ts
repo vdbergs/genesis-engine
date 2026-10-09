@@ -83,7 +83,8 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'crash': {
-      const history = (option(args, '--history') ?? '').split(',').filter(Boolean).map(Number);
+      const raw = option(args, '--history') ?? '';
+      const history = raw === 'none' ? [] : raw.split(',').filter(Boolean).map(Number);
       console.log(JSON.stringify(planCrash(history, Number(option(args, '--now') ?? Date.now()))));
       return 0;
     }

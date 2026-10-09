@@ -184,11 +184,13 @@ try {
             Stop-All
             exit 0
         }
-        $plan = node $supervisor crash --history ($crashes -join ',') --now ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) | ConvertFrom-Json
+        # Windows PowerShell drops an empty argument, so the first crash passes 'none'.
+        $history = if ($crashes.Count) { $crashes -join ',' } else { 'none' }
+        $plan = node $supervisor crash --history $history --now ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) | ConvertFrom-Json
         $crashes = @($plan.history)
         if ($plan.action -eq 'stop') {
             $failure = "genesis run crashed (exit code $code) more than 3 times in 10 minutes"
-            Write-Step "$failure: stopping everything"
+            Write-Step "${failure}: stopping everything"
             Send-Notice $failure 'crash'
             Stop-All
             exit $code
