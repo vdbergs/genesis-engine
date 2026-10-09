@@ -131,6 +131,15 @@ export interface HeadroomDownEvent {
   timestamp: number;
 }
 
+/** One watchdog restart of the Headroom service, and whether the proxy came back. */
+export interface HeadroomRestartEvent {
+  kind: 'headroom_restart';
+  factory: string;
+  attempt: number;
+  outcome: 'restarted' | 'failed' | 'timeout';
+  timestamp: number;
+}
+
 /** Headroom health went from healthy to unhealthy; repeated unhealthy checks write no further start. */
 export interface HeadroomOutageStartEvent {
   kind: 'headroom_outage_start';
@@ -373,6 +382,7 @@ export type Event =
   | ApprovalDecisionEvent
   | PollerAlertEvent
   | HeadroomDownEvent
+  | HeadroomRestartEvent
   | HeadroomOutageStartEvent
   | HeadroomOutageEndEvent
   | HeadroomBlockedEvent

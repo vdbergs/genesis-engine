@@ -22,6 +22,7 @@ import {
   type FetchLike,
   type ProxyPausedAlert,
 } from '../src/providers/headroom.js';
+import { runHeadroomWatchdog } from '../src/providers/headroom-watchdog.js';
 
 const compression: CompressionConfig = {
   proxy: DEFAULT_PROXY_URL,
@@ -291,6 +292,25 @@ describe('launcher config', () => {
 });
 
 describe('headroomLaunchEnv', () => {
+  it('keeps the output shaper off for the relaunch after a watchdog restart', async () => {
+    const off = { ...compression, output_shaper: false };
+    expect(headroomLaunchEnv(off)).toEqual({ HEADROOM_OUTPUT_SHAPER: '0' });
+    let polls = 0;
+    await runHeadroomWatchdog(
+      {
+        check: async () => false,
+        restart: vi.fn(async () => undefined),
+        sleep: async () => undefined,
+        now: () => 0,
+        recordEvent: () => undefined,
+        raiseNeedsYou: () => undefined,
+        shouldStop: () => polls++ >= 3,
+      },
+      { factory: 'o/r', intervalSeconds: 1, failureThreshold: 3, maxFailedRestarts: 3, backoffBaseMs: 1, backoffCapMs: 2, settleMs: 0 },
+    );
+    expect(headroomLaunchEnv(off)).toEqual({ HEADROOM_OUTPUT_SHAPER: '0' });
+  });
+
   it('sets HEADROOM_OUTPUT_SHAPER only when the output shaper is on', () => {
     expect(headroomLaunchEnv({ ...compression, output_shaper: true })).toEqual({ HEADROOM_OUTPUT_SHAPER: '1' });
     expect(headroomLaunchEnv({ ...compression, output_shaper: false })).toEqual({ HEADROOM_OUTPUT_SHAPER: '0' });

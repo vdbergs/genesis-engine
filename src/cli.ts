@@ -10,7 +10,10 @@ import { describeNextFlight } from './board/flight.js';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { headroomLaunchArgs, headroomLaunchEnv } from './providers/headroom.js';
+import { checkHealth, headroomLaunchArgs, headroomLaunchEnv, proxyPort, RESTART_TIMEOUT_MS } from './providers/headroom.js';
+import { runHeadroomWatchdog, WATCHDOG_DEFAULTS } from './providers/headroom-watchdog.js';
+import { HEADROOM_DOWN_TITLE, NEEDS_YOU_LABEL } from './run/loop.js';
+import { execFile } from 'node:child_process';
 import { printChecks, runChecks } from './check/index.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { createRunSchedule } from './run/scheduler.js';
@@ -115,6 +118,78 @@ async function main(): Promise<void> {
       const config = loadConfig(at >= 0 ? args[at + 1] : undefined);
       const lines = Object.entries(headroomLaunchEnv(config.compression)).map(([k, v]) => `${k}=${v}\n`);
       process.stdout.write(lines.join(''));
+    } catch (error) {
+      process.stderr.write(`${error instanceof ConfigError ? error.message : String((error as Error)?.message || error)}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (args[0] === 'headroom-watchdog') {
+    // Started by tools/headroom-service.ps1: restarts the proxy after repeated failed health checks.
+    const at = args.indexOf('--config');
+    try {
+      const config = loadConfig(at >= 0 ? args[at + 1] : undefined);
+      const stateDir = join(dirname(fileURLToPath(import.meta.url)), '..', '.state');
+      const factory = `${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`;
+      const eventLog = new EventLog({ stateDir });
+      const tracker =
+        config.tracker === 'local'
+          ? new LocalBoard({ dbPath: boardDbPath(stateDir), repoRoot: process.cwd() })
+          : process.env.GITHUB_TOKEN
+            ? new OctokitGitHubClient({
+                owner: process.env.GITHUB_OWNER || 'vdbergs',
+                repo: process.env.GITHUB_REPO || 'genesis-engine',
+              })
+            : undefined;
+      const port = proxyPort(config.compression);
+      let stop = false;
+      process.once('SIGINT', () => (stop = true));
+      process.once('SIGTERM', () => (stop = true));
+      const wd = { ...WATCHDOG_DEFAULTS, ...config.compression.watchdog };
+      await runHeadroomWatchdog(
+        {
+          check: () => checkHealth(config.compression.proxy),
+          // Stop only the process listening on the configured port; the service script relaunches it.
+          restart: () =>
+            new Promise<void>((resolve, reject) => {
+              execFile(
+                'powershell.exe',
+                [
+                  '-NoProfile',
+                  '-Command',
+                  `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }`,
+                ],
+                (error) => (error ? reject(error) : resolve()),
+              );
+            }),
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          now: Date.now,
+          recordEvent: (event) => eventLog.record(event),
+          raiseNeedsYou: async () => {
+            if (!tracker) return;
+            const open = await tracker.listOpenIssues([NEEDS_YOU_LABEL]);
+            if (open.some((issue) => issue.title === HEADROOM_DOWN_TITLE)) return;
+            await tracker.createIssue({
+              title: HEADROOM_DOWN_TITLE,
+              body: 'The Headroom watchdog restarted the proxy repeatedly and it is still down. Check the Headroom service.\n\nNeeds-you reason: headroom-down',
+              labels: [NEEDS_YOU_LABEL],
+              incident: true,
+            });
+          },
+          shouldStop: () => stop,
+        },
+        {
+          factory,
+          intervalSeconds: wd.interval_seconds ?? WATCHDOG_DEFAULTS.intervalSeconds,
+          failureThreshold: wd.failure_threshold ?? WATCHDOG_DEFAULTS.failureThreshold,
+          maxFailedRestarts: wd.max_failed_restarts ?? WATCHDOG_DEFAULTS.maxFailedRestarts,
+          backoffBaseMs: wd.backoff_base_ms ?? WATCHDOG_DEFAULTS.backoffBaseMs,
+          backoffCapMs: wd.backoff_cap_ms ?? WATCHDOG_DEFAULTS.backoffCapMs,
+          settleMs: WATCHDOG_DEFAULTS.settleMs,
+          restartTimeoutMs: RESTART_TIMEOUT_MS,
+        },
+      );
     } catch (error) {
       process.stderr.write(`${error instanceof ConfigError ? error.message : String((error as Error)?.message || error)}\n`);
       process.exitCode = 1;

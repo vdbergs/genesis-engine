@@ -107,7 +107,7 @@ export interface RunLoopOptions {
 /** Why start() resolved: shutdown, or a finished drain (the caller exits for a restart). */
 export type RunLoopEnd = 'stopped' | 'drained';
 
-const HEADROOM_DOWN_TITLE = 'Headroom down';
+export const HEADROOM_DOWN_TITLE = 'Headroom down';
 
 /** RunLoop state during execution. */
 interface RunState {

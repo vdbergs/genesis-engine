@@ -30,6 +30,10 @@ if ($Install) {
 }
 
 $env:HEADROOM_BEACON = 'off'
+# The watchdog restarts the proxy (by stopping it, so the loop below relaunches it) after repeated
+# failed health checks. Started once, in the background; stopped with this script.
+$watchdog = Start-Process -FilePath 'node' -ArgumentList @((Join-Path $repo 'dist/cli.js'), 'headroom-watchdog', '--config', $Config) -WindowStyle Hidden -PassThru
+Register-EngineEvent -SourceIdentifier PowerShell.Exiting -Action { if ($watchdog -and -not $watchdog.HasExited) { Stop-Process -Id $watchdog.Id -Force } } | Out-Null
 while ($true) {
     # Re-read the config each round so a port change applies on the next restart. A bad
     # config waits and retries instead of exiting, so the task never spins.

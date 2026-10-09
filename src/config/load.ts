@@ -309,6 +309,23 @@ const configSchema = z.object({
         max_wait_ms: z.number().positive('compression.health_retry.max_wait_ms must be positive'),
       })
       .optional(),
+    watchdog: z
+      .object({
+        interval_seconds: z.number().positive('compression.watchdog.interval_seconds must be positive').default(30),
+        failure_threshold: z
+          .number()
+          .int()
+          .positive('compression.watchdog.failure_threshold must be a positive integer')
+          .default(3),
+        max_failed_restarts: z
+          .number()
+          .int()
+          .positive('compression.watchdog.max_failed_restarts must be a positive integer')
+          .default(5),
+        backoff_base_ms: z.number().positive('compression.watchdog.backoff_base_ms must be positive').default(10_000),
+        backoff_cap_ms: z.number().positive('compression.watchdog.backoff_cap_ms must be positive').default(300_000),
+      })
+      .optional(),
   }),
   local: z.object({
     ollama: z

@@ -77,6 +77,16 @@ export interface CompressionConfig {
   on_proxy_down: OnProxyDown;
   /** Retry bounds for a model call while the proxy is unhealthy; defaults apply when absent. */
   health_retry?: HealthRetryConfig;
+  /** Restarts the proxy after repeated failed health checks. */
+  watchdog?: WatchdogConfig;
+}
+
+export interface WatchdogConfig {
+  interval_seconds: number;
+  failure_threshold: number;
+  max_failed_restarts: number;
+  backoff_base_ms: number;
+  backoff_cap_ms: number;
 }
 
 export interface HealthRetryConfig {

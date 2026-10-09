@@ -97,6 +97,16 @@ describe('loadConfig', () => {
     expect(() => loadConfig(boardOf({ claim_timeout_minutes: 0 }))).toThrow();
   });
 
+  it('defaults compression.watchdog.failure_threshold to 3 and rejects an invalid value', () => {
+    const watchdogOf = (value: unknown) =>
+      writeVariant((cfg) => {
+        (cfg as unknown as { compression: Record<string, unknown> }).compression.watchdog = value;
+      });
+    expect(loadConfig(DEFAULT_PATH).compression.watchdog).toBeUndefined();
+    expect(loadConfig(watchdogOf({})).compression.watchdog?.failure_threshold).toBe(3);
+    expect(() => loadConfig(watchdogOf({ failure_threshold: 0 }))).toThrow(/failure_threshold/);
+  });
+
   it('keeps the output shaper off when neither key is given, and honours the old key', () => {
     const compressionOf = (cfg: unknown) => (cfg as { compression: Record<string, unknown> }).compression;
     const off = writeVariant((cfg) => {
