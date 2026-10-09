@@ -360,17 +360,28 @@ export class LocalBoard implements GitHubClient {
   /**
    * The first claimed ticket (other than this one) that shares a planned file with it, with the shared paths.
    * Release is implicit: a claim row goes when its run ends (merged, reverted or failed), see releaseClaimRow.
+   * A ticket with no planned files falls back to the files its branch has changed so far (`branchFiles`).
    */
-  overlappingClaim(number: number): { number: number; paths: string[] } | undefined {
-    const mine = new Set(this.plannedFiles(number));
+  overlappingClaim(
+    number: number,
+    branchFiles: (number: number) => string[] = this.branchFiles,
+  ): { number: number; paths: string[] } | undefined {
+    const filesOf = (n: number): string[] => {
+      const planned = this.plannedFiles(n);
+      return planned.length > 0 ? planned : branchFiles(n).map((p) => p.toLowerCase());
+    };
+    const mine = new Set(filesOf(number));
     if (mine.size === 0) return undefined;
     const claimed = this.db.prepare('SELECT number FROM claims WHERE number != ? ORDER BY number').all(number) as Array<{ number: number }>;
     for (const other of claimed) {
-      const paths = this.plannedFiles(other.number).filter((p) => mine.has(p));
+      const paths = filesOf(other.number).filter((p) => mine.has(p));
       if (paths.length > 0) return { number: other.number, paths };
     }
     return undefined;
   }
+
+  /** Where the files a ticket's branch changed come from, for tickets with no planned files. */
+  branchFiles: (number: number) => string[] = () => [];
 
   /** Note on the ticket that it waits for `blocker`; not repeated while it is still the latest comment. */
   holdTicket(number: number, blocker: number): void {

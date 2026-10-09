@@ -621,7 +621,7 @@ describe('runIssue', () => {
   it('with plan review on, the approved plan becomes the worker brief and the review is logged', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([
-      createFakeResponse({ text: 'PLAN: change src/a.ts; test it in src/a.test.ts' }),
+      createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: change src/a.ts; test it in src/a.test.ts' }),
       verdict('approve'),
       workerDone(),
       verdict('approve'),
@@ -682,7 +682,7 @@ describe('runIssue', () => {
       { title: 'Part 2: client', acceptance: ['Client shows X'] },
     ];
     fixture.provider.enqueueMany([
-      createFakeResponse({ text: 'PLAN: everything' }),
+      createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: everything' }),
       createFakeResponse({ text: JSON.stringify({ verdict: 'split', notes: ['too big'], followups: [], children }) }),
     ]);
     const recorded: unknown[] = [];
@@ -706,10 +706,26 @@ describe('runIssue', () => {
     expect(recorded).not.toContainEqual(expect.objectContaining({ kind: 'escalation' }));
   });
 
+  it('holds an approved plan that overlaps a claimed ticket before the worker starts', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: change src/a.ts' }), verdict('approve')]);
+    const saved: string[][] = [];
+    const checkOverlap = vi.fn(() => 7);
+
+    const result = await fixture.run({ planReview: { maxRounds: 2 }, savePlannedFiles: (_n, paths) => saved.push(paths), checkOverlap });
+
+    expect(result.outcome).toBe('held');
+    expect(result.message).toContain('overlaps #7');
+    expect(saved).toEqual([['src/a.ts']]);
+    expect(checkOverlap).toHaveBeenCalledWith(1);
+    expect(workerRequests(fixture.provider)).toHaveLength(0);
+    expect(fixture.github.getIssue(1).labels.filter((l) => l.startsWith('genesis:'))).toEqual([]);
+  });
+
   it('moves the ticket through the board stages: planning, plan review, working, review, critic, merging, merged', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([
-      createFakeResponse({ text: 'PLAN: change src/a.ts' }),
+      createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: change src/a.ts' }),
       verdict('approve'),
       workerDone(),
       verdict('approve'),
@@ -1327,7 +1343,7 @@ describe('runIssue on the staff board', () => {
         plans += 1;
         session?.line('tool', 'Read: src/a.ts');
         session?.end('done', 'plan written');
-        return `PLAN ${plans}`;
+        return `PLAN ${plans}\n1. Files: \`src/a.ts\``;
       },
     });
 

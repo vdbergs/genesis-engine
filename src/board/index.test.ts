@@ -283,6 +283,23 @@ describe('LocalBoard claims', () => {
     expect(board.comments(b).map((c) => c.body)).toEqual([`held: overlaps #${a}`]);
   });
 
+  it('uses the files the branch changed for a ticket without planned files', () => {
+    const { board } = clocked();
+    const a = board.addTicket({ title: 'A' }).number;
+    const b = board.addTicket({ title: 'B' }).number;
+    board.setPlannedFiles(a, ['src/a.ts']);
+    board.claim(a, 'w1');
+
+    expect(board.overlappingClaim(b, () => ['src/A.ts', 'src/z.ts'])).toEqual({ number: a, paths: ['src/a.ts'] });
+    expect(board.overlappingClaim(b, () => ['src/z.ts'])).toBeUndefined();
+    expect(board.overlappingClaim(b, () => [])).toBeUndefined();
+    // The claimed ticket without planned files is compared by its own branch files.
+    const c = board.addTicket({ title: 'C' }).number;
+    board.setPlannedFiles(c, ['src/m.ts']);
+    board.claim(b, 'w2');
+    expect(board.overlappingClaim(c, (n) => (n === b ? ['src/m.ts'] : []))).toEqual({ number: b, paths: ['src/m.ts'] });
+  });
+
   it('finds no overlap for disjoint paths, an unclaimed blocker or a ticket without a plan', () => {
     const { board } = clocked();
     const a = board.addTicket({ title: 'A' }).number;

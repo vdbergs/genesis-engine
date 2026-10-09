@@ -175,6 +175,11 @@ export interface RunIssueParams {
   planReview?: { maxRounds: number };
   /** Saves the approved plan's file list on the ticket, so the scheduler can hold overlapping tickets. */
   savePlannedFiles?: (number: number, paths: string[], planSteps: number) => void;
+  /**
+   * Checked once the plan is approved, before the worker starts: the number of a claimed ticket that shares
+   * planned files, after the ticket was put back in the backlog; undefined to go on.
+   */
+  checkOverlap?: (number: number) => number | undefined;
   baseBranch?: string;
   /**
    * The base branch lives in this checkout (local tracker, docs/local-first-workflow.md):
@@ -212,7 +217,7 @@ export interface RunIssueParams {
 }
 
 /** Outcome of running an issue. */
-export type IssueRunnerOutcome = 'merged' | 'needs_you' | 'stopped' | 'error' | 'split';
+export type IssueRunnerOutcome = 'merged' | 'needs_you' | 'stopped' | 'error' | 'split' | 'held';
 
 /** Result returned by runIssue. */
 export interface IssueRunnerResult {
@@ -297,6 +302,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     planReview,
     planWriter,
     savePlannedFiles,
+    checkOverlap,
     planReviewer,
     worker = runWorker,
     eventLog,
@@ -684,6 +690,11 @@ ${tail(output, 1500)}`);
           } catch (error) {
             console.warn(`Issue #${issue.number}: could not save the planned files: ${errorText(error)}`);
           }
+        }
+        const blocker = planned?.approved ? checkOverlap?.(issue.number) : undefined;
+        if (blocker !== undefined) {
+          await clearStateLabels(github, issue.number);
+          return { outcome: 'held', prNumber, message: `Issue #${issue.number} held: overlaps #${blocker}` };
         }
       }
       await setStateLabel(github, issue.number, STATE_LABELS.working);

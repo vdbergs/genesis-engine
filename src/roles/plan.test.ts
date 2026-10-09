@@ -23,7 +23,8 @@ const issue: GitHubIssue = {
   state: 'open',
 };
 const writer: RoleAssignment = { model: 'haiku' };
-const plan = (text: string) => createFakeResponse({ text });
+const FILES = '\n1. Files: `src/x.ts`';
+const plan = (text: string) => createFakeResponse({ text: text + FILES });
 const verdict = (v: 'approve' | 'reject', notes: string[] = [], followups?: string[]) =>
   createFakeResponse({ text: JSON.stringify({ verdict: v, notes, ...(followups && { followups }) }) });
 const reply = (v: 'approve' | 'reject', notes: string[] = [], followups: string[] = []) =>
@@ -64,14 +65,37 @@ describe('planner turn budget', () => {
   });
 });
 
+describe('the Files requirement', () => {
+  it('asks the writer for a Files list and tells the reviewer to reject a plan without one', () => {
+    expect(writerSystemWithTools(10)).toContain('backticked repo path');
+    expect(planReviewerSystem(false)).toContain('no Files section');
+  });
+
+  it('rejects a plan without a Files section without calling the model, and sends the note back to the writer', async () => {
+    const provider = new FakeProvider([
+      createFakeResponse({ text: 'Just do it' }),
+      plan('fixed'),
+      verdict('approve'),
+    ]);
+
+    const result = await planIssue({ issue, provider, config: testConfig(), writer });
+
+    expect(result).toMatchObject({ approved: true, plan: `fixed${FILES}` });
+    expect(result.rounds[0]?.verdict.verdict).toBe('reject');
+    expect(result.rounds[0]?.verdict.notes[0]).toContain('no Files section');
+    expect(provider.requests).toHaveLength(3); // two plans and one review
+    expect(userText(provider, 1)).toContain('no Files section');
+  });
+});
+
 describe('planIssue', () => {
   it('stops at the first approved plan, written by the worker model and reviewed by plan_reviewer', async () => {
-    const provider = new FakeProvider([plan('1. Files: src/status.ts'), verdict('approve')]);
+    const provider = new FakeProvider([plan('plan'), verdict('approve')]);
     const config = testConfig();
 
     const result = await planIssue({ issue, provider, config, writer, files: ['src/server.ts'] });
 
-    expect(result).toMatchObject({ approved: true, plan: '1. Files: src/status.ts' });
+    expect(result).toMatchObject({ approved: true, plan: `plan${FILES}` });
     expect(provider.requests[0]?.model).toBe('haiku');
     expect(userText(provider, 0)).toContain('src/server.ts');
     expect(provider.requests[1]?.model).toBe((config.roles.plan_reviewer ?? config.roles.reviewer).model);
@@ -98,7 +122,7 @@ describe('planIssue', () => {
     const result = await planIssue({ issue, provider, config: testConfig(), writer, maxRounds: 2 });
 
     expect(result.approved).toBe(true);
-    expect(result.plan).toBe('plan two');
+    expect(result.plan).toBe(`plan two${FILES}`);
     expect(result.rounds).toHaveLength(2);
     expect(userText(provider, 2)).toContain('No test for GET /status');
   });
@@ -108,18 +132,18 @@ describe('planIssue', () => {
 
     const result = await planIssue({ issue, provider, config: testConfig(), writer, maxRounds: 2 });
 
-    expect(result).toMatchObject({ approved: false, plan: 'b', notes: ['still no test'] });
+    expect(result).toMatchObject({ approved: false, plan: `b${FILES}`, notes: ['still no test'] });
     expect(planBrief(result)).toContain('still no test');
     expect(planBrief(result)).toContain('did not approve');
   });
 
   it('writes the plan in the read-only session when one is given, telling it to open the code', async () => {
     const provider = new FakeProvider([verdict('approve')]);
-    const write = vi.fn(async () => '  grounded plan  ');
+    const write = vi.fn(async () => `  grounded plan${FILES}  `);
 
     const result = await planIssue({ issue, provider, config: testConfig(), writer, write });
 
-    expect(result.plan).toBe('grounded plan');
+    expect(result.plan).toBe(`grounded plan${FILES}`);
     expect(write).toHaveBeenCalledWith(expect.stringContaining('Open the files you need first'), expect.stringContaining('GET /status'));
     expect(provider.requests).toHaveLength(1); // only the review used the provider
   });
@@ -303,6 +327,13 @@ describe('plannedFiles', () => {
   it('reads a markdown heading section, and finds nothing without one', () => {
     expect(plannedFiles('## Files\n- `a/b.ts`\n## Approach\n- `c.ts`')).toEqual(['a/b.ts']);
     expect(plannedFiles('Just do it with `x.ts`')).toEqual([]);
+  });
+
+  it('reads the common shapes planners write', () => {
+    expect(plannedFiles('**Files to change**\n- `a/b.ts`\n- `c/d.ts`: why')).toEqual(['a/b.ts', 'c/d.ts']);
+    expect(plannedFiles('### Files\n- `a/b.ts`\n### Approach\n- `c.ts`')).toEqual(['a/b.ts']);
+    expect(plannedFiles('Files to change:\n`a/b.ts`, `c/d.ts`\n\n2. Approach')).toEqual(['a/b.ts', 'c/d.ts']);
+    expect(plannedFiles('Files:\n- src/a.ts: add it\n* src/b.ts\n- Update the docs\n2. Tests')).toEqual(['src/a.ts', 'src/b.ts']);
   });
 });
 

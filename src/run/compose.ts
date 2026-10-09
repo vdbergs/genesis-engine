@@ -33,7 +33,7 @@ import { SplitStore } from '../runner/splits.js';
 import { chooseWorker, createRealIssueRunner, RoutingProvider } from './realRunner.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../approvals/index.js';
 import { TokenLedger } from '../caps/token-ledger.js';
-import { WorktreeManager } from '../git/worktrees.js';
+import { WorktreeManager, branchChangedFiles } from '../git/worktrees.js';
 import { createClaudeBackends } from '../providers/registry.js';
 import { factoryHealthLines } from '../ceo/factory-stats.js';
 import { PendingTracker, pendingChangeLines } from '../pending/index.js';
@@ -154,6 +154,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   // Full checks share this PC: at most tools.max_parallel_checks run at once (default 3).
   setParallelChecks(config.tools.max_parallel_checks);
   const board = local ? new LocalBoard({ dbPath: boardDbPath(stateDir), repoRoot }) : undefined;
+  if (board) board.branchFiles = (number) => branchChangedFiles(repoRoot, number);
   const pending = board
     ? new PendingTracker({ repoRoot, labelsOf: (ticket) => board.get(ticket)?.labels ?? [], minIntervalMs: 5000 })
     : undefined;
@@ -310,6 +311,22 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
                   board.setTicketMeta(number, { planSteps });
                 }
               : undefined,
+            checkOverlap:
+              board && (config.scheduler?.serialise_overlaps ?? true)
+                ? (number) => {
+                    try {
+                      const blocker = board.overlappingClaim(number);
+                      if (!blocker) return undefined;
+                      board.holdTicket(number, blocker.number);
+                      board.releaseClaimRow(number);
+                      eventLog.record({ kind: 'ticket_held', factory: factoryId, ticket: number, blocker: blocker.number, timestamp: Date.now() });
+                      return blocker.number;
+                    } catch (error) {
+                      console.error(`Could not check issue #${number} for overlapping claims:`, error);
+                      return undefined;
+                    }
+                  }
+                : undefined,
             staff,
             reviews: board ? new ReviewStore({ board, dir: join(stateDir, 'reviews') }) : undefined,
             savings,

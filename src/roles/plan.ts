@@ -110,7 +110,7 @@ export interface PlanIssueOptions {
 
 const WRITER_BASE = `You are the engineer about to work on a ticket (from the local board) in a TypeScript repository. \
 Before writing any code, write a short implementation plan (at most 40 lines, plain markdown) with these sections:
-1. Files: the files you will create or change, and why.
+1. Files: every file the plan will change or create, each as a backticked repo path (for example "src/a.ts" in backticks), one per line with a short why. A plan without this list is rejected.
 2. Approach: how you will do it, naming the real functions and modules you will use or change.
 3. Tests: for every acceptance criterion, the test that proves it (file and what it checks).
 4. Out of scope: what you will not change (no reformatting or tidying of unrelated files).
@@ -172,8 +172,9 @@ The bar is: a capable engineer could start work from this plan. \
 Reject ONLY when the plan:
 1. misses an acceptance criterion of the ticket,
 2. has no test for an acceptance criterion,
-3. changes things outside the ticket's scope, or
-4. is clearly infeasible or wrong in this repository (for example it relies on a module or function that does not exist, or contradicts how the code works).
+3. changes things outside the ticket's scope,
+4. is clearly infeasible or wrong in this repository (for example it relies on a module or function that does not exist, or contradicts how the code works), or
+5. has no Files section listing the files it changes as backticked repo paths.
 Use "split" instead when the plan shows the ticket cannot be done in one worker round of about 30 turns \
 (many files across server and client, or several independent features): suggest ${MIN_SPLIT_CHILDREN}-${MAX_SPLIT_CHILDREN} child tickets, \
 each with a title and the acceptance criteria it takes, in the order they should be built. \
@@ -281,6 +282,9 @@ export interface ReviewPlanOptions {
   review?: PlanIssueOptions['review'];
 }
 
+const NO_FILES_NOTE =
+  'The plan has no Files section: list every file the plan will change as backticked repo paths (for example `src/a.ts`), one per line.';
+
 /** The plan reviewer's verdict on a plan; malformed output counts as a rejection. */
 export async function reviewPlan(
   issue: GitHubIssue,
@@ -289,6 +293,7 @@ export async function reviewPlan(
   config: GenesisConfig,
   options: ReviewPlanOptions = {},
 ): Promise<PlanVerdict> {
+  if (plannedFiles(plan).length === 0) return { verdict: 'reject', notes: [NO_FILES_NOTE], followups: [] };
   const prompt = planReviewerPrompt(issue, plan, options.previous);
   let text: string | undefined;
   if (options.review) {
@@ -355,18 +360,25 @@ export function planBrief(result: PlanResult): string {
   return `Draft plan (the plan reviewer did not approve it; you must address these notes as you work):\n${bullets(result.notes)}\n\nPlan:\n${result.plan}${advice}`;
 }
 
-/** The backticked paths in the plan's "Files" section (up to the next numbered or headed section). */
+/**
+ * The repo paths in the plan's "Files" section (up to the next numbered or headed section): backticked
+ * paths, and bare paths at the start of a bullet. Accepts "Files", "**Files to change**", "### Files" and "Files:".
+ */
 export function plannedFiles(plan: string): string[] {
   const lines = plan.split('\n');
-  const start = lines.findIndex((line) => /^\s*(?:#+\s*|\d+[.)]\s*|\*\*)?files\b/i.test(line));
+  const start = lines.findIndex((line) => /^\s*(?:#+\s*|\d+[.)]\s*)?(?:\*\*|__)?files\b/i.test(line));
   if (start === -1) return [];
   const paths = new Set<string>();
+  const add = (raw: string): void => {
+    const path = raw.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+    if (/[\w-]\.\w+$/.test(path) && !path.includes('(')) paths.add(path.toLowerCase());
+  };
   for (let i = start; i < lines.length; i += 1) {
-    if (i > start && /^\s*(?:#+\s|\d+[.)]\s)/.test(lines[i]!)) break;
-    for (const match of lines[i]!.matchAll(/`([^`\s]+)`/g)) {
-      const path = match[1]!.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
-      if (/[\w-]\.\w+$/.test(path) && !path.includes('(')) paths.add(path.toLowerCase());
-    }
+    const line = lines[i]!;
+    if (i > start && /^\s*(?:#+\s|\d+[.)]\s)/.test(line)) break;
+    for (const match of line.matchAll(/`([^`\s]+)`/g)) add(match[1]!);
+    const bare = /^\s*[-*]\s+([^\s`*:,]+\/[^\s`*:,]+|[^\s`*:,/]+\.\w+)(?:[\s:,]|$)/.exec(line);
+    if (bare) add(bare[1]!);
   }
   return [...paths];
 }

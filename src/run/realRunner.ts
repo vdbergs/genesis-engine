@@ -298,6 +298,7 @@ export interface RealIssueRunnerOptions {
   reviews?: ReviewStore;
   /** Saves an approved plan's file list on the ticket (local tracker). */
   savePlannedFiles?: RunIssueParams['savePlannedFiles'];
+  checkOverlap?: RunIssueParams['checkOverlap'];
   /** Links split parents to their parts. */
   splits?: SplitStore;
   run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
@@ -454,6 +455,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         staff: options.staff,
         reviews: options.reviews,
         savePlannedFiles: options.savePlannedFiles,
+        checkOverlap: options.checkOverlap,
         splits: options.splits,
         triage,
         routing,
@@ -467,7 +469,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         console.error(`WARNING: ${summary}`);
         await notifier.send({ type: 'needs_you', factory: factoryId, summary, reason: 'other' }).catch(() => undefined);
       }
-      if (result.outcome === 'error' || result.outcome === 'stopped') {
+      if (result.outcome === 'error' || result.outcome === 'stopped' || result.outcome === 'held') {
         for (const label of IN_PROGRESS_LABELS) {
           await github.removeLabel(issue.number, label).catch(() => undefined);
         }

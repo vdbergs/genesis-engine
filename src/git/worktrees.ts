@@ -13,7 +13,7 @@
  * tests inject {@link FakeGitRunner}, integration tests run real git against
  * a temporary local bare repo.
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { npmRunAsync } from '../tools/index.js';
@@ -182,6 +182,18 @@ export class WorktreeError extends Error {
 /** Branch name for an issue's worktree. */
 export function branchForIssue(issueNumber: number): string {
   return `genesis/issue-${issueNumber}`;
+}
+
+/** Files an issue's branch changed since it left the base, committed or not yet pushed; empty when there is no branch or git cannot tell. */
+export function branchChangedFiles(repoRoot: string, issueNumber: number, base = 'main'): string[] {
+  const branch = branchForIssue(issueNumber);
+  try {
+    const mergeBase = execFileSync('git', ['merge-base', branch, base], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const out = execFileSync('git', ['diff', '--name-only', mergeBase, branch], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+  } catch {
+    return [];
+  }
 }
 
 /** Directory name for an issue's worktree inside the worktrees folder. */
