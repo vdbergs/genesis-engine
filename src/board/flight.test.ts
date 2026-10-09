@@ -7,6 +7,8 @@ import { boardColumn, LocalBoard } from './index.js';
 import { createFlightSchedule, describeNextFlight, runFlight, snapshotFailedAlert } from './flight.js';
 import { listSnapshots, restoreBoard } from './snapshot.js';
 import { FakeNotifier } from '../notify/fake.js';
+import { checkSlots, withCheckSlot } from '../tools/check-slots.js';
+import type { StaffStarter } from '../staff/index.js';
 
 const dirs: string[] = [];
 const boards: LocalBoard[] = [];
@@ -379,5 +381,128 @@ describe('describeNextFlight', () => {
     expect(text).toContain('in 30 minutes');
     expect(text).toContain(clock);
     expect(describeNextFlight(at, at - 60_000, 30)).toContain('in 1 minute)');
+  });
+});
+
+describe('runFlight in the test slots', () => {
+  const idle = { running: 0, waiting: 0 };
+  const gate = () => {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    return { open, opened };
+  };
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it('waits for running checks, and a check queued after it waits for the flight', async () => {
+    const { repo, board } = setup();
+    mergeLocally(repo, board, 'slot-a.txt');
+    const order: string[] = [];
+    const held = gate();
+    const verifyGate = gate();
+    const first = withCheckSlot(async () => {
+      order.push('check-1');
+      await held.opened;
+    });
+    const flight = runFlight({
+      board,
+      repoRoot: repo,
+      ...quiet,
+      runVerify: async () => {
+        order.push('verify');
+        await verifyGate.opened;
+        return { ok: true, output: '' };
+      },
+    });
+    await tick();
+    expect(order).toEqual(['check-1']);
+    expect(checkSlots()).toMatchObject({ running: 1, waiting: 1 });
+    const later = withCheckSlot(async () => void order.push('check-2'));
+    await tick();
+    expect(checkSlots().waiting).toBe(2);
+    held.open();
+    await first;
+    await tick();
+    expect(order).toEqual(['check-1', 'verify']);
+    expect(checkSlots()).toMatchObject({ running: 1, waiting: 1 });
+    verifyGate.open();
+    expect((await flight)?.status).toBe('shipped');
+    await later;
+    expect(order).toEqual(['check-1', 'verify', 'check-2']);
+    expect(checkSlots()).toMatchObject(idle);
+  });
+
+  it('keeps the slot through the retry', async () => {
+    const { repo, board } = setup();
+    mergeLocally(repo, board, 'slot-b.txt');
+    const order: string[] = [];
+    let later: Promise<void> | undefined;
+    let calls = 0;
+    const flight = await runFlight({
+      board,
+      repoRoot: repo,
+      ...quiet,
+      runVerify: async () => {
+        calls += 1;
+        order.push(`verify-${calls}`);
+        if (calls === 1) {
+          later = withCheckSlot(async () => void order.push('check'));
+          await tick();
+          return { ok: false, output: 'flaky' };
+        }
+        return { ok: true, output: '' };
+      },
+    });
+    await later;
+    expect(flight?.status).toBe('shipped');
+    expect(order).toEqual(['verify-1', 'verify-2', 'check']);
+  });
+
+  it('frees the slots when the flight is grounded, by a failure or a throw', async () => {
+    for (const runVerify of [
+      async () => ({ ok: false, output: 'red' }),
+      async (): Promise<{ ok: boolean; output: string }> => {
+        throw new Error('boom');
+      },
+    ]) {
+      const { repo, board } = setup();
+      mergeLocally(repo, board, 'slot-c.txt');
+      const flight = await runFlight({ board, repoRoot: repo, ...quiet, runVerify });
+      expect(flight?.status).toBe('grounded');
+      expect(checkSlots()).toMatchObject(idle);
+      let ran = false;
+      await withCheckSlot(async () => void (ran = true));
+      expect(ran).toBe(true);
+    }
+  });
+
+  it('frees the slots when the flight ships', async () => {
+    const { repo, board } = setup();
+    mergeLocally(repo, board, 'slot-d.txt');
+    const flight = await runFlight({ board, repoRoot: repo, ...quiet, runVerify: async () => ({ ok: true, output: '' }) });
+    expect(flight?.status).toBe('shipped');
+    expect(checkSlots()).toMatchObject(idle);
+  });
+
+  it('shows the wait on the staff board', async () => {
+    const { repo, board } = setup();
+    mergeLocally(repo, board, 'slot-e.txt');
+    const lines: string[] = [];
+    const ended: string[] = [];
+    const staff: StaffStarter = {
+      start: (info) => {
+        expect(info.role).toBe('checks');
+        return { line: (_kind, text) => void lines.push(text), progress: () => undefined, end: (status) => void ended.push(status) };
+      },
+    };
+    const held = gate();
+    const first = withCheckSlot(() => held.opened);
+    const flight = runFlight({ board, repoRoot: repo, ...quiet, staff, runVerify: async () => ({ ok: true, output: '' }) });
+    await tick();
+    expect(lines).toEqual([expect.stringMatching(/^Flight \d+ waiting for the test slots$/)]);
+    held.open();
+    await first;
+    await flight;
+    expect(lines[1]).toMatch(/^Flight \d+ running the verify alone$/);
+    expect(ended).toEqual(['done']);
   });
 });

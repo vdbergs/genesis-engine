@@ -15,6 +15,7 @@ import { npmRunAsync } from '../tools/index.js';
 import { snapshotBoard } from './snapshot.js';
 import type { Notifier } from '../notify/index.js';
 import { withCheckSlot } from '../tools/check-slots.js';
+import type { StaffStarter } from '../staff/index.js';
 import { defaultGit, type Flight, type GitRun, type LocalBoard } from './index.js';
 
 export interface FlightOptions {
@@ -38,6 +39,8 @@ export interface FlightOptions {
   onSnapshotFailed?: (reason: string) => void;
   /** Clock for snapshot names; injectable for tests. */
   snapshotNow?: () => Date;
+  /** When set, the flight's wait for the test slots and its verify show as a 'checks' card. */
+  staff?: StaffStarter;
 }
 
 /**
@@ -45,7 +48,7 @@ export interface FlightOptions {
  * Without blocking: a flight's verify takes minutes, and `genesis run` serves every ticket.
  */
 export function npmVerify(dir: string, script: string, timeoutMs: number): Promise<{ ok: boolean; output: string }> {
-  return withCheckSlot(() => npmRunAsync(dir, script, timeoutMs));
+  return npmRunAsync(dir, script, timeoutMs);
 }
 
 function tail(text: string, max = 4000): string {
@@ -117,17 +120,29 @@ export async function runFlight(options: FlightOptions): Promise<Flight | null> 
     const relative = `.genesis/flights/flight-${flight.id}`;
     const dir = join(repoRoot, '.genesis', 'flights', `flight-${flight.id}`);
     let verdict: { ok: boolean; output: string };
+    const card = options.staff?.start({ issue: 0, title: `Flight ${flight.id} verify`, role: 'checks', model: 'tests' });
     try {
       git(['worktree', 'add', '--detach', relative, sha], repoRoot);
       const verify = options.runVerify ?? npmVerify;
       const timeoutMs = options.verifyTimeoutMs ?? 15 * 60_000;
-      verdict = await verify(dir, verifyCommand, timeoutMs);
-      if (!verdict.ok) {
-        // One more try before grounding: with many workers testing at once a slow test can time
-        // out under load (Flight 17 on 2026-10-08). A real failure fails twice.
-        log(`Flight ${flight.id}: verify failed on ${sha.slice(0, 8)}, trying once more`);
-        verdict = await verify(dir, verifyCommand, timeoutMs);
-      }
+      // Alone in the test slots, so tickets' checks cannot slow it into a timeout and ground the
+      // plane. One slot covers the retry too: nothing slips in between.
+      verdict = await withCheckSlot(
+        async () => {
+          let result = await verify(dir, verifyCommand, timeoutMs);
+          if (!result.ok) {
+            // One more try before grounding: with many workers testing at once a slow test can time
+            // out under load (Flight 17 on 2026-10-08). A real failure fails twice.
+            log(`Flight ${flight.id}: verify failed on ${sha.slice(0, 8)}, trying once more`);
+            result = await verify(dir, verifyCommand, timeoutMs);
+          }
+          return result;
+        },
+        () => card?.line('status', `Flight ${flight.id} waiting for the test slots`),
+        () => card?.line('status', `Flight ${flight.id} running the verify alone`),
+        undefined,
+        { exclusive: true },
+      );
     } catch (error) {
       verdict = { ok: false, output: error instanceof Error ? error.message : String(error) };
     } finally {
@@ -137,6 +152,7 @@ export async function runFlight(options: FlightOptions): Promise<Flight | null> 
         // a leftover folder is cleared by the next `git worktree prune`
       }
     }
+    card?.end(verdict.ok ? 'done' : 'failed', verdict.ok ? 'verify passed' : 'verify failed');
     if (!verdict.ok) {
       const done = board.finishFlight(flight.id, {
         status: 'grounded',

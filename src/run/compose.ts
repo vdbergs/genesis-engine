@@ -537,6 +537,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
           branch: config.flight.branch,
           verifyCommand: config.flight.verify_command,
           verifyTimeoutMs: config.tools.verify_timeout_ms,
+          staff,
           onSkip: () => {
             eventLog.record({ kind: 'flight', factory: factoryId, flight: 0, status: 'skipped', items: [], message: 'Nothing to ship', timestamp: Date.now() });
           },
