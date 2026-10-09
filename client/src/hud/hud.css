@@ -2094,7 +2094,8 @@
   border-left-color: var(--ge-brass);
 }
 .ge-staff-card[data-role='reviewer'],
-.ge-staff-card[data-role='critic'] {
+.ge-staff-card[data-role='critic'],
+.ge-staff-card[data-role='qa'] {
   border-left-color: var(--ge-tidy);
 }
 .ge-staff-card-top {

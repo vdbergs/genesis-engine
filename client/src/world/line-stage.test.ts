@@ -25,6 +25,7 @@ describe('stage words', () => {
     ['in-progress', 'Building'],
     ['review', 'Review'],
     ['critic-review', 'Critic review'],
+    ['qa', 'QA'],
     ['backlog', null],
     ['ideas', null],
     ['needs-you', null],

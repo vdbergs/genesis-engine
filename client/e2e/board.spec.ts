@@ -17,6 +17,7 @@ test('the Board opens from HQ: lanes, a card with its notes, and adding an idea'
     'in-progress',
     'review',
     'critic-review',
+    'qa',
     'needs-you',
     'parked',
     'shipped',

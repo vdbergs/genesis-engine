@@ -50,6 +50,7 @@ const IN_PROGRESS_LABELS = [
   STATE_LABELS.working,
   STATE_LABELS.review,
   STATE_LABELS.critic,
+  STATE_LABELS.qa,
   STATE_LABELS.approved,
 ];
 

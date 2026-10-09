@@ -45,6 +45,7 @@ export type BoardColumn =
   | 'in-progress'
   | 'review'
   | 'critic-review'
+  | 'qa'
   | 'needs-you'
   | 'parked'
   | 'shipped'
@@ -192,7 +193,7 @@ CREATE TABLE IF NOT EXISTS board_events (
 export const MAX_CLAIM_RELEASES = 3;
 
 /** The runner's stage labels (src/runner/issueRunner.ts STATE_LABELS); dropped when a ticket is sent to Needs you. */
-const STAGE_LABELS = ['genesis:planning', 'genesis:plan-review', 'genesis:working', 'genesis:review', 'genesis:critic', 'genesis:approved'];
+const STAGE_LABELS = ['genesis:planning', 'genesis:plan-review', 'genesis:working', 'genesis:review', 'genesis:critic', 'genesis:qa', 'genesis:approved'];
 
 /** A row of the board's own event log. */
 export interface BoardEvent {
@@ -237,6 +238,7 @@ export function boardColumn(item: Pick<BoardItem, 'state' | 'labels' | 'shippedF
   if (has('genesis:parked')) return 'parked';
   if (has('needs-you')) return 'needs-you';
   // The issue runner's stage labels (src/runner/issueRunner.ts STATE_LABELS).
+  if (has('genesis:qa')) return 'qa';
   if (has('genesis:critic') || has('genesis:approved')) return 'critic-review';
   if (has('genesis:review')) return 'review';
   if (has('genesis:working')) return 'in-progress';

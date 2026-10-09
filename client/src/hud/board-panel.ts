@@ -49,6 +49,7 @@ const COLUMN_LABELS = new Set([
   'genesis:working',
   'genesis:review',
   'genesis:critic',
+  'genesis:qa',
   'genesis:approved',
   'genesis:merged',
 ]);

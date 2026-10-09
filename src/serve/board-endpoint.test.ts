@@ -122,6 +122,7 @@ describe('/api/board', () => {
       'in-progress',
       'review',
       'critic-review',
+      'qa',
       'needs-you',
       'parked',
       'shipped',

@@ -26,7 +26,7 @@ export const QA_LABELS: Record<Exclude<QaState, 'passed'>, string> = {
 };
 
 /** Issue labels that mean a review was under way. */
-const REVIEW_LABELS: string[] = [STATE_LABELS.review, STATE_LABELS.critic, STATE_LABELS.approved];
+const REVIEW_LABELS: string[] = [STATE_LABELS.review, STATE_LABELS.critic, STATE_LABELS.qa, STATE_LABELS.approved];
 
 /**
  * Classify a failed check from its log text. A merge conflict is `other`:

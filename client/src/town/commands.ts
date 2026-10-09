@@ -13,6 +13,7 @@ export const COLUMN_LOCATIONS: Record<BoardColumnId, TownLocation> = {
   'in-progress': 'factory',
   review: 'review-press',
   'critic-review': 'review-press',
+  qa: 'review-press',
   'needs-you': 'hq',
   parked: 'parking',
   shipped: 'warehouse',

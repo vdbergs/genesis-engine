@@ -2,7 +2,7 @@
  * CLI: the local board (local-first; docs/local-first-workflow.md).
  *
  * `genesis board list [<column>]`        tickets by column (ideas, backlog, planning, plan-review,
- *                                        in-progress, review, critic-review, needs-you, parked,
+ *                                        in-progress, review, critic-review, qa, needs-you, parked,
  *                                        shipped, warehouse, github-sync); `list archive` shows the
  *                                        archived tickets, newest first
  * `genesis board show <n>`               a ticket with its comments (reviewer and critic notes)

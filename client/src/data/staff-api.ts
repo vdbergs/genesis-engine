@@ -2,7 +2,7 @@ import { DEFAULT_SERVER, type ApiOptions } from './api';
 
 /** The jobs an agent can hold (see docs/model-routing-plan.md). */
 /** `checks`: a test run Genesis does itself (browser tests, the verify after merging main). */
-export type StaffRole = 'planner' | 'plan_reviewer' | 'worker' | 'checks' | 'reviewer' | 'critic' | 'auditor' | 'performance_reviewer';
+export type StaffRole = 'planner' | 'plan_reviewer' | 'worker' | 'checks' | 'reviewer' | 'critic' | 'qa' | 'auditor' | 'performance_reviewer';
 export type StaffStatus = 'working' | 'done' | 'failed' | 'stopped';
 
 /** One agent session, as `GET /api/staff` lists it. */
@@ -225,6 +225,11 @@ export class FixtureStaffApi implements StaffApi {
     add(
       { id: 's-108', role: 'critic', model: 'opus', issue: 229, title: 'Headroom: fail closed when the proxy is down', round: 1, startedAt: now - 1 * min, turns: 0, tokens: { input: 22_000, output: 0 } },
       [{ kind: 'status', text: 'Critic reading the change on opus' }],
+    );
+
+    add(
+      { id: 's-109', role: 'qa', model: 'sonnet', issue: 226, title: 'Staff: a QA card', round: 1, startedAt: now - 1 * min, turns: 0, tokens: { input: 18_000, output: 0 } },
+      [{ kind: 'status', text: 'QA checking the change in the running app on sonnet' }],
     );
 
     // Recently finished: newest first.

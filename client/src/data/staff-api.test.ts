@@ -48,7 +48,7 @@ describe('FixtureStaffApi', () => {
   it('has every role at work, oldest first, and recent ones with outcomes, newest first', async () => {
     const api = new FixtureStaffApi(1_000_000, () => 1_000_000);
     const view = await api.view();
-    expect(new Set(view.working.map((m) => m.role))).toEqual(new Set(['planner', 'plan_reviewer', 'worker', 'reviewer', 'critic']));
+    expect(new Set(view.working.map((m) => m.role))).toEqual(new Set(['planner', 'plan_reviewer', 'worker', 'reviewer', 'critic', 'qa']));
     expect(view.working.filter((m) => m.role === 'worker')).toHaveLength(4);
     const starts = view.working.map((m) => m.startedAt);
     expect(starts).toEqual([...starts].sort((a, b) => a - b));

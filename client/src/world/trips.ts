@@ -26,7 +26,7 @@ export interface LaneTrip {
 /** Lanes where a ticket waits at HQ to be built. */
 const READY: readonly string[] = ['backlog', 'planning', 'plan-review', 'needs-you'];
 /** Lanes where a ticket waits at the review office. */
-const AT_OFFICE: readonly string[] = ['review', 'critic-review'];
+const AT_OFFICE: readonly string[] = ['review', 'critic-review', 'qa'];
 
 /**
  * The trip a ticket makes when it moves from lane `from` to lane `to`, or null when the

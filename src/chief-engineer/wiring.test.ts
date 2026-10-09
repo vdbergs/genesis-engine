@@ -144,6 +144,17 @@ describe('Chief Engineer wiring', () => {
     expect(await issueLabels()).toEqual([]);
   });
 
+  it('treats a PR whose issue is in the QA stage as in review, not stuck', async () => {
+    const pr = await openPr([], ['genesis:qa']);
+    const schedule = setup();
+
+    const [record] = await schedule.wake();
+
+    expect(record).toMatchObject({ action: 'requeue_qa', outcome: 'done' });
+    expect(github.getPullRequest(pr).labels).toEqual([]);
+    expect(await issueLabels()).toEqual([]);
+  });
+
   it('leaves PRs alone while the run loop is working their issue', async () => {
     const pr = await openPr();
     github.setPullRequestChecks(pr, redCi);
@@ -332,6 +343,14 @@ describe('Chief Engineer wiring', () => {
     });
 
     await actions.resetAgent('issue-1');
+
+    expect(issueGithub.getIssue(1).labels).toEqual(['keep']);
+  });
+
+  it('requeues an issue in the QA stage by clearing genesis:qa', async () => {
+    const issueGithub = new FakeGitHub({ issues: [{ title: 'i', labels: ['genesis:qa', 'keep'] }] });
+
+    await requeueActions(issueGithub).resetAgent('issue-1');
 
     expect(issueGithub.getIssue(1).labels).toEqual(['keep']);
   });

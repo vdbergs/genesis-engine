@@ -63,6 +63,7 @@ describe('mountBoardPanel', () => {
       'in-progress',
       'review',
       'critic-review',
+      'qa',
       'needs-you',
       'parked',
       'shipped',

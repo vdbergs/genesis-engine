@@ -7,7 +7,7 @@ import type { BoardData, StaffMember } from '../data';
 import type { Factory } from '@world/types';
 import { workerSlotId } from '@world/town-layout';
 
-export type LineStage = 'Planning' | 'Plan review' | 'Building' | 'Tests' | 'Review' | 'Critic review' | 'Merging';
+export type LineStage = 'Planning' | 'Plan review' | 'Building' | 'Tests' | 'Review' | 'Critic review' | 'QA' | 'Merging';
 
 /** The ticket's own wording, apart from the board's column titles. Other columns have no stage. */
 const COLUMN_STAGE: Record<string, LineStage> = {
@@ -16,6 +16,7 @@ const COLUMN_STAGE: Record<string, LineStage> = {
   'in-progress': 'Building',
   review: 'Review',
   'critic-review': 'Critic review',
+  qa: 'QA',
 };
 
 /** The stage a board column stands for, or null when a ticket there is not on a line. */

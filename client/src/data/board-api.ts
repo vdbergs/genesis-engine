@@ -9,6 +9,7 @@ export type BoardColumnId =
   | 'in-progress'
   | 'review'
   | 'critic-review'
+  | 'qa'
   | 'needs-you'
   | 'parked'
   | 'shipped'
@@ -147,6 +148,7 @@ const COLUMN_TITLES: Record<BoardColumnId, string> = {
   'in-progress': 'In progress',
   review: 'Review',
   'critic-review': 'Critic review',
+  qa: 'QA',
   'needs-you': 'Needs you',
   parked: 'Parked',
   shipped: 'Shipped',
@@ -165,6 +167,7 @@ function columnOf(t: Pick<BoardTicket, 'state' | 'labels'>, flight: 'ground' | '
   }
   if (has('genesis:parked')) return 'parked';
   if (has('needs-you')) return 'needs-you';
+  if (has('genesis:qa')) return 'qa';
   if (has('genesis:critic') || has('genesis:approved')) return 'critic-review';
   if (has('genesis:review')) return 'review';
   if (has('genesis:working')) return 'in-progress';
@@ -223,6 +226,7 @@ export class FixtureBoardApi implements BoardApi {
       t(229, 'Headroom: fail closed when the proxy is down', ['genesis:critic', 'headroom'], {
         comments: [{ id: 5, author: 'reviewer', body: 'Approved. The pause path is covered.', createdAt: now - 10 * min }],
       }),
+      t(226, 'Staff: a QA card', ['genesis:qa', 'client']),
       t(227, 'CEO: skip work already done', ['genesis:approved', 'ceo']),
       t(228, 'Headroom shaper trial', ['needs-you'], {
         comments: [{ id: 4, author: 'genesis', body: 'Three attempts failed; the owner decides.', createdAt: now - 90 * min }],

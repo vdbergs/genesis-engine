@@ -9,8 +9,10 @@ test('Staff opens from HQ: working cards, and a member’s live terminal', async
   await expect(panel).toBeVisible();
 
   // The fixture crew: every role at work, counted in the header.
-  await expect(page.getByTestId('staff-counts')).toHaveText('8 tickets: 1 planner · 1 plan reviewer · 4 workers · 1 reviewer · 1 critic');
-  await expect(page.getByTestId('staff-working').locator('.ge-staff-card')).toHaveCount(8);
+  await expect(page.getByTestId('staff-counts')).toHaveText('9 tickets: 1 planner · 1 plan reviewer · 4 workers · 1 reviewer · 1 critic · 1 qa');
+  await expect(page.getByTestId('staff-working').locator('.ge-staff-card')).toHaveCount(9);
+  const qaCard = page.getByTestId('staff-card-s-109');
+  await expect(qaCard.getByTestId('staff-role')).toHaveText('QA');
   const card = page.getByTestId('staff-card-s-102');
   await expect(card.getByTestId('staff-role')).toHaveText('Worker');
   await expect(card.getByTestId('staff-model')).toHaveText('sonnet');

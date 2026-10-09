@@ -393,7 +393,7 @@ describe('mountStaffPanel', () => {
     panel = mountStaffPanel(root, fixture, { now: () => now });
     panel.open();
     await flush();
-    expect(q('staff-counts').textContent).toBe('8 tickets: 1 planner · 1 plan reviewer · 4 workers · 1 reviewer · 1 critic');
+    expect(q('staff-counts').textContent).toBe('9 tickets: 1 planner · 1 plan reviewer · 4 workers · 1 reviewer · 1 critic · 1 qa');
     q('staff-card-s-102').click();
     await flush();
     const count = all('staff-line').length;

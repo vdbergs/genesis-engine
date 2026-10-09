@@ -223,6 +223,7 @@ export const STATE_LABELS = {
   working: 'genesis:working',
   review: 'genesis:review',
   critic: 'genesis:critic',
+  qa: 'genesis:qa',
   approved: 'genesis:approved',
   merged: 'genesis:merged',
 } as const;
