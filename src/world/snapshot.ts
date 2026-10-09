@@ -217,6 +217,9 @@ export function mapEventToWorldEvent(
     case 'check_slot':
       return { kind: 'check_slot', phase: event.phase, id: event.id, ...(event.ticket !== undefined ? { ticket: event.ticket } : {}), timestamp: event.timestamp };
 
+    case 'laya_decision':
+      return { kind: 'laya_decision', factory: event.factory, issue: event.issue, role: event.role, fallback: event.fallback, timestamp: event.timestamp };
+
     case 'drain_started':
       return { kind: 'drain_started', factory: event.factory, tickets: event.tickets, timestamp: event.timestamp };
 

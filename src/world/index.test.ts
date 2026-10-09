@@ -308,6 +308,12 @@ describe('World snapshot', () => {
       });
     });
 
+    it('maps a Laya decision, dropping the detail', () => {
+      expect(
+        mapEventToWorldEvent({ kind: 'laya_decision', factory: 'f', issue: 7, role: 'pass_fail', fallback: true, detail: 'x', timestamp: 8 }),
+      ).toEqual({ kind: 'laya_decision', factory: 'f', issue: 7, role: 'pass_fail', fallback: true, timestamp: 8 });
+    });
+
     it('maps poller alerts: weekly_limit to limit_reached, alert to usage_alert, the rest to nothing', () => {
       const alert = (eventType: 'alert' | 'weekly_limit' | 'five_hour_pause'): Event => ({
         kind: 'poller_alert',

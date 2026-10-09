@@ -48,6 +48,8 @@ export interface TownPlan {
   checkYard: Footprint;
   /** The review office near HQ, where reviewers and critics work. */
   reviewOffice: Footprint;
+  /** The Laya decision desk beside HQ. */
+  layaDesk: Footprint;
 }
 
 /** The warehouse beside HQ and the airstrip with the plane parked at its near end. */
@@ -77,6 +79,9 @@ export const CHECK_BAY_Z = -8;
 export const CHECK_BAY_PITCH = 5.5;
 export const CHECK_QUEUE_Z = -1;
 export const CHECK_QUEUE_PITCH = 3;
+
+/** The Laya desk: 5 m wide, 3 m deep, its front towards HQ. */
+export const LAYA_DESK_HALF = { width: 2.5, depth: 1.5 };
 
 /** Lamps stand this far beside a road's centre line and this far apart. */
 const LAMP_OFFSET = ROAD_WIDTH / 2 + 1;
@@ -313,6 +318,29 @@ function planReviewOffice(
   );
 }
 
+/** The Laya desk: close to HQ, clear of factories, roads, the airfield, the check yard and the review office. */
+function planLayaDesk(
+  hq: Footprint,
+  factories: readonly { footprint: Footprint }[],
+  roads: readonly TownRoad[],
+  airfield: Airfield,
+  checkYard: Footprint,
+  reviewOffice: Footprint,
+): Footprint {
+  return findSpot(
+    LAYA_DESK_HALF.width,
+    LAYA_DESK_HALF.depth,
+    hq.halfWidth + 4,
+    (a) => Math.atan2(-Math.cos(a), -Math.sin(a)),
+    (f) =>
+      clearOfTown(f, hq, factories, roads) &&
+      !footprintsOverlap(f, airfield.warehouse, 2 * AIRFIELD_CLEARANCE) &&
+      !footprintsOverlap(f, airfield.strip, 2 * AIRFIELD_CLEARANCE) &&
+      !footprintsOverlap(f, checkYard, 2 * AIRFIELD_CLEARANCE) &&
+      !footprintsOverlap(f, reviewOffice, 2 * AIRFIELD_CLEARANCE),
+  );
+}
+
 /** A string that changes exactly when the set of factories or any slot changes. */
 export function placementsKey(placements: readonly FactoryPlacement[]): string {
   return placements
@@ -328,6 +356,7 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
   const airfield = planAirfield(hq, factories, roads);
   const checkYard = planCheckYard(hq, factories, roads, airfield);
   const reviewOffice = planReviewOffice(hq, factories, roads, airfield, checkYard);
+  const layaDesk = planLayaDesk(hq, factories, roads, airfield, checkYard, reviewOffice);
 
   const blocked = (p: Vec2, clearance: number): boolean =>
     roads.some((r) => distanceToSegment(p, r.from, r.to) < ROAD_WIDTH / 2 + clearance) ||
@@ -336,6 +365,7 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
     distanceToFootprint(p, airfield.strip) < clearance ||
     distanceToFootprint(p, checkYard) < clearance ||
     distanceToFootprint(p, reviewOffice) < clearance ||
+    distanceToFootprint(p, layaDesk) < clearance ||
     factories.some((f) => distanceToFootprint(p, f.footprint) < clearance);
 
   const lamps: TownProp[] = [];
@@ -380,7 +410,7 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
     }
   }
 
-  return { hq, factories, roads, lamps, trees, airfield, checkYard, reviewOffice };
+  return { hq, factories, roads, lamps, trees, airfield, checkYard, reviewOffice, layaDesk };
 }
 
 /** Radius of the circle round HQ that holds every factory, for camera framing. */

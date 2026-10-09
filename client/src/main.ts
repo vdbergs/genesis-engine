@@ -278,6 +278,10 @@ const sendCrew = (): void => {
     lastCrewEventAt = Math.max(lastCrewEventAt, e.timestamp);
     worldManager.handleEvent(e);
   }
+  // Laya's desk counts every decision once, the snapshot's history too; only newer ones flash it.
+  for (const e of events.filter((x) => x.kind === 'laya_decision').reverse()) {
+    worldManager.handleEvent(e, performance.now(), e.timestamp <= after);
+  }
 };
 const unsubscribeWorld = [
   worldData.store.subscribe('factories', syncFactories),

@@ -1,4 +1,5 @@
 import type { AlertLevel, WorldEvent } from '@world/types';
+import { LAYA_ROLE_LABEL } from '../world/laya-desk';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -92,6 +93,8 @@ export function eventIcon(event: WorldEvent): string {
       return '✔';
     case 'check_slot':
       return '▣';
+    case 'laya_decision':
+      return event.fallback ? '☁' : '◉';
     case 'drain_started':
       return '🚧';
     case 'drain_finished':
@@ -194,6 +197,8 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
       const what = event.ticket === undefined ? "A flight's full check" : `The full check for issue ${ref(event.ticket)}`;
       return `${what} ${event.phase === 'queued' ? 'is waiting for a check bay' : event.phase === 'started' ? 'took a check bay' : 'left its check bay'}`;
     }
+    case 'laya_decision':
+      return `Laya ${event.fallback ? 'fell back to the cloud for' : 'decided'} ${LAYA_ROLE_LABEL[event.role]} on issue ${ref(event.issue)}`;
     case 'flight':
       if (event.status === 'shipped') return `Flight ${event.flight} took ${event.items} ticket${event.items === 1 ? '' : 's'} to GitHub`;
       if (event.status === 'grounded') return `Flight ${event.flight} grounded: the full check failed, nothing was pushed`;

@@ -26,6 +26,8 @@ import { FlightDirector, type FlightView } from './flights';
 import type { HeldTicket } from './held-lane';
 import { CheckBays, type CheckBaysView } from './check-bays';
 import { CheckBaysMesh } from './greybox/check-bays';
+import { LayaDesk, type LayaDeskView } from './laya-desk';
+import { LayaDeskMesh } from './greybox/laya-desk';
 import { ReviewOfficeMesh } from './greybox/review-office';
 import { buildGreyboxCountdown, buildGreyboxStrip } from './greybox/airfield';
 import { tagEntity, type EntityType } from './entities';
@@ -70,6 +72,9 @@ export class WorldManager extends EventTarget {
   private readonly checks = new CheckBays();
   private held: readonly HeldTicket[] = [];
   private readonly checksMesh: CheckBaysMesh | null;
+  /** Laya's decisions: local and cloud-fallback counts and the last type; drawn by the greybox town only. */
+  private readonly laya = new LayaDesk();
+  private readonly layaMesh: LayaDeskMesh | null;
   private readonly officeMesh: ReviewOfficeMesh | null;
   private readonly strip = buildGreyboxStrip();
   private readonly countdownLabel = buildGreyboxCountdown();
@@ -135,6 +140,8 @@ export class WorldManager extends EventTarget {
     if (this.commutersMesh) scene.add(this.commutersMesh.group);
     this.checksMesh = style === 'greybox' ? new CheckBaysMesh() : null;
     if (this.checksMesh) scene.add(this.checksMesh.group);
+    this.layaMesh = style === 'greybox' ? new LayaDeskMesh() : null;
+    if (this.layaMesh) scene.add(this.layaMesh.group);
     this.officeMesh = style === 'greybox' ? new ReviewOfficeMesh() : null;
     if (this.officeMesh) scene.add(this.officeMesh.group);
     this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
@@ -324,6 +331,11 @@ export class WorldManager extends EventTarget {
     return this.checks.view();
   }
 
+  /** What the Laya desk shows now, for QA. */
+  get layaDesk(): LayaDeskView {
+    return this.laya.view();
+  }
+
   /** HQ's drain gate: closed while a drain runs, so no new worker leaves; `running` keep walking. */
   setGate(closed: boolean, running: readonly string[] = []): void {
     const same = closed === this.gate.closed && running.length === this.gate.running.size && running.every((k) => this.gate.running.has(k));
@@ -368,9 +380,14 @@ export class WorldManager extends EventTarget {
   }
 
   /** A live world event: `compact` and `clear` send the cleaning crew to the zone; a flight moves the plane. */
-  handleEvent(event: WorldEvent, nowMs: number = performance.now()): void {
+  handleEvent(event: WorldEvent, nowMs: number = performance.now(), history = false): void {
     if (event.kind === 'check_slot') {
       this.checks.apply(event);
+      return;
+    }
+    if (event.kind === 'laya_decision') {
+      // History from a snapshot is counted without a flash; a repeat counts nothing.
+      this.laya.apply(event, !history);
       return;
     }
     this.recentEvents = [...this.recentEvents, event].slice(-200);
@@ -399,6 +416,7 @@ export class WorldManager extends EventTarget {
     this.commuters.step(dt);
     this.commutersMesh?.update(this.commuters.states(), timeMs);
     this.checksMesh?.update(this.checks.view(), dt);
+    this.layaMesh?.update(this.laya.view(), dt);
     this.hq.setHeadroomDown?.(this.headroomDownSince, this.clock());
     this.trips.step(dt);
     this.carsMesh?.update(this.trips.states());
@@ -501,6 +519,7 @@ export class WorldManager extends EventTarget {
     const plan = planTown(placements);
     const { warehouse, strip, park, heading } = plan.airfield;
     this.checksMesh?.place(plan.checkYard.centre.x, plan.checkYard.centre.z, plan.checkYard.yaw);
+    this.layaMesh?.place(plan.layaDesk.centre.x, plan.layaDesk.centre.z, plan.layaDesk.yaw);
     this.officeMesh?.place(plan.reviewOffice.centre.x, plan.reviewOffice.centre.z, plan.reviewOffice.yaw);
     this.airfield = { warehouse, strip, park, heading };
     this.warehouseAsset.object.position.set(warehouse.centre.x, 0, warehouse.centre.z);
@@ -627,6 +646,7 @@ export class WorldManager extends EventTarget {
     this.commutersMesh?.dispose();
     this.carsMesh?.dispose();
     this.checksMesh?.dispose();
+    this.layaMesh?.dispose();
     this.officeMesh?.dispose();
     if (this.markersMesh) {
       this.scene.remove(this.markersMesh.group);

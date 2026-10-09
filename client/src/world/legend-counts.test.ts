@@ -46,6 +46,9 @@ describe('legendCounts', () => {
       'check-bay': 3,
       'check-queue': 2,
       'marker.drain-gate': 0,
+      'laya-desk': 1,
+      'laya-desk.local': 1,
+      'laya-desk.fallback': 1,
       'marker.held': 1,
       'marker.headroom-down': 0,
     });
