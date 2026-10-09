@@ -57,6 +57,7 @@ export function mountNeedsYouPrompt(
   let current: number | null = null;
   let token = 0;
   let sending = false;
+  let signoff = false;
 
   const clearError = (): void => {
     error.textContent = '';
@@ -107,7 +108,15 @@ export function mountNeedsYouPrompt(
     },
   });
   dismiss.addEventListener('click', () => {
-    if (current !== null) void finish(dismissCommand(current), current, 'is parked');
+    if (current === null) return;
+    // A sign-off is not parked by closing the prompt: it stays waiting in the review inbox.
+    if (signoff) {
+      dismissed.add(current);
+      current = null;
+      modal.close();
+      return;
+    }
+    void finish(dismissCommand(current), current, 'is parked');
   });
 
   const sync = async (): Promise<void> => {
@@ -123,10 +132,16 @@ export function mountNeedsYouPrompt(
       clearError();
       done.textContent = lastDone;
       lastDone = '';
-      title.textContent = `${issueRef(item.issue, store.getState().issueTitles)} needs you (${item.factory.name})`;
+      signoff = item.signoff === true;
+      retryLabel.hidden = signoff;
+      rungs.hidden = signoff;
+      dismiss.textContent = signoff ? 'Later' : 'Dismiss';
+      title.textContent = signoff
+        ? `${issueRef(item.issue, store.getState().issueTitles)}: Waiting for your sign-off`
+        : `${issueRef(item.issue, store.getState().issueTitles)} needs you (${item.factory.name})`;
       summary.textContent = item.summary;
       rungs.replaceChildren();
-      for (const rung of retryRungs(item.factory.tier, escalation, tiers)) {
+      for (const rung of signoff ? [] : retryRungs(item.factory.tier, escalation, tiers)) {
         const btn = el('button', {
           cls: 'ge-needsyou-rung',
           testid: `needsyou-rung-${rung.index}`,

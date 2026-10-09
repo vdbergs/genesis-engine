@@ -14,6 +14,9 @@ const QA_PORT_BASE = 5300;
 const QA_PORT_SPAN = 700;
 const READY_TIMEOUT_MS = 60_000;
 
+/** The viewport sizes QA takes screenshots at for a UI change: desktop and phone. */
+export const QA_VIEWPORTS = { desktop: '1280x720', phone: '390x844' } as const;
+
 export interface QaApp {
   url: string;
   /** Stop the app's whole process tree and remove its record; safe to call twice. */

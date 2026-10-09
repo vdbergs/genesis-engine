@@ -128,6 +128,26 @@ describe('needs-you prompt', () => {
     expect(q(root, 'needsyou-prompt')!.hidden).toBe(true);
   });
 
+  it('shows a sign-off without retry rungs, and Later does not park it', async () => {
+    const store = new WorldStore();
+    const snapshot = needy();
+    snapshot.events = [
+      { kind: 'needs_you', factory: snapshot.factories[0]!.id, issue: 42, timestamp: 1, reason: 'owner-signoff' },
+    ];
+    store.applySnapshot(snapshot);
+    const send = vi.fn().mockResolvedValue({});
+    mountNeedsYouPrompt(root, store, { send }, async () => ({ escalation, tiers }));
+    await flush();
+    expect(q(root, 'needsyou-prompt')!.hidden).toBe(false);
+    expect(q(root, 'needsyou-title')!.textContent).toContain('Waiting for your sign-off');
+    expect(q(root, 'needsyou-rung-0')).toBeNull();
+    expect(q(root, 'needsyou-dismiss')!.textContent).toBe('Later');
+    click(root, 'needsyou-dismiss');
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(q(root, 'needsyou-prompt')!.hidden).toBe(true);
+  });
+
   it('says what the last answer did when it moves on to the next issue', async () => {
     const store = new WorldStore();
     const snapshot = needy();

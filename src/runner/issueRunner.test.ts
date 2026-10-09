@@ -1913,6 +1913,17 @@ describe('owner sign-off', () => {
     expect(boardColumn({ state: 'open', labels, shippedFlight: null })).toBe('qa');
   });
 
+  it('refuses to file a sign-off request without screenshots', async () => {
+    const fixture = signoffFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+
+    const result = await fixture.run({ config: withQa(), qa: passingQa([]), reviews });
+
+    expect(result.outcome).toBe('error');
+    expect(reviews.listOpen()).toHaveLength(0);
+    expect(fixture.github.getPullRequest(2).merged).toBe(false);
+  });
+
   it('merges on the next run once the owner approved', async () => {
     const fixture = signoffFixture();
     fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);

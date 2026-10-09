@@ -279,7 +279,7 @@ export function mapEventToWorldEvent(
         case 'merged':
           return { kind: 'issue_finished', factory: event.factory, issue: event.issue, timestamp: event.timestamp };
         case 'needs_you':
-          return { kind: 'needs_you', factory: event.factory, issue: event.issue, timestamp: event.timestamp };
+          return { kind: 'needs_you', factory: event.factory, issue: event.issue, ...(event.reason === 'owner-signoff' ? { reason: event.reason } : {}), timestamp: event.timestamp };
         case 'worker_round':
           return {
             kind: 'summary',

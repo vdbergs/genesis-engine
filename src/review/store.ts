@@ -145,6 +145,7 @@ export class ReviewStore {
     if (!input.title.trim()) throw new ReviewError('invalid', 'title is required');
     if (!input.question.trim()) throw new ReviewError('invalid', 'question is required');
     if (files.length > REVIEW_MAX_FILES) throw new ReviewError('invalid', `at most ${REVIEW_MAX_FILES} files per request`);
+    if (input.blocking && input.fromRole === 'qa' && files.length === 0) throw new ReviewError('invalid', 'a sign-off request needs the QA screenshots');
     const names = new Set<string>();
     for (const file of files) {
       const name = safeReviewFileName(file.name);

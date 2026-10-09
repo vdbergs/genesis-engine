@@ -107,6 +107,8 @@ export interface NeedsYouItem {
   factory: Factory;
   issue: number;
   summary: string;
+  /** The ticket is waiting for the owner's sign-off, not out of rungs. */
+  signoff?: boolean;
 }
 
 /** The newest unresolved needs-you issue in a needs-you factory, if any. */
@@ -140,6 +142,7 @@ export function pendingNeedsYou(
         : note?.kind === 'escalation'
           ? note.reason
           : `Issue #${e.issue} needs your decision.`;
+    if (e.reason === 'owner-signoff') return { factory, issue: e.issue, summary: 'Waiting for your sign-off. Approve or request changes in the review inbox.', signoff: true };
     return { factory, issue: e.issue, summary };
   }
   return null;

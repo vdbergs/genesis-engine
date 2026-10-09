@@ -57,7 +57,7 @@ import {
 } from '../escalation/ladder.js';
 import { runWorker, type RunWorkerParams, type WorkerResult } from '../roles/worker.js';
 import { reviewDiff, critique, getEffectiveRole } from '../roles/review.js';
-import type { QaResult } from '../roles/agentQa.js';
+import { checkQaEvidence, type QaResult } from '../roles/agentQa.js';
 import { verdictText, type StaffRecorder, type StaffRole, type StaffStarter } from '../staff/index.js';
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
 import type { NeedsYouReason } from '../needs-you/reasons.js';
@@ -994,7 +994,11 @@ ${tail(output, 1500)}`);
         qaSession?.line('status', `Checking #${issue.number} in the running app (round ${round})`);
         let qaResult: QaResult | undefined;
         try {
-          qaResult = await params.qa({ issue, diff, ui: isUiChange(diff, config.tools), worktree: worktree.path, staff: qaSession });
+          const ui = isUiChange(diff, config.tools);
+          qaResult = await params.qa({ issue, diff, ui, worktree: worktree.path, staff: qaSession });
+          // A UI change with no screenshots, or a mismatch against the reference table, is a fail.
+          const evidence = checkQaEvidence(qaResult, { ui });
+          if (evidence.length > 0) qaResult = { ...qaResult, verdict: 'fail', notes: [...evidence, ...qaResult.notes.filter((n) => !/^\s*mismatch:/i.test(n))] };
           qaSession?.line('verdict', verdictText(qaResult.verdict === 'pass' ? 'approve' : 'reject', qaResult.notes));
           qaSession?.end(qaResult.verdict === 'pass' ? 'done' : 'failed', qaResult.verdict);
         } catch (error) {
@@ -1022,13 +1026,15 @@ ${tail(output, 1500)}`);
             if (signoff !== 'approved') {
               if (signoff !== 'waiting') {
                 try {
+                  const attached = signoffFiles(worktree.path, issue.body ?? '', qaResult.files);
+                  if (attached.shots === 0) throw new Error('QA saved no screenshots to attach');
                   params.reviews.create({
                     ticket: issue.number,
                     fromRole: 'qa',
                     fromModel: qaRole.model,
                     title: `Sign-off: #${issue.number} ${issue.title}`,
                     question: `QA passed #${issue.number}. Approve to merge it, or request changes to send it back to the worker.`,
-                    files: signoffFiles(worktree.path, issue.body ?? '', qaResult.files),
+                    files: attached.files,
                     blocking: true,
                   });
                 } catch (error) {
@@ -1272,7 +1278,7 @@ const OWNER_SIGNOFF_LABEL = 'owner-signoff';
 const SIGNOFF_WAIT_LABEL = 'genesis:signoff-wait';
 
 /** The QA screenshots and the reference picture the ticket names (docs/...png), as review request files. */
-function signoffFiles(worktreePath: string, body: string, shots: string[]): { name: string; data: Buffer }[] {
+function signoffFiles(worktreePath: string, body: string, shots: string[]): { files: { name: string; data: Buffer }[]; shots: number } {
   const read = (path: string, name: string): { name: string; data: Buffer } | undefined => {
     const safe = safeReviewFileName(name);
     if (!safe || !reviewFileType(safe)) return undefined;
@@ -1298,7 +1304,7 @@ function signoffFiles(worktreePath: string, body: string, shots: string[]): { na
   }
   // Screenshots are trimmed first so the reference picture always fits.
   const kept = files.slice(0, REVIEW_MAX_FILES - (reference ? 1 : 0));
-  return reference ? [...kept, reference] : kept;
+  return { files: reference ? [...kept, reference] : kept, shots: kept.length };
 }
 
 async function clearStateLabels(github: GitHubClient, issueNumber: number): Promise<void> {

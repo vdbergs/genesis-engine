@@ -69,6 +69,17 @@ describe('handleNeedsYou', () => {
     expect(comments[0]).toContain('Timeout');
   });
 
+  it('posts no escalation summary for an owner sign-off, but labels and notifies', async () => {
+    const github = new FakeGitHub({ issues: [{ title: 'Broken', labels: [] }] });
+    const notify = vi.fn();
+
+    await handleNeedsYou(github.getIssue(1), sampleHistory, github, notify, 'owner-signoff');
+
+    expect(github.getComments(1)).toHaveLength(0);
+    expect(github.getIssue(1).labels).toContain('needs-you');
+    expect(notify).toHaveBeenCalledWith('Issue #1: waiting for your sign-off', 'owner-signoff');
+  });
+
   it('is idempotent: no duplicate label on re-run', async () => {
     const github = new FakeGitHub({
       issues: [{ title: 'Broken', labels: ['needs-you'] }],

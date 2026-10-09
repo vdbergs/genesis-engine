@@ -113,4 +113,10 @@ describe('pendingNeedsYou', () => {
     ).toBeNull();
     expect(pendingNeedsYou([factory()], [needs])).toBeNull();
   });
+  it('marks an owner-signoff event as waiting for sign-off, not an escalation', () => {
+    const item = pendingNeedsYou([f], [{ ...needs, reason: 'owner-signoff' }]);
+    expect(item?.signoff).toBe(true);
+    expect(item?.summary).toContain('Waiting for your sign-off');
+    expect(pendingNeedsYou([f], [needs])?.signoff).toBeUndefined();
+  });
 });

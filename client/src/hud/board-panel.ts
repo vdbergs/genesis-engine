@@ -267,7 +267,7 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
     const chips = item.labels.filter((l) => !COLUMN_LABELS.has(l)).slice(0, MAX_CHIPS);
     // Past the critic: the merge check and the merge into the local main are running.
     if (item.labels.includes('genesis:approved')) btn.append(el('span', { cls: 'ge-board-merging', testid: 'board-merging', text: 'merging' }));
-    if (item.labels.includes('genesis:signoff-wait')) btn.append(el('span', { cls: 'ge-board-merging', testid: 'board-signoff', text: 'Waiting for owner sign-off' }));
+    if (item.labels.includes('genesis:signoff-wait')) btn.append(el('span', { cls: 'ge-board-merging', testid: 'board-signoff', text: 'Waiting for your sign-off' }));
     if (item.coolingUntil !== undefined && item.coolingUntil > now()) {
       btn.append(el('span', { cls: 'ge-board-merging', testid: 'board-cooling', text: coolingText(item.coolingUntil) }));
     }

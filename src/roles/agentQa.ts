@@ -28,7 +28,7 @@ import {
 import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
 import type { StaffRecorder } from '../staff/index.js';
 import { guardToolUse } from './agentWorker.js';
-import type { QaApp } from './qaApp.js';
+import { QA_VIEWPORTS, type QaApp } from './qaApp.js';
 
 /** Most turns a QA session may take. */
 export const QA_MAX_TURNS = 40;
@@ -88,8 +88,21 @@ export function qaSystem(): string {
     'You cannot change code. You can read files, run the few allowed commands, and write only into the screenshot folder.',
     'Reply with a single JSON object and nothing else: {"verdict":"pass"|"fail","notes":["..."],"files":["..."]}.',
     'notes: what you checked, and for a fail what is wrong and how to reproduce it. files: the screenshots or reports you saved.',
-    'Fail only for a real defect in what the ticket asks for. If you cannot run the app at all, say so in notes and pass.',
+    'Fail only for a real defect in what the ticket asks for. For a UI change you must save real screenshots and list them in files; without screenshots the result is a fail, so if you cannot run the app say so in notes and fail.',
+    'When the ticket names a reference picture or an approved plan with a table, compare your screenshots with it item by item. For every row that does not match, add a note that starts with `mismatch: "<the row>"` and says what you saw, and fail.',
   ].join('\n');
+}
+
+/** Why a QA result cannot stand: a UI change with no screenshots, or a mismatch against the reference table. */
+export function checkQaEvidence(result: QaResult, input: { ui: boolean }): string[] {
+  const reasons: string[] = [];
+  if (input.ui && !result.files.some((f) => /\.png$/i.test(f))) {
+    reasons.push('No screenshots: a change to the web view needs QA screenshots of the running app (1280x720 and phone size).');
+  }
+  for (const note of result.notes) {
+    if (/^\s*mismatch:/i.test(note)) reasons.push(`Does not match the approved plan: ${note.replace(/^\s*mismatch:\s*/i, '')}`);
+  }
+  return reasons;
 }
 
 /** The task prompt: the UI path (Playwright in fixture mode) or the non-UI path (CLI or endpoint). */
@@ -97,7 +110,10 @@ export function qaPrompt(input: QaPromptInput): string {
   const how = input.ui
     ? [
         'This change touches the UI. The app is already running in fixture mode (no backend is needed); do not start it, `npm run dev` and `vite` are refused. Drive it with Playwright (`npx playwright ...`) at the URL given below, or say in "notes" that the app could not be started.',
-        `Save screenshots of what you check into ${input.screenshotDir} and list their paths in "files".`,
+        `Save .png screenshots of what the ticket changes into ${input.screenshotDir} at ${QA_VIEWPORTS.desktop} and at phone size (${QA_VIEWPORTS.phone}), and list their paths in "files". No screenshots means a fail.`,
+        ...(/docs\/visual\/[\w./-]+\.png|approved plan/i.test(input.body)
+          ? ['The ticket names a reference picture or approved plan: read the reference and compare the screenshots with each row of the ticket\'s table; a row that differs is a `mismatch: "<row>"` note.']
+          : []),
       ]
     : [
         'This change does not touch the UI. Exercise it through the Genesis CLI or an endpoint instead of a browser, and say what you ran and saw in "notes".',

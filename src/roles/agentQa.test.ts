@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, ClaudeAgentConfig } from '../providers/claude-agent.js';
-import { parseQaResult, qaPrompt, qaSystem, runAgentQa } from './agentQa.js';
+import { checkQaEvidence, parseQaResult, qaPrompt, qaSystem, runAgentQa } from './agentQa.js';
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -152,6 +152,27 @@ describe('qaPrompt', () => {
     expect(plain).toContain('CLI or an endpoint');
     expect(ui).toContain('DIFF');
     expect(qaSystem()).toContain('"verdict"');
+  });
+});
+
+describe('checkQaEvidence', () => {
+  const pass = (notes: string[], files: string[]) => ({ verdict: 'pass' as const, notes, files });
+
+  it('fails a UI change with no screenshots', () => {
+    expect(checkQaEvidence(pass(['could not run anything'], []), { ui: true })).toEqual([expect.stringContaining('No screenshots')]);
+  });
+
+  it('does not ask a non-UI change for screenshots', () => {
+    expect(checkQaEvidence(pass(['ran the CLI'], []), { ui: false })).toEqual([]);
+  });
+
+  it('quotes a mismatch against the reference table', () => {
+    const reasons = checkQaEvidence(pass(['mismatch: "HQ on the bottom-left corner" it is top-right'], ['qa/home.png']), { ui: true });
+    expect(reasons).toEqual(['Does not match the approved plan: "HQ on the bottom-left corner" it is top-right']);
+  });
+
+  it('passes screenshots with no mismatch', () => {
+    expect(checkQaEvidence(pass(['HQ bottom-left: matches'], ['qa/home.png', 'qa/phone.png']), { ui: true })).toEqual([]);
   });
 });
 

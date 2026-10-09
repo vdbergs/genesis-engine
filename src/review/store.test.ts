@@ -29,7 +29,7 @@ describe('ReviewStore', () => {
 
   it('reports a ticket sign-off from its latest blocking qa request, and keeps an approval after takeAnswered', () => {
     const ticket = board.addTicket({ title: 'T' }).number;
-    const qa = { ...base, fromRole: 'qa', ticket, blocking: true };
+    const qa = { ...base, fromRole: 'qa', ticket, blocking: true, files: [{ name: 'home.png', data: PNG }] };
     expect(store.signoffState(ticket)).toBe('none');
     const first = store.create(qa);
     expect(store.signoffState(ticket)).toBe('waiting');
@@ -65,6 +65,17 @@ describe('ReviewStore', () => {
     expect(store.listOpen()).toEqual([]);
     expect(() => store.answer(a.id, { decision: 'dismiss' })).toThrow(expect.objectContaining({ code: 'conflict' }));
     expect(() => store.answer(999, { decision: 'approve' })).toThrow(expect.objectContaining({ code: 'not_found' }));
+  });
+
+  it('refuses a blocking QA request without screenshots, and carries them with the reference when given', () => {
+    const ticket = board.addTicket({ title: 'T' }).number;
+    const qa = { ...base, fromRole: 'qa', ticket, blocking: true };
+    expect(() => store.create(qa)).toThrow(ReviewError);
+    const files = [
+      { name: 'home.png', data: PNG },
+      { name: 'reference-plan.png', data: PNG },
+    ];
+    expect(store.create({ ...qa, files }).files).toEqual(['home.png', 'reference-plan.png']);
   });
 
   it('answering a blocking request calls back for its ticket; a plain one does not', () => {
