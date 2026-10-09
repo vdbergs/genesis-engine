@@ -76,6 +76,7 @@ export function roadGraph(
     ['auditors-office', plot('auditors-office')],
     ['performance-review-office', plot('performance-review-office')],
     ['recycling-yard', plot('recycling-yard')],
+    ['canteen', plot('canteen')],
   ] as const) {
     if (!footprint) continue;
     const { x, z } = footprint.centre;

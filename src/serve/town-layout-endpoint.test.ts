@@ -94,7 +94,7 @@ describe('/api/town-layout', () => {
     for (const type of ['hq', 'warehouse', 'airstrip', 'gate', 'parking', 'plot']) expect(types).toContain(type);
     const buildingIds = layout.buildings.map((b) => b.id);
     for (const id of ['gate-a', 'gate-b', 'parking', ...PLOT_IDS]) expect(buildingIds).toContain(id);
-    expect(layout.buildings.filter((b) => b.type === 'plot')).toHaveLength(6);
+    expect(layout.buildings.filter((b) => b.type === 'plot')).toHaveLength(7);
     for (const id of ['warehouse', 'airstrip']) {
       const b = layout.buildings.find((x) => x.id === id)!;
       expect(Math.hypot(b.position.x, b.position.z), id).toBeGreaterThanOrEqual(OUTLYING_RADIUS);

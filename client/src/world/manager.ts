@@ -40,6 +40,9 @@ import { ArchiveMesh } from './greybox/archive';
 import { ArchiveTruck } from './archive-trips';
 import { ArtRoomMesh } from './greybox/art-room';
 import { ArtRoomTrips } from './art-trips';
+import { CanteenMesh } from './greybox/canteen';
+import { LunchTrips } from './lunch-trips';
+import { busyWorkerKeys } from '../data/store';
 import { buildGreyboxCountdown, buildGreyboxSkipped, buildGreyboxStrip } from './greybox/airfield';
 import { tagEntity, type EntityType } from './entities';
 import { EntityHighlighter } from './highlight';
@@ -128,6 +131,9 @@ export class WorldManager extends EventTarget {
   /** Design requests walk to the art room; finished designs come back by truck. */
   readonly artTrips = new ArtRoomTrips(roadGraph({ roads: [] }));
   private readonly artMesh: ArtRoomMesh | null;
+  /** Lunch break: workers whose ticket finished walk to the canteen, and back when it ends. */
+  readonly lunchTrips = new LunchTrips(roadGraph({ roads: [] }));
+  private readonly canteenMesh: CanteenMesh | null;
   /** Greybox only: the Gate A queue, the Gate B walkers and the cars in the lot. */
   private readonly flow = new HqFlow(roadGraph({ roads: [] }));
   private readonly flowMesh: HqFlowMesh | null;
@@ -183,6 +189,8 @@ export class WorldManager extends EventTarget {
     if (this.archiveMesh) scene.add(this.archiveMesh.group, this.archiveMesh.truck);
     this.artMesh = style === 'greybox' ? new ArtRoomMesh() : null;
     if (this.artMesh) scene.add(this.artMesh.group, this.artMesh.truck, this.artMesh.walkers);
+    this.canteenMesh = style === 'greybox' ? new CanteenMesh() : null;
+    if (this.canteenMesh) scene.add(this.canteenMesh.group, this.canteenMesh.walkers);
     this.flowMesh = style === 'greybox' ? new HqFlowMesh() : null;
     if (this.flowMesh) scene.add(this.flowMesh.group);
     this.markersMesh = style === 'greybox' ? new MarkersMesh() : null;
@@ -205,6 +213,7 @@ export class WorldManager extends EventTarget {
     this.rebuildProps(placements);
     this.placeAirfield(placements);
     this.syncCommuters();
+    this.syncLunch();
     this.refreshMarkers();
     for (const { factoryId, position } of placements) {
       const factory = byId.get(factoryId);
@@ -400,7 +409,19 @@ export class WorldManager extends EventTarget {
     if (same) return;
     this.gate = { closed, running: new Set(running) };
     this.hq.setGateClosed?.(closed);
+    this.hq.setLunch?.(closed);
     this.syncCommuters();
+    this.syncLunch();
+  }
+
+  /** The lunch walkers follow the gate: workers with no ticket go to the canteen while it is closed. */
+  private syncLunch(): void {
+    const factories = [...this.latest.values()];
+    const busy = new Set(busyWorkerKeys(factories));
+    const idle = factories
+      .flatMap((f) => f.zones.flatMap((z) => z.agents.filter((a) => a.role === 'worker').map((a) => `${f.id}:${a.id}`)))
+      .filter((key) => !busy.has(key));
+    this.lunchTrips.sync(this.gate.closed, idle);
   }
 
   /** Tickets held at HQ's gate by the file-overlap scheduler: grey cars in the waiting lane. */
@@ -503,6 +524,8 @@ export class WorldManager extends EventTarget {
     }
     this.artTrips.step(dt);
     this.artMesh?.update(this.artTrips.view());
+    this.lunchTrips.step(dt);
+    this.canteenMesh?.update(this.lunchTrips.view());
     this.flow.arrive(this.trips.takeArrived());
     this.flow.step(dt);
     this.flowMesh?.update(this.flow, new Set(this.trips.states().map((c) => c.ticket)), timeMs);
@@ -621,6 +644,8 @@ export class WorldManager extends EventTarget {
     if (archive) this.archiveMesh?.place(archive.centre.x, archive.centre.z, Math.atan2(-archive.centre.x, -archive.centre.z));
     const art = plan.plots.find((p) => p.id === 'art-room')?.footprint;
     if (art) this.artMesh?.place(art.centre.x, art.centre.z, Math.atan2(-art.centre.x, -art.centre.z));
+    const canteen = plan.plots.find((p) => p.id === 'canteen')?.footprint;
+    if (canteen) this.canteenMesh?.place(canteen.centre.x, canteen.centre.z, Math.atan2(-canteen.centre.x, -canteen.centre.z));
     this.airfield = { warehouse, strip, park, heading };
     this.warehouseAsset.object.position.set(warehouse.centre.x, 0, warehouse.centre.z);
     this.warehouseAsset.object.rotation.y = warehouse.yaw;
@@ -702,6 +727,7 @@ export class WorldManager extends EventTarget {
       this.recycling.graph = this.trips.graph;
       this.archiveTruck.graph = this.trips.graph;
       this.artTrips.graph = this.trips.graph;
+      this.lunchTrips.graph = this.trips.graph;
       this.flow.graph = this.trips.graph;
       this.audit.graph = this.trips.graph;
       this.flow.setLotSpaces(plan.lot.spaces);
@@ -767,6 +793,7 @@ export class WorldManager extends EventTarget {
     this.labMesh?.dispose();
     this.archiveMesh?.dispose();
     this.artMesh?.dispose();
+    this.canteenMesh?.dispose();
     if (this.markersMesh) {
       this.scene.remove(this.markersMesh.group);
       this.markersMesh.dispose();

@@ -66,9 +66,10 @@ describe('buildTownLayout', () => {
     for (const space of spaces) expect(distanceToFootprint(space, lot)).toBe(0);
   });
 
-  it('has the six plots, each with a road, and keeps the review office in the plan', () => {
+  it('has the seven plots, each with a road, and keeps the review office in the plan', () => {
     const layout = buildTownLayout(GREYBOX_IDS);
-    expect(PLOT_IDS).toHaveLength(6);
+    expect(PLOT_IDS).toHaveLength(7);
+    expect(PLOT_IDS).toContain('canteen');
     for (const id of PLOT_IDS) {
       expect(layout.buildings.find((b) => b.id === id)?.type, id).toBe('plot');
       expect(layout.roads.some((r) => r.from === id), id + ' has a road').toBe(true);

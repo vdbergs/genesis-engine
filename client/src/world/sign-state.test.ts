@@ -69,6 +69,14 @@ describe('sign state', () => {
     expect(hqSignState([{ ...quiet, needsYou: [] }]).kind).not.toBe('needs-you');
   });
 
+  it('says "Out for lunch" during the break, but needs-you still wins', () => {
+    const lunch = hqSignState([quiet], true);
+    expect(lunch.kind).toBe('lunch');
+    expect(lunch.text).toBe('Out for lunch');
+    expect(hqSignState([quiet], false).kind).not.toBe('lunch');
+    expect(hqSignState([{ ...quiet, needsYou: [1] }], true).kind).toBe('needs-you');
+  });
+
   it('maps HQ to working or idle otherwise', () => {
     expect(hqSignState([withAgent(agent('working', 1))]).kind).toBe('working');
     expect(hqSignState([{ ...quiet, zones: [], needsYou: [] }]).kind).toBe('idle');

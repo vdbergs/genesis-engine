@@ -85,7 +85,7 @@ const LOT_HALF = { width: 12, depth: 4 };
 /** How far south of Gate B's road the lot's north edge stands. */
 const LOT_ROAD_GAP = 2;
 const LOT_SPACE_PITCH = 2.4;
-/** The six plots stand in a row south of HQ, facing it; each is a 12 m by 10 m block. */
+/** The seven plots stand in a row south of HQ, facing it; each is a 12 m by 10 m block. */
 export const PLOT_IDS = [
   'art-room',
   'archive',
@@ -93,6 +93,7 @@ export const PLOT_IDS = [
   'auditors-office',
   'performance-review-office',
   'qa-lab',
+  'canteen',
 ] as const;
 export const PLOT_HALF = { width: 6, depth: 5 };
 const PLOT_Z = 60;

@@ -8,7 +8,7 @@ import type { RoomName } from './greybox/factory';
 import type { LineState } from './line-stage';
 import { GE } from './palette';
 
-export type SignKind = 'idle' | 'working' | 'needs-you' | 'closed';
+export type SignKind = 'idle' | 'working' | 'needs-you' | 'closed' | 'lunch';
 
 export interface SignState {
   kind: SignKind;
@@ -23,6 +23,7 @@ const COLOR: Record<SignKind, number> = {
   working: GE.inkSoft,
   'needs-you': GE.needsYou,
   closed: GE.dim,
+  lunch: GE.dim,
 };
 
 const TEXT: Record<SignKind, string> = {
@@ -30,6 +31,7 @@ const TEXT: Record<SignKind, string> = {
   working: 'Working',
   'needs-you': 'Needs you',
   closed: 'Closed',
+  lunch: 'Out for lunch',
 };
 
 const sign = (kind: SignKind, text = TEXT[kind]): SignState => ({
@@ -74,9 +76,10 @@ export function lineSignState(line: LineState | null): SignState {
   return line.round !== null ? { ...state, badge: { text: `R${line.round}`, warn: line.roundWarning } } : state;
 }
 
-/** What the HQ sign says: needs-you when any item waits on the owner, else working or idle. */
-export function hqSignState(factories: readonly Pick<Factory, 'zones' | 'needsYou'>[]): SignState {
+/** What the HQ sign says: needs-you when any item waits on the owner, then "Out for lunch" during the break, else working or idle. */
+export function hqSignState(factories: readonly Pick<Factory, 'zones' | 'needsYou'>[], lunch = false): SignState {
   if (factories.some((f) => (f.needsYou ?? []).length > 0)) return sign('needs-you');
+  if (lunch) return sign('lunch');
   const busy = factories.some((f) =>
     f.zones.some((z) => z.agents.some((a) => a.activity !== 'idle')),
   );

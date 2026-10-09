@@ -129,6 +129,8 @@ export interface HqControl {
   setProxyHealthy(healthy: boolean): void;
   /** Drain mode: show the gate shut. Optional: a style without a gate ignores it. */
   setGateClosed?(closed: boolean): void;
+  /** Lunch break: the HQ sign says "Out for lunch". Optional like the gate. */
+  setLunch?(on: boolean): void;
   /** Tickets held at the gate by the file-overlap scheduler, as grey cars in a waiting lane. Optional. */
   setHeld?(held: readonly HeldTicket[]): void;
   /** Headroom outage: show the beacon with the downtime so far at `nowMs`; `since` null hides it. Optional like the gate. */
@@ -166,6 +168,7 @@ export class GreyboxHq implements HqControl {
   private beaconText = '';
   private usage: Usage | null = null;
   private factories: readonly Factory[] = [];
+  private lunch = false;
   private proxyHealthy = true;
   private ringLeft = 0;
   private strokes = 0;
@@ -313,7 +316,13 @@ export class GreyboxHq implements HqControl {
 
   setFactories(factories: readonly Factory[]): void {
     this.factories = factories;
-    this.signs.set(0, hqSignState(factories));
+    this.signs.set(0, hqSignState(factories, this.lunch));
+  }
+
+  /** The lunch break: the sign says "Out for lunch" until it ends. */
+  setLunch(on: boolean): void {
+    this.lunch = on;
+    this.signs.set(0, hqSignState(this.factories, on));
   }
 
   setProxyHealthy(healthy: boolean): void {
