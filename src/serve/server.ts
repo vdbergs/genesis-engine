@@ -10,7 +10,8 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { readFileSync, statSync } from 'node:fs';
 import nodePath from 'node:path';
 import { clearDrain, isDraining, requestDrain } from '../run/drain.js';
-import { buildSnapshot, mapEventToWorldEvent } from '../world/snapshot.js';
+import { buildSnapshot, lineAgentId, mapEventToWorldEvent } from '../world/snapshot.js';
+import { LineAssigner } from '../world/lines.js';
 import type { LocalBoard } from '../board/index.js';
 import { handleCommand } from '../world/commands.js';
 import { buildTownLayout, parsePreviousSlots, workerSlotIds } from '../world/town-layout.js';
@@ -179,6 +180,8 @@ export class GenesisServer {
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private tailInterval: NodeJS.Timeout | null = null;
   /** How many of the day's logged events have been streamed, and which UTC day that count is for. */
+  /** Which line each running ticket holds, kept across snapshots. */
+  private readonly lines = new LineAssigner();
   private tailSeen = 0;
   private tailDay = '';
   private isRunning = false;
@@ -391,6 +394,8 @@ export class GenesisServer {
     const live = await this.deps.live?.read();
     const board = this.deps.board;
     return buildSnapshot({
+      lines: this.lines,
+      lineCount: this.deps.config.caps?.max_concurrent_claude_sessions ?? 1,
       proposals: (this.deps.proposalStore?.list() ?? [])
         .filter((p) => p.status === 'proposed')
         .map((p) => ({ id: p.id, title: p.proposal.title, why: p.proposal.why, buildCount: p.proposal.build.length, build: p.proposal.build, acceptance: p.proposal.acceptance })),
@@ -462,7 +467,7 @@ export class GenesisServer {
       const fresh = all.slice(this.tailSeen);
       this.tailSeen = all.length;
       for (const event of fresh) {
-        const worldEvent = mapEventToWorldEvent(event);
+        const worldEvent = mapEventToWorldEvent(event, (factory, issue) => lineAgentId(this.lines.lineOf(factory, issue) ?? 0));
         if (worldEvent) this.broadcastEvent(worldEvent);
       }
     } catch (error) {

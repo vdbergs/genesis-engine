@@ -71,17 +71,19 @@ describe('/api/town-layout', () => {
 
   it('draws one block per worker on a roster with a known worker count', async () => {
     await server.stop();
-    // Three factories on the roster, one worker each in the snapshot: three factory blocks.
+    // Three factories on the roster, one line per ticket slot each: a factory block per line.
     const roster = ['owner/a', 'owner/b', 'owner/c'];
     server = new GenesisServer({ port, hostname: '127.0.0.1' }, { ...deps, factoryIds: roster });
     await server.start();
     const snapshot = (await (await get('/api/snapshot')).json()) as { factories: Factory[] };
     const workers = snapshot.factories.flatMap((f) => f.zones.flatMap((z) => z.agents)).filter((a) => a.role === 'worker');
-    expect(workers).toHaveLength(3);
+    const lines = deps.config.caps?.max_concurrent_claude_sessions ?? 1;
+    expect(workers).toHaveLength(3 * lines);
+    const slots = workerSlotIds(snapshot.factories);
     const layout = (await (await get('/api/town-layout')).json()) as TownLayout;
     const blocks = layout.buildings.filter((b) => b.type === 'factory').map((b) => b.id);
-    expect(blocks.sort()).toEqual(roster);
-    expect(layout).toEqual(buildTownLayout(roster));
+    expect(blocks.sort()).toEqual(slots.sort());
+    expect(layout).toEqual(buildTownLayout(slots));
   });
 
   it('?slots=4 returns four factory blocks, each with an id, type, position and size', async () => {

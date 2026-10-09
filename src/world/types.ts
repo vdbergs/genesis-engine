@@ -51,6 +51,8 @@ export interface AgentSummary {
 export interface Agent {
   /** Unique ID (e.g., "worker-1", "reviewer-main"). */
   id: string;
+  /** Display name (e.g., "Line 3" for a worker line); absent when the id is enough. */
+  name?: string;
   /** Role this agent plays. */
   role: VisibleRole;
   /** Model name (e.g., "muse", "sonnet", "qwen"). */

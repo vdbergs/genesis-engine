@@ -15,6 +15,7 @@ import type {
   WorldSnapshot,
   Factory,
   Zone,
+  Agent,
   DockQueueItem,
   Usage,
   WorldEvent,
@@ -27,6 +28,7 @@ import type {
   ProposalSummary,
 } from './types.js';
 import type { SummarySource } from '../summariser/index.js';
+import { LineAssigner } from './lines.js';
 
 /** Spread-in `summary` field for an agent, when one has been produced. */
 function summaryOf(deps: SnapshotDeps, agentId: string): { summary?: AgentSummary } {
@@ -113,8 +115,17 @@ export interface SnapshotDeps {
   draining?: { tickets: number } | null;
   /** Set in replay mode: the playback speed. */
   replay?: { speed: number };
+  /** How many lines (worker slots) each factory shows: `caps.max_concurrent_claude_sessions`; 1 when absent. */
+  lineCount?: number;
+  /** Remembers which line each running ticket holds across snapshots; a fresh one per snapshot when absent. */
+  lines?: LineAssigner;
   /** Current time in epoch ms. */
   nowMs: number;
+}
+
+/** The id of the worker agent for a zero-based line. */
+export function lineAgentId(line: number): string {
+  return `worker-${line + 1}`;
 }
 
 /** Map alert level from usage metrics. */
@@ -154,7 +165,11 @@ export function mapUsageToAlertLevel(
 }
 
 /** Map an event-log record to a WorldEvent (or null if not relevant to display). */
-export function mapEventToWorldEvent(event: Event): WorldEvent | null {
+export function mapEventToWorldEvent(
+  event: Event,
+  /** The worker agent id of the line the ticket runs on; `worker-1` when unknown. */
+  workerOf: (factory: string, issue: number) => string = () => 'worker-1',
+): WorldEvent | null {
   switch (event.kind) {
     case 'model_call':
       // Model calls are implementation detail; not shown in world.
@@ -211,7 +226,7 @@ export function mapEventToWorldEvent(event: Event): WorldEvent | null {
           return {
             kind: 'summary',
             factory: event.factory,
-            agentId: 'worker-1',
+            agentId: workerOf(event.factory, event.issue),
             issue: event.issue,
             text: `Worker round ${event.round ?? 1} on issue #${event.issue}${event.model ? ` (${event.model})` : ''}`,
             timestamp: event.timestamp,
@@ -220,7 +235,7 @@ export function mapEventToWorldEvent(event: Event): WorldEvent | null {
           return {
             kind: 'summary',
             factory: event.factory,
-            agentId: 'worker-1',
+            agentId: workerOf(event.factory, event.issue),
             issue: event.issue,
             text: `Opened PR #${event.pr} for issue #${event.issue}`,
             timestamp: event.timestamp,
@@ -321,6 +336,9 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
   for (const id of deps.factoryIds ?? []) {
     records[id] ??= { id, isOpen: true };
   }
+  const lineCount = Math.max(1, deps.lineCount ?? 1);
+  const lines = deps.lines ?? new LineAssigner();
+  const lineOf = lines.assign(deps.activeIssues, lineCount);
   const factories: Factory[] = Object.values(records).map((record) => {
     const tier = deps.factoryTiers[record.id] ?? 'silver';
     const isOpen = record.isOpen;
@@ -328,28 +346,35 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
     const needsYou = deps.needsYouIssues?.[record.id];
     const nameplate = computeNameplate(isOpen, closedReason, needsYou?.length ?? 0);
 
-    // One main zone: the worker takes the in-flight issue, the reviewer it once it is in review.
-    const inFlight = deps.activeIssues.find((a) => a.factory === record.id);
-    const reviewing = inFlight?.stage === 'review' || inFlight?.stage === 'approved';
+    // One main zone: a worker per line, each holding its running ticket; the reviewer takes the
+    // first ticket in review.
+    const reviewing = deps.activeIssues.find((a) => a.factory === record.id && (a.stage === 'review' || a.stage === 'approved'));
+    const workers: Agent[] = Array.from({ length: lineCount }, (_, line) => {
+      const id = lineAgentId(line);
+      const ticket = deps.activeIssues.find((a) => a.factory === record.id && lineOf.get(`${a.factory}#${a.issue}`) === line);
+      const working = ticket !== undefined && ticket.stage !== 'review' && ticket.stage !== 'approved';
+      return {
+        id,
+        name: `Line ${line + 1}`,
+        role: 'worker',
+        model: modelOf(deps, record.id, ticket?.issue, 'worker') ?? firstRungModel(deps.escalation) ?? 'muse',
+        activity: working ? 'working' : 'idle',
+        currentIssue: working ? ticket.issue : null,
+        contextFill: 0,
+        ...summaryOf(deps, id),
+      };
+    });
     const zones: Zone[] = [
       {
         id: 'main',
         agents: [
-          {
-            id: 'worker-1',
-            role: 'worker',
-            model: modelOf(deps, record.id, inFlight?.issue, 'worker') ?? firstRungModel(deps.escalation) ?? 'muse',
-            activity: inFlight && !reviewing ? 'working' : 'idle',
-            currentIssue: inFlight && !reviewing ? inFlight.issue : null,
-            contextFill: 0,
-            ...summaryOf(deps, 'worker-1'),
-          },
+          ...workers,
           {
             id: 'reviewer-1',
             role: 'reviewer',
-            model: modelOf(deps, record.id, inFlight?.issue, 'reviewer') ?? 'sonnet',
+            model: modelOf(deps, record.id, (reviewing ?? deps.activeIssues.find((a) => a.factory === record.id))?.issue, 'reviewer') ?? 'sonnet',
             activity: reviewing ? 'reviewing' : 'idle',
-            currentIssue: reviewing && inFlight ? inFlight.issue : null,
+            currentIssue: reviewing ? reviewing.issue : null,
             contextFill: 0,
             ...summaryOf(deps, 'reviewer-1'),
           },
@@ -392,7 +417,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
   // Map event log to world events.
   const onlyFactory = factories.length === 1 ? factories[0].id : undefined;
   const events: WorldEvent[] = deps.eventLog
-    .map((e) => mapEventToWorldEvent(e))
+    .map((e) => mapEventToWorldEvent(e, (factory, issue) => lineAgentId(lines.lineOf(factory, issue) ?? 0)))
     .filter((e) => e !== null)
     .map((e) =>
       onlyFactory && 'factory' in e && e.factory === LEGACY_FACTORY_ID ? { ...e, factory: onlyFactory } : e,
