@@ -1167,10 +1167,32 @@ async function setStateLabel(github: GitHubClient, issueNumber: number, label: s
   await github.addLabels(issueNumber, [label]);
 }
 
-/** The parent's `## Ground rules` section (heading included), or '' when it has none. */
-function groundRules(body: string): string {
-  const match = body.match(/^## Ground rules[^\n]*\n[\s\S]*?(?=^## |(?![\s\S]))/m);
-  return match ? match[0].trim() : '';
+/** Parent labels that matter for the process and so carry to every split part. */
+const PROCESS_LABELS = ['owner-signoff', 'greybox', 'visual-client'];
+
+/** The parent body's sections, split on `## ` headings; text before the first heading has an empty heading. */
+function bodySections(body: string): { heading: string; text: string }[] {
+  const sections: { heading: string; text: string }[] = [];
+  for (const chunk of body.split(/^(?=## )/m)) {
+    const heading = chunk.match(/^## ([^\n]*)/)?.[1].trim() ?? '';
+    sections.push({ heading, text: chunk.trim() });
+  }
+  return sections.filter((s) => s.text);
+}
+
+/** The parent's sections except Build and Acceptance criteria, verbatim, with `## ` demoted to `### `. */
+function parentSections(body: string): string {
+  return bodySections(body)
+    .filter((s) => !/^(build|acceptance criteria)\b/i.test(s.heading))
+    .map((s) => (s.heading ? `#${s.text}` : s.text))
+    .join('\n\n');
+}
+
+/** Path-like tokens (backticked or bare, with a slash or a file extension) in the parent's Build section. */
+function namedPaths(body: string): string[] {
+  const build = bodySections(body).find((s) => /^build\b/i.test(s.heading))?.text ?? '';
+  const found = build.match(/[\w.*-]+(?:\/[\w.*-]+)+|[\w-]+\.(?:png|svg|ts|tsx|js|json|md|html|css)\b/g) ?? [];
+  return [...new Set(found)];
 }
 
 /**
@@ -1178,22 +1200,29 @@ function groundRules(body: string): string {
  * then park the parent with a comment linking them. Returns the child numbers.
  */
 async function splitTicket(github: GitHubClient, issue: GitHubIssue, children: SplitChild[], splits?: SplitStore): Promise<number[]> {
-  const rules = groundRules(issue.body);
+  const inherited = parentSections(issue.body);
+  const missingPaths = namedPaths(issue.body).filter((p) => !inherited.includes(p));
+  const labels = ['ceo:proposed', ...issue.labels.filter((l) => PROCESS_LABELS.includes(l))];
   const filed: number[] = [];
   for (const [index, child] of children.entries()) {
     const lines = [
       '## Why',
       `Part ${index + 1} of ${children.length} of #${issue.number} "${issue.title}", split because it is too big for one worker round.`,
       '',
+      `## From the parent ticket #${issue.number}`,
+      inherited,
+      '',
+    ];
+    if (missingPaths.length > 0) lines.push('### Files the parent names', ...missingPaths.map((p) => `- \`${p}\``), '');
+    lines.push(
       '## Build',
       `- ${child.title}`,
       '',
       '## Acceptance criteria',
       ...child.acceptance.map((a) => `- ${a}`),
-    ];
-    if (rules) lines.push('', rules);
+    );
     if (index > 0) lines.push('', `Depends on #${filed[index - 1]}`);
-    const created = await github.createIssue({ title: child.title, body: lines.join('\n'), labels: ['ceo:proposed'] });
+    const created = await github.createIssue({ title: child.title, body: lines.join('\n'), labels });
     filed.push(created.number);
   }
   splits?.record(issue.number, filed);

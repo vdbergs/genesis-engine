@@ -706,6 +706,52 @@ describe('runIssue', () => {
     expect(recorded).not.toContainEqual(expect.objectContaining({ kind: 'escalation' }));
   });
 
+  describe('split parts carry the parent ticket', () => {
+    const asked = '## What the owner asked for\nA town with streets and a bottom-left HQ.';
+    const table = '| Block | Size |\n| --- | --- |\n| HQ | 2x2 |';
+    const checks = '## Owner checks\n- The HQ is bottom-left.';
+    const rules = '## Ground rules\n- Greybox only.';
+    const body = `## Why\nThe owner wants a town.\n\n${asked}\n\n${table}\n\n${checks}\n\n## Build\n- Draw \`docs/visual/town.png\`\n- Parent build step\n\n## Acceptance criteria\n- Parent criterion\n\n${rules}`;
+    const children = [
+      { title: 'Part 1: server', acceptance: ['Server does X'] },
+      { title: 'Part 2: client', acceptance: ['Client shows X'] },
+    ];
+
+    async function split(labels: string[]) {
+      const fixture = setupFixture({ title: 'Big ticket', body, labels });
+      fixture.provider.enqueueMany([
+        createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: everything' }),
+        createFakeResponse({ text: JSON.stringify({ verdict: 'split', notes: ['too big'], followups: [], children }) }),
+      ]);
+      await fixture.run({ planReview: { maxRounds: 2 } });
+      return fixture;
+    }
+
+    it('keeps the parent sections verbatim, the named files and the part own criteria', async () => {
+      const fixture = await split([]);
+      for (const [number, criterion] of [[2, 'Server does X'], [3, 'Client shows X']] as const) {
+        const part = fixture.github.getIssue(number).body;
+        expect(part).toContain('## From the parent ticket #1');
+        for (const text of ['The owner wants a town.', 'A town with streets and a bottom-left HQ.', table, '- The HQ is bottom-left.', '- Greybox only.']) {
+          expect(part).toContain(text);
+        }
+        expect(part).toContain('docs/visual/town.png');
+        expect(part).toContain(`- ${criterion}`);
+        expect(part).not.toContain('Parent build step');
+        expect(part).not.toContain('Parent criterion');
+      }
+    });
+
+    it('carries the process labels to every part and no others', async () => {
+      const fixture = await split(['owner-signoff', 'greybox', 'unrelated']);
+      for (const number of [2, 3]) {
+        const labels = fixture.github.getIssue(number).labels;
+        expect(labels).toEqual(expect.arrayContaining(['owner-signoff', 'greybox']));
+        expect(labels).not.toContain('unrelated');
+      }
+    });
+  });
+
   it('holds an approved plan that overlaps a claimed ticket before the worker starts', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: change src/a.ts' }), verdict('approve')]);
