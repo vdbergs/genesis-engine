@@ -16,6 +16,8 @@ import { commuterWants, CommuterTracker, roadGraph, type CommuterState, type Dra
 import { CommutersMesh } from './greybox/commuter';
 import { CarsMesh } from './greybox/cars';
 import { TripTracker } from './trips';
+import { HqFlow } from './hq-flow';
+import { HqFlowMesh } from './greybox/hq-flow';
 import { MarkersMesh } from './greybox/markers';
 import { activeMarkers, HQ_ANCHOR, type Marker } from './markers';
 import { placeFactories, type FactoryPlacement } from './layout';
@@ -103,6 +105,9 @@ export class WorldManager extends EventTarget {
   /** Cars carrying tickets between HQ, the factories and the warehouse; on the roads of the commuters. */
   private readonly trips = new TripTracker(roadGraph({ roads: [] }), (ticket) => this.factoryHolding(ticket));
   private readonly carsMesh: CarsMesh | null;
+  /** Greybox only: the Gate A queue, the Gate B walkers and the cars in the lot. */
+  private readonly flow = new HqFlow(roadGraph({ roads: [] }));
+  private readonly flowMesh: HqFlowMesh | null;
   private boardSeen = false;
   private headroomDownSince: number | null = null;
   private clock: () => number = Date.now;
@@ -147,6 +152,8 @@ export class WorldManager extends EventTarget {
     if (this.officeMesh) scene.add(this.officeMesh.group);
     this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
     if (this.carsMesh) scene.add(this.carsMesh.group);
+    this.flowMesh = style === 'greybox' ? new HqFlowMesh() : null;
+    if (this.flowMesh) scene.add(this.flowMesh.group);
     this.markersMesh = style === 'greybox' ? new MarkersMesh() : null;
     if (this.markersMesh) scene.add(this.markersMesh.group);
     this.detach = this.listen();
@@ -254,8 +261,13 @@ export class WorldManager extends EventTarget {
     this.board = board;
     if (this.carsMesh) {
       // The first board rebuilds cars that are mid-trip; later ones queue a trip per lane move.
-      if (this.boardSeen) this.trips.diff(previous, board);
-      else if (board) this.trips.restore(board, Date.now(), this.staffWorking);
+      if (this.boardSeen) {
+        this.trips.diff(previous, board);
+        this.flow.diff(previous, board);
+      } else if (board) {
+        this.trips.restore(board, Date.now(), this.staffWorking);
+        this.flow.restore(board);
+      }
       this.boardSeen = this.boardSeen || board !== null;
     }
     this.syncCommuters();
@@ -422,6 +434,9 @@ export class WorldManager extends EventTarget {
     this.hq.setHeadroomDown?.(this.headroomDownSince, this.clock());
     this.trips.step(dt);
     this.carsMesh?.update(this.trips.states());
+    this.flow.arrive(this.trips.takeArrived());
+    this.flow.step(dt);
+    this.flowMesh?.update(this.flow, new Set(this.trips.states().map((c) => c.ticket)), timeMs);
     this.highlighter.update();
     for (const [id, { mesh, update }] of this.factories) {
       update(this.latest.get(id), timeMs);
@@ -601,6 +616,8 @@ export class WorldManager extends EventTarget {
       const plan = planTown(this.placements);
       this.commuters.graph = roadGraph(plan);
       this.trips.graph = roadGraph(plan);
+      this.flow.graph = this.trips.graph;
+      this.flow.setLotSpaces(plan.lot.spaces);
     }
     const wants = commuterWants([...this.latest.values()], this.board, this.placements, this.commuters.graph, this.gate);
     this.commuters.sync(wants);
@@ -649,6 +666,7 @@ export class WorldManager extends EventTarget {
     this.props = [];
     this.commutersMesh?.dispose();
     this.carsMesh?.dispose();
+    this.flowMesh?.dispose();
     this.checksMesh?.dispose();
     this.layaMesh?.dispose();
     this.officeMesh?.dispose();

@@ -16,6 +16,10 @@ export const COMMUTER_SPEED = 3;
 
 /** The node at the middle of HQ, where every road starts. */
 export const HQ_NODE = 'hq';
+/** Gate A (the backlog queue's entrance), Gate B (the staff gate) and the lot beside it. */
+export const GATE_A_NODE = 'door:a';
+export const GATE_B_NODE = 'door:b';
+export const LOT_NODE = 'yard:lot';
 
 export interface RoadGraph {
   nodes: Map<string, Vec2>;
@@ -34,7 +38,7 @@ export function hasEdge(graph: RoadGraph, a: string, b: string): boolean {
  * HQ and a yard where it meets the factory's front. Every road is a spoke from HQ.
  */
 export function roadGraph(
-  plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan, 'airfield' | 'checkYard' | 'reviewOffice'>>,
+  plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan, 'airfield' | 'checkYard' | 'reviewOffice' | 'gates' | 'lot'>>,
 ): RoadGraph {
   const nodes = new Map<string, Vec2>([[HQ_NODE, { x: 0, z: 0 }]]);
   const edges = new Set<string>();
@@ -74,6 +78,17 @@ export function roadGraph(
     nodes.set(`yard:${name}`, front);
     link(HQ_NODE, `gate:${name}`);
     link(`gate:${name}`, `yard:${name}`);
+  }
+  // Gate A and Gate B are HQ's entrances; the lot's road leads to Gate B.
+  if (plan.gates) {
+    nodes.set(GATE_A_NODE, plan.gates.a.centre);
+    nodes.set(GATE_B_NODE, plan.gates.b.centre);
+    link(HQ_NODE, GATE_A_NODE);
+    link(HQ_NODE, GATE_B_NODE);
+    if (plan.lot) {
+      nodes.set(LOT_NODE, plan.lot.footprint.centre);
+      link(GATE_B_NODE, LOT_NODE);
+    }
   }
   return { nodes, edges };
 }

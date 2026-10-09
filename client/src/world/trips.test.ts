@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import type { BoardColumnId, BoardData } from '../data/board-api';
 import type { StaffMember } from '../data/staff-api';
-import { hasEdge, HQ_NODE, roadGraph } from './commuters';
+import { hasEdge, HQ_NODE, LOT_NODE, roadGraph } from './commuters';
 import { CarsMesh } from './greybox/cars';
 import { greyboxMaterials as M } from './greybox/palette';
 import { placeFactories } from './layout';
@@ -12,7 +12,6 @@ import {
   CAR_SPEED,
   BAYS_NODE,
   laneTrip,
-  OFFICE_NODE,
   RECENT_MS,
   shortestPath,
   TripTracker,
@@ -82,15 +81,17 @@ describe('laneTrip', () => {
     ['backlog', 'in-progress', { from: 'hq', to: 'factory' }],
     ['planning', 'in-progress', { from: 'hq', to: 'factory' }],
     ['plan-review', 'in-progress', { from: 'hq', to: 'factory' }],
-    ['critic-review', 'in-progress', { from: 'office', to: 'factory' }],
-    ['review', 'in-progress', { from: 'office', to: 'factory' }],
-    ['needs-you', 'in-progress', { from: 'hq', to: 'factory' }],
-    ['in-progress', 'review', { from: 'factory', to: 'office' }],
-    ['review', 'warehouse', { from: 'office', to: 'warehouse' }],
-    ['critic-review', 'warehouse', { from: 'office', to: 'warehouse' }],
+    ['critic-review', 'in-progress', { from: 'lot', to: 'factory' }],
+    ['review', 'in-progress', { from: 'lot', to: 'factory' }],
+    ['needs-you', 'in-progress', { from: 'lot', to: 'factory' }],
+    ['parked', 'in-progress', { from: 'lot', to: 'factory' }],
+    ['in-progress', 'review', { from: 'factory', to: 'lot' }],
+    ['in-progress', 'needs-you', { from: 'factory', to: 'lot' }],
+    ['in-progress', 'parked', { from: 'factory', to: 'lot' }],
+    ['review', 'warehouse', { from: 'lot', to: 'warehouse' }],
+    ['critic-review', 'warehouse', { from: 'lot', to: 'warehouse' }],
     ['backlog', 'planning', null],
     ['review', 'critic-review', null],
-    ['in-progress', 'needs-you', null],
     ['review', 'needs-you', null],
     ['in-progress', 'in-progress', null],
     ['review', 'review', null],
@@ -105,8 +106,8 @@ describe('TripTracker.diff', () => {
   it('queues exactly one trip per transition, between the expected buildings', () => {
     const moves: [BoardColumnId, BoardColumnId, string, string, string, string][] = [
       ['backlog', 'in-progress', 'hq', 'factory', HQ_NODE, 'yard:o/f1'],
-      ['in-progress', 'review', 'factory', 'office', 'yard:o/f1', OFFICE_NODE],
-      ['review', 'warehouse', 'office', 'warehouse', OFFICE_NODE, WAREHOUSE_NODE],
+      ['in-progress', 'review', 'factory', 'lot', 'yard:o/f1', LOT_NODE],
+      ['review', 'warehouse', 'lot', 'warehouse', LOT_NODE, WAREHOUSE_NODE],
     ];
     for (const [from, to, a, b, start, end] of moves) {
       const t = tracker();
@@ -137,7 +138,6 @@ describe('TripTracker.diff', () => {
     const moves: [BoardColumnId, BoardColumnId][] = [
       ['backlog', 'planning'],
       ['review', 'critic-review'],
-      ['in-progress', 'needs-you'],
       ['backlog', 'backlog'],
     ];
     for (const [from, to] of moves) {
@@ -232,7 +232,7 @@ describe('a ticket\'s queue', () => {
       last = end;
     }
     expect(t.states()).toEqual([]);
-    expect(ends).toEqual(['yard:o/f1', OFFICE_NODE, WAREHOUSE_NODE]);
+    expect(ends).toEqual(['yard:o/f1', LOT_NODE, WAREHOUSE_NODE]);
   });
 
   it('keeps cars of different tickets apart in the queues, not in one line', () => {
@@ -402,10 +402,10 @@ describe('a ticket through the stages', () => {
     collect();
     step('warehouse');
     collect();
-    expect(trips).toEqual(['hq->factory', 'factory->bays', 'bays->factory', 'factory->office', 'office->warehouse']);
+    expect(trips).toEqual(['hq->factory', 'factory->bays', 'bays->factory', 'factory->lot', 'lot->warehouse']);
   });
 
-  it('drives the test run to the bays and the review to the office', () => {
+  it('drives the test run to the bays and the review to the lot', () => {
     const t = tracker();
     t.restore(board({ 1: 'in-progress' }), 1_000_000);
     t.setStaff([session(1, 'checks')]);
@@ -418,7 +418,7 @@ describe('a ticket through the stages', () => {
     const t = tracker();
     t.diff(board({ 1: lane }), board({ 1: 'in-progress' }));
     t.step(0);
-    expect(t.paths().get(1)?.[0]).toBe(OFFICE_NODE);
+    expect(t.paths().get(1)?.[0]).toBe(LOT_NODE);
     expect(t.paths().get(1)?.at(-1)).toBe(`yard:${factoryFor(1)}`);
     expect(t.siteOf(1)).toBe('factory');
   });
@@ -429,7 +429,7 @@ describe('a ticket through the stages', () => {
     t.setStaff([session(1, 'checks')]);
     t.diff(board({ 1: 'in-progress' }), board({ 1: 'review' }));
     t.setStaff([]);
-    expect(drain(t)).toEqual(['factory->bays', 'bays->office']);
+    expect(drain(t)).toEqual(['factory->bays', 'bays->lot']);
   });
 
   it('places every ticket at the stop of its stage after a restart, with no car on a road', () => {
@@ -441,8 +441,8 @@ describe('a ticket through the stages', () => {
       2: 'hq',
       3: 'factory',
       4: 'bays',
-      5: 'office',
-      6: 'office',
+      5: 'lot',
+      6: 'lot',
       7: 'warehouse',
     });
     expect(t.states()).toEqual([]);

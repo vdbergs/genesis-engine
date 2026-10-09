@@ -7,7 +7,7 @@
 
 import type { BoardColumnId, BoardData } from '../data/board-api';
 import type { StaffMember } from '../data/staff-api';
-import { HQ_NODE, hasEdge, type RoadGraph } from './commuters';
+import { HQ_NODE, LOT_NODE, hasEdge, type RoadGraph } from './commuters';
 import { lineStage } from './line-stage';
 import { makeRoute, pointAt, VisitTimeline } from './visits';
 
@@ -16,7 +16,7 @@ export const CAR_SPEED = 8;
 /** A reloaded client only rebuilds cars for moves newer than this; older ones have long arrived. */
 export const RECENT_MS = 60_000;
 
-export type Building = 'hq' | 'factory' | 'warehouse' | 'bays' | 'office';
+export type Building = 'hq' | 'factory' | 'warehouse' | 'bays' | 'office' | 'lot';
 
 export interface LaneTrip {
   from: Building;
@@ -24,29 +24,32 @@ export interface LaneTrip {
 }
 
 /** Lanes where a ticket waits at HQ to be built. */
-const READY: readonly string[] = ['backlog', 'planning', 'plan-review', 'needs-you'];
-/** Lanes where a ticket waits at the review office. */
-const AT_OFFICE: readonly string[] = ['review', 'critic-review', 'qa'];
+const READY: readonly string[] = ['backlog', 'planning', 'plan-review'];
+/** Lanes where a ticket waits as a car in the staff parking lot. */
+const AT_LOT: readonly string[] = ['review', 'critic-review', 'needs-you', 'parked'];
 
 /**
  * The trip a ticket makes when it moves from lane `from` to lane `to`, or null when the
- * move is not a trip: a reorder within a lane, parking, and moves between lanes that
- * share a stop (such as review to critic review, both at the office, or shipped to
- * warehouse, which the plane handles). Test runs come from the staff stream instead.
+ * move is not a trip: a reorder within a lane, and moves between lanes that share a
+ * stop (such as review to critic review, both in the lot, or shipped, which the plane handles). Test runs come from the staff stream instead.
  */
 export function laneTrip(from: string, to: string): LaneTrip | null {
   if (to === 'in-progress' && READY.includes(from)) return { from: 'hq', to: 'factory' };
-  if (from === 'in-progress' && to === 'review') return { from: 'factory', to: 'office' };
-  // A rejected round drives back to the line.
-  if (AT_OFFICE.includes(from) && to === 'in-progress') return { from: 'office', to: 'factory' };
-  if (AT_OFFICE.includes(from) && to === 'warehouse') return { from: 'office', to: 'warehouse' };
+  if (from === 'in-progress' && AT_LOT.includes(to)) return { from: 'factory', to: 'lot' };
+  if (READY.includes(from) && AT_LOT.includes(to)) return { from: 'hq', to: 'lot' };
+  // The round continues (or a rejection): the car drives back to the line.
+  if (AT_LOT.includes(from) && to === 'in-progress') return { from: 'lot', to: 'factory' };
+  if (from === 'qa' && to === 'in-progress') return { from: 'office', to: 'factory' };
+  if (AT_LOT.includes(from) && to === 'warehouse') return { from: 'lot', to: 'warehouse' };
+  if (from === 'qa' && to === 'warehouse') return { from: 'office', to: 'warehouse' };
   return null;
 }
 
 /** Where a ticket in `lane` stands. */
 export function laneSite(lane: string): Building {
   if (lane === 'in-progress') return 'factory';
-  if (AT_OFFICE.includes(lane)) return 'office';
+  if (AT_LOT.includes(lane)) return 'lot';
+  if (lane === 'qa') return 'office';
   if (lane === 'warehouse') return 'warehouse';
   return 'hq';
 }
@@ -54,8 +57,11 @@ export function laneSite(lane: string): Building {
 /** Lanes whose newest trip a ticket is still on its way through: the lane a trip ends in. */
 const TRIP_LANE: Partial<Record<BoardColumnId, LaneTrip>> = {
   'in-progress': { from: 'hq', to: 'factory' },
-  review: { from: 'factory', to: 'office' },
-  warehouse: { from: 'office', to: 'warehouse' },
+  review: { from: 'factory', to: 'lot' },
+  'critic-review': { from: 'factory', to: 'lot' },
+  'needs-you': { from: 'factory', to: 'lot' },
+  parked: { from: 'factory', to: 'lot' },
+  warehouse: { from: 'lot', to: 'warehouse' },
 };
 
 export interface Trip {
@@ -111,7 +117,7 @@ export const WAREHOUSE_NODE = 'yard:warehouse';
 export const BAYS_NODE = 'yard:bays';
 export const OFFICE_NODE = 'yard:office';
 /** Yards that belong to no factory. */
-const SHARED_YARDS = [WAREHOUSE_NODE, BAYS_NODE, OFFICE_NODE];
+const SHARED_YARDS = [WAREHOUSE_NODE, BAYS_NODE, OFFICE_NODE, LOT_NODE];
 
 export interface CarState {
   key: string;
@@ -148,6 +154,8 @@ export class TripTracker {
   /** Tickets whose car is at the test bays: a test run is on. */
   private testing = new Set<number>();
   private board: BoardData | null = null;
+  /** Trips that finished since the last `takeArrived`. */
+  private arrived: Trip[] = [];
   /** A Headroom outage is open: cloud-bound trips (HQ to a factory) stand still. */
   private halted = false;
 
@@ -182,9 +190,10 @@ export class TripTracker {
       if (trip) this.enqueue(trip);
       this.testing.delete(ticket);
       this.sites.set(ticket, laneSite(lane));
-      // The newest trip is kept as the lane's own (a rejection and a first build both end at the line).
+      // The newest trip is kept as the lane's own (a rejection and a first build both end at the line,
+      // and a move between lot lanes stays the car that parked).
       const own = TRIP_LANE[lane];
-      this.known.set(ticket, { lane, last: trip && own ? { ticket, ...own, lane } : (trip ?? this.known.get(ticket)?.last ?? null) });
+      this.known.set(ticket, { lane, last: own ? { ticket, ...own, lane } : (trip ?? this.known.get(ticket)?.last ?? null) });
     }
   }
 
@@ -239,6 +248,13 @@ export class TripTracker {
       if (testing) this.testing.add(ticket);
       this.sites.set(ticket, testing ? 'bays' : laneSite(lane));
     }
+    // Cars that arrived while catching up are not news.
+    this.arrived = [];
+  }
+
+  /** The trips that finished since the last call, oldest first. */
+  takeArrived(): Trip[] {
+    return this.arrived.splice(0);
   }
 
   /** While true, trips that feed a factory's cloud model calls neither start nor move; false lets them go on. */
@@ -278,6 +294,7 @@ export class TripTracker {
     if (building === 'warehouse') return WAREHOUSE_NODE;
     if (building === 'bays') return BAYS_NODE;
     if (building === 'office') return OFFICE_NODE;
+    if (building === 'lot') return LOT_NODE;
     const held = this.factoryFor(ticket);
     if (held !== null && this.graph.nodes.has(`yard:${held}`)) return `yard:${held}`;
     for (const node of this.graph.nodes.keys()) {
@@ -334,6 +351,7 @@ export class TripTracker {
     run.timeline.step(dtMs, true);
     if (run.timeline.phase === 'working') {
       this.running.delete(ticket);
+      this.arrived.push(run.trip);
       queue.shift();
       if (queue.length === 0) this.queues.delete(ticket);
     }
