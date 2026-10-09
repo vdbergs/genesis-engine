@@ -9,7 +9,8 @@ import { FactoryStore } from '../factory/store.js';
 import { testConfig } from '../config/test-config.js';
 import type { LadderConfig } from '../escalation/ladder.js';
 import type { Factory } from '../world/types.js';
-import { buildTownLayout, workerSlotIds, type TownLayout } from '../world/town-layout.js';
+import { OUTLYING_RADIUS, PLOT_IDS } from '../world/town.js';
+import { buildTownLayout, townReachability, workerSlotIds, type TownLayout } from '../world/town-layout.js';
 import { GenesisServer } from './server.js';
 import type { ServeDependencies } from './types.js';
 
@@ -90,7 +91,18 @@ describe('/api/town-layout', () => {
     const layout = (await (await get('/api/town-layout?slots=4')).json()) as TownLayout;
     expect(layout.buildings.filter((b) => b.type === 'factory')).toHaveLength(4);
     const types = layout.buildings.map((b) => b.type);
-    for (const type of ['hq', 'warehouse', 'airstrip']) expect(types).toContain(type);
+    for (const type of ['hq', 'warehouse', 'airstrip', 'gate', 'parking', 'plot']) expect(types).toContain(type);
+    const buildingIds = layout.buildings.map((b) => b.id);
+    for (const id of ['gate-a', 'gate-b', 'parking', ...PLOT_IDS]) expect(buildingIds).toContain(id);
+    expect(layout.buildings.filter((b) => b.type === 'plot')).toHaveLength(6);
+    for (const id of ['warehouse', 'airstrip']) {
+      const b = layout.buildings.find((x) => x.id === id)!;
+      expect(Math.hypot(b.position.x, b.position.z), id).toBeGreaterThanOrEqual(OUTLYING_RADIUS);
+    }
+    for (const id of ['gate-a', 'gate-b', 'parking', ...PLOT_IDS, 'warehouse', 'airstrip']) {
+      expect(layout.roads.some((r) => r.from === id), id + ' has a road').toBe(true);
+    }
+    expect([...townReachability(layout)].sort()).toEqual([...buildingIds].sort());
     for (const b of layout.buildings) {
       expect(typeof b.id).toBe('string');
       expect(typeof b.type).toBe('string');

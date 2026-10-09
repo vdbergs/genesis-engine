@@ -110,7 +110,8 @@ describe('lamps near road ends', () => {
         }
       }
     }
-  });
+    // About 1500 full town plans, each now with gates, the lot and the plots.
+  }, 20_000);
 });
 
 describe('townRadius', () => {

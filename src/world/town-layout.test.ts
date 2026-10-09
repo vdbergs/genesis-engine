@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { placeFactories } from './layout.js';
-import { distanceToFootprint, footprintsOverlap, placementsKey, planTown, type Footprint } from './town.js';
+import { GRID_COLUMNS, assignSlots, placeFactories, slotPosition } from './layout.js';
 import {
+  OUTLYING_RADIUS,
+  PARKING_SPACES,
+  PLOT_IDS,
+  distanceToFootprint,
+  footprintsOverlap,
+  placementsKey,
+  planTown,
+  type Footprint,
+} from './town.js';
+import {
+  GATE_A_ID,
+  GATE_B_ID,
   MAX_PREVIOUS_SLOTS,
+  PARKING_ID,
   buildTownLayout,
   parsePreviousSlots,
   townReachability,
@@ -28,22 +40,78 @@ describe('buildTownLayout', () => {
     expect(buildTownLayout([...ids(6)].reverse())).toEqual(layout);
   });
 
-  it('keeps the warehouse and airstrip where they stand today', () => {
-    const { buildings } = buildTownLayout(GREYBOX_IDS);
-    const warehouse = buildings.find((b) => b.id === 'warehouse')!;
-    const strip = buildings.find((b) => b.id === 'airstrip')!;
-    expect(warehouse.position.x).toBeCloseTo(21.2503681783595, 9);
-    expect(warehouse.position.z).toBeCloseTo(5.694018992255456, 9);
-    expect(warehouse.yaw).toBeCloseTo(-1.8325957145940461, 9);
-    expect(strip.position.x).toBeCloseTo(-33.48346360241507, 9);
-    expect(strip.position.z).toBeCloseTo(5.904038040675644, 9);
-    expect(strip.yaw).toBeCloseTo(-2.96705972839036, 9);
+  it('puts the warehouse and airstrip far out, each with its own road', () => {
+    const layout = buildTownLayout(GREYBOX_IDS);
+    for (const id of ['warehouse', 'airstrip']) {
+      const b = layout.buildings.find((x) => x.id === id)!;
+      expect(Math.hypot(b.position.x, b.position.z), id).toBeGreaterThanOrEqual(OUTLYING_RADIUS);
+      expect(layout.roads.some((r) => r.from === id), id + ' has a road').toBe(true);
+    }
+  });
+
+  it('gives HQ Gate A and Gate B on its edge, and a 20-space lot beside Gate B', () => {
+    const layout = buildTownLayout(GREYBOX_IDS);
+    const byId = new Map(layout.buildings.map((b) => [b.id, b]));
+    const hq = footprint(byId.get('hq')!);
+    for (const id of [GATE_A_ID, GATE_B_ID]) {
+      expect(byId.get(id)?.type).toBe('gate');
+      expect(distanceToFootprint(byId.get(id)!.position, hq)).toBeLessThan(2);
+    }
+    expect(byId.get(PARKING_ID)?.type).toBe('parking');
+    const lot = footprint(byId.get(PARKING_ID)!);
+    expect(distanceToFootprint(byId.get(GATE_B_ID)!.position, lot)).toBeLessThan(5);
+    const { spaces } = planTown(placeFactories(GREYBOX_IDS)).lot;
+    expect(spaces).toHaveLength(20);
+    expect(PARKING_SPACES).toBe(20);
+    for (const space of spaces) expect(distanceToFootprint(space, lot)).toBe(0);
+  });
+
+  it('has the six plots, each with a road, and keeps the review office in the plan', () => {
+    const layout = buildTownLayout(GREYBOX_IDS);
+    expect(PLOT_IDS).toHaveLength(6);
+    for (const id of PLOT_IDS) {
+      expect(layout.buildings.find((b) => b.id === id)?.type, id).toBe('plot');
+      expect(layout.roads.some((r) => r.from === id), id + ' has a road').toBe(true);
+    }
+    expect(planTown(placeFactories(GREYBOX_IDS)).reviewOffice.halfWidth).toBeGreaterThan(0);
+  });
+
+  it('lays factories on a fixed-width grid that does not depend on the line count', () => {
+    const row = Array.from({ length: GRID_COLUMNS }, (_, i) => slotPosition(i));
+    expect(new Set(row.map((p) => p.z)).size).toBe(1);
+    expect(new Set(row.map((p) => p.x)).size).toBe(GRID_COLUMNS);
+    expect(slotPosition(GRID_COLUMNS).x).toBe(slotPosition(0).x);
+    // The next row stands further out from HQ.
+    expect(Math.abs(slotPosition(GRID_COLUMNS).z)).toBeGreaterThan(Math.abs(slotPosition(0).z));
+    for (const n of [1, 4, 12]) {
+      for (const p of placeFactories(ids(n))) expect(p.position).toEqual(slotPosition(p.slot));
+    }
+  });
+
+  it('keeps existing buildings in place when sticky slots grow from 4 to 9 lines, adding rows', () => {
+    const before = placeFactories(ids(4));
+    const previous = new Map(before.map((p) => [p.factoryId, p.slot]));
+    const after = placeFactories(ids(9), previous);
+    for (const p of before) expect(after.find((q) => q.factoryId === p.factoryId)).toEqual(p);
+    const layoutBefore = buildTownLayout(ids(4));
+    const layoutAfter = buildTownLayout(ids(9), previous);
+    for (const b of buildTownLayout(ids(4), previous).buildings.filter((x) => x.type === 'factory')) {
+      expect(layoutAfter.buildings.find((x) => x.id === b.id)).toEqual(b);
+    }
+    expect(layoutBefore.buildings.filter((x) => x.type === 'factory')).toHaveLength(4);
+    const slots = assignSlots(ids(9), previous);
+    const fresh = ids(9)
+      .filter((id) => !previous.has(id))
+      .map((id) => slots.get(id)!);
+    const row0Free = GRID_COLUMNS - 4;
+    expect(fresh.filter((n) => n < GRID_COLUMNS)).toHaveLength(row0Free);
+    expect(fresh.filter((n) => n >= GRID_COLUMNS && n < 2 * GRID_COLUMNS)).toHaveLength(5 - row0Free);
   });
 
   it('describes every building with an id, a type, a position and a size', () => {
     for (const b of buildTownLayout(ids(4)).buildings) {
       expect(typeof b.id).toBe('string');
-      expect(['hq', 'factory', 'warehouse', 'airstrip']).toContain(b.type);
+      expect(['hq', 'factory', 'warehouse', 'airstrip', 'gate', 'parking', 'plot']).toContain(b.type);
       expect(Number.isFinite(b.position.x) && Number.isFinite(b.position.z)).toBe(true);
       expect(b.size.width).toBeGreaterThan(0);
       expect(b.size.depth).toBeGreaterThan(0);
@@ -70,7 +138,9 @@ describe('buildTownLayout', () => {
         const hq = footprint(byId.get(r.to)!);
         expect(distanceToFootprint(r.a, own), `${r.from} road starts at its building`).toBeLessThan(1);
         expect(distanceToFootprint(r.b, hq), `${r.from} road ends at its target`).toBeLessThan(3);
-        const others = buildings.filter((b) => b.id !== r.from && b.id !== r.to).map(footprint);
+        const others = buildings
+          .filter((b) => b.id !== r.from && b.id !== r.to && b.type !== 'gate')
+          .map(footprint);
         for (let k = 0; k <= 40; k++) {
           const p = { x: r.a.x + ((r.b.x - r.a.x) * k) / 40, z: r.a.z + ((r.b.z - r.a.z) * k) / 40 };
           for (const o of others) {

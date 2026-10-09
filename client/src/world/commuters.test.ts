@@ -146,7 +146,7 @@ describe('CommuterTracker', () => {
     const tracker = new CommuterTracker(graph);
     tracker.sync(commuterWants(factories, board(tickets), placements, graph));
     expect(tracker.states()[0]).toMatchObject({ x: 0, z: 0, walking: true });
-    for (let i = 0; i < 200; i++) tracker.step(100);
+    for (let i = 0; i < 400; i++) tracker.step(100);
     const yard = graph.nodes.get(`yard:${factories[0]!.id}`)!;
     expect(tracker.states()[0]).toMatchObject({ walking: false });
     expect(tracker.states()[0]!.x).toBeCloseTo(yard.x);
@@ -155,7 +155,7 @@ describe('CommuterTracker', () => {
     tracker.sync(commuterWants(factories, board({ 100: 'review' }), placements, graph));
     tracker.step(100);
     expect(tracker.states()[0]).toMatchObject({ target: 'hq', walking: true });
-    for (let i = 0; i < 200; i++) tracker.step(100);
+    for (let i = 0; i < 400; i++) tracker.step(100);
     expect(tracker.states()[0]).toMatchObject({ x: 0, z: 0, walking: false });
   });
 
@@ -204,7 +204,7 @@ describe('drain gate', () => {
     tracker.sync(commuterWants(factories, board(tickets), placements, graph));
     tracker.step(500);
     const gate = closed(['o/f0:worker-0']);
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 400; i++) {
       tracker.sync(commuterWants(factories, board(tickets), placements, graph, gate));
       tracker.step(100);
     }

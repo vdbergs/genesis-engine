@@ -1,11 +1,13 @@
 /**
  * World layout: deterministic, overlap-free placement of factories around HQ.
  *
- * Factories sit in fixed slots on concentric rings around HQ (at the origin).
+ * Factories sit in fixed slots on a grid north of HQ (at the origin), facing
+ * it, so the default camera (south-east of HQ) sees their fronts and signs.
  * Slot positions never depend on how many factories there are, and a factory
  * that already has a slot keeps it, so buildings don't jump when another
- * factory is added or removed. A new factory takes the innermost ring with a
- * free slot, starting at the slot its id hashes to and probing round the ring.
+ * factory is added or removed. A new factory takes the first row with a free
+ * slot, starting at the column its id hashes to and probing along the row;
+ * the grid grows by adding rows.
  */
 
 /** Position in 3D space; y is up and buildings stand on y = 0. */
@@ -22,35 +24,23 @@ export interface FactoryPlacement {
   position: Position;
 }
 
-/** Radius of the innermost ring; clears the HQ plinth with room for a path. */
-export const FIRST_RING_RADIUS = 30;
-/** Distance between rings. */
-export const RING_GAP = 18;
-const FIRST_RING_SLOTS = 10;
-const SLOTS_ADDED_PER_RING = 4;
+/** Slots per grid row; fixed, so a slot's position never depends on the line count. */
+export const GRID_COLUMNS = 6;
+/** Distance between neighbouring slot centres along a row (x) and between rows (z). */
+export const GRID_PITCH_X = 22;
+export const GRID_PITCH_Z = 22;
+/** Where row 0 stands: north of HQ and Gate A; further rows step north (-z). */
+export const GRID_FIRST_ROW_Z = -40;
 
-/** Number of slots on ring `ring` (0 = innermost). */
-export function ringSlots(ring: number): number {
-  return FIRST_RING_SLOTS + SLOTS_ADDED_PER_RING * ring;
-}
-
-/** Ring index and index within the ring for a global slot number. */
-function ringOf(slot: number): { ring: number; index: number } {
-  let ring = 0;
-  let index = slot;
-  while (index >= ringSlots(ring)) {
-    index -= ringSlots(ring);
-    ring++;
-  }
-  return { ring, index };
-}
-
-/** World position of a global slot number. Odd rings are offset half a slot. */
+/** World position of a global slot number: a row-major grid centred on x = 0. */
 export function slotPosition(slot: number): Position {
-  const { ring, index } = ringOf(slot);
-  const radius = FIRST_RING_RADIUS + RING_GAP * ring;
-  const angle = ((index + (ring % 2) * 0.5) / ringSlots(ring)) * Math.PI * 2;
-  return { x: Math.cos(angle) * radius, y: 0, z: Math.sin(angle) * radius };
+  const column = slot % GRID_COLUMNS;
+  const row = Math.floor(slot / GRID_COLUMNS);
+  return {
+    x: (column - (GRID_COLUMNS - 1) / 2) * GRID_PITCH_X,
+    y: 0,
+    z: GRID_FIRST_ROW_Z - row * GRID_PITCH_Z,
+  };
 }
 
 /** FNV-1a hash of a string as an unsigned 32-bit integer. */
@@ -91,11 +81,10 @@ export function assignSlots(
 }
 
 function freeSlotFor(id: string, taken: ReadonlySet<number>): number {
-  const hash = hashId(id);
-  for (let ring = 0, first = 0; ; first += ringSlots(ring), ring++) {
-    const size = ringSlots(ring);
-    for (let step = 0; step < size; step++) {
-      const slot = first + ((hash + step) % size);
+  const start = hashId(id) % GRID_COLUMNS;
+  for (let row = 0; ; row++) {
+    for (let step = 0; step < GRID_COLUMNS; step++) {
+      const slot = row * GRID_COLUMNS + ((start + step) % GRID_COLUMNS);
       if (!taken.has(slot)) return slot;
     }
   }

@@ -4,10 +4,16 @@ const WORKER_SUMMARY = /Writing the world state types for issue #42/;
 
 /** Right-click the first factory building where it is drawn. */
 async function openByRightClick(page: Page): Promise<void> {
-  const at = await page.evaluate(() =>
-    window.__genesis.factoryScreen(window.__genesis.world.factories[0]!.id),
-  );
+  // In the wider Town v2 the first factory sits behind the event feed, so fold it away.
+  // One evaluate, not a locator click: the busy fixture moves off #42 at 4 s.
+  const { at, hit } = await page.evaluate(() => {
+    document.querySelector<HTMLElement>('[data-testid="event-feed-toggle"]')!.click();
+    const at = window.__genesis.factoryScreen(window.__genesis.world.factories[0]!.id);
+    const hit = at && document.elementFromPoint(at.x, at.y)?.getAttribute('data-testid');
+    return { at, hit };
+  });
   if (!at) throw new Error('factory is not on screen');
+  expect(hit, 'nothing covers the factory').toBe('world-canvas');
   await page.mouse.click(at.x, at.y, { button: 'right' });
 }
 

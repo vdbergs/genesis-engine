@@ -13,7 +13,7 @@ import {
   type Vec2,
 } from './town.js';
 
-export type BuildingType = 'hq' | 'factory' | 'warehouse' | 'airstrip';
+export type BuildingType = 'hq' | 'factory' | 'warehouse' | 'airstrip' | 'gate' | 'parking' | 'plot';
 
 export interface TownBuilding {
   id: string;
@@ -39,6 +39,10 @@ export interface TownLayout {
 export const HQ_ID = 'hq';
 export const WAREHOUSE_ID = 'warehouse';
 export const AIRSTRIP_ID = 'airstrip';
+/** Gate A is HQ's backlog queue entrance; Gate B is the staff gate beside the parking lot. */
+export const GATE_A_ID = 'gate-a';
+export const GATE_B_ID = 'gate-b';
+export const PARKING_ID = 'parking';
 
 function building(id: string, type: BuildingType, f: Footprint): TownBuilding {
   return {
@@ -46,7 +50,8 @@ function building(id: string, type: BuildingType, f: Footprint): TownBuilding {
     type,
     position: { x: f.centre.x, z: f.centre.z },
     size: { width: f.halfWidth * 2, depth: f.halfDepth * 2 },
-    yaw: f.yaw,
+    // Adding 0 turns a -0 yaw into 0, so the layout survives a JSON round trip unchanged.
+    yaw: f.yaw + 0,
   };
 }
 
@@ -127,6 +132,10 @@ export function townLayoutFor(placements: readonly FactoryPlacement[]): TownLayo
     ...plan.factories.map((f) => building(f.factoryId, 'factory', f.footprint)),
     building(WAREHOUSE_ID, 'warehouse', warehouse),
     building(AIRSTRIP_ID, 'airstrip', strip),
+    building(GATE_A_ID, 'gate', plan.gates.a),
+    building(GATE_B_ID, 'gate', plan.gates.b),
+    building(PARKING_ID, 'parking', plan.lot.footprint),
+    ...plan.plots.map((p) => building(p.id, 'plot', p.footprint)),
   ];
   const factories = plan.factories.map((f) => ({ id: f.factoryId, footprint: f.footprint }));
   const all = [
@@ -134,6 +143,8 @@ export function townLayoutFor(placements: readonly FactoryPlacement[]): TownLayo
     ...factories,
     { id: WAREHOUSE_ID, footprint: warehouse },
     { id: AIRSTRIP_ID, footprint: strip },
+    { id: PARKING_ID, footprint: plan.lot.footprint },
+    ...plan.plots,
     // Not a building of the layout, but roads keep out of it.
     { id: 'check-yard', footprint: plan.checkYard },
     { id: 'laya-desk', footprint: plan.layaDesk },
@@ -145,16 +156,22 @@ export function townLayoutFor(placements: readonly FactoryPlacement[]): TownLayo
       const own = { from: r.factoryId, to: HQ_ID, a: r.from, b: r.to };
       const obstacles = all.filter((o) => o.id !== r.factoryId && o.id !== HQ_ID).map((o) => o.footprint);
       if (roadIsClear(own, obstacles)) return own;
-      // Its straight road runs through another factory: link to a nearer one instead (no cycles).
+      // Its straight road runs through another factory or the lot: link to a nearer factory, or
+      // to the lot (its road leads to Gate B), instead (no cycles).
       const self = factories.find((f) => f.id === r.factoryId)!;
       const inner = factories.filter(
         (f) =>
           f.id !== self.id &&
           Math.hypot(f.footprint.centre.x, f.footprint.centre.z) < Math.hypot(self.footprint.centre.x, self.footprint.centre.z),
       );
-      return spokeFor(self.id, self.footprint, inner, all);
+      return spokeFor(self.id, self.footprint, [...inner, { id: PARKING_ID, footprint: plan.lot.footprint }], all);
     }),
     warehouseRoad,
+    // The gates are HQ's entrances; the lot's road leads to the staff gate.
+    roadBetween(GATE_A_ID, plan.gates.a, HQ_ID, HQ_FOOTPRINT),
+    roadBetween(GATE_B_ID, plan.gates.b, HQ_ID, HQ_FOOTPRINT),
+    roadBetween(PARKING_ID, plan.lot.footprint, GATE_B_ID, plan.gates.b),
+    ...plan.plots.map((p) => spokeFor(p.id, p.footprint, factories, all)),
     spokeFor(AIRSTRIP_ID, strip, [{ id: WAREHOUSE_ID, footprint: warehouse }, ...factories], all),
   ];
   return { buildings, roads };

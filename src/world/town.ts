@@ -50,6 +50,18 @@ export interface TownPlan {
   reviewOffice: Footprint;
   /** The Laya decision desk beside HQ. */
   layaDesk: Footprint;
+  /** Gate A (the backlog queue) and Gate B (the staff gate), on HQ's edge. */
+  gates: { a: Footprint; b: Footprint };
+  /** The staff parking lot beside Gate B. */
+  lot: ParkingLot;
+  /** The six plots south of HQ: art room, archive, recycling yard, auditor's office, performance review office, QA lab. */
+  plots: { id: string; footprint: Footprint }[];
+}
+
+/** The parking lot: its block and the centre of each of its spaces. */
+export interface ParkingLot {
+  footprint: Footprint;
+  spaces: Vec2[];
 }
 
 /** The warehouse beside HQ and the airstrip with the plane parked at its near end. */
@@ -60,6 +72,35 @@ export interface Airfield {
   park: Vec2;
   heading: Vec2;
 }
+
+/** A gate: 4 m wide, 2 m deep, a hair outside HQ's edge. */
+export const GATE_HALF = { width: 2, depth: 1 };
+const GATE_GAP = 0.2;
+/** Gate A stands in HQ's north wall, facing the factory grid, at this x; Gate B faces east from its east wall. */
+const GATE_A_X = -4;
+/**
+ * The lot: 20 spaces in 2 rows of 10, beside Gate B and just south of its road, in the wedge
+ * between the factory roads from the north, the plot roads from the south and the warehouse road.
+ */
+export const PARKING_SPACES = 20;
+const LOT_HALF = { width: 12, depth: 4 };
+/** How far south of Gate B's road the lot's north edge stands. */
+const LOT_ROAD_GAP = 2;
+const LOT_SPACE_PITCH = 2.4;
+/** The six plots stand in a row south of HQ, facing it; each is a 12 m by 10 m block. */
+export const PLOT_IDS = [
+  'art-room',
+  'archive',
+  'recycling-yard',
+  'auditors-office',
+  'performance-review-office',
+  'qa-lab',
+] as const;
+export const PLOT_HALF = { width: 6, depth: 5 };
+const PLOT_Z = 60;
+const PLOT_PITCH = 20;
+/** The warehouse and airfield stand at least this far out. */
+export const OUTLYING_RADIUS = 120;
 
 /** The shed: 10 m wide, 6 m deep, open front facing HQ. */
 export const WAREHOUSE_HALF = { width: 5, depth: 3 };
@@ -250,11 +291,12 @@ function planAirfield(
   hq: Footprint,
   factories: readonly { footprint: Footprint }[],
   roads: readonly TownRoad[],
+  startRadius: number,
 ): Airfield {
   const warehouse = findSpot(
     WAREHOUSE_HALF.width,
     WAREHOUSE_HALF.depth,
-    hq.halfWidth + 6,
+    startRadius,
     // Local +z faces HQ, as a factory's does.
     (a) => Math.atan2(-Math.cos(a), -Math.sin(a)),
     (f) => clearOfTown(f, hq, factories, roads),
@@ -341,6 +383,62 @@ function planLayaDesk(
   );
 }
 
+/** Gate A and Gate B on HQ's edge, and the lot beside Gate B. */
+function planGatesAndLot(hq: Footprint): { gates: TownPlan['gates']; lot: ParkingLot } {
+  const a: Footprint = {
+    centre: { x: GATE_A_X, z: -(hq.halfDepth + GATE_GAP + GATE_HALF.depth) },
+    halfWidth: GATE_HALF.width,
+    halfDepth: GATE_HALF.depth,
+    yaw: 0,
+  };
+  // Turned a quarter so its local +z points east, out of HQ's east wall.
+  const b: Footprint = {
+    centre: { x: hq.halfWidth + GATE_GAP + GATE_HALF.depth, z: 0 },
+    halfWidth: GATE_HALF.width,
+    halfDepth: GATE_HALF.depth,
+    yaw: Math.PI / 2,
+  };
+  const footprint: Footprint = {
+    centre: { x: b.centre.x + GATE_HALF.depth + 0.4 + LOT_HALF.width, z: LOT_ROAD_GAP + LOT_HALF.depth },
+    halfWidth: LOT_HALF.width,
+    halfDepth: LOT_HALF.depth,
+    yaw: 0,
+  };
+  const spaces: Vec2[] = [];
+  for (const row of [-1, 1]) {
+    for (let i = 0; i < PARKING_SPACES / 2; i++) {
+      spaces.push({
+        x: footprint.centre.x - LOT_HALF.width + LOT_SPACE_PITCH / 2 + i * LOT_SPACE_PITCH,
+        z: footprint.centre.z + row * (LOT_HALF.depth / 2),
+      });
+    }
+  }
+  return { gates: { a, b }, lot: { footprint, spaces } };
+}
+
+/** The six plots in a row, and the road that runs from each straight to HQ. */
+function planPlots(): { plots: TownPlan['plots']; roads: TownRoad[] } {
+  const plots = PLOT_IDS.map((id, i) => ({
+    id: id as string,
+    footprint: {
+      centre: { x: (i - (PLOT_IDS.length - 1) / 2) * PLOT_PITCH, z: PLOT_Z },
+      halfWidth: PLOT_HALF.width,
+      halfDepth: PLOT_HALF.depth,
+      yaw: 0,
+    } satisfies Footprint,
+  }));
+  const roads = plots.map((plot): TownRoad => {
+    const { x, z } = plot.footprint.centre;
+    const distance = Math.hypot(x, z);
+    return {
+      factoryId: plot.id,
+      from: { x, z },
+      to: { x: (x / distance) * ROAD_HQ_GAP, z: (z / distance) * ROAD_HQ_GAP },
+    };
+  });
+  return { plots, roads };
+}
+
 /** A string that changes exactly when the set of factories or any slot changes. */
 export function placementsKey(placements: readonly FactoryPlacement[]): string {
   return placements
@@ -352,11 +450,22 @@ export function placementsKey(placements: readonly FactoryPlacement[]): string {
 export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
   const hq = HQ_FOOTPRINT;
   const factories = placements.map((p) => ({ factoryId: p.factoryId, footprint: factoryFootprint(p) }));
-  const roads = placements.map(roadFor);
-  const airfield = planAirfield(hq, factories, roads);
-  const checkYard = planCheckYard(hq, factories, roads, airfield);
-  const reviewOffice = planReviewOffice(hq, factories, roads, airfield, checkYard);
-  const layaDesk = planLayaDesk(hq, factories, roads, airfield, checkYard, reviewOffice);
+  const factoryRoads = placements.map(roadFor);
+  const { gates, lot } = planGatesAndLot(hq);
+  const { plots, roads: plotRoads } = planPlots();
+  // What everything else keeps clear of: the factories, the lot, the gates and the plots.
+  const fixed = [
+    ...factories,
+    { footprint: lot.footprint },
+    { footprint: gates.a },
+    { footprint: gates.b },
+    ...plots,
+  ];
+  const roads = [...factoryRoads, ...plotRoads];
+  const airfield = planAirfield(hq, fixed, roads, Math.max(OUTLYING_RADIUS, townRadius(placements) + 14));
+  const checkYard = planCheckYard(hq, fixed, roads, airfield);
+  const reviewOffice = planReviewOffice(hq, fixed, roads, airfield, checkYard);
+  const layaDesk = planLayaDesk(hq, fixed, roads, airfield, checkYard, reviewOffice);
 
   const blocked = (p: Vec2, clearance: number): boolean =>
     roads.some((r) => distanceToSegment(p, r.from, r.to) < ROAD_WIDTH / 2 + clearance) ||
@@ -366,7 +475,7 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
     distanceToFootprint(p, checkYard) < clearance ||
     distanceToFootprint(p, reviewOffice) < clearance ||
     distanceToFootprint(p, layaDesk) < clearance ||
-    factories.some((f) => distanceToFootprint(p, f.footprint) < clearance);
+    fixed.some((f) => distanceToFootprint(p, f.footprint) < clearance);
 
   const lamps: TownProp[] = [];
   for (const road of roads) {
@@ -410,7 +519,20 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
     }
   }
 
-  return { hq, factories, roads, lamps, trees, airfield, checkYard, reviewOffice, layaDesk };
+  return {
+    hq,
+    factories,
+    roads: factoryRoads,
+    lamps,
+    trees,
+    airfield,
+    checkYard,
+    reviewOffice,
+    layaDesk,
+    gates,
+    lot,
+    plots,
+  };
 }
 
 /** Radius of the circle round HQ that holds every factory, for camera framing. */

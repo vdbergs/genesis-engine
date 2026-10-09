@@ -17,6 +17,9 @@ const LABEL_H = 64;
 const LABEL_HEIGHT: Record<string, number> = { hq: 10, warehouse: 5, airstrip: 4 };
 const LABEL_TEXT: Record<string, string> = { hq: 'HQ', warehouse: 'Warehouse', airstrip: 'Airstrip' };
 
+/** Layout buildings the greybox town does not draw yet (Town v2, part 2). */
+const UNDRAWN_TYPES: ReadonlySet<string> = new Set(['gate', 'parking', 'plot']);
+
 const stripGeo = new THREE.BoxGeometry(1, 1, 1);
 /** A worker slot block's height, and its label's height above the ground. */
 const SLOT_HEIGHT = 4;
@@ -104,8 +107,10 @@ export function buildTownDecor(layout: TownLayout, buildings: ReadonlySet<string
     slots++;
   }
   // Factory buildings draw their own straight road to HQ; the rest (airfield, worker slot blocks,
-  // and factories linked to a nearer one) are drawn here.
-  const spokes = layout.roads.filter((r) => !(buildings.has(r.from) && r.to === 'hq'));
+  // and factories linked to a nearer one) are drawn here. The gates, the lot and the plots are not
+  // drawn yet, so neither are their roads.
+  const undrawn = new Set(layout.buildings.filter((b) => UNDRAWN_TYPES.has(b.type)).map((b) => b.id));
+  const spokes = layout.roads.filter((r) => !undrawn.has(r.from) && !(buildings.has(r.from) && r.to === 'hq'));
   for (const r of spokes) {
     const length = Math.hypot(r.b.x - r.a.x, r.b.z - r.a.z);
     const strip = new THREE.Mesh(stripGeo, greyboxMaterials.road);

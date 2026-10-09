@@ -17,7 +17,10 @@ describe('greybox town decor', () => {
     const decor = buildTownDecor(layout, new Set());
     expect(decor.slots).toBe(3);
     expect(decor.group.getObjectByName('slot.a/f1')).toBeDefined();
-    expect(decor.roads).toBe(layout.roads.length);
+    // Every road but those of the gates, the lot and the plots, which are not drawn yet.
+    const undrawn = new Set(layout.buildings.filter((b) => ['gate', 'parking', 'plot'].includes(b.type)).map((b) => b.id));
+    expect(decor.roads).toBe(layout.roads.filter((r) => !undrawn.has(r.from)).length);
+    expect(decor.roads).toBe(5);
     decor.dispose();
   });
 });

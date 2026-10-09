@@ -1,11 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   assignSlots,
-  FIRST_RING_RADIUS,
+  GRID_COLUMNS,
   hashId,
   placeFactories,
   positionsOverlap,
-  ringSlots,
   slotPosition,
 } from './layout';
 
@@ -28,12 +27,13 @@ function minPairwiseDistance(positions: { x: number; y: number; z: number }[]): 
 }
 
 describe('slotPosition', () => {
-  it('puts the first ring on the ground at the first radius', () => {
-    for (let slot = 0; slot < ringSlots(0); slot++) {
-      const p = slotPosition(slot);
-      expect(p.y).toBe(0);
-      expect(Math.hypot(p.x, p.z)).toBeCloseTo(FIRST_RING_RADIUS, 6);
-    }
+  it('puts the first row on the ground, level and GRID_COLUMNS wide', () => {
+    const row = Array.from({ length: GRID_COLUMNS }, (_, slot) => slotPosition(slot));
+    for (const p of row) expect(p.y).toBe(0);
+    expect(new Set(row.map((p) => p.z)).size).toBe(1);
+    expect(new Set(row.map((p) => p.x)).size).toBe(GRID_COLUMNS);
+    // The next row stands further out from HQ.
+    expect(Math.abs(slotPosition(GRID_COLUMNS).z)).toBeGreaterThan(Math.abs(row[0]!.z));
   });
 
   it('keeps every slot at least MIN_SPACING from every other and from HQ', () => {
@@ -56,9 +56,9 @@ describe('assignSlots', () => {
     expect(new Set(slots.values()).size).toBe(20);
   });
 
-  it('fills the inner ring before the next one', () => {
-    const slots = assignSlots(ids('owner', ringSlots(0)));
-    for (const slot of slots.values()) expect(slot).toBeLessThan(ringSlots(0));
+  it('fills the first row before the next one', () => {
+    const slots = assignSlots(ids('owner', GRID_COLUMNS));
+    for (const slot of slots.values()) expect(slot).toBeLessThan(GRID_COLUMNS);
   });
 
   it('keeps existing slots when a factory is added', () => {
@@ -76,8 +76,8 @@ describe('assignSlots', () => {
   });
 
   it('reuses a freed slot for a later factory', () => {
-    const before = assignSlots(ids('owner', ringSlots(0)));
-    const remaining = ids('owner', ringSlots(0)).slice(1);
+    const before = assignSlots(ids('owner', GRID_COLUMNS));
+    const remaining = ids('owner', GRID_COLUMNS).slice(1);
     const after = assignSlots([...remaining, 'owner/late'], assignSlots(remaining, before));
     expect(after.get('owner/late')).toBe(before.get('owner/repo-0'));
   });
