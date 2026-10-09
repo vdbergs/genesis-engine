@@ -9,6 +9,7 @@ import {
   footprintsOverlap,
   planTown,
   townRadius,
+  wholeTownRadius,
 } from './town';
 
 const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => `owner/repo-${i}`);
@@ -62,26 +63,23 @@ describe.each([1, 4, 10])('town with %i factories', (n) => {
     for (const prop of [...plan.lamps, ...plan.trees]) expect(distanceToFootprint(prop, yard)).toBeGreaterThanOrEqual(1);
   });
 
-  it('puts the review office clear of everything, with props off it', () => {
-    const office = plan.reviewOffice;
-    for (const other of [plan.hq, plan.checkYard, plan.airfield.warehouse, plan.airfield.strip]) {
-      expect(footprintsOverlap(office, other)).toBe(false);
+  it('has no review office any more', () => {
+    expect((plan as unknown as Record<string, unknown>).reviewOffice).toBeUndefined();
+  });
+
+  it('frames the outlying sites in the whole-town radius, and HQ-only towns by their factories', () => {
+    const radius = wholeTownRadius(plan, placeFactories(ids(n)));
+    for (const f of [plan.airfield.warehouse, plan.airfield.strip, ...plan.plots.map((p) => p.footprint)]) {
+      expect(radius).toBeGreaterThanOrEqual(Math.hypot(f.centre.x, f.centre.z));
     }
-    for (const f of plan.factories) expect(footprintsOverlap(office, f.footprint)).toBe(false);
-    for (const road of plan.roads) {
-      for (let k = 0; k <= 20; k++) {
-        const t = k / 20;
-        const p = { x: road.from.x + (road.to.x - road.from.x) * t, z: road.from.z + (road.to.z - road.from.z) * t };
-        expect(distanceToFootprint(p, office)).toBeGreaterThan(ROAD_WIDTH / 2);
-      }
-    }
-    for (const prop of [...plan.lamps, ...plan.trees]) expect(distanceToFootprint(prop, office)).toBeGreaterThanOrEqual(1);
+    const empty = planTown([]);
+    expect(wholeTownRadius(empty, [])).toBeGreaterThanOrEqual(townRadius([]));
   });
 
   it('keeps every stop reachable from HQ along the roads', () => {
     const graph = roadGraph(plan);
     for (const node of graph.nodes.keys()) expect(shortestPath(graph, HQ_NODE, node), node).not.toBeNull();
-    expect(graph.nodes.has('yard:office')).toBe(true);
+    expect(graph.nodes.has('door:b')).toBe(true);
     expect(graph.nodes.has('yard:bays')).toBe(true);
     expect(graph.nodes.has('yard:archive')).toBe(true);
   });

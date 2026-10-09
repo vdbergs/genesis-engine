@@ -21,6 +21,8 @@ export interface TownBuilding {
   position: Vec2;
   size: { width: number; depth: number };
   yaw: number;
+  /** The centre of each parking bay (the lot only). */
+  spaces?: Vec2[];
 }
 
 /** A road between two buildings, with its end points on the ground. */
@@ -134,7 +136,7 @@ export function townLayoutFor(placements: readonly FactoryPlacement[]): TownLayo
     building(AIRSTRIP_ID, 'airstrip', strip),
     building(GATE_A_ID, 'gate', plan.gates.a),
     building(GATE_B_ID, 'gate', plan.gates.b),
-    building(PARKING_ID, 'parking', plan.lot.footprint),
+    { ...building(PARKING_ID, 'parking', plan.lot.footprint), spaces: plan.lot.spaces.map((v) => ({ ...v })) },
     ...plan.plots.map((p) => building(p.id, 'plot', p.footprint)),
   ];
   const factories = plan.factories.map((f) => ({ id: f.factoryId, footprint: f.footprint }));
@@ -148,7 +150,6 @@ export function townLayoutFor(placements: readonly FactoryPlacement[]): TownLayo
     // Not a building of the layout, but roads keep out of it.
     { id: 'check-yard', footprint: plan.checkYard },
     { id: 'laya-desk', footprint: plan.layaDesk },
-    { id: 'review-office', footprint: plan.reviewOffice },
   ];
   const warehouseRoad = spokeFor(WAREHOUSE_ID, warehouse, factories, all);
   const roads: TownLayoutRoad[] = [

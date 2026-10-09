@@ -46,8 +46,6 @@ export interface TownPlan {
   airfield: Airfield;
   /** The 3 check bays with the queue of waiting cars in front of them. */
   checkYard: Footprint;
-  /** The review office near HQ, where reviewers and critics work. */
-  reviewOffice: Footprint;
   /** The Laya decision desk beside HQ. */
   layaDesk: Footprint;
   /** Gate A (the backlog queue) and Gate B (the staff gate), on HQ's edge. */
@@ -108,7 +106,6 @@ export const WAREHOUSE_HALF = { width: 5, depth: 3 };
 export const STRIP_HALF = { width: 3, length: 22 };
 const AIRFIELD_CLEARANCE = 3;
 /** The review office: 10 m wide, 7 m deep, front facing HQ. */
-export const REVIEW_OFFICE_HALF = { width: 5, depth: 3.5 };
 
 /**
  * The check yard: 17 m wide, 26 m deep. In its local frame the bays stand in a row along x at
@@ -338,36 +335,13 @@ function planCheckYard(
   );
 }
 
-/** The review office: clear of HQ, factories, roads, the airfield and the check yard. */
-function planReviewOffice(
-  hq: Footprint,
-  factories: readonly { footprint: Footprint }[],
-  roads: readonly TownRoad[],
-  airfield: Airfield,
-  checkYard: Footprint,
-): Footprint {
-  return findSpot(
-    REVIEW_OFFICE_HALF.width,
-    REVIEW_OFFICE_HALF.depth,
-    hq.halfWidth + 6,
-    // Local +z faces HQ, as the warehouse's does.
-    (a) => Math.atan2(-Math.cos(a), -Math.sin(a)),
-    (f) =>
-      clearOfTown(f, hq, factories, roads) &&
-      !footprintsOverlap(f, airfield.warehouse, 2 * AIRFIELD_CLEARANCE) &&
-      !footprintsOverlap(f, airfield.strip, 2 * AIRFIELD_CLEARANCE) &&
-      !footprintsOverlap(f, checkYard, 2 * AIRFIELD_CLEARANCE),
-  );
-}
-
-/** The Laya desk: close to HQ, clear of factories, roads, the airfield, the check yard and the review office. */
+/** The Laya desk: close to HQ, clear of factories, roads, the airfield, the check yard. */
 function planLayaDesk(
   hq: Footprint,
   factories: readonly { footprint: Footprint }[],
   roads: readonly TownRoad[],
   airfield: Airfield,
   checkYard: Footprint,
-  reviewOffice: Footprint,
 ): Footprint {
   return findSpot(
     LAYA_DESK_HALF.width,
@@ -378,8 +352,7 @@ function planLayaDesk(
       clearOfTown(f, hq, factories, roads) &&
       !footprintsOverlap(f, airfield.warehouse, 2 * AIRFIELD_CLEARANCE) &&
       !footprintsOverlap(f, airfield.strip, 2 * AIRFIELD_CLEARANCE) &&
-      !footprintsOverlap(f, checkYard, 2 * AIRFIELD_CLEARANCE) &&
-      !footprintsOverlap(f, reviewOffice, 2 * AIRFIELD_CLEARANCE),
+      !footprintsOverlap(f, checkYard, 2 * AIRFIELD_CLEARANCE),
   );
 }
 
@@ -464,8 +437,7 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
   const roads = [...factoryRoads, ...plotRoads];
   const airfield = planAirfield(hq, fixed, roads, Math.max(OUTLYING_RADIUS, townRadius(placements) + 14));
   const checkYard = planCheckYard(hq, fixed, roads, airfield);
-  const reviewOffice = planReviewOffice(hq, fixed, roads, airfield, checkYard);
-  const layaDesk = planLayaDesk(hq, fixed, roads, airfield, checkYard, reviewOffice);
+  const layaDesk = planLayaDesk(hq, fixed, roads, airfield, checkYard);
 
   const blocked = (p: Vec2, clearance: number): boolean =>
     roads.some((r) => distanceToSegment(p, r.from, r.to) < ROAD_WIDTH / 2 + clearance) ||
@@ -473,7 +445,6 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
     distanceToFootprint(p, airfield.warehouse) < clearance ||
     distanceToFootprint(p, airfield.strip) < clearance ||
     distanceToFootprint(p, checkYard) < clearance ||
-    distanceToFootprint(p, reviewOffice) < clearance ||
     distanceToFootprint(p, layaDesk) < clearance ||
     fixed.some((f) => distanceToFootprint(p, f.footprint) < clearance);
 
@@ -527,7 +498,6 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
     trees,
     airfield,
     checkYard,
-    reviewOffice,
     layaDesk,
     gates,
     lot,
@@ -540,5 +510,17 @@ export function townRadius(placements: readonly FactoryPlacement[]): number {
   return Math.max(
     HQ_FOOTPRINT.halfWidth,
     ...placements.map((p) => Math.hypot(p.position.x, p.position.z) + FACTORY_HALF_WIDTH),
+  );
+}
+
+/** Radius of the circle round HQ that holds the whole town, outlying sites included, for camera framing. */
+export function wholeTownRadius(plan: TownPlan, placements: readonly FactoryPlacement[]): number {
+  const far = (f: Footprint): number => Math.hypot(f.centre.x, f.centre.z) + Math.max(f.halfWidth, f.halfDepth);
+  return Math.max(
+    townRadius(placements),
+    far(plan.airfield.warehouse),
+    far(plan.airfield.strip),
+    far(plan.lot.footprint),
+    ...plan.plots.map((p) => far(p.footprint)),
   );
 }

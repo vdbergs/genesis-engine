@@ -458,7 +458,7 @@ export function runTour(store: WorldStore, clock: SimClock, steps: readonly Tour
 /** Which mechanic shows each kind of piece in the legend. */
 export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   work: ['worker', 'agent', 'road'],
-  review: ['review-crate', 'review-office', 'qa-lab'],
+  review: ['review-crate', 'qa-lab'],
   rescue: ['car'],
   // The cleaning crew is not a legend entry.
   cleaning: [],

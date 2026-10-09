@@ -21,7 +21,7 @@ import { HqFlowMesh } from './greybox/hq-flow';
 import { MarkersMesh } from './greybox/markers';
 import { activeMarkers, HQ_ANCHOR, type Marker } from './markers';
 import { placeFactories, type FactoryPlacement } from './layout';
-import { placementsKey, planTown, townRadius, type Airfield, type TownProp } from './town';
+import { placementsKey, planTown, wholeTownRadius, type Airfield, type TownProp } from './town';
 import { townLayoutFor, workerSlotIds, type TownLayout } from '@world/town-layout';
 import { buildTownDecor, type TownDecor } from './greybox/town-decor';
 import { FlightDirector, type FlightView } from './flights';
@@ -34,7 +34,7 @@ import { LayaDesk, type LayaDeskView } from './laya-desk';
 import { LayaDeskMesh } from './greybox/laya-desk';
 import { RecyclingBin } from './recycling';
 import { RecyclingMesh } from './greybox/recycling';
-import { ReviewOfficeMesh } from './greybox/review-office';
+
 import { QaLabMesh, testerWorking } from './greybox/qa-lab';
 import { ArchiveMesh } from './greybox/archive';
 import { ArchiveTruck } from './archive-trips';
@@ -90,8 +90,9 @@ export class WorldManager extends EventTarget {
   /** The audit round: the auditor's car, the auditor and the reviewer; drawn by the greybox town only. */
   private readonly audit = new AuditRound();
   private readonly auditMesh: AuditRoundMesh | null;
-  private readonly officeMesh: ReviewOfficeMesh | null;
   private readonly labMesh: QaLabMesh | null;
+  private radiusKey = '';
+  private radius = 0;
   private readonly strip = buildGreyboxStrip();
   private readonly countdownLabel = buildGreyboxCountdown();
   private readonly skippedMarker = buildGreyboxSkipped();
@@ -169,8 +170,6 @@ export class WorldManager extends EventTarget {
     if (this.recyclingMesh) scene.add(this.recyclingMesh.group);
     this.auditMesh = style === 'greybox' ? new AuditRoundMesh() : null;
     if (this.auditMesh) scene.add(this.auditMesh.group);
-    this.officeMesh = style === 'greybox' ? new ReviewOfficeMesh() : null;
-    if (this.officeMesh) scene.add(this.officeMesh.group);
     this.labMesh = style === 'greybox' ? new QaLabMesh() : null;
     if (this.labMesh) scene.add(this.labMesh.group);
     this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
@@ -603,7 +602,7 @@ export class WorldManager extends EventTarget {
       const dist = Math.hypot(centre.x, centre.z) || 1;
       this.recyclingMesh?.place(centre.x - (centre.x / dist) * halfDepth, centre.z - (centre.z / dist) * halfDepth);
     }
-    this.officeMesh?.place(plan.reviewOffice.centre.x, plan.reviewOffice.centre.z, plan.reviewOffice.yaw);
+
     const lab = plan.plots.find((p) => p.id === 'qa-lab');
     if (lab) this.labMesh?.place(lab.footprint.centre.x, lab.footprint.centre.z, lab.footprint.yaw);
     const archive = plan.plots.find((p) => p.id === 'archive')?.footprint;
@@ -723,9 +722,15 @@ export class WorldManager extends EventTarget {
     build('prop.tree', plan.trees);
   }
 
-  /** Radius of the circle round HQ that holds every factory block, for camera framing. */
+  /** Radius of the circle round HQ that holds the whole town (outlying sites too), for camera framing. */
   get townRadius(): number {
-    return townRadius(placeFactories([...this.slots.keys()], this.slots));
+    const placements = placeFactories([...this.slots.keys()], this.slots);
+    const key = placementsKey(placements);
+    if (this.radiusKey !== key) {
+      this.radiusKey = key;
+      this.radius = wholeTownRadius(planTown(placements), placements);
+    }
+    return this.radius;
   }
 
   dispose(): void {
@@ -745,7 +750,6 @@ export class WorldManager extends EventTarget {
     this.layaMesh?.dispose();
     this.recyclingMesh?.dispose();
     this.auditMesh?.dispose();
-    this.officeMesh?.dispose();
     this.labMesh?.dispose();
     this.archiveMesh?.dispose();
     if (this.markersMesh) {

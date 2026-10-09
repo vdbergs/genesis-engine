@@ -17,8 +17,8 @@ export class AuditRoundMesh {
   private readonly car = tagEntity(piece('audit.car', geo.box, M.furniture, [1.6, 1, 3], [0, 0.6, 0]), 'car');
   private readonly auditor = tagEntity(piece('audit.auditor', geo.cylinder, M.furniture, [0.6, 1.8, 0.6], [0, 0.9, 0]), 'worker');
   private readonly reviewer = tagEntity(piece('audit.reviewer', geo.cylinder, M.gaugeGreen, [0.6, 1.8, 0.6], [0, 0.9, 0]), 'worker');
-  private readonly auditorMarker = tagEntity(piece('audit.auditor-busy', geo.box, M.gaugeAmber, [1, 1, 1], [0, MARKER_HEIGHT, 0]), 'review-office');
-  private readonly reviewMarker = tagEntity(piece('audit.review-busy', geo.box, M.gaugeAmber, [1, 1, 1], [0, MARKER_HEIGHT, 0]), 'review-office');
+  private readonly auditorMarker = tagEntity(piece('audit.auditor-busy', geo.box, M.gaugeAmber, [1, 1, 1], [0, MARKER_HEIGHT, 0]), 'qa-lab');
+  private readonly reviewMarker = tagEntity(piece('audit.review-busy', geo.box, M.gaugeAmber, [1, 1, 1], [0, MARKER_HEIGHT, 0]), 'qa-lab');
   private readonly cars = new THREE.Group();
   private readonly auditors = new THREE.Group();
   private readonly reviewers = new THREE.Group();

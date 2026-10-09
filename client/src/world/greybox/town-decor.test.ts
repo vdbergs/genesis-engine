@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildTownLayout } from '@world/town-layout';
+import * as THREE from 'three';
+import { greyboxMaterials } from './palette';
 import { buildTownDecor } from './town-decor';
 
 describe('greybox town decor', () => {
@@ -17,10 +19,23 @@ describe('greybox town decor', () => {
     const decor = buildTownDecor(layout, new Set());
     expect(decor.slots).toBe(3);
     expect(decor.group.getObjectByName('slot.a/f1')).toBeDefined();
-    // Every road but those of the gates, the lot and the plots, which are not drawn yet.
-    const undrawn = new Set(layout.buildings.filter((b) => ['gate', 'parking', 'plot'].includes(b.type)).map((b) => b.id));
-    expect(decor.roads).toBe(layout.roads.filter((r) => !undrawn.has(r.from)).length);
-    expect(decor.roads).toBe(5);
+    // Every road: the factories have no buildings of their own here.
+    expect(decor.roads).toBe(layout.roads.length);
+    decor.dispose();
+  });
+
+  it('draws the gate markers, 20 parking bays and the plot blocks with signs, in the greybox palette', () => {
+    const layout = buildTownLayout(['a/f1']);
+    const decor = buildTownDecor(layout, new Set(['a/f1']));
+    const plots = layout.buildings.filter((b) => b.type === 'plot');
+    expect(decor.gates).toBe(2);
+    expect(decor.bays).toBe(20);
+    expect(decor.plots).toBe(plots.length);
+    expect(decor.labels).toEqual(expect.arrayContaining(['Gate A', 'Gate B', ...plots.map((p) => p.id)]));
+    const palette = new Set<unknown>(Object.values(greyboxMaterials));
+    decor.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) expect(palette.has(o.material)).toBe(true);
+    });
     decor.dispose();
   });
 });

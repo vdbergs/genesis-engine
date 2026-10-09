@@ -7,7 +7,7 @@
 
 import type { BoardColumnId, BoardData } from '../data/board-api';
 import type { StaffMember } from '../data/staff-api';
-import { HQ_NODE, LOT_NODE, hasEdge, type RoadGraph } from './commuters';
+import { GATE_B_NODE, HQ_NODE, LOT_NODE, hasEdge, type RoadGraph } from './commuters';
 import { lineStage } from './line-stage';
 import { makeRoute, pointAt, VisitTimeline } from './visits';
 
@@ -118,10 +118,9 @@ export function shortestPath(graph: RoadGraph, a: string, b: string): string[] |
 
 export const WAREHOUSE_NODE = 'yard:warehouse';
 export const BAYS_NODE = 'yard:bays';
-export const OFFICE_NODE = 'yard:office';
 export const LAB_NODE = 'yard:qa-lab';
 /** Yards that belong to no factory. */
-const SHARED_YARDS = [WAREHOUSE_NODE, BAYS_NODE, OFFICE_NODE, LAB_NODE, LOT_NODE];
+const SHARED_YARDS = [WAREHOUSE_NODE, BAYS_NODE, LAB_NODE, LOT_NODE];
 
 export interface CarState {
   key: string;
@@ -302,7 +301,7 @@ export class TripTracker {
     if (building === 'hq') return HQ_NODE;
     if (building === 'warehouse') return WAREHOUSE_NODE;
     if (building === 'bays') return BAYS_NODE;
-    if (building === 'office') return OFFICE_NODE;
+    if (building === 'office') return GATE_B_NODE;
     if (building === 'lot') return LOT_NODE;
     if (building === 'lab') return LAB_NODE;
     const held = this.factoryFor(ticket);

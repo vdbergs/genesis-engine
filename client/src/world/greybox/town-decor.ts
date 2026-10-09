@@ -5,7 +5,7 @@
  * (`factory#agent`) has no building, so it is drawn here as a labelled grey block with its road.
  */
 import * as THREE from 'three';
-import { parseWorkerSlotId, type TownLayout } from '@world/town-layout';
+import { GATE_A_ID, parseWorkerSlotId, type TownBuilding, type TownLayout } from '@world/town-layout';
 import { ROAD_WIDTH } from '@world/road-consts';
 import { greyboxMaterials } from './palette';
 import { createSignBoard, type SignBoard } from './sign';
@@ -17,8 +17,13 @@ const LABEL_H = 64;
 const LABEL_HEIGHT: Record<string, number> = { hq: 10, warehouse: 5, airstrip: 4 };
 const LABEL_TEXT: Record<string, string> = { hq: 'HQ', warehouse: 'Warehouse', airstrip: 'Airstrip' };
 
-/** Layout buildings the greybox town does not draw yet (Town v2, part 2). */
-const UNDRAWN_TYPES: ReadonlySet<string> = new Set(['gate', 'parking', 'plot']);
+/** Gate, parking bay and plot block sizes and heights. */
+const GATE_HEIGHT = 3;
+const GATE_LABEL_HEIGHT = 5;
+const PLOT_HEIGHT = 3;
+const PLOT_LABEL_HEIGHT = 5;
+const BAY_WIDTH = 0.3;
+const BAY_LENGTH = 4;
 
 const stripGeo = new THREE.BoxGeometry(1, 1, 1);
 /** A worker slot block's height, and its label's height above the ground. */
@@ -57,6 +62,10 @@ export interface TownDecor {
   readonly labels: string[];
   readonly roads: number;
   readonly slots: number;
+  /** The gate markers, parking bays and plot blocks drawn, for QA. */
+  readonly gates: number;
+  readonly bays: number;
+  readonly plots: number;
   /** Show the ticket and stage the line in worker slot `slotId` is on; other ids are ignored. */
   setLine(slotId: string, line: LineState | null): void;
   /** The line signs of the worker slot blocks, named `line-sign.<slotId>`. */
@@ -78,6 +87,54 @@ export function buildTownDecor(layout: TownLayout, buildings: ReadonlySet<string
     group.add(sprite);
     sprites.push(sprite);
     labels.push(text);
+  }
+  let gates = 0;
+  let bays = 0;
+  let plots = 0;
+  const block = (b: TownBuilding, name: string, height: number, material: THREE.Material): THREE.Mesh => {
+    const mesh = new THREE.Mesh(stripGeo, material);
+    mesh.name = name;
+    mesh.scale.set(b.size.width, height, b.size.depth);
+    mesh.position.set(b.position.x, height / 2, b.position.z);
+    mesh.rotation.y = b.yaw;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
+  const sign = (text: string, b: TownBuilding, height: number): void => {
+    const sprite = labelSprite(text);
+    sprite.position.set(b.position.x, height, b.position.z);
+    group.add(sprite);
+    sprites.push(sprite);
+    labels.push(text);
+  };
+  for (const b of layout.buildings) {
+    if (b.type === 'gate') {
+      block(b, `gate.${b.id}`, GATE_HEIGHT, greyboxMaterials.wall);
+      sign(b.id === GATE_A_ID ? 'Gate A' : 'Gate B', b, GATE_LABEL_HEIGHT);
+      gates++;
+    } else if (b.type === 'parking') {
+      const pad = new THREE.Mesh(stripGeo, greyboxMaterials.road);
+      pad.name = `parking.${b.id}`;
+      pad.scale.set(b.size.width, 0.05, b.size.depth);
+      pad.position.set(b.position.x, 0.025, b.position.z);
+      pad.receiveShadow = true;
+      group.add(pad);
+      for (const [i, space] of (b.spaces ?? []).entries()) {
+        const bay = new THREE.Mesh(stripGeo, greyboxMaterials.wallTop);
+        bay.name = `bay.${i}`;
+        bay.scale.set(BAY_WIDTH, 0.06, BAY_LENGTH);
+        bay.position.set(space.x, 0.04, space.z);
+        bay.receiveShadow = true;
+        group.add(bay);
+        bays++;
+      }
+    } else if (b.type === 'plot') {
+      block(b, `plot.${b.id}`, PLOT_HEIGHT, greyboxMaterials.wall);
+      sign(b.id, b, PLOT_LABEL_HEIGHT);
+      plots++;
+    }
   }
   let slots = 0;
   const lineBoards = new Map<string, SignBoard>();
@@ -107,10 +164,8 @@ export function buildTownDecor(layout: TownLayout, buildings: ReadonlySet<string
     slots++;
   }
   // Factory buildings draw their own straight road to HQ; the rest (airfield, worker slot blocks,
-  // and factories linked to a nearer one) are drawn here. The gates, the lot and the plots are not
-  // drawn yet, so neither are their roads.
-  const undrawn = new Set(layout.buildings.filter((b) => UNDRAWN_TYPES.has(b.type)).map((b) => b.id));
-  const spokes = layout.roads.filter((r) => !undrawn.has(r.from) && !(buildings.has(r.from) && r.to === 'hq'));
+  // factories linked to a nearer one, the gates, the lot and the plots) are drawn here.
+  const spokes = layout.roads.filter((r) => !(buildings.has(r.from) && r.to === 'hq'));
   for (const r of spokes) {
     const length = Math.hypot(r.b.x - r.a.x, r.b.z - r.a.z);
     const strip = new THREE.Mesh(stripGeo, greyboxMaterials.road);
@@ -126,6 +181,9 @@ export function buildTownDecor(layout: TownLayout, buildings: ReadonlySet<string
     labels,
     roads: spokes.length,
     slots,
+    gates,
+    bays,
+    plots,
     setLine: (slotId, line) => lineBoards.get(slotId)?.set(0, lineSignState(line)),
     lineSigns: [...lineBoards.values()].map((l) => l.object),
     dispose() {

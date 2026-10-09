@@ -78,9 +78,9 @@ describe('commuterWants', () => {
     expect(followsRoads({ path: pathBetween(graph, 'yard:warehouse', 'yard:o/f0')! } as CommuterWant, graph)).toBe(true);
   });
 
-  it('links the check bays, the review office and the QA lab to HQ like factory spokes', () => {
+  it('links the check bays and the QA lab to HQ like factory spokes', () => {
     const { graph } = town(2);
-    for (const name of ['bays', 'office', 'qa-lab']) {
+    for (const name of ['bays', 'qa-lab']) {
       expect(pathBetween(graph, HQ_NODE, `yard:${name}`)).toEqual([HQ_NODE, `gate:${name}`, `yard:${name}`]);
     }
   });

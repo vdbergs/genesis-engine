@@ -73,7 +73,7 @@ describe('buildTownLayout', () => {
       expect(layout.buildings.find((b) => b.id === id)?.type, id).toBe('plot');
       expect(layout.roads.some((r) => r.from === id), id + ' has a road').toBe(true);
     }
-    expect(planTown(placeFactories(GREYBOX_IDS)).reviewOffice.halfWidth).toBeGreaterThan(0);
+    expect(layout.buildings.some((b) => b.id === 'review-office')).toBe(false);
   });
 
   it('lays factories on a fixed-width grid that does not depend on the line count', () => {

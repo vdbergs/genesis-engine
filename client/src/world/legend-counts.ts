@@ -47,7 +47,6 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'laya-desk': 1,
     'laya-desk.local': 1,
     'laya-desk.fallback': 1,
-    'review-office': 1,
     'qa-lab': 1,
     archive: 1,
     'recycling-yard': 1,

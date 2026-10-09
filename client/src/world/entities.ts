@@ -53,7 +53,7 @@ export const ENTITY_REGISTRY = {
     name: 'Recycling yard',
     meaning: 'South of HQ: a figure carries each rejected proposal here in a box; at 5 a dumpster truck empties the bin.',
   },
-  'review-office': { name: 'Review office', meaning: 'Where reviewers and critics work; a ticket\'s car stops here for review.' },
+
   'qa-lab': { name: 'QA lab', meaning: 'Where a tester checks a ticket on a screen; its car stops here while QA runs.' },
   archive: { name: 'Archive', meaning: 'Where old tickets are kept: a truck brings one box per archived ticket, and the sign counts them all.' },
   'marker.needs-you': { name: 'Needs-you marker', meaning: 'A pulsing halo: this factory is waiting on you.' },

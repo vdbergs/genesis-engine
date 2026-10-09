@@ -38,7 +38,7 @@ export function hasEdge(graph: RoadGraph, a: string, b: string): boolean {
  * HQ and a yard where it meets the factory's front. Every road is a spoke from HQ.
  */
 export function roadGraph(
-  plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan, 'airfield' | 'checkYard' | 'reviewOffice' | 'gates' | 'lot' | 'plots'>>,
+  plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan, 'airfield' | 'checkYard' | 'gates' | 'lot' | 'plots'>>,
 ): RoadGraph {
   const nodes = new Map<string, Vec2>([[HQ_NODE, { x: 0, z: 0 }]]);
   const edges = new Set<string>();
@@ -70,7 +70,6 @@ export function roadGraph(
   const plot = (id: string): Footprint | undefined => plan.plots?.find((p) => p.id === id)?.footprint;
   for (const [name, footprint] of [
     ['bays', plan.checkYard],
-    ['office', plan.reviewOffice],
     ['qa-lab', plot('qa-lab')],
     ['archive', plot('archive')],
     ['auditors-office', plot('auditors-office')],
