@@ -9,6 +9,8 @@
 import * as THREE from 'three';
 import type { Factory, Usage, WorldEvent } from '@world/types';
 import type { BoardData } from '../data/board-api';
+import type { StaffMember } from '../data/staff-api';
+import { lineStates, type LineState } from './line-stage';
 import type { VisitState } from './visits';
 import { commuterWants, CommuterTracker, roadGraph, type CommuterState } from './commuters';
 import { CommutersMesh } from './greybox/commuter';
@@ -44,6 +46,11 @@ export interface SelectDetail {
   factoryId: string | null;
 }
 
+/** Fired as `line` when a busy production line's sign is clicked. */
+export interface LineDetail {
+  issue: number;
+}
+
 /** A click that moved further than this (in px) was an orbit drag, not a pick. */
 const CLICK_SLOP = 5;
 
@@ -72,6 +79,10 @@ export class WorldManager extends EventTarget {
   private slots = new Map<string, number>();
   private placements: FactoryPlacement[] = [];
   private board: BoardData | null = null;
+  /** Staff sessions at work, for the line signs' Tests stage. */
+  private staffWorking: StaffMember[] = [];
+  /** What each worker slot's line holds, by slot id. */
+  private lineState = new Map<string, LineState>();
   private readonly highlighter: EntityHighlighter;
   private usage: Usage | null = null;
   private readonly commuters = new CommuterTracker(roadGraph({ roads: [] }));
@@ -163,6 +174,52 @@ export class WorldManager extends EventTarget {
       this.scene.add(asset.object);
     }
     this.hideReroutedRoads();
+    this.syncLines();
+  }
+
+  /** The staff sessions at work: a test run shows as the Tests stage on its line's sign. */
+  setStaff(working: readonly StaffMember[]): void {
+    this.staffWorking = [...working];
+    this.syncLines();
+  }
+
+  /** Redraw every line sign (a building's and each further slot block's) from the factories, board and staff. */
+  private syncLines(): void {
+    this.lineState = lineStates([...this.latest.values()], this.board, this.staffWorking);
+    for (const [id, asset] of this.factories) asset.mesh.setLine(this.lineState.get(id) ?? null);
+    for (const [id, line] of this.lineState) this.decor?.setLine(id, line);
+  }
+
+  /** The ticket on the line whose sign is under `ndc`, or null when no busy line's sign is there. */
+  lineAt(ndc: THREE.Vector2): number | null {
+    const signs = new Map<THREE.Object3D, string>();
+    for (const [id, asset] of this.factories) {
+      const sign = asset.mesh.lineSignObject;
+      if (sign) signs.set(sign, id);
+    }
+    for (const sign of this.decor?.lineSigns ?? []) signs.set(sign, sign.name.slice('line-sign.'.length));
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const [hit] = this.raycaster.intersectObjects([...signs.keys()], false);
+    if (!hit) return null;
+    const id = signs.get(hit.object) ?? '';
+    // A building's line sign shares its board with the room signs: only its own plate counts.
+    const building = this.factories.get(id);
+    if (building && !building.mesh.isLineSignHit(hit)) return null;
+    return this.lineState.get(id)?.issue ?? null;
+  }
+
+  /** Viewport pixel position of the sign of the line holding `issue`, for QA; null when none does. */
+  lineScreenPosition(issue: number): { x: number; y: number } | null {
+    const slot = [...this.lineState].find(([, l]) => l.issue === issue)?.[0];
+    if (!slot) return null;
+    let p = this.factories.get(slot)?.mesh.lineSignPosition() ?? null;
+    const block = this.decor?.lineSigns.find((s) => s.name === `line-sign.${slot}`);
+    if (!p && block) p = new THREE.Box3().setFromObject(block).getCenter(new THREE.Vector3());
+    if (!p) return null;
+    p.project(this.camera);
+    if (p.z > 1) return null;
+    const rect = this.dom.getBoundingClientRect();
+    return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
   }
 
   /** A factory the layout links to a nearer factory shows that road (town-decor), not a straight one to HQ. */
@@ -185,6 +242,7 @@ export class WorldManager extends EventTarget {
     }
     this.syncCommuters();
     this.refreshMarkers();
+    this.syncLines();
   }
 
   /** The factory whose worker holds `ticket`, or null if none does. */
@@ -441,6 +499,7 @@ export class WorldManager extends EventTarget {
     this.rerouted = new Set(layout.roads.filter((r) => r.to !== 'hq' && r.from !== 'airstrip').map((r) => r.from));
     this.decor = buildTownDecor(layout, new Set(this.latest.keys()));
     this.scene.add(this.decor.group);
+    for (const [id, line] of this.lineState) this.decor.setLine(id, line);
     this.hideReroutedRoads();
   }
 
@@ -579,7 +638,13 @@ export class WorldManager extends EventTarget {
       const down = this.downAt;
       this.downAt = null;
       if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > CLICK_SLOP) return;
-      this.select(this.factoryAt(this.toNdc(e)));
+      const ndc = this.toNdc(e);
+      const issue = this.lineAt(ndc);
+      if (issue !== null) {
+        this.dispatchEvent(new CustomEvent<LineDetail>('line', { detail: { issue } }));
+        return;
+      }
+      this.select(this.factoryAt(ndc));
     };
     const onMove = (e: PointerEvent): void => this.hover(this.factoryAt(this.toNdc(e)));
     const onLeave = (): void => this.hover(null);

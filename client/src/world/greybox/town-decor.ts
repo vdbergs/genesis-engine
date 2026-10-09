@@ -8,6 +8,9 @@ import * as THREE from 'three';
 import { parseWorkerSlotId, type TownLayout } from '@world/town-layout';
 import { ROAD_WIDTH } from '@world/road-consts';
 import { greyboxMaterials } from './palette';
+import { createSignBoard, type SignBoard } from './sign';
+import { lineSignState } from '../sign-state';
+import type { LineState } from '../line-stage';
 
 const LABEL_W = 256;
 const LABEL_H = 64;
@@ -51,6 +54,10 @@ export interface TownDecor {
   readonly labels: string[];
   readonly roads: number;
   readonly slots: number;
+  /** Show the ticket and stage the line in worker slot `slotId` is on; other ids are ignored. */
+  setLine(slotId: string, line: LineState | null): void;
+  /** The line signs of the worker slot blocks, named `line-sign.<slotId>`. */
+  readonly lineSigns: readonly THREE.Object3D[];
   dispose(): void;
 }
 
@@ -70,6 +77,7 @@ export function buildTownDecor(layout: TownLayout, buildings: ReadonlySet<string
     labels.push(text);
   }
   let slots = 0;
+  const lineBoards = new Map<string, SignBoard>();
   for (const b of layout.buildings) {
     if (b.type !== 'factory' || buildings.has(b.id)) continue;
     const { factoryId, agentId } = parseWorkerSlotId(b.id);
@@ -87,6 +95,12 @@ export function buildTownDecor(layout: TownLayout, buildings: ReadonlySet<string
     group.add(sprite);
     sprites.push(sprite);
     labels.push(text);
+    // The line sign on the block's front face.
+    const board = createSignBoard(`line-sign.${b.id}`, [new THREE.Vector3(b.position.x, 2, b.position.z + b.size.depth / 2 + 0.2)], 3);
+    (board.object.material as THREE.MeshBasicMaterial).side = THREE.DoubleSide;
+    board.set(0, lineSignState(null));
+    group.add(board.object);
+    lineBoards.set(b.id, board);
     slots++;
   }
   // Factory buildings draw their own straight road to HQ; the rest (airfield, worker slot blocks,
@@ -107,7 +121,10 @@ export function buildTownDecor(layout: TownLayout, buildings: ReadonlySet<string
     labels,
     roads: spokes.length,
     slots,
+    setLine: (slotId, line) => lineBoards.get(slotId)?.set(0, lineSignState(line)),
+    lineSigns: [...lineBoards.values()].map((l) => l.object),
     dispose() {
+      for (const l of lineBoards.values()) l.dispose();
       for (const s of sprites) {
         s.material.map?.dispose();
         s.material.dispose();

@@ -4,7 +4,8 @@ import { formatTokens } from './format';
 import { makeModal } from './modal';
 
 export interface StaffPanel {
-  open(): void;
+  /** Open the list; with a ticket, focus its card once it is listed. */
+  open(issue?: number): void;
   close(): void;
   isOpen(): boolean;
   /** Re-read the staff list now (e.g. on a live event); does nothing while it is closed. */
@@ -159,6 +160,8 @@ export function mountStaffPanel(root: HTMLElement, api: StaffApi, options: Staff
   let lastLoad = 0;
   let loading = false;
   let recentOpen = false;
+  /** The ticket whose card the next draw focuses (a click on its line), or null. */
+  let wantedIssue: number | null = null;
 
   const statsText = (m: StaffMember): string =>
     [m.turns > 0 ? `${m.turns} turn${m.turns === 1 ? '' : 's'}` : '', `${formatTokens(m.tokens.input + m.tokens.output)} tokens`].filter(Boolean).join(' · ');
@@ -171,6 +174,7 @@ export function mountStaffPanel(root: HTMLElement, api: StaffApi, options: Staff
     const btn = el('button', { cls: 'ge-staff-card', testid: `staff-card-${m.id}` });
     btn.dataset.id = m.id;
     btn.dataset.role = m.role;
+    btn.dataset.issue = String(m.issue);
     const top = el('span', { cls: 'ge-staff-card-top' });
     top.append(el('span', { cls: 'ge-staff-role', testid: 'staff-role', text: roleName(m.role) }));
     top.append(el('span', { cls: 'ge-staff-model', testid: 'staff-model', text: m.model }));
@@ -234,6 +238,15 @@ export function mountStaffPanel(root: HTMLElement, api: StaffApi, options: Staff
     scroll.append(workingSection, recentSection);
     scroll.scrollTop = top;
     if (focusId) [...scroll.querySelectorAll<HTMLElement>('[data-id]')].find((n) => n.dataset.id === focusId)?.focus();
+    // Opened on a ticket (a click on its line): bring its card into view, once.
+    if (wantedIssue !== null) {
+      const card = [...scroll.querySelectorAll<HTMLElement>('.ge-staff-card')].find((n) => n.dataset.issue === String(wantedIssue));
+      if (card) {
+        wantedIssue = null;
+        card.focus();
+        card.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
   };
 
   /** Times on task tick every second without a redraw, so nothing loses focus. */
@@ -440,7 +453,8 @@ export function mountStaffPanel(root: HTMLElement, api: StaffApi, options: Staff
   }
 
   // ---- open / close ----
-  function open(): void {
+  function open(issue?: number): void {
+    wantedIssue = issue ?? null;
     modal.open();
     void load();
     if (!timer) {

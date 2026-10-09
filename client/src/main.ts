@@ -32,7 +32,7 @@ import {
 } from './render/quality';
 import { createTestScene, disposeTestScene } from './render/test-scene';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
-import { WorldManager } from './world/manager';
+import { WorldManager, type LineDetail } from './world/manager';
 import { warehouseCrateIds } from './world/flights';
 import { parseStyle } from './world/assets';
 import { greyboxMaterials } from './world/greybox/palette';
@@ -53,6 +53,8 @@ export interface GenesisStats {
   setQuality(quality: Quality): void;
   /** Viewport pixel position of a factory building, for QA to click on. */
   factoryScreen(id: string): { x: number; y: number } | null;
+  /** Viewport position of the sign of the line working on `issue`, for QA. */
+  lineScreen(issue: number): { x: number; y: number } | null;
   /** Current world store state, for QA. */
   readonly world: WorldState;
   /** Rescue and crew visitors on their way to, at or back from a zone, for QA. */
@@ -312,6 +314,26 @@ syncFactories();
 syncUsage();
 syncProxy();
 syncBoard();
+// The staff at work tell a line it is running tests; re-read alongside the board.
+const syncStaff = (): void => {
+  worldData.staff.view().then(
+    (view) => worldManager.setStaff(view.working),
+    () => {},
+  );
+};
+unsubscribeWorld.push(worldData.store.subscribe('hq', syncStaff));
+const staffTimer = setInterval(syncStaff, 5000);
+let worldStaffNudge: ReturnType<typeof setTimeout> | null = null;
+unsubscribeWorld.push(
+  worldData.store.subscribe('events', () => {
+    if (worldStaffNudge) return;
+    worldStaffNudge = setTimeout(() => {
+      worldStaffNudge = null;
+      syncStaff();
+    }, 300);
+  }),
+);
+syncStaff();
 
 const genesis: GenesisStats = {
   frames: 0,
@@ -327,6 +349,7 @@ const genesis: GenesisStats = {
     applyQuality();
   },
   factoryScreen: (id) => worldManager.screenPosition(id),
+  lineScreen: (issue) => worldManager.lineScreenPosition(issue),
   get world() {
     return worldData.store.getState();
   },
@@ -397,6 +420,7 @@ import.meta.hot?.dispose(() => {
   document.removeEventListener('visibilitychange', onVisibility);
   unsubscribeWorld.forEach((off) => off());
   clearInterval(boardTimer);
+  clearInterval(staffTimer);
   if (worldBoardNudge) clearTimeout(worldBoardNudge);
   worldData.stop();
   window.removeEventListener('resize', resize);
@@ -498,6 +522,8 @@ const onSelect = (e: Event): void => {
   else factoryPanel.close();
 };
 worldManager.addEventListener('select', onSelect);
+// A click on a busy line's sign opens the Staff board on that ticket.
+worldManager.addEventListener('line', (e) => staffPanel.open((e as CustomEvent<LineDetail>).detail.issue));
 canvas.tabIndex = 0;
 canvas.setAttribute(
   'aria-label',

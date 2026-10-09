@@ -5,7 +5,7 @@ import type { Factory } from '@world/types';
 import { buildFactory, type FactoryAsset } from '../assets';
 import { withDemoFactories } from '../demo';
 import { GREY } from './palette';
-import { activeRooms, floorColor, ROOM_NAMES, roomOrigin, ROOMS, visitPoints } from './factory';
+import { activeRooms, createFactoryShell, floorColor, ROOM_NAMES, roomOrigin, ROOMS, visitPoints } from './factory';
 
 function fakeCanvas(): HTMLCanvasElement {
   const ctx = new Proxy({}, { get: () => () => ({ width: 0 }), set: () => true });
@@ -260,6 +260,17 @@ describe('greybox factory', () => {
     const calls = assets.reduce((sum, a, i) => sum + drawCalls(a.object, figures(a, town[i]!)), 0);
     expect(calls).toBeLessThanOrEqual(160);
     for (const asset of assets) asset.dispose();
+  });
+
+  it('redraws the line sign as its ticket moves, on the room signs board', () => {
+    const shell = createFactoryShell(busy);
+    expect(shell.lineSign()).toMatchObject({ kind: 'idle', text: 'Idle' });
+    shell.setLine({ issue: 248, stage: 'Building' });
+    expect(shell.lineSign()).toMatchObject({ kind: 'working', text: '#248 Building' });
+    shell.setLine({ issue: 248, stage: 'Tests' });
+    expect(shell.lineSign()?.text).toBe('#248 Tests');
+    expect(shell.lineSignObject.name).toBe('factory.signs');
+    shell.dispose();
   });
 
   it('disposes the geometry it built', () => {

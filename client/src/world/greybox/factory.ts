@@ -9,7 +9,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Agent, Factory } from '@world/types';
 import { roadStartZ } from '../roads';
 import type { Vec2 } from '../visuals';
-import { roomSignState, type SignState } from '../sign-state';
+import { lineSignState, roomSignState, type SignState } from '../sign-state';
+import type { LineState } from '../line-stage';
 import { GREY, greyboxMaterials as M } from './palette';
 import { createSignBoard } from './sign';
 
@@ -260,6 +261,15 @@ export interface FactoryShell {
   sign(name: RoomName): SignState | null;
   /** Follow the factory: room floors, signs, and the roller door. */
   setFactory(factory: Factory): void;
+  /** The sign board the production line's sign is drawn on (shared with the room signs). */
+  readonly lineSignObject: THREE.Object3D;
+  /** Whether a raycast hit on `lineSignObject` lands on the line's sign rather than a room's. */
+  isLineSignHit(hit: THREE.Intersection): boolean;
+  /** The world position of the line's sign. */
+  lineSignPosition(): THREE.Vector3;
+  lineSign(): SignState | null;
+  /** Show the ticket and stage this factory's line is on, or Idle for null. */
+  setLine(line: LineState | null): void;
   dispose(): void;
 }
 
@@ -319,7 +329,11 @@ export function createFactoryShell(factory: Factory): FactoryShell {
     rooms[name].add(slot);
     return rooms[name].position.clone().add(slot.position);
   });
-  const signs = createSignBoard('factory.signs', spots);
+  // The line sign (the ticket and stage this factory's line is on, over the front door) is a sixth
+  // plate on the same board, so it costs no extra draw call.
+  const signs = createSignBoard('factory.signs', [...spots, new THREE.Vector3(0, 4.2, Z1 + 0.3)]);
+  const LINE_SIGN = spots.length;
+  signs.set(LINE_SIGN, lineSignState(null));
 
   const chimney = part('factory.chimney', chimneyGeo, M.furniture);
   chimney.position.set(7, 0, -3.2);
@@ -357,6 +371,11 @@ export function createFactoryShell(factory: Factory): FactoryShell {
     room: (name) => rooms[name],
     sign: (name) => signs.state(ROOM_NAMES.indexOf(name)),
     setFactory,
+    lineSignObject: signs.object,
+    isLineSignHit: (hit) => hit.object === signs.object && Math.floor((hit.faceIndex ?? -1) / 2) === LINE_SIGN,
+    lineSignPosition: () => signs.object.localToWorld(new THREE.Vector3(0, 4.2, Z1 + 0.3)),
+    lineSign: () => signs.state(LINE_SIGN),
+    setLine: (l) => signs.set(LINE_SIGN, lineSignState(l)),
     // The floors are ours; the rest is shared module-wide, materials are the shared palette.
     dispose: () => {
       floorGeo.dispose();

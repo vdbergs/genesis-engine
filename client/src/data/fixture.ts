@@ -56,6 +56,9 @@ const senior = agent('senior-1', 'rescue-senior');
 const chief = agent('chief-1', 'rescue-chief');
 /** A compacting worker brings the zone's own crew in to tidy the clutter. */
 const compacting = agent('worker-1', 'worker', { activity: 'compacting' });
+/** The greybox line's worker holds a ticket the fixture Staff board has a card for (#233, in progress). */
+const greyboxWorker = agent('worker-1', 'worker', { currentIssue: 233 });
+const greyboxCompacting = agent('worker-1', 'worker', { activity: 'compacting', currentIssue: 233 });
 
 /**
  * HQ plus four factories in different states: active (with the zone's agents), quiet,
@@ -105,14 +108,14 @@ const FIXTURES: Record<FixtureName, Fixture> = {
   // The greybox review scene: the senior engineer walks out, the chief arrives by
   // go-kart and the crew tidies, all at the active factory.
   greybox: {
-    snapshot: greyboxSnapshot(worker),
+    snapshot: greyboxSnapshot(greyboxWorker),
     loopMs: 60_000,
     script: [
-      { at: 1000, snapshot: greyboxSnapshot(worker, senior) },
-      { at: 3000, snapshot: greyboxSnapshot(worker, senior, chief) },
-      { at: 8000, snapshot: greyboxSnapshot(compacting, senior, chief) },
-      { at: 22_000, snapshot: greyboxSnapshot(worker, chief) },
-      { at: 30_000, snapshot: greyboxSnapshot(worker) },
+      { at: 1000, snapshot: greyboxSnapshot(greyboxWorker, senior) },
+      { at: 3000, snapshot: greyboxSnapshot(greyboxWorker, senior, chief) },
+      { at: 8000, snapshot: greyboxSnapshot(greyboxCompacting, senior, chief) },
+      { at: 22_000, snapshot: greyboxSnapshot(greyboxWorker, chief) },
+      { at: 30_000, snapshot: greyboxSnapshot(greyboxWorker) },
     ],
   },
   quiet: {

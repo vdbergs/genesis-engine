@@ -5,6 +5,7 @@
 
 import type { Agent, Factory } from '@world/types';
 import type { RoomName } from './greybox/factory';
+import type { LineState } from './line-stage';
 import { GE } from './palette';
 
 export type SignKind = 'idle' | 'working' | 'needs-you' | 'closed';
@@ -62,6 +63,11 @@ export function roomSignState(
   }
   const doing = agents.find((a) => a.activity === ROOM_ACTIVITY[room]);
   return doing ? sign('working', withIssue(doing)) : sign('idle');
+}
+
+/** A production line's sign: "#248 Building" while it holds a ticket, a dimmed "Idle" otherwise. */
+export function lineSignState(line: LineState | null): SignState {
+  return line?.issue != null && line.stage ? sign('working', `#${line.issue} ${line.stage}`) : sign('idle');
 }
 
 /** What the HQ sign says: needs-you when any item waits on the owner, else working or idle. */

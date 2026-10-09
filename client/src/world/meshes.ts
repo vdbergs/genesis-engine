@@ -27,6 +27,7 @@ import {
 import { RoadMesh, roadLength, visitRoute } from './roads';
 import { VisitTracker, isVisitor, makeRoute, type Route, type VisitState } from './visits';
 import { VisitorsMesh } from './visitors';
+import type { LineState } from './line-stage';
 import type { FigureStyle } from './figures';
 
 /** Makes the canvases nameplates are drawn on; injectable so tests can run without a DOM. */
@@ -443,6 +444,26 @@ export class FactoryMesh {
     }
 
     this.setFactory(factory);
+  }
+
+  /** Show the ticket and stage this building's line is on (greybox only). */
+  setLine(line: LineState | null): void {
+    this.shell?.setLine(line);
+  }
+
+  /** The board the line sign is drawn on, or null without a greybox shell. */
+  get lineSignObject(): THREE.Object3D | null {
+    return this.shell?.lineSignObject ?? null;
+  }
+
+  /** Whether a raycast hit lands on this building's line sign. */
+  isLineSignHit(hit: THREE.Intersection): boolean {
+    return this.shell?.isLineSignHit(hit) ?? false;
+  }
+
+  /** The world position of the line sign, or null without a greybox shell. */
+  lineSignPosition(): THREE.Vector3 | null {
+    return this.shell?.lineSignPosition() ?? null;
   }
 
   /** Lay the road to HQ for a building `distance` away from it. */
