@@ -231,8 +231,14 @@ export interface CeoConfig {
   plan_minutes?: number;
   /** Pending proposals cap; planning pauses when reached (default 8). */
   max_pending?: number;
-  /** When true, approved proposals are filed immediately, not held for review (default false). */
-  auto_approve?: boolean;
+  /**
+   * False (default): every proposal waits for the owner. A list of categories (tests, docs,
+   * greybox, small-fix, other): proposals in one of them that the dispatcher's risk rules
+   * do not flag are filed to the backlog at once.
+   */
+  auto_approve?: false | string[];
+  /** The most proposals filed automatically per local day (default 10). */
+  auto_approve_max_per_day?: number;
 }
 
 /** When the Chief Engineer wakes and how much Claude usage it may spend per day. */

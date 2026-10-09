@@ -59,6 +59,8 @@ function firstRungModel(escalation: EscalationConfig): string | undefined {
 export interface SnapshotDeps {
   /** Pending CEO proposals (status `proposed`). */
   proposals?: ProposalSummary[];
+  /** Proposals filed automatically today. */
+  autoFiled?: ProposalSummary[];
   /** Factory open/closed state. */
   factoryStore: FactoryStoreState;
   /** Issues the senior rescue worker has taken over, per factory id (replay only; GitHub labels don't say). */
@@ -235,6 +237,16 @@ export function mapEventToWorldEvent(event: Event): WorldEvent | null {
       }
       return null;
 
+    case 'ceo_auto_approved':
+      return {
+        kind: 'summary',
+        factory: event.factory,
+        agentId: 'ceo',
+        issue: event.issue,
+        text: `CEO filed #${event.issue} automatically (${event.category}): ${event.title}`,
+        timestamp: event.timestamp,
+      };
+
     case 'factory_open_close':
       return event.event === 'open'
         ? { kind: 'factory_opened', factory: event.factory, timestamp: event.timestamp }
@@ -402,6 +414,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
     },
     factories,
     proposals: deps.proposals ?? [],
+    ...(deps.autoFiled ? { autoFiled: deps.autoFiled } : {}),
     events,
   };
 }

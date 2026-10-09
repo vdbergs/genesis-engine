@@ -433,7 +433,7 @@ const sink: CommandSink = {
   },
 };
 const factoryPanel = mountFactoryPanel(hudRoot, worldData.store, sink, canvas);
-const proposalsPanel = mountProposalsPanel(hudRoot, worldData.store, sink);
+const proposalsPanel = mountProposalsPanel(hudRoot, worldData.store, sink, worldData.board);
 const ceoChatPanel = mountCeoChatPanel(hudRoot, worldData.ceoChat);
 // The local board: tickets by column, the warehouse and the next flight.
 const boardPanel = mountBoardPanel(hudRoot, worldData.board);

@@ -333,6 +333,28 @@ describe('GenesisServer', () => {
       expect(issue.labels).toContain('ceo:proposed');
     });
 
+    it('the snapshot lists only the proposals filed automatically today', async () => {
+      const proposalStore = new ProposalStore({ stateDir: tempDir });
+      const base = { why: 'W', build: ['a'], acceptance: ['t'], ownerChecks: [], dependsOn: [], labels: [] };
+      const [today, yesterday, waiting] = proposalStore.add([
+        { ...base, title: 'Add parser tests' },
+        { ...base, title: 'Old docs' },
+        { ...base, title: 'Waits for owner' },
+      ]);
+      proposalStore.setStatus(today.id, 'filed', 7);
+      proposalStore.markAutoApproved(today.id, Date.now());
+      proposalStore.setStatus(yesterday.id, 'filed', 8);
+      proposalStore.markAutoApproved(yesterday.id, Date.now() - 2 * 24 * 3_600_000);
+      server = new GenesisServer(config, { ...deps, github: new FakeGitHub(), proposalStore });
+      await server.start();
+      const snap = await (await fetch(`http://127.0.0.1:${port}/api/snapshot`)).json() as {
+        proposals: Array<{ id: string }>;
+        autoFiled: Array<{ id: string; issue: number }>;
+      };
+      expect(snap.autoFiled).toEqual([expect.objectContaining({ id: today.id, title: 'Add parser tests', issue: 7 })]);
+      expect(snap.proposals.map((p) => p.id)).toEqual([waiting.id]);
+    });
+
     it('returns an error result, not a 500, for an unknown id', async () => {
       server = new GenesisServer(config, { ...deps, github: new FakeGitHub(), proposalStore: new ProposalStore({ stateDir: tempDir }) });
       await server.start();

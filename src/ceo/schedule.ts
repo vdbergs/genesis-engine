@@ -11,15 +11,24 @@ import type { Notifier } from '../notify/index.js';
 import type { GenesisConfig } from '../config/types.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { GitHubClient } from '../github/types.js';
+import type { Event } from '../events/types.js';
+import { RuleClassifier, type IssueClassifier } from '../dispatcher/classify.js';
 import {
   ceoConfig,
   planProposals,
   approveProposal,
   shouldPlanNow,
+  isAutoApprovable,
+  startOfLocalDay,
+  DEFAULT_CEO_CONFIG,
   type QueueInfo,
   type PlanContext,
   type ProposalStore,
+  type StoredProposal,
 } from './index.js';
+
+/** The label an automatically filed ticket carries. */
+export const AUTO_APPROVED_LABEL = 'ceo:auto-approved';
 
 export interface CeoScheduleOptions {
   /** Reads the queue state and plan context. */
@@ -48,6 +57,10 @@ export interface CeoScheduleOptions {
   now?: () => number;
   /** True while Genesis drains for a restart: no new planning starts. */
   isDraining?: () => boolean;
+  /** Where the "filed automatically" notice goes, for the event feed. */
+  events?: { record(event: Event): void };
+  /** Decides what counts as risky; default is the dispatcher's rules from config. */
+  classifier?: IssueClassifier;
 }
 
 export interface CeoSchedule {
@@ -71,7 +84,14 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
     log = console.log,
     now = Date.now,
     isDraining,
+    events,
+    factoryId,
   } = options;
+
+  // The dispatcher's risk keywords and labels decide what is too risky to file unasked.
+  const classifier =
+    options.classifier ??
+    new RuleClassifier(config.dispatcher.rules ?? { risk_keywords: [], risk_labels: [], small_keywords: [] });
 
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<void> = Promise.resolve();
@@ -122,22 +142,62 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
     const stored = store.add(proposals);
     log(`CEO: planned, got ${stored.length} proposal${stored.length !== 1 ? 's' : ''}`);
 
+    const waiting: StoredProposal[] = [];
     if (config_ceo.auto_approve) {
+      const cap = config_ceo.auto_approve_max_per_day ?? DEFAULT_CEO_CONFIG.auto_approve_max_per_day!;
+      const dayStart = startOfLocalDay(now());
+      let filedToday = store.autoFiledSince(dayStart).length;
+      let capLogged = false;
       for (const proposal of stored) {
+        if (!isAutoApprovable(proposal.proposal, config_ceo, classifier)) {
+          waiting.push(proposal);
+          continue;
+        }
+        if (filedToday >= cap) {
+          if (!capLogged) log(`CEO: auto-approve cap reached (${cap} today), the rest wait for the owner`);
+          capLogged = true;
+          waiting.push(proposal);
+          continue;
+        }
         try {
           const filed = await approveProposal(store, github, proposal.id);
-          log(`CEO: auto-approved #${filed?.issue ?? '?'}`);
+          if (filed?.issue === undefined) {
+            waiting.push(proposal);
+            continue;
+          }
+          filedToday++;
+          // Mark it first, so the daily cap counts it even if the label fails.
+          store.markAutoApproved(proposal.id, now());
+          try {
+            await github.addLabels(filed.issue, [AUTO_APPROVED_LABEL]);
+          } catch (error) {
+            log(`CEO: could not label #${filed.issue} ${AUTO_APPROVED_LABEL}: ${message(error)}`);
+          }
+          log(`CEO: auto-approved #${filed.issue} (${proposal.proposal.category ?? 'other'}):${proposal.proposal.title}`);
+          events?.record({
+            kind: 'ceo_auto_approved',
+            factory: factoryId,
+            issue: filed.issue,
+            title: proposal.proposal.title,
+            category: proposal.proposal.category ?? 'other',
+            timestamp: now(),
+          });
         } catch (error) {
           log(`CEO: auto-approve failed for "${proposal.proposal.title}": ${message(error)}`);
+          waiting.push(proposal);
         }
       }
+    } else {
+      waiting.push(...stored);
     }
 
+    // The owner is told only about the proposals that still wait for them.
+    if (waiting.length === 0) return;
     try {
       await notifier.send({
         type: 'ceo_proposals',
-        count: stored.length,
-        titles: stored.map((p) => p.proposal.title),
+        count: waiting.length,
+        titles: waiting.map((p) => p.proposal.title),
       });
     } catch (error) {
       log(`CEO: notify failed: ${message(error)}`);

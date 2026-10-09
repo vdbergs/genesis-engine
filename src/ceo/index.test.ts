@@ -14,9 +14,13 @@ import {
   shouldPlanNow,
   similarTitles,
   validateProposals,
+  isAutoApprovable,
   type PlanContext,
+  type Proposal,
   type QueueInfo,
 } from './index.js';
+import { RuleClassifier } from '../dispatcher/classify.js';
+import type { CeoConfig } from '../config/types.js';
 import { createCeoSchedule } from './schedule.js';
 import { GreyboxSignoffStore } from '../greybox/index.js';
 
@@ -532,7 +536,7 @@ describe('CeoSchedule', () => {
     const logs: string[] = [];
     const queue: QueueInfo = { availableCount: 1, pendingProposalCount: 0 };
     const state = { queue, context };
-    const config = testConfig({ ceo: { ...testConfig().ceo!, auto_approve: true } });
+    const config = testConfig({ ceo: { ...testConfig().ceo!, auto_approve: ['other'] } });
     const provider = new FakeProvider([createFakeResponse({ text: JSON.stringify([good]) })]);
     const notifier = { send: vi.fn() };
 
@@ -625,7 +629,7 @@ describe('CeoSchedule', () => {
       createFakeResponse({ text: JSON.stringify([good]) }),
       createFakeResponse({ text: JSON.stringify([{ ...good, title: 'Second' }]) }),
     ]);
-    const config = testConfig({ ceo: { ...testConfig().ceo!, auto_approve: true } });
+    const config = testConfig({ ceo: { ...testConfig().ceo!, auto_approve: ['other'] } });
     const parts = base();
     const schedule = createCeoSchedule({
       ...parts,
@@ -678,5 +682,42 @@ describe('buildPrompt factory health', () => {
   it('leaves it out when there is no history', () => {
     expect(buildPrompt({ ...context, factoryHealth: [] }, 3)).not.toContain('Factory health');
     expect(buildPrompt(context, 3)).not.toContain('Factory health');
+  });
+});
+
+describe('proposal categories', () => {
+  const classifier = new RuleClassifier({ risk_keywords: ['auth', 'migration'], risk_labels: ['risk:data'], small_keywords: [] });
+  const cfg = (auto_approve: false | string[]): CeoConfig => ({ max_proposals: 5, auto_approve });
+  const proposal = (category: Proposal['category'], extra: Partial<Proposal> = {}): Proposal => ({
+    ...good,
+    category,
+    ...extra,
+  });
+
+  it('keeps a valid category, normalised, and defaults an unknown or missing one to other', () => {
+    const text = JSON.stringify([
+      { ...good, title: 'One', category: ' Tests ' },
+      { ...good, title: 'Two', category: 'whatever' },
+      { ...good, title: 'Three' },
+    ]);
+    expect(validateProposals(text, [], 5).map((p) => p.category)).toEqual(['tests', 'other', 'other']);
+  });
+
+  it('asks for a category in the prompt', () => {
+    const prompt = buildPrompt({ roadmap: '', openIssueTitles: [], mergedPrTitles: [], needsYou: [] }, 3);
+    expect(prompt).toContain('category');
+    expect(prompt).toContain('small-fix');
+  });
+
+  it('is auto-approvable only for a listed category', () => {
+    expect(isAutoApprovable(proposal('tests'), cfg(['tests', 'docs']), classifier)).toBe(true);
+    expect(isAutoApprovable(proposal('greybox'), cfg(['tests', 'docs']), classifier)).toBe(false);
+    expect(isAutoApprovable(proposal('tests'), cfg(false), classifier)).toBe(false);
+  });
+
+  it('is never auto-approvable when the dispatcher calls it risky', () => {
+    expect(isAutoApprovable(proposal('tests', { title: 'Test the auth flow' }), cfg(['tests']), classifier)).toBe(false);
+    expect(isAutoApprovable(proposal('docs', { why: 'Explain the migration' }), cfg(['docs']), classifier)).toBe(false);
+    expect(isAutoApprovable(proposal('docs', { labels: ['risk:data'] }), cfg(['docs']), classifier)).toBe(false);
   });
 });

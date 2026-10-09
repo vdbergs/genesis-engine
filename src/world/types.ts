@@ -119,6 +119,8 @@ export interface ProposalSummary {
   build: string[];
   /** Acceptance bullets. */
   acceptance: string[];
+  /** The ticket number, for a proposal filed automatically. */
+  issue?: number;
 }
 
 /** Current usage metrics and alerts. */
@@ -218,6 +220,8 @@ export interface WorldSnapshot {
   factories: Factory[];
   /** Pending proposals waiting for CEO approval. */
   proposals?: ProposalSummary[];
+  /** Proposals the CEO filed automatically today (`ceo.auto_approve`); the owner can still reject the ticket. */
+  autoFiled?: ProposalSummary[];
   /** Issue titles by issue number, so the view can say what an issue is about. */
   issueTitles?: Record<string, string>;
   /** Recent events (newest first). */

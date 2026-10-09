@@ -139,6 +139,21 @@ describe('loadConfig', () => {
     expect(() => loadConfig(bad)).toThrowError(/local\.laya\.roles\.routing/);
   });
 
+  it('ceo.auto_approve is false or a list of categories, with a positive daily cap', () => {
+    const ceoOf = (ceo: Record<string, unknown>): string =>
+      writeVariant((cfg) => {
+        const c = cfg as unknown as { ceo: Record<string, unknown> };
+        c.ceo = { ...c.ceo, ...ceo };
+      });
+    expect(loadConfig(ceoOf({ auto_approve: false })).ceo?.auto_approve).toBe(false);
+    const listed = loadConfig(ceoOf({ auto_approve: ['tests', 'docs'], auto_approve_max_per_day: 3 }));
+    expect(listed.ceo?.auto_approve).toEqual(['tests', 'docs']);
+    expect(listed.ceo?.auto_approve_max_per_day).toBe(3);
+    expect(() => loadConfig(ceoOf({ auto_approve: true }))).toThrowError(/ceo\.auto_approve must be false or a list/);
+    expect(() => loadConfig(ceoOf({ auto_approve: ['features'] }))).toThrowError(/ceo\.auto_approve/);
+    expect(() => loadConfig(ceoOf({ auto_approve_max_per_day: 0 }))).toThrowError(/ceo\.auto_approve_max_per_day/);
+  });
+
   it('Laya triage mode defaults to shadow, loads live, and rejects a bad mode or limit', () => {
     expect(loadConfig(DEFAULT_PATH).local.laya).toMatchObject({
       triage_mode: 'shadow',

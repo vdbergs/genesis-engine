@@ -40,7 +40,7 @@ import { fetchHeadroomDay, withHeadroomDay, type HeadroomDay } from '../savings/
 import { StaffLog, type StaffView } from '../staff/index.js';
 import { unknownReading, type UsageReading } from '../usage/readings.js';
 import { answerChat, MAX_CHAT_MESSAGE_LENGTH, type ChatContext } from '../ceo/chat.js';
-import type { PlanContext } from '../ceo/index.js';
+import { startOfLocalDay, type PlanContext } from '../ceo/index.js';
 import { localStamp } from '../notify/formatter.js';
 import { factoryHealthLines } from '../ceo/factory-stats.js';
 import { GitHubNotFoundError, GitHubValidationError } from '../github/types.js';
@@ -394,6 +394,9 @@ export class GenesisServer {
       proposals: (this.deps.proposalStore?.list() ?? [])
         .filter((p) => p.status === 'proposed')
         .map((p) => ({ id: p.id, title: p.proposal.title, why: p.proposal.why, buildCount: p.proposal.build.length, build: p.proposal.build, acceptance: p.proposal.acceptance })),
+      autoFiled: (this.deps.proposalStore?.autoFiledSince(startOfLocalDay(Date.now())) ?? [])
+        .filter((p) => p.issue !== undefined)
+        .map((p) => ({ id: p.id, title: p.proposal.title, why: p.proposal.why, buildCount: p.proposal.build.length, build: p.proposal.build, acceptance: p.proposal.acceptance, issue: p.issue })),
       factoryStore: this.deps.factoryStore.getState(),
       usageLimits: this.deps.usageState,
       raiseOptions: this.deps.config.usage.raise_options,

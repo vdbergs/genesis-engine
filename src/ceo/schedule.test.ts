@@ -67,3 +67,87 @@ describe('CeoSchedule while draining', () => {
     expect(store.list()).toHaveLength(1);
   });
 });
+
+describe('CeoSchedule auto-approve', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'ceo-auto-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const rules = { risk_keywords: ['auth', 'migration'], risk_labels: [], small_keywords: [] };
+  const queue: QueueInfo = { availableCount: 0, pendingProposalCount: 0 };
+
+  function setup(
+    proposals: Array<Record<string, unknown>>,
+    ceo: Record<string, unknown>,
+    clock: { t: number } = { t: new Date(2026, 9, 9, 12).getTime() },
+  ) {
+    const store = new ProposalStore({ stateDir: dir });
+    const github = new FakeGitHub();
+    const logs: string[] = [];
+    const recorded: unknown[] = [];
+    const notifier = { send: vi.fn() };
+    const config = testConfig({
+      ceo: { ...testConfig().ceo!, ...ceo } as never,
+      dispatcher: { ...testConfig().dispatcher, rules },
+    });
+    const schedule = createCeoSchedule({
+      getState: async () => ({ queue, context }),
+      provider: new FakeProvider([createFakeResponse({ text: JSON.stringify(proposals) })]),
+      config,
+      github,
+      store,
+      notifier,
+      factoryId: 'test',
+      isPaused: () => false,
+      log: (line) => logs.push(line),
+      now: () => clock.t,
+      events: { record: (e) => recorded.push(e) },
+    });
+    return { store, github, logs, recorded, notifier, schedule, clock };
+  }
+
+  it('files a listed, non-risky category with the label and an event, and tells the owner nothing', async () => {
+    const t = setup([{ ...proposal, category: 'tests' }], { auto_approve: ['tests', 'docs'] });
+    await t.schedule.wake();
+    const [stored] = t.store.list();
+    expect(stored).toMatchObject({ status: 'filed', autoApproved: true });
+    const issues = await t.github.listOpenIssues();
+    expect(issues[0].labels).toContain('ceo:auto-approved');
+    expect(t.recorded).toEqual([expect.objectContaining({ kind: 'ceo_auto_approved', issue: stored.issue, category: 'tests' })]);
+    expect(t.notifier.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unlisted category and a risky proposal for the owner', async () => {
+    const t = setup(
+      [
+        { ...proposal, title: 'Add a status page', category: 'other' },
+        { ...proposal, title: 'Tests for the auth module', category: 'tests' },
+      ],
+      { auto_approve: ['tests'] },
+    );
+    await t.schedule.wake();
+    expect(t.store.list().map((p) => p.status)).toEqual(['proposed', 'proposed']);
+    expect(t.store.list().some((p) => p.autoApproved)).toBe(false);
+    expect(t.notifier.send).toHaveBeenCalledWith(expect.objectContaining({ count: 2 }));
+  });
+
+  it('keeps everything for the owner when auto_approve is false', async () => {
+    const t = setup([{ ...proposal, category: 'tests' }], { auto_approve: false });
+    await t.schedule.wake();
+    expect(t.store.list()[0].status).toBe('proposed');
+  });
+
+  it('holds the daily cap, and the count starts over the next day', async () => {
+    const proposals = [1, 2, 3].map((n) => ({ ...proposal, title: `Unique topic number ${n} xq${n}`, category: 'docs' }));
+    const t = setup(proposals, { auto_approve: ['docs'], auto_approve_max_per_day: 2, plan_minutes: 1 });
+    await t.schedule.wake();
+    expect(t.store.list().map((p) => p.status)).toEqual(['filed', 'filed', 'proposed']);
+    expect(t.logs).toContainEqual(expect.stringContaining('cap reached'));
+    expect(t.notifier.send).toHaveBeenCalledWith(expect.objectContaining({ count: 1 }));
+    const today = new Date(t.clock.t).setHours(0, 0, 0, 0);
+    expect(t.store.autoFiledSince(today)).toHaveLength(2);
+    expect(t.store.autoFiledSince(today + 24 * 3_600_000)).toHaveLength(0);
+  });
+});

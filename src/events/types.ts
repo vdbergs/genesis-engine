@@ -228,6 +228,16 @@ export interface CiRedEvent {
   timestamp: number;
 }
 
+/** The CEO filed a proposal without the owner (`ceo.auto_approve`); the owner can still reject the ticket. */
+export interface CeoAutoApprovedEvent {
+  kind: 'ceo_auto_approved';
+  factory: string;
+  issue: number;
+  title: string;
+  category: string;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -247,4 +257,5 @@ export type Event =
   | DispatchDecisionEvent
   | LayaDecisionEvent
   | LayaFallbackEvent
-  | CiRedEvent;
+  | CiRedEvent
+  | CeoAutoApprovedEvent;

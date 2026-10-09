@@ -398,6 +398,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
       isPaused: isClaudePaused,
       log: console.log,
       isDraining: draining,
+      events: eventLog,
     });
   }
 

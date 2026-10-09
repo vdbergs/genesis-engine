@@ -6,6 +6,7 @@ import type { CommandSink } from './controls';
 import { mountHqPanel } from './hq-panel';
 import { mountProposalsPanel } from './proposals-panel';
 import { WorldStore } from '../data/store';
+import type { BoardApi, BoardMoveTarget, BoardOutcome } from '../data';
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -90,5 +91,29 @@ describe('CEO proposals panel', () => {
       'ceo.approve: proposal_not_pending',
     );
     expect(button(item, 'proposal-approve').disabled).toBe(false);
+  });
+
+  it('lists tickets filed automatically today, and Reject moves one to rejected', async () => {
+    const auto = { id: 'prop-9', title: 'Add parser tests', why: 'coverage', buildCount: 0, build: [], acceptance: [], issue: 42 };
+    store.applySnapshot({ ...busySnapshot, autoFiled: [auto] });
+    const moves: Array<[number, BoardMoveTarget]> = [];
+    const board = {
+      move: async (n: number, to: BoardMoveTarget) => {
+        moves.push([n, to]);
+        return { ok: true, ticket: {} } as BoardOutcome;
+      },
+    } as unknown as BoardApi;
+    mountProposalsPanel(root, store, { send: async () => ({}) }, board);
+    const head = root.querySelector<HTMLElement>('[data-testid="proposals-auto-head"]')!;
+    expect(head.hidden).toBe(false);
+    expect(head.textContent).toBe('Filed automatically today');
+    const rows = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('[data-testid="proposal-auto"]')];
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]!.textContent).toContain('#42 Add parser tests');
+    button(rows()[0]!, 'proposal-auto-reject').click();
+    await flush();
+    expect(moves).toEqual([[42, 'rejected']]);
+    expect(rows()).toHaveLength(0);
+    expect(head.hidden).toBe(true);
   });
 });

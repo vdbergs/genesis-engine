@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import type { Effort, GenesisConfig } from './types.js';
+import { PROPOSAL_CATEGORIES } from '../ceo/categories.js';
 
 /** Env var that overrides the config file path. */
 export const CONFIG_ENV_VAR = 'GENESIS_CONFIG';
@@ -242,7 +243,12 @@ const ceoSchema = z.object({
   min_queue: nonNegativeInt('ceo.min_queue').optional(),
   plan_minutes: positiveInt('ceo.plan_minutes').optional(),
   max_pending: positiveInt('ceo.max_pending').optional(),
-  auto_approve: z.boolean({ error: 'ceo.auto_approve must be a boolean' }).optional(),
+  auto_approve: z
+    .union([z.literal(false), z.array(z.enum(PROPOSAL_CATEGORIES))], {
+      error: `ceo.auto_approve must be false or a list of categories (${PROPOSAL_CATEGORIES.join(', ')})`,
+    })
+    .optional(),
+  auto_approve_max_per_day: positiveInt('ceo.auto_approve_max_per_day').optional(),
 }).strict();
 
 const approvalsSchema = z.object({

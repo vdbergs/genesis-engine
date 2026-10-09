@@ -14,6 +14,8 @@ import type { CeoConfig, GenesisConfig } from '../config/types.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { GitHubClient } from '../github/types.js';
 import { isGated } from '../greybox/index.js';
+import type { IssueClassifier } from '../dispatcher/classify.js';
+import { PROPOSAL_CATEGORIES, type ProposalCategory } from './categories.js';
 
 export const DEFAULT_CEO_CONFIG: CeoConfig = {
   max_proposals: 5,
@@ -21,6 +23,7 @@ export const DEFAULT_CEO_CONFIG: CeoConfig = {
   plan_minutes: 60,
   max_pending: 8,
   auto_approve: false,
+  auto_approve_max_per_day: 10,
 };
 
 /** The most build bullets a proposal may carry. */
@@ -54,8 +57,12 @@ export interface PlanContext {
   factoryHealth?: string[];
 }
 
+export { PROPOSAL_CATEGORIES, type ProposalCategory };
+
 export interface Proposal {
   title: string;
+  /** What kind of work it is; an unknown or missing value is `other`. */
+  category?: ProposalCategory;
   why: string;
   build: string[];
   acceptance: string[];
@@ -97,8 +104,10 @@ export function buildPrompt(context: PlanContext, max: number): string {
     list(HOUSE_RULES),
     '',
     'Reply with strict JSON only: an array of objects with keys',
-    'title (string), why (string), build (string[]), acceptance (string[]), ownerChecks (string[]),',
+    'title (string), category (string), why (string), build (string[]), acceptance (string[]), ownerChecks (string[]),',
     'dependsOn (array of proposal indexes or existing issue numbers), labels (string[]).',
+    `category is exactly one of: ${PROPOSAL_CATEGORIES.join(', ')} (tests = only adds tests, docs = only documentation,`,
+    'greybox = placeholder visuals, small-fix = a small bug fix, other = anything else).',
     '',
     '## Roadmap (owner goals)',
     context.roadmap.trim() || '(empty)',
@@ -149,8 +158,10 @@ function normalise(raw: unknown): Proposal | null {
   }
   const dependsOn = r.dependsOn ?? [];
   if (!Array.isArray(dependsOn) || !dependsOn.every((d) => typeof d === 'number' || typeof d === 'string')) return null;
+  const category = typeof r.category === 'string' ? r.category.trim().toLowerCase() : '';
   return {
     title: r.title.trim(),
+    category: (PROPOSAL_CATEGORIES as readonly string[]).includes(category) ? (category as ProposalCategory) : 'other',
     why: r.why.trim(),
     build,
     acceptance: acceptance.filter((a) => !VISUAL.test(a)),
@@ -288,6 +299,10 @@ export interface StoredProposal {
   index?: number;
   /** Why the owner rejected it. */
   rejectReason?: string;
+  /** True when the CEO schedule filed it without the owner (`ceo.auto_approve`). */
+  autoApproved?: boolean;
+  /** Epoch ms it was filed automatically. */
+  autoApprovedAt?: number;
 }
 
 export interface ProposalStoreOptions {
@@ -339,6 +354,22 @@ export class ProposalStore {
   /** Titles of rejected proposals, for the planner's context. */
   rejectedTitles(): string[] {
     return this.list().filter((p) => p.status === 'rejected').map((p) => p.proposal.title);
+  }
+
+  /** Proposals filed automatically at or after `since` (epoch ms). */
+  autoFiledSince(since: number): StoredProposal[] {
+    return this.list().filter((p) => p.autoApproved && (p.autoApprovedAt ?? 0) >= since);
+  }
+
+  /** Record that a proposal was filed automatically. */
+  markAutoApproved(id: string, at: number): StoredProposal | undefined {
+    const all = this.list();
+    const found = all.find((p) => p.id === id);
+    if (!found) return undefined;
+    found.autoApproved = true;
+    found.autoApprovedAt = at;
+    this.save(all);
+    return found;
   }
 
   setStatus(id: string, status: ProposalStatus, issue?: number, rejectReason?: string): StoredProposal | undefined {
@@ -447,6 +478,30 @@ export function rejectProposal(store: ProposalStore, id: string, reason?: string
   if (!stored) return undefined;
   if (stored.status !== 'proposed') throw new ProposalStateError(`proposal ${id} is ${stored.status}, not pending`);
   return store.setStatus(id, 'rejected', undefined, reason);
+}
+
+/**
+ * True when the proposal may be filed without the owner: auto-approve is on, its category
+ * is listed, and the dispatcher's risk rules (keywords and `risk:` labels) do not flag it.
+ */
+export function isAutoApprovable(proposal: Proposal, ceo: CeoConfig, classifier: IssueClassifier): boolean {
+  const allowed = ceo.auto_approve;
+  if (!allowed || !allowed.includes(proposal.category ?? 'other')) return false;
+  const verdict = classifier.classify({
+    title: proposal.title,
+    body: formatIssueBody(proposal),
+    labels: proposal.labels,
+    number: 0,
+    state: 'open',
+  });
+  return !verdict.risky;
+}
+
+/** Midnight (local time) of the day `now` falls in, epoch ms. */
+export function startOfLocalDay(now: number): number {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
 }
 
 /** Queue info for the CEO scheduler. */

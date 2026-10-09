@@ -223,7 +223,8 @@ ceo:
   min_queue: 8 # plan when the queue (open + pending) has fewer issues (default 3; 8 keeps 6 workers fed)
   plan_minutes: 30 # at most once per this many minutes, prevents spam (default 60; 30 for 10 workers)
   max_pending: 12 # pending proposals cap; planning pauses when reached (default 8; 12 for 10 workers)
-  auto_approve: false # when true, approved proposals file immediately (default false)
+  auto_approve: false # false = every proposal waits for the owner; or a list of categories (tests, docs, greybox, small-fix, other) whose non-risky proposals file straight to the backlog
+  auto_approve_max_per_day: 10 # the most proposals filed automatically per day (default 10)
 
 scheduler:
   trigger: cubefarm # cubefarm = external trigger (default); internal = this scheduler

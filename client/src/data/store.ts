@@ -27,6 +27,8 @@ export interface WorldState {
   factories: Factory[];
   /** Pending CEO proposals. */
   proposals: ProposalSummary[];
+  /** Proposals the CEO filed automatically today. */
+  autoFiled: ProposalSummary[];
   /** Newest first, capped at MAX_EVENTS. */
   events: WorldEvent[];
   /** Issue titles by number (from the server); empty in fixtures without them. */
@@ -55,6 +57,7 @@ export function initialState(): WorldState {
     usage: null,
     factories: [],
     proposals: [],
+    autoFiled: [],
     events: [],
     issueTitles: {},
     mechanics: [],
@@ -221,6 +224,7 @@ export class WorldStore {
       usage: snapshot.hq.usage,
       factories: snapshot.factories,
       proposals: snapshot.proposals ?? [],
+      autoFiled: snapshot.autoFiled ?? [],
       events: snapshot.events.slice(0, MAX_EVENTS),
       issueTitles: snapshot.issueTitles ?? this.state.issueTitles,
     });
@@ -251,6 +255,7 @@ export class WorldStore {
       usage: keep(prev.usage, snapshot.hq.usage),
       factories: keep(prev.factories, snapshot.factories),
       proposals: keep(prev.proposals, snapshot.proposals ?? []),
+      autoFiled: keep(prev.autoFiled, snapshot.autoFiled ?? []),
       issueTitles: keep(prev.issueTitles, snapshot.issueTitles ?? prev.issueTitles),
     };
     const unchanged =
@@ -262,6 +267,7 @@ export class WorldStore {
       next.usage === prev.usage &&
       next.factories === prev.factories &&
       next.proposals === prev.proposals &&
+      next.autoFiled === prev.autoFiled &&
       next.issueTitles === prev.issueTitles;
     if (!unchanged) this.commit(next);
   }
@@ -294,7 +300,7 @@ export class WorldStore {
         case 'connection':
           return prev.connection !== next.connection || prev.source !== next.source;
         case 'proposals':
-          return prev.proposals !== next.proposals;
+          return prev.proposals !== next.proposals || prev.autoFiled !== next.autoFiled;
         case 'hq':
           return (
             prev.proxyHealthy !== next.proxyHealthy ||

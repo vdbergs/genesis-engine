@@ -1,4 +1,4 @@
-import type { WorldStore } from '../data';
+import type { BoardApi, WorldStore } from '../data';
 import { approveProposalCommand, rejectProposalCommand, type CommandSink } from './controls';
 import { el, modalShell } from './dom';
 import { makeModal } from './modal';
@@ -26,6 +26,7 @@ export function mountProposalsPanel(
   root: HTMLElement,
   store: WorldStore,
   sink: CommandSink,
+  board?: BoardApi,
 ): ProposalsPanel {
   const { backdrop, dialog } = modalShell(root, {
     cls: 'ge-proposals-dialog',
@@ -40,7 +41,9 @@ export function mountProposalsPanel(
   head.append(title, close);
   const empty = el('p', { cls: 'ge-con-hint', testid: 'proposals-empty', text: 'No pending proposals.' });
   const list = el('ul', { cls: 'ge-prop-list', testid: 'proposals-list' });
-  body.append(head, empty, list);
+  const autoHead = el('h4', { cls: 'ge-prop-h4', testid: 'proposals-auto-head', text: 'Filed automatically today' });
+  const autoList = el('ul', { cls: 'ge-prop-list', testid: 'proposals-auto-list' });
+  body.append(head, empty, list, autoHead, autoList);
   dialog.append(body);
 
   const modal = makeModal(dialog, backdrop);
@@ -96,6 +99,42 @@ export function mountProposalsPanel(
     return li;
   };
 
+  // Auto-filed tickets: a Reject button moves the ticket to rejected on the board.
+  const autoDone = new Set<number>();
+  const renderAuto = (): void => {
+    const filed = store.getState().autoFiled.filter((p) => p.issue !== undefined && !autoDone.has(p.issue));
+    autoList.replaceChildren();
+    for (const p of filed) {
+      const issue = p.issue!;
+      const li = el('li', { cls: 'ge-prop-item', testid: 'proposal-auto' });
+      li.append(el('h4', { cls: 'ge-prop-title', testid: 'proposal-auto-title', text: `#${issue} ${p.title}` }));
+      const error = el('p', { cls: 'ge-confirm-error', testid: 'proposal-auto-error' });
+      error.setAttribute('role', 'alert');
+      const reject = el('button', { cls: 'ge-confirm-no', testid: 'proposal-auto-reject', text: 'Reject' });
+      reject.disabled = !board;
+      reject.addEventListener('click', () => {
+        if (!board) return;
+        reject.disabled = true;
+        error.textContent = '';
+        board
+          .move(issue, 'rejected')
+          .then((outcome) => {
+            if (!outcome.ok) throw new Error(outcome.error);
+            autoDone.add(issue);
+            renderAuto();
+          })
+          .catch((err: unknown) => {
+            error.textContent = err instanceof Error ? err.message : String(err);
+            reject.disabled = false;
+          });
+      });
+      li.append(reject, error);
+      autoList.append(li);
+    }
+    autoHead.hidden = filed.length === 0;
+    autoList.hidden = filed.length === 0;
+  };
+
   // Rows are kept per proposal so a snapshot never drops typed text or an expanded item.
   const render = (): void => {
     const proposals = store.getState().proposals.filter((p) => !done.has(p.id));
@@ -125,12 +164,16 @@ export function mountProposalsPanel(
     }
     empty.hidden = proposals.length > 0;
   };
-  render();
-  const unsubscribe = store.subscribe('proposals', render);
+  const renderAll = (): void => {
+    render();
+    renderAuto();
+  };
+  renderAll();
+  const unsubscribe = store.subscribe('proposals', renderAll);
 
   return {
     open() {
-      render();
+      renderAll();
       modal.open();
     },
     close: () => modal.close(),
