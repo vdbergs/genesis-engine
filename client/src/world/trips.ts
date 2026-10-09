@@ -16,7 +16,7 @@ export const CAR_SPEED = 8;
 /** A reloaded client only rebuilds cars for moves newer than this; older ones have long arrived. */
 export const RECENT_MS = 60_000;
 
-export type Building = 'hq' | 'factory' | 'warehouse' | 'bays' | 'office' | 'lot';
+export type Building = 'hq' | 'factory' | 'warehouse' | 'bays' | 'office' | 'lot' | 'lab';
 
 export interface LaneTrip {
   from: Building;
@@ -37,11 +37,13 @@ export function laneTrip(from: string, to: string): LaneTrip | null {
   if (to === 'in-progress' && READY.includes(from)) return { from: 'hq', to: 'factory' };
   if (from === 'in-progress' && AT_LOT.includes(to)) return { from: 'factory', to: 'lot' };
   if (READY.includes(from) && AT_LOT.includes(to)) return { from: 'hq', to: 'lot' };
+  // QA starts: the car drives from the lot to the QA lab.
+  if (AT_LOT.includes(from) && to === 'qa') return { from: 'lot', to: 'lab' };
   // The round continues (or a rejection): the car drives back to the line.
   if (AT_LOT.includes(from) && to === 'in-progress') return { from: 'lot', to: 'factory' };
-  if (from === 'qa' && to === 'in-progress') return { from: 'office', to: 'factory' };
+  if (from === 'qa' && to === 'in-progress') return { from: 'lab', to: 'factory' };
   if (AT_LOT.includes(from) && to === 'warehouse') return { from: 'lot', to: 'warehouse' };
-  if (from === 'qa' && to === 'warehouse') return { from: 'office', to: 'warehouse' };
+  if (from === 'qa' && to === 'warehouse') return { from: 'lab', to: 'warehouse' };
   return null;
 }
 
@@ -49,7 +51,7 @@ export function laneTrip(from: string, to: string): LaneTrip | null {
 export function laneSite(lane: string): Building {
   if (lane === 'in-progress') return 'factory';
   if (AT_LOT.includes(lane)) return 'lot';
-  if (lane === 'qa') return 'office';
+  if (lane === 'qa') return 'lab';
   if (lane === 'warehouse') return 'warehouse';
   return 'hq';
 }
@@ -61,6 +63,7 @@ const TRIP_LANE: Partial<Record<BoardColumnId, LaneTrip>> = {
   'critic-review': { from: 'factory', to: 'lot' },
   'needs-you': { from: 'factory', to: 'lot' },
   parked: { from: 'factory', to: 'lot' },
+  qa: { from: 'lot', to: 'lab' },
   warehouse: { from: 'lot', to: 'warehouse' },
 };
 
@@ -116,8 +119,9 @@ export function shortestPath(graph: RoadGraph, a: string, b: string): string[] |
 export const WAREHOUSE_NODE = 'yard:warehouse';
 export const BAYS_NODE = 'yard:bays';
 export const OFFICE_NODE = 'yard:office';
+export const LAB_NODE = 'yard:qa-lab';
 /** Yards that belong to no factory. */
-const SHARED_YARDS = [WAREHOUSE_NODE, BAYS_NODE, OFFICE_NODE, LOT_NODE];
+const SHARED_YARDS = [WAREHOUSE_NODE, BAYS_NODE, OFFICE_NODE, LAB_NODE, LOT_NODE];
 
 export interface CarState {
   key: string;
@@ -215,6 +219,11 @@ export class TripTracker {
     }
   }
 
+  /** Stops of the tickets whose cars have arrived (no trip queued or running). */
+  arrivedSites(): Building[] {
+    return [...this.sites].filter(([ticket]) => !this.queues.has(ticket)).map(([, site]) => site);
+  }
+
   /** Where `ticket` stands now: the stop of its stage, or null if the tracker does not know it. */
   siteOf(ticket: number): Building | null {
     return this.sites.get(ticket) ?? null;
@@ -295,6 +304,7 @@ export class TripTracker {
     if (building === 'bays') return BAYS_NODE;
     if (building === 'office') return OFFICE_NODE;
     if (building === 'lot') return LOT_NODE;
+    if (building === 'lab') return LAB_NODE;
     const held = this.factoryFor(ticket);
     if (held !== null && this.graph.nodes.has(`yard:${held}`)) return `yard:${held}`;
     for (const node of this.graph.nodes.keys()) {

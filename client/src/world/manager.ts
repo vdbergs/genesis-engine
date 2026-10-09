@@ -33,6 +33,7 @@ import { AuditRoundMesh } from './greybox/audit-round';
 import { LayaDesk, type LayaDeskView } from './laya-desk';
 import { LayaDeskMesh } from './greybox/laya-desk';
 import { ReviewOfficeMesh } from './greybox/review-office';
+import { QaLabMesh, testerWorking } from './greybox/qa-lab';
 import { ArchiveMesh } from './greybox/archive';
 import { ArchiveTruck } from './archive-trips';
 import { buildGreyboxCountdown, buildGreyboxSkipped, buildGreyboxStrip } from './greybox/airfield';
@@ -85,6 +86,7 @@ export class WorldManager extends EventTarget {
   private readonly audit = new AuditRound();
   private readonly auditMesh: AuditRoundMesh | null;
   private readonly officeMesh: ReviewOfficeMesh | null;
+  private readonly labMesh: QaLabMesh | null;
   private readonly strip = buildGreyboxStrip();
   private readonly countdownLabel = buildGreyboxCountdown();
   private readonly skippedMarker = buildGreyboxSkipped();
@@ -162,6 +164,8 @@ export class WorldManager extends EventTarget {
     if (this.auditMesh) scene.add(this.auditMesh.group);
     this.officeMesh = style === 'greybox' ? new ReviewOfficeMesh() : null;
     if (this.officeMesh) scene.add(this.officeMesh.group);
+    this.labMesh = style === 'greybox' ? new QaLabMesh() : null;
+    if (this.labMesh) scene.add(this.labMesh.group);
     this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
     if (this.carsMesh) scene.add(this.carsMesh.group);
     this.archiveMesh = style === 'greybox' ? new ArchiveMesh() : null;
@@ -459,6 +463,7 @@ export class WorldManager extends EventTarget {
     this.hq.setHeadroomDown?.(this.headroomDownSince, this.clock());
     this.trips.step(dt);
     this.carsMesh?.update(this.trips.states());
+    this.labMesh?.setWorking(testerWorking(this.trips.arrivedSites()));
     if (this.archiveMesh) {
       this.archiveTruck.step(dt);
       this.archiveMesh.setCount(this.archiveTruck.count());
@@ -568,6 +573,8 @@ export class WorldManager extends EventTarget {
     this.checksMesh?.place(plan.checkYard.centre.x, plan.checkYard.centre.z, plan.checkYard.yaw);
     this.layaMesh?.place(plan.layaDesk.centre.x, plan.layaDesk.centre.z, plan.layaDesk.yaw);
     this.officeMesh?.place(plan.reviewOffice.centre.x, plan.reviewOffice.centre.z, plan.reviewOffice.yaw);
+    const lab = plan.plots.find((p) => p.id === 'qa-lab');
+    if (lab) this.labMesh?.place(lab.footprint.centre.x, lab.footprint.centre.z, lab.footprint.yaw);
     const archive = plan.plots.find((p) => p.id === 'archive')?.footprint;
     // The plots are laid out with yaw 0; the archive's open front turns towards HQ.
     if (archive) this.archiveMesh?.place(archive.centre.x, archive.centre.z, Math.atan2(-archive.centre.x, -archive.centre.z));
@@ -706,6 +713,7 @@ export class WorldManager extends EventTarget {
     this.layaMesh?.dispose();
     this.auditMesh?.dispose();
     this.officeMesh?.dispose();
+    this.labMesh?.dispose();
     this.archiveMesh?.dispose();
     if (this.markersMesh) {
       this.scene.remove(this.markersMesh.group);

@@ -71,6 +71,7 @@ export function roadGraph(
   for (const [name, footprint] of [
     ['bays', plan.checkYard],
     ['office', plan.reviewOffice],
+    ['qa-lab', plot('qa-lab')],
     ['archive', plot('archive')],
     ['auditors-office', plot('auditors-office')],
     ['performance-review-office', plot('performance-review-office')],

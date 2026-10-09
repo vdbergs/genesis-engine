@@ -4,6 +4,7 @@ import type { BoardColumnId, BoardData } from '../data/board-api';
 import type { StaffMember } from '../data/staff-api';
 import { hasEdge, HQ_NODE, LOT_NODE, roadGraph } from './commuters';
 import { CarsMesh } from './greybox/cars';
+import { testerWorking } from './greybox/qa-lab';
 import { greyboxMaterials as M } from './greybox/palette';
 import { placeFactories } from './layout';
 import { planTown } from './town';
@@ -11,6 +12,7 @@ import {
   activeTrips,
   CAR_SPEED,
   BAYS_NODE,
+  LAB_NODE,
   laneTrip,
   RECENT_MS,
   shortestPath,
@@ -90,6 +92,10 @@ describe('laneTrip', () => {
     ['in-progress', 'parked', { from: 'factory', to: 'lot' }],
     ['review', 'warehouse', { from: 'lot', to: 'warehouse' }],
     ['critic-review', 'warehouse', { from: 'lot', to: 'warehouse' }],
+    ['review', 'qa', { from: 'lot', to: 'lab' }],
+    ['critic-review', 'qa', { from: 'lot', to: 'lab' }],
+    ['qa', 'warehouse', { from: 'lab', to: 'warehouse' }],
+    ['qa', 'in-progress', { from: 'lab', to: 'factory' }],
     ['backlog', 'planning', null],
     ['review', 'critic-review', null],
     ['review', 'needs-you', null],
@@ -421,6 +427,32 @@ describe('a ticket through the stages', () => {
     expect(t.paths().get(1)?.[0]).toBe(LOT_NODE);
     expect(t.paths().get(1)?.at(-1)).toBe(`yard:${factoryFor(1)}`);
     expect(t.siteOf(1)).toBe('factory');
+  });
+
+  it('drives the car from the lot to the lab when QA starts, and the tester works once it arrives', () => {
+    const t = tracker();
+    t.diff(board({ 1: 'critic-review' }), board({ 1: 'qa' }));
+    t.step(0);
+    expect(t.paths().get(1)?.[0]).toBe(LOT_NODE);
+    expect(t.paths().get(1)?.at(-1)).toBe(LAB_NODE);
+    expect(t.siteOf(1)).toBe('lab');
+    expect(testerWorking(t.arrivedSites())).toBe(false);
+    expect(drain(t)).toEqual(['lot->lab']);
+    expect(testerWorking(t.arrivedSites())).toBe(true);
+  });
+
+  it('sends a pass on to the warehouse and a fail back to the line', () => {
+    const pass = tracker();
+    pass.diff(board({ 1: 'qa' }), board({ 1: 'warehouse' }));
+    pass.step(0);
+    expect(pass.paths().get(1)?.[0]).toBe(LAB_NODE);
+    expect(pass.paths().get(1)?.at(-1)).toBe(WAREHOUSE_NODE);
+    const fail = tracker();
+    fail.diff(board({ 1: 'qa' }), board({ 1: 'in-progress' }));
+    fail.step(0);
+    expect(fail.paths().get(1)?.[0]).toBe(LAB_NODE);
+    expect(fail.paths().get(1)?.at(-1)).toBe(`yard:${factoryFor(1)}`);
+    expect(testerWorking(fail.arrivedSites())).toBe(false);
   });
 
   it('leaves the bays from the bays when the ticket moves on before the checks end', () => {
