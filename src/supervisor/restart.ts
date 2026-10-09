@@ -144,15 +144,19 @@ export async function onCrash(
   return { outcome: 'restarted', history: plan.history };
 }
 
-/** Handles the lunch exit of `genesis run` (code 75) with the same path as the first start. */
-export async function onGenesisExit(code: number, deps: RestartDeps): Promise<ExitOutcome> {
-  if (code !== DRAIN_RESTART_EXIT_CODE) {
-    deps.log(`genesis run exited with code ${code}: stopping everything`);
-    await deps.stopAll();
-    return 'stopped';
-  }
+/**
+ * Handles an exit of `genesis run`: code 75 (lunch) takes the same path as the first start, any
+ * other code is a crash. `crash` carries the recent crash times; the new history is returned.
+ */
+export async function onGenesisExit(
+  code: number,
+  deps: RestartDeps,
+  crash: { history: number[]; now: number },
+): Promise<{ outcome: ExitOutcome; history: number[] }> {
+  if (code !== DRAIN_RESTART_EXIT_CODE) return onCrash(code, crash.history, crash.now, deps);
   deps.log('Back from lunch (exit 75): building before anything is stopped');
-  return (await startup(deps, { viewRunning: true })) === 'started' ? 'restarted' : 'rolled-back';
+  const started = await startup(deps, { viewRunning: true });
+  return { outcome: started === 'started' ? 'restarted' : 'rolled-back', history: crash.history };
 }
 
 /**

@@ -19,16 +19,25 @@ param(
     [switch]$Once
 )
 $ErrorActionPreference = 'Stop'
-$repo = Resolve-Path (Join-Path $PSScriptRoot '..')
-Set-Location $repo
-New-Item -ItemType Directory -Force .state | Out-Null
-$logFile = Join-Path $repo '.state\supervisor.log'
+# The log comes first, built from the script's own folder, so even a failure in the setup below
+# leaves a line in .state/supervisor.log.
+$logFile = Join-Path $PSScriptRoot '..\.state\supervisor.log'
 $supervisor = 'dist/supervisor/cli.js'
 
 function Write-Step([string]$Message) {
     $line = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Message"
     Write-Host $line
-    Add-Content -Path $logFile -Value $line
+    try {
+        New-Item -ItemType Directory -Force (Split-Path $logFile) | Out-Null
+        Add-Content -Path $logFile -Value $line
+    }
+    catch { Write-Host "Could not write to ${logFile}: $($_.Exception.Message)" }
+}
+
+# Last resort: whatever escapes the try blocks below is still logged before the script ends.
+trap {
+    Write-Step "Supervisor failed: $($_.Exception.Message)"
+    exit 1
 }
 
 $script:run = $null
@@ -141,18 +150,26 @@ function Invoke-Startup([bool]$ViewRunning) {
 
 Write-Step 'supervisor starting'
 try {
+    $repo = Resolve-Path (Join-Path $PSScriptRoot '..')
+    Set-Location $repo
+    Write-Step "Working in $repo"
+
     # Genesis points every model call at Headroom itself, and its tests refuse any other base URL.
     Remove-Item Env:ANTHROPIC_BASE_URL -ErrorAction SilentlyContinue
 
-    $origin = git remote get-url origin
+    Write-Step 'Checking the GitHub login'
+    $origin = (Invoke-Native { git remote get-url origin }).Trim()
+    if ($LASTEXITCODE -ne 0) { throw "could not read the origin remote: $origin" }
     if ($origin -notmatch 'github\.com[:/](?<owner>[^/]+)/(?<name>[^/.]+)') { throw "origin is not a GitHub repo: $origin" }
     $env:GITHUB_OWNER = $Matches.owner
     $env:GITHUB_REPO = $Matches.name
     $cli = (Get-Command gh -ErrorAction SilentlyContinue).Source
     if (-not $cli) { $cli = 'C:\Program Files\GitHub CLI\gh.exe' }
-    $env:GITHUB_TOKEN = (& $cli auth token)
-    if (-not $env:GITHUB_TOKEN) { throw 'GitHub CLI is not logged in: run its login first' }
+    $token = (Invoke-Native { & $cli auth token }).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'GitHub CLI is not logged in: run its login first' }
+    $env:GITHUB_TOKEN = $token
 
+    Write-Step 'Checking Headroom'
     try { Invoke-WebRequest http://127.0.0.1:8787/health -UseBasicParsing -TimeoutSec 3 | Out-Null }
     catch { throw 'Headroom is not running: start tools/start-headroom.ps1 first (principle 6)' }
 

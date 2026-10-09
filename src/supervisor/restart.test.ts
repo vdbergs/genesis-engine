@@ -40,28 +40,30 @@ function fakes(opts: { build?: StepResult; checks?: StepResult[]; restored?: boo
 }
 
 describe('onGenesisExit', () => {
+  const noCrashes = { history: [], now: 0 };
+
   it('on exit 75 builds first, then stops, restarts the view and checks', async () => {
     const f = fakes();
-    expect(await onGenesisExit(75, f.deps)).toBe('restarted');
+    expect((await onGenesisExit(75, f.deps, noCrashes)).outcome).toBe('restarted');
     expect(f.calls).toEqual(['keepPrevious', 'build', 'stopAll', 'sleep', 'clearStaleLock', 'check', 'startAll']);
     expect(f.slept()).toBe(10_000);
   });
 
   it('keeps the old view running and files a notice when the build fails', async () => {
     const f = fakes({ build: { ok: false, detail: 'tsc error' } });
-    expect(await onGenesisExit(75, f.deps)).toBe('rolled-back');
+    expect((await onGenesisExit(75, f.deps, noCrashes)).outcome).toBe('rolled-back');
     expect(f.calls).toEqual(['keepPrevious', 'build', 'restorePrevious', 'clearStaleLock', 'startRun', 'fileNotice:tsc error']);
   });
 
   it('rolls back when genesis check fails, before anything new is started', async () => {
     const f = fakes({ checks: [{ ok: false, detail: 'check broke' }] });
-    expect(await onGenesisExit(75, f.deps)).toBe('rolled-back');
+    expect((await onGenesisExit(75, f.deps, noCrashes)).outcome).toBe('rolled-back');
     expect(f.calls.slice(5)).toEqual(['check', 'restorePrevious', 'clearStaleLock', 'startAll', 'fileNotice:check broke']);
   });
 
   it('still starts genesis run and files the notice when there is no previous dist', async () => {
     const f = fakes({ build: { ok: false, detail: 'x' }, restored: false });
-    expect(await onGenesisExit(75, f.deps)).toBe('rolled-back');
+    expect((await onGenesisExit(75, f.deps, noCrashes)).outcome).toBe('rolled-back');
     expect(f.calls).toContain('startRun');
     expect(f.calls).not.toContain('startAll');
     expect(f.calls).not.toContain('stopAll');
@@ -69,10 +71,19 @@ describe('onGenesisExit', () => {
     expect(f.calls).not.toContain('check');
   });
 
-  it.each([0, 1, 130])('on exit %i only stops', async (code) => {
+  it.each([0, 1, 130])('on exit %i restarts genesis run after 30 s instead of stopping', async (code) => {
     const f = fakes();
-    expect(await onGenesisExit(code, f.deps)).toBe('stopped');
-    expect(f.calls).toEqual(['stopAll']);
+    const r = await onGenesisExit(code, f.deps, { history: [], now: 1000 });
+    expect(r).toEqual({ outcome: 'restarted', history: [1000] });
+    expect(f.slept()).toBe(30_000);
+    expect(f.calls).toEqual(['sleep', 'clearStaleLock', 'startRun']);
+  });
+
+  it('notifies and stops on the fourth crash in 10 minutes', async () => {
+    const f = fakes();
+    const r = await onGenesisExit(1, f.deps, { history: [0, 60_000, 120_000], now: 180_000 });
+    expect(r.outcome).toBe('stopped');
+    expect(f.calls).toEqual([expect.stringContaining('fileNotice:genesis run crashed (exit code 1)'), 'stopAll']);
   });
 });
 
@@ -106,7 +117,7 @@ describe('reportStartupFailure', () => {
       log: (l) => void lines.push(l),
       fileNotice: async (n) => void notices.push(n.failure),
     });
-    expect(lines[0]).toContain('Startup failed: Headroom is not running');
+    expect(lines).toEqual(['Startup failed: Headroom is not running', 'Needs-you notice filed']);
     expect(notices).toEqual(['Headroom is not running']);
   });
 });

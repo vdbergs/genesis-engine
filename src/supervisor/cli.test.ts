@@ -18,7 +18,9 @@ describe('fileRestartNotice', () => {
     const markRolledBack = vi.fn();
     const notifier: Notifier = { send: async (m) => void sent.push(m) };
     await fileRestartNotice('Headroom is not running', { notifier, commit: () => 'abc1234', factory: 'acme/web', lunch: { markRolledBack }, kind: 'startup' });
+    expect(sent).toHaveLength(1);
     expect(JSON.stringify(sent[0])).toContain('could not start on commit abc1234');
+    expect(JSON.stringify(sent[0])).toContain('Headroom is not running');
     expect(markRolledBack).not.toHaveBeenCalled();
   });
 
