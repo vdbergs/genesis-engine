@@ -198,6 +198,7 @@ const lunchSchema = z.object({
   max_wait_minutes: positiveInt('lunch.max_wait_minutes').optional(),
   min_gap_minutes: positiveInt('lunch.min_gap_minutes').optional(),
   max_drain_minutes: positiveInt('lunch.max_drain_minutes').optional(),
+  max_running: nonNegativeInt('lunch.max_running').optional(),
 }).strict();
 
 const layaSchema = z.object({
