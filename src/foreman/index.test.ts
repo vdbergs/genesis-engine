@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { testConfig } from '../config/test-config.js';
 import { FakeNotifier } from '../notify/fake.js';
 import { StaffLog, type StaffMember } from '../staff/index.js';
+import { coolingText } from '../board/owner.js';
 import { FOREMAN_DEFAULTS, createForeman, foremanCheck, foremanConfig, summaryText, ticketLine } from './index.js';
 
 const MIN = 60_000;
@@ -37,6 +38,28 @@ const check = (working: StaffMember[], over: { failed?: number; active?: { numbe
     now: NOW,
     config: FOREMAN_DEFAULTS,
   });
+
+describe('foremanCheck cooldowns', () => {
+  it('says why a ticket waits, with the end time', () => {
+    const until = NOW + 20 * MIN;
+    const tickets = foremanCheck({
+      working: [],
+      active: [],
+      cooling: [
+        { number: 465, title: 'Failed', until },
+        { number: 466, title: 'Over', until: NOW - MIN },
+      ],
+      failedChecks: () => 0,
+      lastEndedAt: () => undefined,
+      now: NOW,
+      config: FOREMAN_DEFAULTS,
+    });
+    expect(tickets).toHaveLength(1);
+    const line = ticketLine(tickets[0]!);
+    expect(line).toBe(`#465 ${coolingText(until)}`);
+    expect(line).toMatch(/^#465 cooling down after a failure until \d\d:\d\d$/);
+  });
+});
 
 describe('foremanCheck', () => {
   it('reports a busy agent as moving, with its step, minutes and last action', () => {

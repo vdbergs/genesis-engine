@@ -61,6 +61,14 @@ export interface ClaimStore {
   overlappingClaim?(number: number): { number: number; paths: string[] } | undefined;
   /** Note on the board that the ticket is held back by `blocker`. */
   holdTicket?(number: number, blocker: number): void;
+  /** Note on the board that the ticket is cooling down after a failure, so serve can show why. */
+  setCooldown?(number: number, failedAt: number, until: number): void;
+  /** Drop the cooldown row (the owner handed the ticket back, or the cooldown ended). */
+  clearCooldown?(number: number): void;
+  /** The cooldown rows on the board; one missing for a cooled ticket means the owner handed it back. */
+  cooldowns?(): Array<{ number: number }>;
+  /** When the owner last retried the ticket, if ever. */
+  lastOwnerRetryAt?(number: number): number | undefined;
 }
 
 /** Options for creating a RunLoop. */
@@ -127,7 +135,7 @@ interface RunState {
   /** Epoch ms each in-flight issue started. */
   activeStartedAt: Map<number, number>;
   /** Issue number -> epoch ms before which it is not picked again (after a failure). */
-  coolingDown: Map<number, number>;
+  coolingDown: Map<number, { until: number; failedAt: number }>;
   /** Issues this run merged; never picked again (GitHub may lag in closing them). */
   finished: Set<number>;
   /** Per-issue abort controllers, so a released issue can be stopped without stopping the rest. */
@@ -343,13 +351,20 @@ export class RunLoop {
     const allIssues = await this.options.github.listOpenIssues();
     const filter = this.options.issueFilter ?? (() => true);
     const now = (this.options.now ?? Date.now)();
+    let boardCooling: Set<number> | undefined;
+    try {
+      const rows = this.options.claims?.cooldowns?.();
+      if (rows) boardCooling = new Set(rows.map((r) => r.number));
+    } catch (error) {
+      console.error('Could not read the cooldowns from the board:', error);
+    }
     // Skip issues waiting on the owner (needs-you) and ones that just failed, or the
     // loop re-picks them every tick and hammers GitHub.
     const availableIssues = allIssues.filter(
       (issue) =>
         !this.state.activeIssueNumbers.has(issue.number) &&
         !issue.labels.includes(NEEDS_YOU_LABEL) &&
-        (this.state.coolingDown.get(issue.number) ?? 0) <= now &&
+        !this.stillCooling(issue.number, now, boardCooling) &&
         !this.state.finished.has(issue.number) &&
         filter(issue),
     );
@@ -581,7 +596,41 @@ export class RunLoop {
 
   private coolDown(issueNumber: number): void {
     const now = (this.options.now ?? Date.now)();
-    this.state.coolingDown.set(issueNumber, now + (this.options.retryAfterFailureMs ?? 30 * 60 * 1000));
+    const until = now + (this.options.retryAfterFailureMs ?? 30 * 60 * 1000);
+    this.state.coolingDown.set(issueNumber, { until, failedAt: now });
+    try {
+      this.options.claims?.setCooldown?.(issueNumber, now, until);
+    } catch (error) {
+      console.error(`Could not record the cooldown of issue #${issueNumber} on the board:`, error);
+    }
+  }
+
+  /**
+   * Is the ticket held back by a failure cooldown? An owner retry newer than the failure, or the
+   * owner handing the ticket back (its board row gone), ends the cooldown at once.
+   */
+  private stillCooling(issueNumber: number, now: number, boardCooling: Set<number> | undefined): boolean {
+    const entry = this.state.coolingDown.get(issueNumber);
+    if (!entry) return false;
+    let handedBack = boardCooling !== undefined && !boardCooling.has(issueNumber);
+    if (!handedBack) {
+      try {
+        const retriedAt = this.options.claims?.lastOwnerRetryAt?.(issueNumber);
+        handedBack = retriedAt !== undefined && retriedAt > entry.failedAt;
+      } catch (error) {
+        console.error(`Could not read the owner retry of issue #${issueNumber}:`, error);
+      }
+    }
+    if (handedBack || entry.until <= now) {
+      this.state.coolingDown.delete(issueNumber);
+      try {
+        this.options.claims?.clearCooldown?.(issueNumber);
+      } catch (error) {
+        console.error(`Could not clear the cooldown of issue #${issueNumber} on the board:`, error);
+      }
+      return false;
+    }
+    return true;
   }
 
   private stopPolling(): void {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FixtureBoardApi, type BoardApi } from '../data';
-import { countdownText, formatCountdown, mountBoardPanel, shortLabel, type BoardPanel } from './board-panel';
+import { coolingText, countdownText,formatCountdown, mountBoardPanel, shortLabel, type BoardPanel } from './board-panel';
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 0));
@@ -186,6 +186,33 @@ describe('mountBoardPanel', () => {
     await flush();
     expect(q('board-detail').hidden).toBe(true);
     expect(root.querySelector('[data-testid="board-card-240"]')).toBeNull();
+  });
+
+  it('shows why a card waits while its failure cooldown runs', async () => {
+    const until = now + 20 * 60_000;
+    panel.destroy();
+    panel = mountBoardPanel(
+      root,
+      {
+        board: async () => {
+          const data = await api.board();
+          const card = data.columns.find((c) => c.id === 'backlog')!.items.find((i) => i.number === 236)!;
+          card.coolingUntil = until;
+          return data;
+        },
+        ticket: (n) => api.ticket(n),
+        add: (r) => api.add(r),
+        move: (n, t) => api.move(n, t),
+        archive: (s) => api.archive(s),
+      },
+      { now: () => now },
+    );
+    panel.open();
+    await flush();
+    const text = root.querySelector('[data-testid="board-card-236"] [data-testid="board-cooling"]')?.textContent;
+    expect(text).toBe(coolingText(until));
+    expect(text).toMatch(/^cooling down after a failure until \d\d:\d\d$/);
+    expect(root.querySelector('[data-testid="board-card-235"] [data-testid="board-cooling"]')).toBeNull();
   });
 
   describe('live updates', () => {

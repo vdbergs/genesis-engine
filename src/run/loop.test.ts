@@ -675,6 +675,95 @@ describe('RunLoop', () => {
       await loop.waitForIdle(5);
       expect(run).toHaveBeenCalledTimes(2);
     });
+
+    /** A claim store that keeps the cooldown rows and a retry time the test sets. */
+    const fakeClaims = () => {
+      const rows = new Map<number, { failedAt: number; until: number }>();
+      const store = {
+        retriedAt: undefined as number | undefined,
+        rows,
+        claim: () => {},
+        heartbeat: () => {},
+        releaseClaimRow: () => {},
+        resetReleaseCount: () => {},
+        sweepStaleClaims: () => [] as number[],
+        setCooldown: (n: number, failedAt: number, until: number) => void rows.set(n, { failedAt, until }),
+        clearCooldown: (n: number) => void rows.delete(n),
+        cooldowns: () => [...rows.keys()].map((number) => ({ number })),
+        lastOwnerRetryAt: () => store.retriedAt,
+      };
+      return store;
+    };
+
+    const failingLoop = (claims: ReturnType<typeof fakeClaims>, clock: { now: number }) => {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(5)]);
+      const run = vi.fn(async () => 'failure' as const);
+      const loop = new RunLoop({
+        factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused, maxConcurrent: 1,
+        retryAfterFailureMs: 60_000, now: () => clock.now, claims,
+      });
+      return { loop, run };
+    };
+    const tickAndWait = async (loop: RunLoop): Promise<void> => {
+      await loop.tickOnce();
+      await loop.waitForIdle(5);
+    };
+
+    it('records the cooldown on the board and keeps the ticket back', async () => {
+      const claims = fakeClaims();
+      const clock = { now: 1_000_000 };
+      const { loop, run } = failingLoop(claims, clock);
+      await tickAndWait(loop);
+      expect(claims.rows.get(5)).toEqual({ failedAt: 1_000_000, until: 1_060_000 });
+      clock.now += 1_000;
+      await tickAndWait(loop);
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it('picks the ticket on the next tick after an owner retry newer than the failure', async () => {
+      const claims = fakeClaims();
+      const clock = { now: 1_000_000 };
+      const { loop, run } = failingLoop(claims, clock);
+      await tickAndWait(loop);
+      clock.now += 1_000;
+      claims.retriedAt = clock.now;
+      await tickAndWait(loop);
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the cooldown when the owner retry is older than the failure', async () => {
+      const claims = fakeClaims();
+      const clock = { now: 1_000_000 };
+      claims.retriedAt = 999_000;
+      const { loop, run } = failingLoop(claims, clock);
+      await tickAndWait(loop);
+      clock.now += 1_000;
+      await tickAndWait(loop);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(claims.rows.has(5)).toBe(true);
+    });
+
+    it('picks the ticket once the owner moved it to the Backlog (cooldown row cleared)', async () => {
+      const claims = fakeClaims();
+      const clock = { now: 1_000_000 };
+      const { loop, run } = failingLoop(claims, clock);
+      await tickAndWait(loop);
+      claims.clearCooldown(5);
+      clock.now += 1_000;
+      await tickAndWait(loop);
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+
+    it('drops the board row when the cooldown ends by itself', async () => {
+      const claims = fakeClaims();
+      const clock = { now: 1_000_000 };
+      const { loop, run } = failingLoop(claims, clock);
+      await tickAndWait(loop);
+      clock.now += 60_001;
+      await tickAndWait(loop);
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(claims.rows.get(5)?.failedAt).toBe(clock.now);
+    });
   });
 
   describe('headroom health checks', () => {

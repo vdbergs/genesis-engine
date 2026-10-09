@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS claims (
 );
 CREATE TABLE IF NOT EXISTS claim_releases (number INTEGER PRIMARY KEY, count INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS drift_requeues (number INTEGER PRIMARY KEY, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS cooldowns (number INTEGER PRIMARY KEY, failed_at INTEGER NOT NULL, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS board_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at INTEGER NOT NULL,
@@ -188,6 +189,9 @@ CREATE TABLE IF NOT EXISTS board_events (
   detail TEXT NOT NULL DEFAULT ''
 );
 `;
+
+/** The start of the comment the owner's retry leaves (src/world/commands.ts needsYou.retry). */
+export const OWNER_RETRY_PREFIX = '**Owner:** retry from rung';
 
 /** A claimed ticket is sent to Needs you on this many releases instead of being retried. */
 export const MAX_CLAIM_RELEASES = 3;
@@ -556,6 +560,32 @@ export class LocalBoard implements GitHubClient {
       body: string;
       created_at: number;
     }>).map((c) => ({ id: c.id, number: c.number, author: c.author, body: c.body, createdAt: c.created_at }));
+  }
+
+  // ---- failure cooldowns (the run loop writes them; serve and the owner read and clear them) ----
+
+  setCooldown(number: number, failedAt: number, until: number): void {
+    this.db.prepare('INSERT OR REPLACE INTO cooldowns (number, failed_at, until) VALUES (?, ?, ?)').run(number, failedAt, until);
+  }
+
+  clearCooldown(number: number): void {
+    this.db.prepare('DELETE FROM cooldowns WHERE number = ?').run(number);
+  }
+
+  cooldowns(): Array<{ number: number; failedAt: number; until: number }> {
+    return (this.db.prepare('SELECT * FROM cooldowns').all() as unknown as Array<{ number: number; failed_at: number; until: number }>).map((r) => ({
+      number: r.number,
+      failedAt: r.failed_at,
+      until: r.until,
+    }));
+  }
+
+  /** When the owner last retried this ticket (newest retry comment), if ever. */
+  lastOwnerRetryAt(number: number): number | undefined {
+    const row = this.db
+      .prepare("SELECT created_at FROM comments WHERE number = ? AND body LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 1")
+      .get(number, `${OWNER_RETRY_PREFIX.replace(/[%_\\]/g, '\\$&')}%`) as { created_at: number } | undefined;
+    return row?.created_at;
   }
 
   // ---- writing (board-level) ----

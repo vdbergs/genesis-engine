@@ -26,6 +26,8 @@ export interface BoardCard {
   updatedAt: number;
   /** 'owner', 'ceo', 'genesis' or 'github#123'. */
   source: string;
+  /** Epoch ms the failure cooldown ends, while the ticket is held back by one. */
+  coolingUntil?: number;
 }
 
 export type BoardFlight =

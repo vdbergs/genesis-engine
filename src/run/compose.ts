@@ -531,6 +531,11 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             (await github.listOpenIssues())
               .filter((issue) => issue.labels.some((label) => workingStages.has(label)))
               .map((issue) => ({ number: issue.number, title: issue.title })),
+          coolingTickets: async () => {
+            if (!board) return [];
+            const open = new Map((await github.listOpenIssues()).map((issue) => [issue.number, issue.title]));
+            return board.cooldowns().flatMap((c) => (open.has(c.number) ? [{ number: c.number, title: open.get(c.number)!, until: c.until }] : []));
+          },
           notifier,
           config: foremanSettings,
         });

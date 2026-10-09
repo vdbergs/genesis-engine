@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalBoard } from './index.js';
-import { archiveView, boardView } from './owner.js';
+import { archiveView, boardView, moveTicket } from './owner.js';
 
 const boards: LocalBoard[] = [];
 
@@ -12,6 +12,42 @@ function newBoard(): LocalBoard {
 
 afterEach(() => {
   for (const b of boards.splice(0)) b.close();
+});
+
+describe('failure cooldowns', () => {
+  const find = (board: LocalBoard, number: number, now: number) =>
+    boardView(board, { now: () => now }).columns.flatMap((c) => c.items).find((i) => i.number === number)!;
+
+  it('boardView carries coolingUntil while the cooldown runs, and omits it after', () => {
+    const board = newBoard();
+    const t = board.addTicket({ title: 'Failed once' });
+    board.setCooldown(t.number, 1_000, 5_000);
+    expect(find(board, t.number, 2_000).coolingUntil).toBe(5_000);
+    expect(find(board, t.number, 5_000).coolingUntil).toBeUndefined();
+  });
+
+  it('moving a ticket to the Backlog clears its cooldown', () => {
+    const board = newBoard();
+    const t = board.addTicket({ title: 'Failed once', labels: ['genesis:parked', 'needs-you'] });
+    board.setCooldown(t.number, 1_000, 5_000);
+    moveTicket(board, t.number, 'backlog', { signedOff: true });
+    expect(board.cooldowns()).toEqual([]);
+  });
+
+  it('lastOwnerRetryAt is the time of the newest owner retry comment', () => {
+    let at = 100;
+    const board = new LocalBoard({ dbPath: ':memory:', repoRoot: '.', now: () => at });
+    boards.push(board);
+    const t = board.addTicket({ title: 'Retried' });
+    expect(board.lastOwnerRetryAt(t.number)).toBeUndefined();
+    at = 200;
+    board.addComment(t.number, 'owner', '**Owner:** retry from rung 1 (opus).');
+    at = 300;
+    board.addComment(t.number, 'genesis', 'Something else.');
+    at = 400;
+    board.addComment(t.number, 'owner', '**Owner:** retry from rung 2 (opus).');
+    expect(board.lastOwnerRetryAt(t.number)).toBe(400);
+  });
 });
 
 describe('boardView archive', () => {

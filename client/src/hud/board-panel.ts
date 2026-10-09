@@ -27,6 +27,13 @@ export function formatCountdown(ms: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
+/** Why a ticket waits: "cooling down after a failure until HH:MM" (local time, as the Foreman line). */
+export function coolingText(until: number): string {
+  const d = new Date(until);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `cooling down after a failure until ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 /** The header line about the next flight. */
 export function countdownText(nextDeparture: number | null, now: number): string {
   if (nextDeparture === null) return 'No flight scheduled';
@@ -261,6 +268,9 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
     // Past the critic: the merge check and the merge into the local main are running.
     if (item.labels.includes('genesis:approved')) btn.append(el('span', { cls: 'ge-board-merging', testid: 'board-merging', text: 'merging' }));
     if (item.labels.includes('genesis:signoff-wait')) btn.append(el('span', { cls: 'ge-board-merging', testid: 'board-signoff', text: 'Waiting for owner sign-off' }));
+    if (item.coolingUntil !== undefined && item.coolingUntil > now()) {
+      btn.append(el('span', { cls: 'ge-board-merging', testid: 'board-cooling', text: coolingText(item.coolingUntil) }));
+    }
     if (chips.length > 0) {
       const row = el('span', { cls: 'ge-board-chips' });
       for (const label of chips) row.append(el('span', { cls: 'ge-board-chip', testid: 'board-chip', text: shortLabel(label) }));

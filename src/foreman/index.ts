@@ -12,6 +12,7 @@
 import type { ForemanConfig, GenesisConfig } from '../config/types.js';
 import type { Notifier } from '../notify/index.js';
 import type { StaffLog, StaffMember, StaffStarter } from '../staff/index.js';
+import { coolingText } from '../board/owner.js';
 
 export const FOREMAN_DEFAULTS: Required<ForemanConfig> = {
   interval_minutes: 10,
@@ -62,8 +63,17 @@ export interface ForemanCheckInput {
   failedChecks: (member: StaffMember) => number;
   /** When the ticket's last agent session ended (undefined: none). */
   lastEndedAt: (issue: number) => number | undefined;
+  /** Tickets held back by a failure cooldown (undefined: none). */
+  cooling?: CoolingTicket[];
   now: number;
   config: Required<ForemanConfig>;
+}
+
+/** A ticket held back after a failure until `until` (epoch ms). */
+export interface CoolingTicket {
+  number: number;
+  title: string;
+  until: number;
 }
 
 const MINUTE = 60_000;
@@ -138,6 +148,21 @@ export function foremanCheck(input: ForemanCheckInput): ForemanTicket[] {
       reason: `in progress on the board, but no agent has worked on it for ${idleMinutes} min`,
     });
   }
+  // A ticket held back by a failure cooldown: say why it is not running.
+  for (const ticket of input.cooling ?? []) {
+    if (ticket.until <= now || byIssue.has(ticket.number)) continue;
+    tickets.push({
+      issue: ticket.number,
+      title: ticket.title,
+      role: 'cooling',
+      model: '',
+      round: 0,
+      status: 'ok',
+      minutes: 0,
+      idleMinutes: 0,
+      last: coolingText(ticket.until),
+    });
+  }
   return tickets.sort((a, b) => a.issue - b.issue);
 }
 
@@ -145,6 +170,7 @@ const STATUS_WORD: Record<ForemanStatus, string> = { ok: 'OK', slow: 'SLOW', stu
 
 /** "#390 worker r2 (opus), 34 min in step, active 1 min ago: Running the full tests. OK" */
 export function ticketLine(ticket: ForemanTicket): string {
+  if (ticket.role === 'cooling') return `#${ticket.issue} ${ticket.last}`;
   const who = ticket.role === 'none' ? 'no agent' : `${ticket.role} r${ticket.round}${ticket.model ? ` (${ticket.model})` : ''}`;
   const when = ticket.idleMinutes === 0 ? 'active just now' : `active ${ticket.idleMinutes} min ago`;
   const last = ticket.last.split('\n')[0]!.slice(0, 140);
@@ -166,6 +192,8 @@ export interface ForemanOptions {
   staff: StaffStarter & Pick<StaffLog, 'view' | 'failedChecks' | 'lastEndedAt'>;
   /** Tickets the board shows in a working stage. */
   activeTickets: () => Promise<ActiveTicket[]>;
+  /** Tickets held back by a failure cooldown. */
+  coolingTickets?: () => Promise<CoolingTicket[]>;
   notifier?: Notifier;
   config: Required<ForemanConfig>;
   now?: () => number;
@@ -186,6 +214,7 @@ export function createForeman(options: ForemanOptions): Foreman {
       const tickets = foremanCheck({
         working: options.staff.view().working,
         active: await options.activeTickets().catch(() => []),
+        cooling: await (options.coolingTickets?.() ?? Promise.resolve([])).catch(() => []),
         failedChecks: (member) => options.staff.failedChecks(member.id),
         lastEndedAt: (issue) => options.staff.lastEndedAt(issue),
         now: at,

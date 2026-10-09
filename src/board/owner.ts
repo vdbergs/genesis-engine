@@ -90,6 +90,7 @@ export function moveTicket(board: LocalBoard, number: number, to: string, greybo
     case 'backlog':
       board.setLabels(number, without([IDEA_LABEL, 'needs-you', 'genesis:parked', 'genesis:signoff-wait']));
       board.setState(number, 'open');
+      board.clearCooldown(number);
       break;
     case 'parked':
       board.setLabels(number, [...without([]), 'needs-you', 'genesis:parked']);
@@ -109,6 +110,15 @@ export interface BoardCard {
   column: BoardColumn;
   updatedAt: number;
   source: string;
+  /** Epoch ms the failure cooldown ends, while the ticket is held back by one. */
+  coolingUntil?: number;
+}
+
+/** Why a ticket is held back: "cooling down after a failure until HH:MM" (local time). */
+export function coolingText(until: number): string {
+  const d = new Date(until);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `cooling down after a failure until ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export interface BoardView {
@@ -143,13 +153,24 @@ function archiveSweeps(board: LocalBoard): BoardView['archiveSweeps'] {
 }
 
 /** The board for the web view: tickets by column (only the latest in GitHub sync), the waiting count and flights. */
-export function boardView(board: LocalBoard, options: { flightMinutes?: number | null; shippedLimit?: number; flightLimit?: number } = {}): BoardView {
+export function boardView(board: LocalBoard, options: { flightMinutes?: number | null; shippedLimit?: number; flightLimit?: number; now?: () => number } = {}): BoardView {
   const shippedLimit = options.shippedLimit ?? 20;
   const byColumn = new Map<BoardColumn, BoardCard[]>();
+  const nowMs = (options.now ?? Date.now)();
+  const cooling = new Map(board.cooldowns().filter((c) => c.until > nowMs).map((c) => [c.number, c.until]));
   for (const t of board.list('issue')) {
     const column = boardColumn(t);
     const cards = byColumn.get(column) ?? [];
-    cards.push({ number: t.number, title: t.title, labels: t.labels, column, updatedAt: t.updatedAt, source: t.source });
+    const coolingUntil = t.state === 'open' ? cooling.get(t.number) : undefined;
+    cards.push({
+      number: t.number,
+      title: t.title,
+      labels: t.labels,
+      column,
+      updatedAt: t.updatedAt,
+      source: t.source,
+      ...(coolingUntil !== undefined ? { coolingUntil } : {}),
+    });
     byColumn.set(column, cards);
   }
   const columns = BOARD_COLUMNS.map((id) => {
