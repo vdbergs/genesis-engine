@@ -42,6 +42,8 @@ export interface RestartDeps {
   restorePrevious(): Promise<boolean>;
   clearStaleLock(): Promise<void>;
   startAll(): Promise<void>;
+  /** Starts only `genesis run`, leaving the view as it is. */
+  startRun(): Promise<void>;
   /** `genesis check` against the dist now in place. */
   check(): Promise<StepResult>;
   fileNotice(notice: { failure: string }): Promise<void>;
@@ -58,27 +60,38 @@ export async function onGenesisExit(code: number, deps: RestartDeps): Promise<Ex
     await deps.stopAll();
     return 'stopped';
   }
-  log('Back from lunch (exit 75): stopping the view and test Headroom');
-  await deps.stopAll();
-  log(`Waiting ${RESTART_WAIT_MS / 1000} s`);
-  await deps.sleep(RESTART_WAIT_MS);
+  log('Back from lunch (exit 75): building before anything is stopped');
   log('Keeping the current dist as dist.previous');
   await deps.keepPrevious();
   log('Building (npm run build)');
   let result = await deps.build();
-  if (result.ok) {
+  if (!result.ok) {
+    // The view keeps running on the old build; only genesis run (already exited) starts again.
+    const buildFailure = result.detail ?? 'unknown failure';
+    log(`Build failed: ${buildFailure}. Restoring dist.previous, the view keeps running`);
+    const restored = await deps.restorePrevious();
+    log(restored ? 'dist.previous restored' : 'No dist.previous to restore');
     await deps.clearStaleLock();
-    log('Starting everything');
-    await deps.startAll();
-    log('Running genesis check');
-    result = await deps.check();
-    if (result.ok) {
-      log('Restart done');
-      return 'restarted';
-    }
-    log('Stopping everything for the roll back');
-    await deps.stopAll();
+    await deps.startRun();
+    await deps.fileNotice({ failure: buildFailure });
+    log('Needs-you notice filed');
+    return 'rolled-back';
   }
+  log('Stopping the view and test Headroom');
+  await deps.stopAll();
+  log(`Waiting ${RESTART_WAIT_MS / 1000} s`);
+  await deps.sleep(RESTART_WAIT_MS);
+  await deps.clearStaleLock();
+  log('Starting everything');
+  await deps.startAll();
+  log('Running genesis check');
+  result = await deps.check();
+  if (result.ok) {
+    log('Restart done');
+    return 'restarted';
+  }
+  log('Stopping everything for the roll back');
+  await deps.stopAll();
   const failure = result.detail ?? 'unknown failure';
   log(`Failed: ${failure}. Restoring dist.previous`);
   const restored = await deps.restorePrevious();

@@ -546,6 +546,13 @@ const hqPanel = mountHqPanel(
   () => reviewPanel.open(),
 );
 reviewPanel.refresh();
+// What is live: the server's build time and commit, read once (it restarts on every build).
+fetch('/api/health')
+  .then((response) => response.json() as Promise<{ build?: { builtAt: number; commit: string } }>)
+  .then((health) => {
+    if (health.build) hqPanel.setBuild(health.build);
+  })
+  .catch(() => undefined);
 // The Reviews count follows the open requests: re-read every few seconds and on live events.
 const reviewTimer = setInterval(() => reviewPanel.refresh(), REVIEW_REFRESH_MS);
 const legendPanel = mountLegendPanel(hudRoot, worldData.store, worldManager);

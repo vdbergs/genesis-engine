@@ -50,6 +50,7 @@ import { CeoCommand } from './commands/ceo.js';
 import { ProposalStore } from './ceo/index.js';
 import { ChatStore } from './ceo/chat.js';
 import { cancelLunch, startLunch, type LunchDeps } from './lunch/announce.js';
+import { readBuildInfo } from './serve/build-info.js';
 import { FileNotifier } from './notify/file.js';
 import { RoutingProvider } from './run/realRunner.js';
 import { createClaudeBackends } from './providers/registry.js';
@@ -494,6 +495,7 @@ async function main(): Promise<void> {
             limits: config.limits,
           },
           version: getVersion(),
+          build: readBuildInfo(dirname(fileURLToPath(import.meta.url))),
           approvals: new Approvals({
             policy: new ApprovalPolicy(config.approvals ?? DEFAULT_APPROVALS, config.tools.allowed_commands),
             store: new ApprovalStore({ stateDir }),

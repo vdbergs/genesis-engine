@@ -92,6 +92,22 @@ describe('lunch announcements', () => {
     expect(notifier.messages).toHaveLength(1);
   });
 
+  it('names the live commit of the orchestrator and the view in the back-from-lunch message', async () => {
+    await startLunch(deps, 'quiet');
+    cancelDrainOnly();
+    notifier.messages.length = 0;
+    await postBackFromLunch({ ...deps, commit: () => 'abc1234', viewCommit: async () => 'abc1234' });
+    expect((notifier.messages[0] as { text: string }).text).toContain('Live commit abc1234 (orchestrator and view)');
+  });
+
+  it('names both commits when the view runs a different one', async () => {
+    await startLunch(deps, 'quiet');
+    cancelDrainOnly();
+    notifier.messages.length = 0;
+    await postBackFromLunch({ ...deps, commit: () => 'abc1234', viewCommit: async () => 'def5678' });
+    expect((notifier.messages[0] as { text: string }).text).toContain('orchestrator abc1234, view def5678');
+  });
+
   it('posts the rollback notice instead when the restart rolled back, once', async () => {
     await startLunch(deps, 'quiet');
     new LunchStateStore(dir).markRolledBack('build failed: TS2304');

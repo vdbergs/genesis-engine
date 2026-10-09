@@ -85,6 +85,14 @@ describe('GenesisServer', () => {
     expect(data.version).toBe('0.1.0');
   });
 
+  it('reports the build time and commit on /api/health', async () => {
+    deps.build = { builtAt: 1_700_000_000_000, commit: 'abc1234' };
+    await server.start();
+    const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+    const data = await response.json() as { build: { builtAt: number; commit: string } };
+    expect(data.build).toEqual({ builtAt: 1_700_000_000_000, commit: 'abc1234' });
+  });
+
   it('serves /api/headroom/savings with hour, day and allTime', async () => {
     deps.savings = {
       readAll: () => [

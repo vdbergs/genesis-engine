@@ -4,10 +4,11 @@
 #
 #   tools/genesis-supervisor.ps1 -Label genesis
 #
-# When genesis run takes its lunch break (exit code 75) it stops the view and test Headroom, waits 10 seconds,
-# keeps dist as dist.previous, runs `npm run build`, starts everything again and runs
-# `genesis check`. If the build or the check fails it restores dist.previous, starts everything on
-# it and files a Needs-you notice naming the failed commit. Any other exit code stops everything.
+# When genesis run takes its lunch break (exit code 75) it keeps dist as dist.previous and runs
+# `npm run build` (orchestrator and web app) first. If the build fails it restores dist.previous,
+# starts genesis run again, leaves the view running and files a Needs-you notice naming the failed
+# commit. If it passes it stops the view and test Headroom, waits 10 seconds, starts everything
+# again and runs `genesis check`; a failing check restores dist.previous the same way. Any other exit code stops everything.
 # The decisions live in src/supervisor/restart.ts; this script only handles the processes.
 # Every step is logged with local times to .state/supervisor.log.
 param(
@@ -100,18 +101,35 @@ while ($true) {
         Stop-All
         exit $code
     }
-    Write-Step 'Back from lunch (exit 75): stopping the view and test Headroom'
-    Stop-All
-    Write-Step 'Waiting 10 s'
-    Start-Sleep -Seconds 10
+    Write-Step 'Back from lunch (exit 75): building before anything is stopped'
 
     Write-Step 'Keeping the current dist as dist.previous'
     if (Test-Path dist.previous) { Remove-Item dist.previous -Recurse -Force }
     if (Test-Path dist) { Copy-Item dist dist.previous -Recurse }
 
-    Write-Step 'Building (npm run build)'
+    Write-Step 'Building (npm run build: orchestrator and web app)'
     $buildOut = npm run build 2>&1 | Out-String
     $result = @{ ok = ($LASTEXITCODE -eq 0); detail = "build failed: $($buildOut.Trim())" }
+    if (-not $result.ok) {
+        # A failed build keeps the old view running; only genesis run starts again, on dist.previous.
+        Write-Step "Build failed: $($result.detail). Restoring dist.previous, the view keeps running"
+        $commit = (git rev-parse --short HEAD)
+        if (Test-Path dist.previous) {
+            if (Test-Path dist) { Remove-Item dist -Recurse -Force }
+            Copy-Item dist.previous dist -Recurse
+            Write-Step 'dist.previous restored'
+        }
+        node $supervisor clear-lock | ForEach-Object { Write-Step $_ }
+        $script:run = Start-Process node -ArgumentList $runArgs -NoNewWindow -PassThru
+        Write-Step 'started genesis-run'
+        node $supervisor notice --failure $result.detail
+        Write-Step "Needs-you notice filed (failed commit $commit)"
+        continue
+    }
+    Write-Step 'Stopping the view and test Headroom'
+    Stop-All
+    Write-Step 'Waiting 10 s'
+    Start-Sleep -Seconds 10
     if ($result.ok) {
         node $supervisor clear-lock | ForEach-Object { Write-Step $_ }
         Start-All

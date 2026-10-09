@@ -6,6 +6,7 @@
 import { LocalBoard, boardColumn, boardDbPath } from '../board/index.js';
 import { ChatStore } from '../ceo/chat.js';
 import { createLunchController } from './lunch.js';
+import { readCommit, readViewCommit } from '../serve/build-info.js';
 import { StaffLog } from '../staff/index.js';
 import { ReviewStore } from '../review/index.js';
 import { ticketLine } from '../board/owner.js';
@@ -431,6 +432,8 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
               provider,
               config,
               titleOf: (ticket) => board.get(ticket)?.title,
+              commit: () => readCommit(),
+              viewCommit: () => readViewCommit(),
             },
             config,
             pending,

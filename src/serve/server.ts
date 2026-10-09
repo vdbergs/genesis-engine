@@ -335,7 +335,7 @@ export class GenesisServer {
 
       if (req.method === 'GET' && pathname === '/api/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, version: this.deps.version }));
+        res.end(JSON.stringify({ ok: true, version: this.deps.version, build: this.deps.build }));
         return;
       }
 

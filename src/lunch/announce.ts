@@ -28,6 +28,10 @@ export interface LunchDeps {
   tickets?: () => Promise<number[]>;
   /** A ticket's title, for the back-from-lunch message. */
   titleOf?: (ticket: number) => string | undefined;
+  /** The short commit this orchestrator was built from, for the back-from-lunch message. */
+  commit?: () => string;
+  /** The commit the web view reports on /api/health; undefined when it cannot be reached. */
+  viewCommit?: () => Promise<string | undefined>;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -156,12 +160,30 @@ export async function postBackFromLunch(deps: LunchDeps): Promise<boolean> {
     const title = deps.titleOf?.(ticket);
     return title ? `#${ticket} ${title}` : `#${ticket}`;
   });
+  const live = await liveCommit(deps);
   await say(
     deps,
-    lines.length
+    (lines.length
       ? `Back from lunch. Live on the new build: ${lines.join('; ')}.`
-      : 'Back from lunch. The new build is running.',
+      : 'Back from lunch. The new build is running.') + live,
     at,
   );
   return true;
+}
+
+/** " Live commit abc1234 (orchestrator and view)", or both commits when they differ; "" when unknown. */
+async function liveCommit(deps: LunchDeps): Promise<string> {
+  let orchestrator: string | undefined;
+  let view: string | undefined;
+  try {
+    orchestrator = deps.commit?.();
+    view = await deps.viewCommit?.();
+  } catch (error) {
+    (deps.log ?? console.log)(`CEO: could not read the live commit: ${message(error)}`);
+  }
+  if (!orchestrator) return view ? ` Live commit ${view} (view).` : '';
+  if (!view) return ` Live commit ${orchestrator} (orchestrator).`;
+  return orchestrator === view
+    ? ` Live commit ${orchestrator} (orchestrator and view).`
+    : ` Live commits: orchestrator ${orchestrator}, view ${view}.`;
 }

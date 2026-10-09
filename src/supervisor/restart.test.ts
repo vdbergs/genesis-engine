@@ -21,6 +21,7 @@ function fakes(opts: { build?: StepResult; checks?: StepResult[]; restored?: boo
     restorePrevious: async () => (calls.push('restorePrevious'), opts.restored ?? true),
     clearStaleLock: async () => void calls.push('clearStaleLock'),
     startAll: async () => void calls.push('startAll'),
+    startRun: async () => void calls.push('startRun'),
     check: async () => (calls.push('check'), checks.shift() ?? { ok: true }),
     fileNotice: async (n) => void calls.push(`fileNotice:${n.failure}`),
     log: () => undefined,
@@ -29,20 +30,17 @@ function fakes(opts: { build?: StepResult; checks?: StepResult[]; restored?: boo
 }
 
 describe('onGenesisExit', () => {
-  it('on exit 75 stops, waits 10 s, builds, starts, then checks', async () => {
+  it('on exit 75 builds first, then stops, restarts the view and checks', async () => {
     const f = fakes();
     expect(await onGenesisExit(75, f.deps)).toBe('restarted');
-    expect(f.calls).toEqual(['stopAll', 'sleep', 'keepPrevious', 'build', 'clearStaleLock', 'startAll', 'check']);
+    expect(f.calls).toEqual(['keepPrevious', 'build', 'stopAll', 'sleep', 'clearStaleLock', 'startAll', 'check']);
     expect(f.slept()).toBe(10_000);
   });
 
-  it('restores the previous dist, restarts and files a notice when the build fails', async () => {
+  it('keeps the old view running and files a notice when the build fails', async () => {
     const f = fakes({ build: { ok: false, detail: 'tsc error' } });
     expect(await onGenesisExit(75, f.deps)).toBe('rolled-back');
-    expect(f.calls).toEqual([
-      'stopAll', 'sleep', 'keepPrevious', 'build',
-      'restorePrevious', 'clearStaleLock', 'startAll', 'check', 'fileNotice:tsc error',
-    ]);
+    expect(f.calls).toEqual(['keepPrevious', 'build', 'restorePrevious', 'clearStaleLock', 'startRun', 'fileNotice:tsc error']);
   });
 
   it('rolls back when genesis check fails, stopping the new start first', async () => {
@@ -53,10 +51,12 @@ describe('onGenesisExit', () => {
     ]);
   });
 
-  it('still restarts and files the notice when there is no previous dist', async () => {
+  it('still starts genesis run and files the notice when there is no previous dist', async () => {
     const f = fakes({ build: { ok: false, detail: 'x' }, restored: false });
     expect(await onGenesisExit(75, f.deps)).toBe('rolled-back');
-    expect(f.calls).toContain('startAll');
+    expect(f.calls).toContain('startRun');
+    expect(f.calls).not.toContain('startAll');
+    expect(f.calls).not.toContain('stopAll');
     expect(f.calls).toContain('fileNotice:x');
     expect(f.calls).not.toContain('check');
   });

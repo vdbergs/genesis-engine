@@ -51,6 +51,8 @@ export interface ServeDependencies {
   /** How often the server checks the event log for new events to stream (ms); default 1000, 0 disables. */
   eventPollMs?: number;
   version: string;
+  /** When this build was made (ms since epoch) and its commit; reported on /api/health. */
+  build?: { builtAt: number; commit: string };
   /** Answers approval.approve/deny; without it those commands fail with approvals_unavailable. */
   approvals?: Approvals;
   /** GitHub client; required for the ceo.approve command. */

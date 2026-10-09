@@ -7,6 +7,8 @@ import { isPhoneLayout } from './phone';
 export interface HqPanel {
   /** The number on the Reviews button: open review requests. */
   setReviewCount(count: number): void;
+  /** What is live: the web app's build time (ms since epoch) and commit, from /api/health. */
+  setBuild(info: { builtAt: number; commit: string }): void;
   destroy(): void;
 }
 
@@ -69,6 +71,8 @@ export function mountHqPanel(
   };
   renderPending();
   const unsubscribePending = store.subscribe('hq', renderPending);
+  const buildLine = el('p', { cls: 'ge-hq-pending', testid: 'hq-build' });
+  buildLine.hidden = true;
   const list = el('ul', { cls: 'ge-factory-issues-list', testid: 'factory-list' });
   list.setAttribute('aria-label', 'Factories');
   // Phones only (CSS hides it elsewhere): the title becomes a tab that opens the panel.
@@ -92,7 +96,7 @@ export function mountHqPanel(
   // Inside the title, so the badge adds no height and the panel does not grow over the agent panel.
   const title = el('h2', { cls: 'ge-hq-title', text: 'HQ' });
   title.append(' ', mode);
-  panel.append(toggle, title, controls, drainLine, pendingLine, list);
+  panel.append(toggle, title, controls, drainLine, pendingLine, buildLine, list);
   root.append(panel);
 
   const { backdrop, dialog } = modalShell(root, {
@@ -180,6 +184,12 @@ export function mountHqPanel(
   return {
     setReviewCount(count) {
       reviewsBtn.textContent = `Reviews (${count})`;
+    },
+    setBuild(info) {
+      const d = new Date(info.builtAt);
+      const at = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      buildLine.textContent = `Built ${at} (${info.commit})`;
+      buildLine.hidden = false;
     },
     destroy() {
       unsubscribe();

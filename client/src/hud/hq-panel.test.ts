@@ -103,3 +103,20 @@ describe('HQ panel pending changes', () => {
     expect(store.getState().pendingChanges).toBeNull();
   });
 });
+
+describe('HQ panel build line', () => {
+  it('is hidden until the build is known, then shows the build time and commit', () => {
+    document.body.innerHTML = '';
+    const root = document.createElement('div');
+    document.body.append(root);
+    const store = new WorldStore();
+    store.applySnapshot(busySnapshot);
+    const panel = mountHqPanel(root, store, { send: async () => ({}) }, () => undefined);
+    const line = root.querySelector('[data-testid="hq-build"]') as HTMLElement;
+    expect(line.hidden).toBe(true);
+
+    panel.setBuild({ builtAt: new Date(2026, 9, 9, 18, 33).getTime(), commit: 'abc1234' });
+    expect(line.hidden).toBe(false);
+    expect(line.textContent).toBe('Built 18:33 (abc1234)');
+  });
+});
