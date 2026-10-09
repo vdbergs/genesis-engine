@@ -8,6 +8,7 @@ import { testerWorking } from './greybox/qa-lab';
 import { greyboxMaterials as M } from './greybox/palette';
 import { placeFactories } from './layout';
 import { planTown } from './town';
+import { STOP_HOLD_MS, Traffic } from './traffic';
 import {
   activeTrips,
   CAR_SPEED,
@@ -76,6 +77,66 @@ describe('a trip from HQ to Line 3', () => {
       }
     }
     expect(seen).toBeGreaterThan(10);
+  });
+});
+
+describe('stop signs on the town\'s streets', () => {
+  const plan = planTown(placeFactories(FACTORIES));
+  const line3 = plan.factories.find((f) => Math.hypot(f.footprint.centre.x - 18.9, f.footprint.centre.z + 52.5) < 0.5)!.factoryId;
+  /** A tracker on the town's streets with stop signs, wired as the world manager wires it. */
+  const driving = (): TripTracker => {
+    const t = new TripTracker(roadGraph(plan), () => line3);
+    t.traffic = new Traffic(plan.crossings, CAR_SPEED);
+    return t;
+  };
+  /** Car positions after each 50 ms step, until the car arrives. */
+  const drive = (t: TripTracker): { x: number; z: number }[][] => {
+    const frames: { x: number; z: number }[][] = [];
+    for (let i = 0; i < 2000 && (i === 0 || t.states().length > 0); i++) {
+      t.step(50);
+      frames.push(t.states().map(({ x, z }) => ({ x, z })));
+    }
+    return frames;
+  };
+
+  it('a car on the town\'s streets stops at a stop line about 1 s, then crosses', () => {
+    const t = driving();
+    t.diff(board({ 2: 'backlog' }), board({ 2: 'in-progress' }));
+    const at = drive(t)
+      .filter((f) => f.length > 0)
+      .map((f) => f[0]!);
+    expect(at.length).toBeGreaterThan(10);
+    const stops = plan.crossings.flatMap((c) => c.stops.map((s) => s.at));
+    // Runs of steps where the car stands still, away from the trip's two ends.
+    const holds: { at: { x: number; z: number }; ms: number }[] = [];
+    for (let i = 1; i < at.length - 1; i++) {
+      const still = Math.hypot(at[i]!.x - at[i - 1]!.x, at[i]!.z - at[i - 1]!.z) < 1e-9;
+      const last = holds[holds.length - 1];
+      if (!still) continue;
+      if (last && last.at === at[i - 1]) {
+        last.ms += 50;
+        last.at = at[i]!;
+      } else holds.push({ at: at[i]!, ms: 50 });
+    }
+    const atStop = holds.filter((h) => stops.some((s) => Math.hypot(s.x - h.at.x, s.z - h.at.z) < 0.5));
+    expect(atStop.length).toBeGreaterThan(0);
+    for (const h of atStop) expect(h.ms).toBeGreaterThanOrEqual(STOP_HOLD_MS - 50);
+    // It crossed: the trip ran on to its end past the stop.
+    const first = at.indexOf(atStop[0]!.at);
+    expect(first).toBeLessThan(at.length - 2);
+  });
+
+  it('replaying the same board timeline gives the same car positions', () => {
+    const play = (): { x: number; z: number }[][] => {
+      const t = driving();
+      t.diff(board({ 1: 'backlog', 2: 'backlog', 3: 'review' }), board({ 1: 'in-progress', 2: 'review', 3: 'warehouse' }));
+      for (let i = 0; i < 20; i++) t.step(50);
+      t.diff(board({ 1: 'in-progress', 2: 'review', 3: 'warehouse', 4: 'backlog' }), board({ 1: 'in-progress', 2: 'review', 3: 'warehouse', 4: 'in-progress' }));
+      return drive(t);
+    };
+    const first = play();
+    expect(first.some((f) => f.length > 1)).toBe(true);
+    expect(play()).toEqual(first);
   });
 });
 

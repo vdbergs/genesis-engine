@@ -9,6 +9,7 @@ import type { BoardColumnId, BoardData } from '../data/board-api';
 import type { StaffMember } from '../data/staff-api';
 import { GATE_B_NODE, HQ_NODE, LOT_NODE, hasEdge, type RoadGraph } from './commuters';
 import { lineStage } from './line-stage';
+import type { Traffic } from './traffic';
 import { makeRoute, pointAt, VisitTimeline } from './visits';
 
 /** Cars drive faster than workers walk. */
@@ -161,6 +162,8 @@ export class TripTracker {
   private arrived: Trip[] = [];
   /** A Headroom outage is open: cloud-bound trips (HQ to a factory) stand still. */
   private halted = false;
+  /** The stop signs cars obey; without it they drive freely. */
+  traffic: Traffic | null = null;
 
   /** `factoryFor` names the factory a ticket is built in, or null if none holds it yet; it is asked when a trip starts. */
   constructor(
@@ -234,6 +237,7 @@ export class TripTracker {
    * so older ones are deliberately counted but not drawn.
    */
   restore(board: BoardData | null, nowMs: number, staff: readonly StaffMember[] = []): void {
+    for (const ticket of this.running.keys()) this.traffic?.release(`car:${ticket}`);
     this.queues.clear();
     this.running.clear();
     this.known.clear();
@@ -282,6 +286,7 @@ export class TripTracker {
 
   /** Drop every queued and running trip of a ticket (it was deleted or closed). */
   remove(ticket: number): void {
+    this.traffic?.release(`car:${ticket}`);
     this.queues.delete(ticket);
     this.running.delete(ticket);
     this.known.delete(ticket);
@@ -356,9 +361,22 @@ export class TripTracker {
       run = started;
       this.running.set(ticket, run);
     }
-    if (this.isHalted(run.trip)) return;
+    if (this.isHalted(run.trip)) {
+      this.traffic?.release(`car:${ticket}`);
+      return;
+    }
+    const before = run.timeline.s;
     run.timeline.step(dtMs, true);
+    if (this.traffic) {
+      const free = run.timeline.s - before;
+      const allowed = this.traffic.advance(`car:${ticket}`, run.points, before, free, dtMs);
+      if (allowed < free) {
+        run.timeline.s = before + allowed;
+        run.timeline.phase = 'arriving';
+      }
+    }
     if (run.timeline.phase === 'working') {
+      this.traffic?.release(`car:${ticket}`);
       this.running.delete(ticket);
       this.arrived.push(run.trip);
       queue.shift();

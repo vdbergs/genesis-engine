@@ -16,7 +16,8 @@ import { townBounds, type Bounds } from './camera-fit';
 import { commuterWants, CommuterTracker, HQ_NODE, roadGraph, routePoints, type CommuterState, type DrainGate } from './commuters';
 import { CommutersMesh } from './greybox/commuter';
 import { CarsMesh } from './greybox/cars';
-import { TripTracker } from './trips';
+import { Traffic } from './traffic';
+import { CAR_SPEED, TripTracker } from './trips';
 import { HqFlow } from './hq-flow';
 import { HqFlowMesh } from './greybox/hq-flow';
 import { MarkersMesh } from './greybox/markers';
@@ -340,6 +341,13 @@ export class WorldManager extends EventTarget {
   /** Every worker walking between HQ and the factories, for QA. */
   get commuterStates(): CommuterState[] {
     return this.commuters.states();
+  }
+
+  /** Every car on the streets and the cargo truck when it is out, for QA. */
+  get carPositions(): { id: string; x: number; z: number }[] {
+    const cars = this.trips.states().map(({ ticket, x, z }) => ({ id: `car:${ticket}`, x, z }));
+    const truck = this.cargoTruck.state();
+    return truck ? [...cars, { id: 'cargo-truck', x: truck.x, z: truck.z }] : cars;
   }
 
   setUsage(usage: Usage | null): void {
@@ -765,6 +773,9 @@ export class WorldManager extends EventTarget {
       this.recycling.graph = this.trips.graph;
       this.archiveTruck.graph = this.trips.graph;
       this.cargoTruck.graph = this.trips.graph;
+      const traffic = new Traffic(plan.crossings, CAR_SPEED);
+      this.trips.traffic = traffic;
+      this.cargoTruck.traffic = traffic;
       this.artTrips.graph = this.trips.graph;
       this.lunchTrips.graph = this.trips.graph;
       this.flow.graph = this.trips.graph;
