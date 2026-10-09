@@ -47,7 +47,7 @@ function freeLabel(sprite: THREE.Sprite): void {
 /** All cars in town: adds, moves and removes boxes to match the tracker's states. */
 export class CarsMesh {
   readonly group = new THREE.Group();
-  private cars = new Map<string, { box: THREE.Mesh; label: THREE.Sprite }>();
+  private cars = new Map<string, { box: THREE.Mesh; label: THREE.Sprite; halted: boolean }>();
 
   constructor() {
     this.group.name = 'cars';
@@ -67,12 +67,22 @@ export class CarsMesh {
         const box = new THREE.Mesh(carGeo, M.wallTop);
         box.name = `car.${state.key}`;
         box.castShadow = true;
-        const label = labelSprite(`#${state.ticket}`);
-        label.position.y = LABEL_HEIGHT - CAR_SIZE.height / 2;
-        box.add(label);
-        car = { box, label };
+        car = { box, label: labelSprite(`#${state.ticket}`), halted: false };
+        car.label.position.y = LABEL_HEIGHT - CAR_SIZE.height / 2;
+        box.add(car.label);
         this.cars.set(state.key, car);
         this.group.add(box);
+      }
+      if (car.halted !== state.halted) {
+        // A halted car turns red and says so; it goes back to grey with its plain label when it moves again.
+        car.halted = state.halted;
+        car.box.material = state.halted ? M.gaugeRed : M.wallTop;
+        car.box.userData.halted = state.halted;
+        car.box.remove(car.label);
+        freeLabel(car.label);
+        car.label = labelSprite(state.halted ? `#${state.ticket} HALT` : `#${state.ticket}`);
+        car.label.position.y = LABEL_HEIGHT - CAR_SIZE.height / 2;
+        car.box.add(car.label);
       }
       car.box.position.set(state.x, CAR_SIZE.height / 2, state.z);
       car.box.rotation.y = state.heading;

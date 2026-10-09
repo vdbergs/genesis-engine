@@ -44,7 +44,18 @@ describe('legendCounts', () => {
       'check-bay': 3,
       'check-queue': 2,
       'marker.drain-gate': 0,
+      'marker.headroom-down': 0,
     });
+  });
+
+  it('lists the Headroom down marker, counted only during an outage', () => {
+    const { world } = seededTown();
+    expect(ENTITY_REGISTRY['marker.headroom-down'].name).toBe('Headroom down');
+    expect(legendCounts(world.legendInput())['marker.headroom-down']).toBe(0);
+    world.setHeadroomDown(1000, () => 5000);
+    expect(legendCounts(world.legendInput())['marker.headroom-down']).toBe(1);
+    world.setHeadroomDown(null);
+    expect(legendCounts(world.legendInput())['marker.headroom-down']).toBe(0);
   });
 
   it('counts the drain gate only while it is closed', () => {

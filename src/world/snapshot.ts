@@ -223,6 +223,12 @@ export function mapEventToWorldEvent(
     case 'drain_finished':
       return { kind: 'drain_finished', factory: event.factory, timestamp: event.timestamp };
 
+    case 'headroom_outage_start':
+      return { kind: 'headroom_outage_start', factory: event.factory, timestamp: event.timestamp };
+
+    case 'headroom_outage_end':
+      return { kind: 'headroom_outage_end', factory: event.factory, durationMs: event.durationMs, timestamp: event.timestamp };
+
     case 'run_progress':
       switch (event.stage) {
         case 'picked':

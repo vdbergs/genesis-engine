@@ -153,6 +153,8 @@ export type WorldEvent =
   | { kind: 'issue_finished'; factory: string; issue: number; timestamp: number }
   | { kind: 'drain_started'; factory: string; tickets?: number; timestamp: number }
   | { kind: 'drain_finished'; factory: string; timestamp: number }
+  | { kind: 'headroom_outage_start'; factory: string; timestamp: number }
+  | { kind: 'headroom_outage_end'; factory: string; durationMs: number; timestamp: number }
   | {
       kind: 'escalation';
       factory: string;

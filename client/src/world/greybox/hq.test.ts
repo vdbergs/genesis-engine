@@ -76,6 +76,21 @@ describe('greybox HQ', () => {
     expect(barrier.visible).toBe(false);
   });
 
+  it('shows the Headroom-down beacon with the running downtime only during an outage', () => {
+    const hq = new GreyboxHq();
+    const beacon = named(hq, 'hq.headroom-down');
+    expect(beacon.userData.entityType).toBe('marker.headroom-down');
+    expect(beacon.visible).toBe(false);
+    hq.setHeadroomDown(1_000, 66_000);
+    expect(beacon.visible).toBe(true);
+    expect(hq.headroomText).toBe('Headroom down 1m 05s');
+    hq.setHeadroomDown(1_000, 71_000);
+    expect(hq.headroomText).toBe('Headroom down 1m 10s');
+    hq.setHeadroomDown(null, 80_000);
+    expect(beacon.visible).toBe(false);
+    expect(hq.headroomText).toBe('');
+  });
+
   it('moves the baler plate only while compression is active', () => {
     const asset = buildHq('greybox');
     const plate = asset.object.getObjectByName('hq.baler.plate')!;

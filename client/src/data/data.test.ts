@@ -234,6 +234,18 @@ describe('WorldStore', () => {
     expect(seen).toEqual([true, false]);
   });
 
+  it('sets headroomDownSince on headroom_outage_start and clears it on headroom_outage_end', () => {
+    const store = busyStore();
+    expect(store.getState().headroomDownSince).toBeNull();
+    const seen: (number | null)[] = [];
+    store.subscribe('hq', (s) => seen.push(s.headroomDownSince));
+    store.applyEvent({ kind: 'headroom_outage_start', factory: BUSY, timestamp: T });
+    expect(store.getState().headroomDownSince).toBe(T);
+    store.applyEvent({ kind: 'headroom_outage_end', factory: BUSY, durationMs: 5, timestamp: T + 5 });
+    expect(store.getState().headroomDownSince).toBeNull();
+    expect(seen).toEqual([T, null]);
+  });
+
   it('closes the gate from a snapshot taken mid-drain, and opens it when the drain is gone', () => {
     const store = new WorldStore();
     store.applySnapshot({ ...busySnapshot, hq: { ...busySnapshot.hq, draining: { tickets: 2 } } });

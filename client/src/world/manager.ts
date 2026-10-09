@@ -94,6 +94,8 @@ export class WorldManager extends EventTarget {
   private readonly trips = new TripTracker(roadGraph({ roads: [] }), (ticket) => this.factoryHolding(ticket));
   private readonly carsMesh: CarsMesh | null;
   private boardSeen = false;
+  private headroomDownSince: number | null = null;
+  private clock: () => number = Date.now;
   /** Greybox only: markers for review, rescue, cleaning, needs-you and limits. */
   private readonly markersMesh: MarkersMesh | null;
   private recentEvents: WorldEvent[] = [];
@@ -324,10 +326,19 @@ export class WorldManager extends EventTarget {
     this.syncCommuters();
   }
 
+  /** A Headroom outage (since this epoch ms; null when up): the HQ beacon shows, cloud-bound cars halt. `now` is the downtime clock. */
+  setHeadroomDown(since: number | null, now: () => number = Date.now): void {
+    this.headroomDownSince = since;
+    this.clock = now;
+    this.trips.setHalted(since !== null);
+    this.hq.setHeadroomDown?.(since, now());
+  }
+
   /** What the legend counts: the same state the town is drawn from. */
   legendInput(): LegendInput {
     return {
       gateClosed: this.gate.closed,
+      headroomDown: this.headroomDownSince !== null,
       factories: [...this.latest.values()],
       commuters: this.commuterStates,
       visits: this.visits,
@@ -374,6 +385,7 @@ export class WorldManager extends EventTarget {
     this.commuters.step(dt);
     this.commutersMesh?.update(this.commuters.states(), timeMs);
     this.checksMesh?.update(this.checks.view(), dt);
+    this.hq.setHeadroomDown?.(this.headroomDownSince, this.clock());
     this.trips.step(dt);
     this.carsMesh?.update(this.trips.states());
     this.highlighter.update();

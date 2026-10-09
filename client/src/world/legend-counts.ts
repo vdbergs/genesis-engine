@@ -17,6 +17,8 @@ export interface LegendInput {
   checks: Pick<CheckBaysView, 'queue'>;
   /** HQ's drain gate is shut. */
   gateClosed?: boolean;
+  /** A Headroom outage is open. */
+  headroomDown?: boolean;
 }
 
 const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
@@ -49,5 +51,6 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'marker.plane-grounded': flight.grounded ? 1 : 0,
     'marker.countdown': flight.countdown ? 1 : 0,
     'marker.drain-gate': input.gateClosed ? 1 : 0,
+    'marker.headroom-down': input.headroomDown ? 1 : 0,
   };
 }

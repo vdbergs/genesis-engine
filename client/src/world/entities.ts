@@ -54,6 +54,10 @@ export const ENTITY_REGISTRY = {
     name: 'Drain gate',
     meaning: 'A striped barrier across HQ\'s gate: a drain is on, no new work starts and running tickets finish.',
   },
+  'marker.headroom-down': {
+    name: 'Headroom down',
+    meaning: 'A red beacon over HQ with the running downtime: the proxy is down and cloud-bound cars halt until it is back.',
+  },
   'marker.plane-grounded': {
     name: 'Grounded sign',
     meaning: 'The last flight was grounded; it stays until the next one.',

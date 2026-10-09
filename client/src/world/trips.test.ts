@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { BoardColumnId, BoardData } from '../data/board-api';
 import { hasEdge, HQ_NODE, roadGraph } from './commuters';
 import { CarsMesh } from './greybox/cars';
+import { greyboxMaterials as M } from './greybox/palette';
 import { placeFactories } from './layout';
 import { planTown } from './town';
 import {
@@ -40,6 +41,38 @@ const graph = roadGraph(planTown(placeFactories(FACTORIES)));
 const factoryFor = (ticket: number): string => FACTORIES[ticket % FACTORIES.length]!;
 const tracker = (): TripTracker => new TripTracker(graph, factoryFor);
 const sorted = (trips: Trip[]): Trip[] => [...trips].sort((a, b) => a.ticket - b.ticket);
+
+describe('a Headroom outage', () => {
+  const pos = (t: TripTracker): string => JSON.stringify(t.states().map((s) => [s.x, s.z]));
+
+  it('halts cloud-bound cars and lets them go on when it clears', () => {
+    const t = tracker();
+    t.diff(board({ 1: 'backlog' }), board({ 1: 'in-progress' }));
+    t.step(500);
+    expect(t.states()[0]!.halted).toBe(false);
+    t.setHalted(true);
+    const before = pos(t);
+    t.step(1000);
+    expect(t.states()[0]!.halted).toBe(true);
+    expect(pos(t)).toBe(before);
+    t.setHalted(false);
+    t.step(500);
+    expect(t.states()[0]!.halted).toBe(false);
+    expect(pos(t)).not.toBe(before);
+  });
+
+  it('does not start a queued cloud-bound trip while halted, but lets other trips drive', () => {
+    const t = tracker();
+    t.setHalted(true);
+    t.diff(board({ 1: 'backlog', 2: 'review' }), board({ 1: 'in-progress', 2: 'warehouse' }));
+    t.step(100);
+    expect(t.states().map((s) => s.ticket)).toEqual([2]);
+    expect(t.states()[0]!.halted).toBe(false);
+    t.setHalted(false);
+    t.step(100);
+    expect(t.states().map((s) => s.ticket).sort()).toEqual([1, 2]);
+  });
+});
 
 describe('laneTrip', () => {
   const cases: [BoardColumnId, BoardColumnId, { from: string; to: string } | null][] = [
@@ -305,7 +338,19 @@ describe('rebuilding from a board', () => {
 });
 
 describe('CarsMesh', () => {
-  const state = (ticket: number, seq = 0) => ({ key: `${ticket}:${seq}`, ticket, x: ticket, z: 0, heading: 0 });
+  const state = (ticket: number, seq = 0) => ({ key: `${ticket}:${seq}`, ticket, x: ticket, z: 0, heading: 0, halted: false });
+
+  it('turns a halted car red with a HALT label, and back when it moves again', () => {
+    const mesh = new CarsMesh();
+    mesh.update([{ ...state(1), halted: true }]);
+    expect(mesh.group.getObjectByName('label.#1 HALT')).toBeDefined();
+    expect((mesh.group.getObjectByName('car.1:0') as THREE.Mesh).material).toBe(M.gaugeRed);
+    mesh.update([state(1)]);
+    expect(mesh.group.getObjectByName('label.#1 HALT')).toBeUndefined();
+    expect(mesh.group.getObjectByName('label.#1')).toBeDefined();
+    expect((mesh.group.getObjectByName('car.1:0') as THREE.Mesh).material).toBe(M.wallTop);
+    mesh.dispose();
+  });
 
   it('shows a labelled box per car and frees the cars that left', () => {
     const mesh = new CarsMesh();

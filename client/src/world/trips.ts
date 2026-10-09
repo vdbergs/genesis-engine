@@ -101,6 +101,8 @@ export interface CarState {
   x: number;
   z: number;
   heading: number;
+  /** Held still by a Headroom outage: a cloud-bound car waits until the proxy is back. */
+  halted: boolean;
 }
 
 interface Running {
@@ -123,6 +125,8 @@ export class TripTracker {
   /** Each known ticket's lane and the newest trip that led there. */
   private known = new Map<number, { lane: BoardColumnId; last: Trip | null }>();
   private seq = 0;
+  /** A Headroom outage is open: cloud-bound trips (HQ to a factory) stand still. */
+  private halted = false;
 
   /** `factoryFor` names the factory a ticket is built in, or null if none holds it yet; it is asked when a trip starts. */
   constructor(
@@ -172,6 +176,15 @@ export class TripTracker {
     for (const [ticket, lane] of columns(board)) {
       if (!this.known.has(ticket)) this.known.set(ticket, { lane, last: null });
     }
+  }
+
+  /** While true, trips that feed a factory's cloud model calls neither start nor move; false lets them go on. */
+  setHalted(halted: boolean): void {
+    this.halted = halted;
+  }
+
+  private isHalted(trip: Trip): boolean {
+    return this.halted && trip.from === 'hq' && trip.to === 'factory';
   }
 
   private enqueue(trip: Trip): void {
@@ -240,6 +253,7 @@ export class TripTracker {
         this.queues.delete(ticket);
         return;
       }
+      if (this.isHalted(trip)) return;
       const started = this.start(trip);
       if (!started) {
         // No road to drive (the town has no such building yet): skip it.
@@ -249,6 +263,7 @@ export class TripTracker {
       run = started;
       this.running.set(ticket, run);
     }
+    if (this.isHalted(run.trip)) return;
     run.timeline.step(dtMs, true);
     if (run.timeline.phase === 'working') {
       this.running.delete(ticket);
@@ -262,6 +277,7 @@ export class TripTracker {
       key: `${ticket}:${r.seq}`,
       ticket,
       ...pointAt(r.points, r.timeline.s),
+      halted: this.isHalted(r.trip),
     }));
   }
 }

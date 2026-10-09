@@ -261,3 +261,42 @@ describe('drain gate, live and replayed', () => {
     ]);
   });
 });
+
+describe('headroom outage, live and replayed', () => {
+  const factoryId = quietSnapshot.factories[0]!.id;
+  const sequence: WorldEvent[] = [
+    { kind: 'headroom_outage_start', factory: factoryId, timestamp: 100 },
+    { kind: 'issue_started', factory: factoryId, issue: 7, timestamp: 150 },
+    { kind: 'headroom_outage_end', factory: factoryId, durationMs: 200, timestamp: 300 },
+  ];
+
+  function fresh() {
+    const store = new Store();
+    store.applySnapshot(quietSnapshot);
+    return { store, probe: () => store.getState().headroomDownSince };
+  }
+
+  it('sets headroomDownSince on the start event and clears it on the end event, the same live and replayed', async () => {
+    const replay = fresh();
+    const replayed: unknown[] = [];
+    new ReplayTownReader(sequence, (commands) => {
+      runCommands(commands, replay.store);
+      replayed.push(replay.probe());
+    }).start();
+
+    const h = harness();
+    const live = fresh();
+    const liveSeen: unknown[] = [];
+    h.live.start();
+    h.sockets[0]!.onOpen?.();
+    await h.flush();
+    h.emitted.length = 0;
+    for (const e of sequence) {
+      h.sockets[0]!.onEvent(e);
+      for (const commands of h.emitted.splice(0)) runCommands(commands, live.store);
+      liveSeen.push(live.probe());
+    }
+    expect(liveSeen).toEqual(replayed);
+    expect(replayed).toEqual([100, 100, null]);
+  });
+});

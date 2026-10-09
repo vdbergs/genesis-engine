@@ -23,6 +23,8 @@ export interface WorldState {
   draining: { tickets: number } | null;
   /** HQ's gate is closed: a drain began and has not finished. No new workers leave for a factory. */
   gateClosed: boolean;
+  /** Epoch ms the open Headroom outage began, or null when Headroom is up. */
+  headroomDownSince: number | null;
   /** Workers (`factory:agent`) that were already out when the gate closed; they finish their trip. */
   runningAtDrain: string[];
   /** Set when the server is replaying a recording: the playback speed. Null when live. */
@@ -58,6 +60,7 @@ export function initialState(): WorldState {
     nextDeparture: null,
     draining: null,
     gateClosed: false,
+    headroomDownSince: null,
     runningAtDrain: [],
     replay: null,
     usage: null,
@@ -114,6 +117,12 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
           (a) => ({ ...a, currentIssue: event.issue, activity: 'working' }),
         );
       });
+      break;
+    case 'headroom_outage_start':
+      next.headroomDownSince = event.timestamp;
+      break;
+    case 'headroom_outage_end':
+      next.headroomDownSince = null;
       break;
     case 'drain_started':
       next.gateClosed = true;
@@ -336,6 +345,7 @@ export class WorldStore {
             prev.nextDeparture !== next.nextDeparture ||
             prev.draining !== next.draining ||
             prev.gateClosed !== next.gateClosed ||
+            prev.headroomDownSince !== next.headroomDownSince ||
             prev.replay?.speed !== next.replay?.speed
           );
       }

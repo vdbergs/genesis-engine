@@ -7,10 +7,41 @@ import * as THREE from 'three';
 import type { Factory, Usage } from '@world/types';
 import { balerRunning, ceoState, gaugeState, type CeoState } from '../hq-state';
 import { tagEntity } from '../entities';
+import { downtimeMs, formatDowntime } from '../headroom-down';
 import { hqSignState, type SignState } from '../sign-state';
 import { greyboxMaterials as M } from './palette';
 import { createSignBoard } from './sign';
 import { geo as shared, piece, type Vec3 } from './shapes';
+
+const LABEL_W = 320;
+const LABEL_H = 64;
+
+/** A flat white-on-red text sprite; without a DOM (tests) it has no texture. */
+function textSprite(text: string): THREE.Sprite {
+  const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
+  let map: THREE.CanvasTexture | null = null;
+  if (canvas) {
+    canvas.width = LABEL_W;
+    canvas.height = LABEL_H;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#c0392b';
+      ctx.fillRect(0, 0, LABEL_W, LABEL_H);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 32px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, LABEL_W / 2, LABEL_H / 2);
+    }
+    map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+  }
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false }));
+  sprite.name = `label.${text}`;
+  sprite.scale.set(6, (6 * LABEL_H) / LABEL_W, 1);
+  sprite.renderOrder = 10;
+  return sprite;
+}
 
 const STOREY = 3;
 const WIDTH = 14;
@@ -96,6 +127,8 @@ export interface HqControl {
   setProxyHealthy(healthy: boolean): void;
   /** Drain mode: show the gate shut. Optional: a style without a gate ignores it. */
   setGateClosed?(closed: boolean): void;
+  /** Headroom outage: show the beacon with the downtime so far at `nowMs`; `since` null hides it. Optional like the gate. */
+  setHeadroomDown?(since: number | null, nowMs: number): void;
   ringPhone(): void;
   readonly ceoState: CeoState;
   readonly balerRunning: boolean;
@@ -122,6 +155,10 @@ export class GreyboxHq implements HqControl {
   ]);
   /** The closed-gate boom barrier across the road out of HQ; shown only during a drain. */
   readonly gateBarrier = new THREE.Group();
+  /** The Headroom-down beacon over HQ: a red tower and a label with the running downtime; shown only during an outage. */
+  readonly headroomBeacon = new THREE.Group();
+  private beaconLabel: THREE.Sprite | null = null;
+  private beaconText = '';
   private usage: Usage | null = null;
   private factories: readonly Factory[] = [];
   private proxyHealthy = true;
@@ -240,6 +277,15 @@ export class GreyboxHq implements HqControl {
     this.gateBarrier.position.set(0, 0, DEPTH / 2 + 1);
     this.gateBarrier.visible = false;
     this.group.add(this.gateBarrier);
+    // The Headroom-down beacon: a tall red tower with a wide cap, well above the roofline.
+    this.headroomBeacon.name = 'hq.headroom-down';
+    tagEntity(this.headroomBeacon, 'marker.headroom-down');
+    this.headroomBeacon.add(
+      piece('hq.headroom-down.tower', geo.box, M.gaugeRed, [0.6, 3, 0.6], [0, STOREY + 1.5, 0]),
+      piece('hq.headroom-down.cap', geo.box, M.gaugeRed, [2.4, 0.6, 2.4], [0, STOREY + 3.3, 0]),
+    );
+    this.headroomBeacon.visible = false;
+    this.group.add(this.headroomBeacon);
     // The status sign, on the far wall beside the board.
     this.signs.set(0, hqSignState([]));
     this.group.add(this.signs.object);
@@ -268,6 +314,27 @@ export class GreyboxHq implements HqControl {
 
   setGateClosed(closed: boolean): void {
     this.gateBarrier.visible = closed;
+  }
+
+  /** The beacon's label text now, for QA; empty while Headroom is up. */
+  get headroomText(): string {
+    return this.headroomBeacon.visible ? this.beaconText : '';
+  }
+
+  setHeadroomDown(since: number | null, nowMs: number): void {
+    this.headroomBeacon.visible = since !== null;
+    if (since === null) return;
+    const text = `Headroom down ${formatDowntime(downtimeMs(since, () => nowMs))}`;
+    if (text === this.beaconText) return;
+    this.beaconText = text;
+    if (this.beaconLabel) {
+      this.headroomBeacon.remove(this.beaconLabel);
+      this.beaconLabel.material.map?.dispose();
+      this.beaconLabel.material.dispose();
+    }
+    this.beaconLabel = textSprite(text);
+    this.beaconLabel.position.set(0, STOREY + 5, 0);
+    this.headroomBeacon.add(this.beaconLabel);
   }
 
   ringPhone(): void {

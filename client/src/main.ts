@@ -234,6 +234,7 @@ let framed = false;
 const syncGate = (): void => {
   const { gateClosed, runningAtDrain } = worldData.store.getState();
   worldManager.setGate(gateClosed, runningAtDrain);
+  worldManager.setHeadroomDown(worldData.store.getState().headroomDownSince);
 };
 const syncFactories = (): void => {
   syncGate();

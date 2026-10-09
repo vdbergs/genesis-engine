@@ -572,6 +572,20 @@ describe('World snapshot', () => {
       expect(typeof usage.fiveHourFraction).toBe('number');
     });
 
+    it('maps the Headroom outage events', () => {
+      expect(mapEventToWorldEvent({ kind: 'headroom_outage_start', factory: 'f', timestamp: 5 })).toEqual({
+        kind: 'headroom_outage_start',
+        factory: 'f',
+        timestamp: 5,
+      });
+      expect(mapEventToWorldEvent({ kind: 'headroom_outage_end', factory: 'f', durationMs: 9, timestamp: 14 })).toEqual({
+        kind: 'headroom_outage_end',
+        factory: 'f',
+        durationMs: 9,
+        timestamp: 14,
+      });
+    });
+
     it('maps the drain events', () => {
       expect(mapEventToWorldEvent({ kind: 'drain_started', factory: 'f', tickets: 2, timestamp: 5 })).toEqual({
         kind: 'drain_started',
