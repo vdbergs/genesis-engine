@@ -214,6 +214,9 @@ export function mapEventToWorldEvent(
     case 'flight':
       return { kind: 'flight', factory: event.factory, flight: event.flight, status: event.status, items: event.items.length, timestamp: event.timestamp };
 
+    case 'check_slot':
+      return { kind: 'check_slot', phase: event.phase, id: event.id, ...(event.ticket !== undefined ? { ticket: event.ticket } : {}), timestamp: event.timestamp };
+
     case 'run_progress':
       switch (event.stage) {
         case 'picked':

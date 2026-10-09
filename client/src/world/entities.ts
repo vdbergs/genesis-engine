@@ -22,6 +22,8 @@ export const ENTITY_REGISTRY = {
   airstrip: { name: 'Airstrip', meaning: 'The strip the plane takes off from with the shipped tickets.' },
   plane: { name: 'Plane', meaning: 'Carries the crates away on a flight; away while in the air.' },
   'review-crate': { name: 'Review crate', meaning: 'A pull request waiting at a factory dock for review.' },
+  'check-bay': { name: 'Check bay', meaning: 'One of the 3 slots for full checks; a car parked in it is a ticket being checked.' },
+  'check-queue': { name: 'Check queue', meaning: 'A ticket waiting for a free check bay, in the order it queued.' },
   'marker.needs-you': { name: 'Needs-you marker', meaning: 'A pulsing halo: this factory is waiting on you.' },
   'marker.fuel-limit': { name: 'Fuel limit ring', meaning: 'The usage limit on the fuel gauge.' },
   'marker.warehouse-overflow': {

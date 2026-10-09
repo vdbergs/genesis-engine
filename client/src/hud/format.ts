@@ -90,6 +90,8 @@ export function eventIcon(event: WorldEvent): string {
       return '▶';
     case 'issue_finished':
       return '✔';
+    case 'check_slot':
+      return '▣';
     case 'escalation':
       return '⬆';
     case 'verdict':
@@ -164,6 +166,10 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
       return `Issue ${ref(event.issue)} needs you`;
     case 'proxy_down':
       return `Headroom proxy down: ${event.message}`;
+    case 'check_slot': {
+      const what = event.ticket === undefined ? "A flight's full check" : `The full check for issue ${ref(event.ticket)}`;
+      return `${what} ${event.phase === 'queued' ? 'is waiting for a check bay' : event.phase === 'started' ? 'took a check bay' : 'left its check bay'}`;
+    }
     case 'flight':
       if (event.status === 'shipped') return `Flight ${event.flight} took ${event.items} ticket${event.items === 1 ? '' : 's'} to GitHub`;
       if (event.status === 'grounded') return `Flight ${event.flight} grounded: the full check failed, nothing was pushed`;

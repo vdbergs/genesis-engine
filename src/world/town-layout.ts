@@ -134,6 +134,8 @@ export function townLayoutFor(placements: readonly FactoryPlacement[]): TownLayo
     ...factories,
     { id: WAREHOUSE_ID, footprint: warehouse },
     { id: AIRSTRIP_ID, footprint: strip },
+    // Not a building of the layout, but roads keep out of it.
+    { id: 'check-yard', footprint: plan.checkYard },
   ];
   const warehouseRoad = spokeFor(WAREHOUSE_ID, warehouse, factories, all);
   const roads: TownLayoutRoad[] = [

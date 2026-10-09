@@ -67,6 +67,8 @@ export interface GenesisStats {
   readonly warehouse: { crates: number; overflow: number; planeCrates: number; plane: string; grounded: boolean };
   /** The labels and extra roads the greybox town shows, for QA. */
   readonly town: { labels: string[]; roads: number };
+  /** Check bays drawn in the town, how many hold a check, and the queue outside, for QA. */
+  readonly checks: { bays: number; occupied: number; queue: number };
   /** Feed a world event through the store, for QA (a fixture flight, say). */
   applyEvent(event: WorldEvent): void;
 }
@@ -257,7 +259,10 @@ const sendCrew = (): void => {
   const { generatedAt, events } = worldData.store.getState();
   const after = Math.max(lastCrewEventAt, generatedAt);
   const fresh = events.filter(
-    (e) => (e.kind === 'compact' || e.kind === 'clear' || e.kind === 'flight') && e.timestamp > after,
+    (e) =>
+      ((e.kind === 'compact' || e.kind === 'clear' || e.kind === 'flight') && e.timestamp > after) ||
+      // A check's queue, start and end can share a millisecond; the bays ignore a repeat of one they saw.
+      (e.kind === 'check_slot' && e.timestamp >= after),
   );
   for (const e of fresh.reverse()) {
     lastCrewEventAt = Math.max(lastCrewEventAt, e.timestamp);
@@ -339,6 +344,14 @@ const genesis: GenesisStats = {
   },
   get town() {
     return worldManager.townDecor;
+  },
+  get checks() {
+    let bays = 0;
+    scene.traverseVisible((o) => {
+      if (o.userData.entityType === 'check-bay') bays += 1;
+    });
+    const { occupied, queue } = worldManager.checkBays;
+    return { bays, occupied, queue: queue.length };
   },
   get hq() {
     const { hq } = worldManager;

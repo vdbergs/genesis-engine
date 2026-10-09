@@ -438,6 +438,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
         () => executeToolAsync({ name: 'run_command', input: { command } }, worktree.path, verifyToolsConfig(config.tools, command)),
         ({ running }) => checks?.line('status', `Waiting for a test slot (${running} checks running)`),
         () => checks?.line('status', `Running the full tests (${command}) after merging main`),
+        issue.number,
       );
       checks?.line('test', 'Tests passed');
       checks?.end('done', 'tests passed');
@@ -748,6 +749,7 @@ ${tail(output, 1500)}`);
           uiSession?.line('status', `Running the browser tests (${config.tools.ui_verify_command}) for round ${round}`);
         },
         onRetry: () => uiSession?.line('status', 'Browser tests failed, retrying once'),
+        ticket: issue.number,
       });
       const retriedNote = uiCheck?.retried ? ' (retried)' : '';
       if (uiSession && uiCheck) {
@@ -1040,7 +1042,7 @@ export async function runUiCheck(
   tools: ToolsConfig,
   diff: string,
   worktree: string,
-  hooks: { onWait?: (state: { running: number }) => void; onStart?: () => void; onRetry?: () => void } = {},
+  hooks: { onWait?: (state: { running: number }) => void; onStart?: () => void; onRetry?: () => void; ticket?: number } = {},
 ): Promise<{ ok: boolean; output: string; retried?: true } | null> {
   const command = tools.ui_verify_command;
   const paths = tools.ui_paths ?? [];
@@ -1054,6 +1056,7 @@ export async function runUiCheck(
           () => executeToolAsync({ name: 'run_command', input: { command } }, worktree, verifyToolsConfig(tools, command)),
           hooks.onWait,
           hooks.onStart,
+          hooks.ticket,
         ),
       };
     } catch (error) {

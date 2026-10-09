@@ -391,6 +391,7 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
         },
         ({ running }) => params.staff?.line('status', `Waiting for a test slot (${running} checks running)`),
         () => params.staff?.line('status', `Running the full tests (${testCommand})`),
+        params.issue.number,
       );
     try {
       let retried = false;

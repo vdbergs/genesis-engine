@@ -21,6 +21,8 @@ import { placementsKey, planTown, townRadius, type Airfield, type TownProp } fro
 import { townLayoutFor, workerSlotIds, type TownLayout } from '@world/town-layout';
 import { buildTownDecor, type TownDecor } from './greybox/town-decor';
 import { FlightDirector, type FlightView } from './flights';
+import { CheckBays, type CheckBaysView } from './check-bays';
+import { CheckBaysMesh } from './greybox/check-bays';
 import { buildGreyboxCountdown, buildGreyboxStrip } from './greybox/airfield';
 import { tagEntity, type EntityType } from './entities';
 import { EntityHighlighter } from './highlight';
@@ -55,6 +57,9 @@ export class WorldManager extends EventTarget {
   private readonly flights = new FlightDirector();
   private readonly warehouseAsset: BuiltAsset;
   private readonly planeAsset: BuiltAsset;
+  /** The check slots: which checks hold a bay and which wait; drawn by the greybox town only. */
+  private readonly checks = new CheckBays();
+  private readonly checksMesh: CheckBaysMesh | null;
   private readonly strip = buildGreyboxStrip();
   private readonly countdownLabel = buildGreyboxCountdown();
   private airfield: Airfield | null = null;
@@ -110,6 +115,8 @@ export class WorldManager extends EventTarget {
     scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object, this.countdownLabel.object);
     this.commutersMesh = style === 'greybox' ? new CommutersMesh() : null;
     if (this.commutersMesh) scene.add(this.commutersMesh.group);
+    this.checksMesh = style === 'greybox' ? new CheckBaysMesh() : null;
+    if (this.checksMesh) scene.add(this.checksMesh.group);
     this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
     if (this.carsMesh) scene.add(this.carsMesh.group);
     this.markersMesh = style === 'greybox' ? new MarkersMesh() : null;
@@ -244,6 +251,11 @@ export class WorldManager extends EventTarget {
     return this.flightView;
   }
 
+  /** What the check bays and their queue show now, for QA. */
+  get checkBays(): CheckBaysView {
+    return this.checks.view();
+  }
+
   /** What the legend counts: the same state the town is drawn from. */
   legendInput(): LegendInput {
     return {
@@ -252,6 +264,7 @@ export class WorldManager extends EventTarget {
       visits: this.visits,
       flight: this.flightView,
       usage: this.usage,
+      checks: this.checks.view(),
     };
   }
 
@@ -262,6 +275,10 @@ export class WorldManager extends EventTarget {
 
   /** A live world event: `compact` and `clear` send the cleaning crew to the zone; a flight moves the plane. */
   handleEvent(event: WorldEvent, nowMs: number = performance.now()): void {
+    if (event.kind === 'check_slot') {
+      this.checks.apply(event);
+      return;
+    }
     this.recentEvents = [...this.recentEvents, event].slice(-200);
     this.refreshMarkers();
     if (event.kind === 'flight') {
@@ -287,6 +304,7 @@ export class WorldManager extends EventTarget {
     this.lastUpdateMs = timeMs;
     this.commuters.step(dt);
     this.commutersMesh?.update(this.commuters.states(), timeMs);
+    this.checksMesh?.update(this.checks.view(), dt);
     this.trips.step(dt);
     this.carsMesh?.update(this.trips.states());
     this.highlighter.update();
@@ -385,7 +403,9 @@ export class WorldManager extends EventTarget {
     const key = placementsKey(placements);
     if (key === this.airfieldKey) return;
     this.airfieldKey = key;
-    const { warehouse, strip, park, heading } = planTown(placements).airfield;
+    const plan = planTown(placements);
+    const { warehouse, strip, park, heading } = plan.airfield;
+    this.checksMesh?.place(plan.checkYard.centre.x, plan.checkYard.centre.z, plan.checkYard.yaw);
     this.airfield = { warehouse, strip, park, heading };
     this.warehouseAsset.object.position.set(warehouse.centre.x, 0, warehouse.centre.z);
     this.warehouseAsset.object.rotation.y = warehouse.yaw;
@@ -509,6 +529,7 @@ export class WorldManager extends EventTarget {
     this.props = [];
     this.commutersMesh?.dispose();
     this.carsMesh?.dispose();
+    this.checksMesh?.dispose();
     if (this.markersMesh) {
       this.scene.remove(this.markersMesh.group);
       this.markersMesh.dispose();

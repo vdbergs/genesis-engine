@@ -15,6 +15,7 @@ function fakeWorld(): LegendWorld & { highlighted: (EntityType | null)[] } {
       visits: [{ kind: 'chief' }, { kind: 'chief' }],
       flight: { crates: 4, planeCrates: 0, overflow: 0, grounded: false, planeVisible: true, countdown: null },
       usage: null,
+      checks: { queue: [{ id: 4, ticket: 4 }, { id: 5, ticket: 5 }] },
     }),
   };
 }

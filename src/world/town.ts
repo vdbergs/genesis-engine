@@ -44,6 +44,8 @@ export interface TownPlan {
   lamps: TownProp[];
   trees: TownProp[];
   airfield: Airfield;
+  /** The 3 check bays with the queue of waiting cars in front of them. */
+  checkYard: Footprint;
 }
 
 /** The warehouse beside HQ and the airstrip with the plane parked at its near end. */
@@ -60,6 +62,17 @@ export const WAREHOUSE_HALF = { width: 5, depth: 3 };
 /** The strip: 6 m wide, 44 m long along its local z. */
 export const STRIP_HALF = { width: 3, length: 22 };
 const AIRFIELD_CLEARANCE = 3;
+
+/**
+ * The check yard: 17 m wide, 26 m deep. In its local frame the bays stand in a row along x at
+ * `CHECK_BAY_Z`, and the queue runs from `CHECK_QUEUE_Z` towards local +z (facing HQ) every
+ * `CHECK_QUEUE_PITCH` m, so the first car waits next to the bays.
+ */
+export const CHECK_YARD_HALF = { width: 8.5, depth: 13 };
+export const CHECK_BAY_Z = -8;
+export const CHECK_BAY_PITCH = 5.5;
+export const CHECK_QUEUE_Z = -1;
+export const CHECK_QUEUE_PITCH = 3;
 
 /** Lamps stand this far beside a road's centre line and this far apart. */
 const LAMP_OFFSET = ROAD_WIDTH / 2 + 1;
@@ -254,6 +267,26 @@ function planAirfield(
   return { warehouse, strip, park, heading };
 }
 
+/** The check yard: clear of HQ, factories, roads and the airfield. */
+function planCheckYard(
+  hq: Footprint,
+  factories: readonly { footprint: Footprint }[],
+  roads: readonly TownRoad[],
+  airfield: Airfield,
+): Footprint {
+  return findSpot(
+    CHECK_YARD_HALF.width,
+    CHECK_YARD_HALF.depth,
+    hq.halfWidth + 6,
+    // Local +z faces HQ, as the warehouse's does.
+    (a) => Math.atan2(-Math.cos(a), -Math.sin(a)),
+    (f) =>
+      clearOfTown(f, hq, factories, roads) &&
+      !footprintsOverlap(f, airfield.warehouse, 2 * AIRFIELD_CLEARANCE) &&
+      !footprintsOverlap(f, airfield.strip, 2 * AIRFIELD_CLEARANCE),
+  );
+}
+
 /** A string that changes exactly when the set of factories or any slot changes. */
 export function placementsKey(placements: readonly FactoryPlacement[]): string {
   return placements
@@ -267,12 +300,14 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
   const factories = placements.map((p) => ({ factoryId: p.factoryId, footprint: factoryFootprint(p) }));
   const roads = placements.map(roadFor);
   const airfield = planAirfield(hq, factories, roads);
+  const checkYard = planCheckYard(hq, factories, roads, airfield);
 
   const blocked = (p: Vec2, clearance: number): boolean =>
     roads.some((r) => distanceToSegment(p, r.from, r.to) < ROAD_WIDTH / 2 + clearance) ||
     distanceToFootprint(p, hq) < clearance ||
     distanceToFootprint(p, airfield.warehouse) < clearance ||
     distanceToFootprint(p, airfield.strip) < clearance ||
+    distanceToFootprint(p, checkYard) < clearance ||
     factories.some((f) => distanceToFootprint(p, f.footprint) < clearance);
 
   const lamps: TownProp[] = [];
@@ -317,7 +352,7 @@ export function planTown(placements: readonly FactoryPlacement[]): TownPlan {
     }
   }
 
-  return { hq, factories, roads, lamps, trees, airfield };
+  return { hq, factories, roads, lamps, trees, airfield, checkYard };
 }
 
 /** Radius of the circle round HQ that holds every factory, for camera framing. */

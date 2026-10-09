@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { placeFactories } from './layout.js';
-import { distanceToFootprint, footprintsOverlap, placementsKey, type Footprint } from './town.js';
+import { distanceToFootprint, footprintsOverlap, placementsKey, planTown, type Footprint } from './town.js';
 import {
   MAX_PREVIOUS_SLOTS,
   buildTownLayout,
@@ -76,6 +76,14 @@ describe('buildTownLayout', () => {
           for (const o of others) {
             expect(distanceToFootprint(p, o), `${r.from} road crosses a building`).toBeGreaterThan(0);
           }
+        }
+      }
+      // The check yard is no building, but no road may run through it.
+      const yard = planTown(placeFactories(ids(n))).checkYard;
+      for (const r of layout.roads) {
+        for (let k = 0; k <= 40; k++) {
+          const p = { x: r.a.x + ((r.b.x - r.a.x) * k) / 40, z: r.a.z + ((r.b.z - r.a.z) * k) / 40 };
+          expect(distanceToFootprint(p, yard), `${r.from} road crosses the check yard`).toBeGreaterThan(0);
         }
       }
       expect([...townReachability(layout)].sort()).toEqual(buildings.map((b) => b.id).sort());

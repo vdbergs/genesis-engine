@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkSlots, setParallelChecks, withCheckSlot } from './check-slots.js';
+import { checkSlots, setCheckSlotReporter, setParallelChecks, withCheckSlot } from './check-slots.js';
 
 const deferred = () => {
   let resolve!: () => void;
@@ -39,6 +39,28 @@ describe('withCheckSlot', () => {
     gates[2]!.resolve();
     expect(await Promise.all(runs)).toEqual([0, 1, 2]);
     expect(checkSlots()).toMatchObject({ running: 0, waiting: 0 });
+  });
+
+  it('reports queue, start and end in order, and still holds the limit', async () => {
+    setParallelChecks(1);
+    const reports: string[] = [];
+    setCheckSlotReporter((r) => reports.push(`${r.phase}:${r.ticket ?? '-'}`));
+    try {
+      const gate = deferred();
+      const first = withCheckSlot(() => gate.promise, undefined, undefined, 7);
+      const second = withCheckSlot(async () => 'b', undefined, undefined, 8);
+      const third = withCheckSlot(async () => 'c');
+      await tick();
+      expect(reports).toEqual(['started:7', 'queued:8', 'queued:-']);
+      expect(checkSlots()).toMatchObject({ running: 1, waiting: 2 });
+      gate.resolve();
+      await Promise.all([first, second, third]);
+      expect(reports).toEqual([
+        'started:7', 'queued:8', 'queued:-', 'ended:7', 'started:8', 'ended:8', 'started:-', 'ended:-',
+      ]);
+    } finally {
+      setCheckSlotReporter(undefined);
+    }
   });
 
   it('frees the slot when a check fails', async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { ENTITY_TYPES, type EntityType } from './entities';
+import { ENTITY_REGISTRY, ENTITY_TYPES, type EntityType } from './entities';
+import { CHECK_QUEUE_CAP } from './check-bays';
 import { legendCounts } from './legend-counts';
 import { seededTown } from './legend-fixture';
 
@@ -35,7 +36,21 @@ describe('legendCounts', () => {
       'marker.warehouse-overflow': 1,
       'marker.plane-grounded': 0,
       'marker.countdown': 0,
+      'check-bay': 3,
+      'check-queue': 2,
     });
+  });
+
+  it('counts the queued checks, up to the cars drawn', () => {
+    const { world } = seededTown();
+    for (let id = 10; id < 20; id++) world.handleEvent({ kind: 'check_slot', phase: 'queued', id, timestamp: id });
+    expect(legendCounts(world.legendInput())['check-queue']).toBe(CHECK_QUEUE_CAP);
+  });
+
+  it("has entries for 'check bay' and 'check queue'", () => {
+    const names = ENTITY_TYPES.map((t) => ENTITY_REGISTRY[t].name.toLowerCase());
+    expect(names).toContain('check bay');
+    expect(names).toContain('check queue');
   });
 
   it('counts the countdown label once a departure is known', () => {

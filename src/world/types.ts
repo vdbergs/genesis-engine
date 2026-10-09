@@ -193,7 +193,8 @@ export type WorldEvent =
       /** How many tickets were on board. */
       items: number;
       timestamp: number;
-    };
+    }
+  | { kind: 'check_slot'; phase: 'queued' | 'started' | 'ended'; id: number; ticket?: number; timestamp: number };
 
 /** Snapshot of the factory state at a point in time. */
 export interface WorldSnapshot {

@@ -19,6 +19,7 @@ export const MECHANICS = [
   'limits',
   'shipped',
   'flight',
+  'checks',
 ] as const;
 export type Mechanic = (typeof MECHANICS)[number];
 
@@ -120,6 +121,13 @@ function setCrew(store: WorldStore, now: number, others: Agent[]): void {
   store.applySnapshot(snapshotOf(state, now, { factories }));
 }
 
+const checkSlotCount = (s: WorldState): number => s.events.filter((e) => e.kind === 'check_slot').length;
+
+/** Check-slot events, a millisecond apart so none shares a timestamp; check `id` doubles as its ticket. */
+function checkSlotEvents(store: WorldStore, now: number, events: ['queued' | 'started' | 'ended', number][]): void {
+  events.forEach(([phase, id], i) => store.applyEvent({ kind: 'check_slot', phase, id, ticket: id, timestamp: now + i }));
+}
+
 const MERGE_START = 42_000;
 const MERGE_GAP = 1000;
 const FLIGHT_AT = MERGE_START + SCRIPTED_MERGES * MERGE_GAP + 3000;
@@ -213,6 +221,29 @@ export const TOUR_STEPS: TourStep[] = [
     apply: (store, now) =>
       store.applyEvent({ kind: 'needs_you', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now }),
     check: (after) => tourFactory(after)?.nameplate === 'needs-you',
+  },
+  {
+    // Five checks at once: three take the bays, two queue outside.
+    at: 27_000,
+    tag: 'checks',
+    apply: (store, now) => checkSlotEvents(store, now, [['started', 1], ['started', 2], ['started', 3], ['queued', 4], ['queued', 5]]),
+    check: (after, before) => checkSlotCount(after) === checkSlotCount(before) + 5,
+  },
+  {
+    // A bay frees up and the first queued car drives in.
+    at: 28_500,
+    apply: (store, now) => checkSlotEvents(store, now, [['ended', 1], ['started', 4]]),
+    check: (after, before) => checkSlotCount(after) === checkSlotCount(before) + 2,
+  },
+  {
+    at: 29_500,
+    apply: (store, now) => checkSlotEvents(store, now, [['ended', 2], ['started', 5]]),
+    check: (after, before) => checkSlotCount(after) === checkSlotCount(before) + 2,
+  },
+  {
+    at: 29_800,
+    apply: (store, now) => checkSlotEvents(store, now, [['ended', 3], ['ended', 4], ['ended', 5]]),
+    check: (after, before) => checkSlotCount(after) === checkSlotCount(before) + 3,
   },
   {
     at: 30_000,
@@ -340,6 +371,7 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   limits: ['marker.fuel-limit'],
   shipped: ['warehouse', 'crate', 'marker.warehouse-overflow'],
   flight: ['airstrip', 'plane', 'marker.plane-grounded', 'marker.countdown'],
+  checks: ['check-bay', 'check-queue'],
 };
 
 /** Legend entries that are the town itself rather than a mechanic. */

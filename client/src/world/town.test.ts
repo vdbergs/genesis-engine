@@ -44,6 +44,22 @@ describe.each([1, 4, 10])('town with %i factories', (n) => {
     }
   });
 
+  it('puts the check bays and queue clear of roads, HQ, factories and the airfield', () => {
+    const yard = plan.checkYard;
+    expect(footprintsOverlap(yard, plan.hq)).toBe(false);
+    expect(footprintsOverlap(yard, plan.airfield.warehouse)).toBe(false);
+    expect(footprintsOverlap(yard, plan.airfield.strip)).toBe(false);
+    for (const f of plan.factories) expect(footprintsOverlap(yard, f.footprint)).toBe(false);
+    for (const road of plan.roads) {
+      for (let k = 0; k <= 20; k++) {
+        const t = k / 20;
+        const p = { x: road.from.x + (road.to.x - road.from.x) * t, z: road.from.z + (road.to.z - road.from.z) * t };
+        expect(distanceToFootprint(p, yard)).toBeGreaterThan(ROAD_WIDTH / 2);
+      }
+    }
+    for (const prop of [...plan.lamps, ...plan.trees]) expect(distanceToFootprint(prop, yard)).toBeGreaterThanOrEqual(1);
+  });
+
   it('plants trees and lamps', () => {
     expect(plan.trees.length).toBeGreaterThan(0);
     expect(plan.lamps.length).toBeGreaterThan(0);

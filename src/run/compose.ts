@@ -6,7 +6,7 @@
 import { LocalBoard, boardDbPath } from '../board/index.js';
 import { StaffLog } from '../staff/index.js';
 import { ticketLine } from '../board/owner.js';
-import { setParallelChecks } from '../tools/check-slots.js';
+import { setCheckSlotReporter, setParallelChecks } from '../tools/check-slots.js';
 import { createFlightSchedule, snapshotFailedAlert, type FlightSchedule } from '../board/flight.js';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -215,6 +215,9 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
 
   // Notifier
   const notifier = injectedNotifier ?? new ConsoleNotifier();
+
+  // The town draws the check slots: bays taken and tickets queued for one.
+  setCheckSlotReporter((r) => eventLog.record({ kind: 'check_slot', ...r, timestamp: Date.now() }));
 
   // Usage poller with StatusLineFileSource
   const statusLineFile = process.env.GENESIS_USAGE_FILE || join(stateDir, 'usage.json');

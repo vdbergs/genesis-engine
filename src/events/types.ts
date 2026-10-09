@@ -181,6 +181,18 @@ export interface FlightEvent {
   timestamp: number;
 }
 
+/**
+ * A full check's turn at the check slots: it waited (`queued`), took a slot (`started`) or gave it
+ * back (`ended`). `id` pairs one check's events; `ticket` is absent for a flight's own verify.
+ */
+export interface CheckSlotEvent {
+  kind: 'check_slot';
+  phase: 'queued' | 'started' | 'ended';
+  id: number;
+  ticket?: number;
+  timestamp: number;
+}
+
 /** The dispatcher's size and risk for a new ticket: the rules' answer, Laya's, and which one decided. */
 export interface DispatchDecisionEvent {
   kind: 'dispatch_decision';
@@ -291,6 +303,7 @@ export type Event =
   | RunProgressEvent
   | RunScheduledEvent
   | FlightEvent
+  | CheckSlotEvent
   | DispatchDecisionEvent
   | LayaDecisionEvent
   | LayaFallbackEvent

@@ -292,6 +292,22 @@ describe('World snapshot', () => {
   });
 
   describe('mapEventToWorldEvent', () => {
+    it('maps a check-slot event, keeping the ticket only when it has one', () => {
+      expect(mapEventToWorldEvent({ kind: 'check_slot', phase: 'queued', id: 3, ticket: 12, timestamp: 5 })).toEqual({
+        kind: 'check_slot',
+        phase: 'queued',
+        id: 3,
+        ticket: 12,
+        timestamp: 5,
+      });
+      expect(mapEventToWorldEvent({ kind: 'check_slot', phase: 'ended', id: 4, timestamp: 6 })).toEqual({
+        kind: 'check_slot',
+        phase: 'ended',
+        id: 4,
+        timestamp: 6,
+      });
+    });
+
     it('maps poller alerts: weekly_limit to limit_reached, alert to usage_alert, the rest to nothing', () => {
       const alert = (eventType: 'alert' | 'weekly_limit' | 'five_hour_pause'): Event => ({
         kind: 'poller_alert',

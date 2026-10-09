@@ -6,6 +6,7 @@ import type { CommuterState } from './commuters';
 import { isVisitor, type VisitState } from './visits';
 import { atPress } from './review-press';
 import { MAX_CRATES } from './visuals';
+import { CHECK_BAYS, CHECK_QUEUE_CAP, type CheckBaysView } from './check-bays';
 
 export interface LegendInput {
   factories: readonly Factory[];
@@ -13,6 +14,7 @@ export interface LegendInput {
   visits: readonly Pick<VisitState, 'kind'>[];
   flight: Pick<FlightView, 'crates' | 'planeCrates' | 'overflow' | 'grounded' | 'planeVisible' | 'countdown'>;
   usage: Usage | null;
+  checks: Pick<CheckBaysView, 'queue'>;
 }
 
 const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
@@ -30,6 +32,8 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     crate: flight.crates + flight.planeCrates,
     airstrip: 1,
     plane: flight.planeVisible ? 1 : 0,
+    'check-bay': CHECK_BAYS,
+    'check-queue': Math.min(input.checks.queue.length, CHECK_QUEUE_CAP),
     'review-crate': sum(factories.map((f) => Math.min(f.dockQueue.length, MAX_CRATES))),
     'marker.needs-you': factories.filter((f) => f.nameplate === 'needs-you').length,
     'marker.fuel-limit': input.usage ? 1 : 0,
