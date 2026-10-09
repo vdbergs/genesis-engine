@@ -391,6 +391,8 @@ export interface SchedulerConfig {
   trigger: 'cubefarm' | 'internal';
   /** Interval in minutes to start a new run (only used when trigger is 'internal'). */
   interval_minutes?: number;
+  /** Hold back a ticket whose planned files overlap a claimed ticket. Default true. */
+  serialise_overlaps?: boolean;
 }
 
 /** The plane: every `minutes`, verify local main and push it to `remote`/`branch`. */

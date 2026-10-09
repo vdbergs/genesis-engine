@@ -7,6 +7,7 @@ import {
   parsePlanVerdict,
   planBrief,
   planIssue,
+  plannedFiles,
   planReviewerPrompt,
   planReviewerSystem,
   writerSystemWithTools,
@@ -283,6 +284,24 @@ describe('parsePlanVerdict', () => {
     const provider = new FakeProvider([plan('p'), verdict('reject', [], ['Maybe add a log line'])]);
     const result = await planIssue({ issue, provider, config: testConfig(), writer, maxRounds: 1 });
     expect(result).toMatchObject({ approved: true, notes: [], followups: ['Maybe add a log line'] });
+  });
+});
+
+describe('plannedFiles', () => {
+  it('reads the backticked paths of the Files section only, normalised and without repeats', () => {
+    const text = [
+      '1. Files:',
+      '- `src/Board/index.ts`: add the column',
+      '- `.\\src\\run\\loop.ts` and `src/board/index.ts` again; call `pickNext()`',
+      '2. Approach: change `src/other.ts` too',
+    ].join('\n');
+
+    expect(plannedFiles(text)).toEqual(['src/board/index.ts', 'src/run/loop.ts']);
+  });
+
+  it('reads a markdown heading section, and finds nothing without one', () => {
+    expect(plannedFiles('## Files\n- `a/b.ts`\n## Approach\n- `c.ts`')).toEqual(['a/b.ts']);
+    expect(plannedFiles('Just do it with `x.ts`')).toEqual([]);
   });
 });
 

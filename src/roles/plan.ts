@@ -354,3 +354,19 @@ export function planBrief(result: PlanResult): string {
   }
   return `Draft plan (the plan reviewer did not approve it; you must address these notes as you work):\n${bullets(result.notes)}\n\nPlan:\n${result.plan}${advice}`;
 }
+
+/** The backticked paths in the plan's "Files" section (up to the next numbered or headed section). */
+export function plannedFiles(plan: string): string[] {
+  const lines = plan.split('\n');
+  const start = lines.findIndex((line) => /^\s*(?:#+\s*|\d+[.)]\s*|\*\*)?files\b/i.test(line));
+  if (start === -1) return [];
+  const paths = new Set<string>();
+  for (let i = start; i < lines.length; i += 1) {
+    if (i > start && /^\s*(?:#+\s|\d+[.)]\s)/.test(lines[i]!)) break;
+    for (const match of lines[i]!.matchAll(/`([^`\s]+)`/g)) {
+      const path = match[1]!.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+      if (/[\w-]\.\w+$/.test(path) && !path.includes('(')) paths.add(path.toLowerCase());
+    }
+  }
+  return [...paths];
+}

@@ -70,6 +70,14 @@ describe('loadConfig', () => {
     expect(config.compression.output_shaper).toBe(false);
   });
 
+  it('reads scheduler.serialise_overlaps (true by default) and rejects a non-boolean', () => {
+    const schedulerOf = (value: unknown) => writeVariant((cfg) => Object.assign(cfg, { scheduler: value }));
+
+    expect(loadConfig(schedulerOf({ trigger: 'internal' })).scheduler?.serialise_overlaps).toBe(true);
+    expect(loadConfig(schedulerOf({ trigger: 'internal', serialise_overlaps: false })).scheduler?.serialise_overlaps).toBe(false);
+    expect(() => loadConfig(schedulerOf({ trigger: 'internal', serialise_overlaps: 'no' }))).toThrow(/serialise_overlaps/);
+  });
+
   it('reads board.claim_timeout_minutes (15 when the board block is empty) and rejects non-positive values', () => {
     const boardOf = (value: unknown) => writeVariant((cfg) => Object.assign(cfg, { board: value }));
     expect(loadConfig(DEFAULT_PATH).board).toBeUndefined();

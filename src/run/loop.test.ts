@@ -880,4 +880,131 @@ describe('RunLoop', () => {
       await loop.stop(0);
     });
   });
+
+  describe('serialising overlapping tickets', () => {
+    const issue = (number: number): GitHubIssue =>
+      ({ number, title: `Issue ${number}`, body: '', labels: [], state: 'open' }) as unknown as GitHubIssue;
+    // Claims in memory, with each ticket's planned files.
+    const overlapClaims = (planned: Record<number, string[]>) => {
+      const held = new Set<number>();
+      const holds: Array<[number, number]> = [];
+      return {
+        holds,
+        claim: vi.fn((n: number) => void held.add(n)),
+        heartbeat: vi.fn(),
+        releaseClaimRow: vi.fn((n: number) => void held.delete(n)),
+        resetReleaseCount: vi.fn(),
+        sweepStaleClaims: vi.fn((): number[] => []),
+        overlappingClaim: vi.fn((n: number): { number: number; paths: string[] } | undefined => {
+          for (const other of held) {
+            if (other === n) continue;
+            const paths = (planned[other] ?? []).filter((p) => (planned[n] ?? []).includes(p));
+            if (paths.length > 0) return { number: other, paths };
+          }
+          return undefined;
+        }),
+        holdTicket: vi.fn((n: number, blocker: number) => void holds.push([n, blocker])),
+      };
+    };
+    const setup = (
+      claims: ReturnType<typeof overlapClaims>,
+      issues: GitHubIssue[],
+      extra: { serialiseOverlaps?: boolean; maxConcurrent?: number } = {},
+    ) => {
+      mockGitHub.listOpenIssues = vi.fn(async () => issues);
+      const resolvers = new Map<number, (outcome: 'success' | 'failure') => void>();
+      const run = vi.fn(
+        (i: GitHubIssue) => new Promise<'success' | 'failure'>((resolve) => resolvers.set(i.number, resolve)),
+      );
+      const loop = new RunLoop({
+        factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused,
+        maxConcurrent: extra.maxConcurrent ?? 3, serialiseOverlaps: extra.serialiseOverlaps, claims,
+      });
+      return { loop, run, resolvers };
+    };
+    const started = (run: { mock: { calls: unknown[][] } }): number[] =>
+      run.mock.calls.map((c) => (c[0] as GitHubIssue).number);
+
+    it('holds the second ticket with a note naming the first', async () => {
+      const claims = overlapClaims({ 1: ['src/a.ts'], 2: ['src/a.ts'] });
+      const { loop, run } = setup(claims, [issue(1), issue(2)]);
+
+      await loop.tickOnce();
+      await loop.tickOnce();
+
+      expect(started(run)).toEqual([1]);
+      expect(claims.holds).toEqual([[2, 1]]);
+      await loop.stop(0);
+    });
+
+    it('claims tickets with no shared paths at once', async () => {
+      const claims = overlapClaims({ 1: ['src/a.ts'], 2: ['src/b.ts'] });
+      const { loop, run } = setup(claims, [issue(1), issue(2)]);
+
+      await loop.tickOnce();
+      await loop.tickOnce();
+
+      expect(started(run)).toEqual([1, 2]);
+      expect(claims.holds).toEqual([]);
+      await loop.stop(0);
+    });
+
+    it.each(['success', 'failure'] as const)('starts the held ticket after the blocker ends with %s', async (outcome) => {
+      const claims = overlapClaims({ 1: ['src/a.ts'], 2: ['src/a.ts'] });
+      const { loop, run, resolvers } = setup(claims, [issue(1), issue(2)]);
+      await loop.tickOnce();
+      await loop.tickOnce();
+      expect(started(run)).toEqual([1]);
+
+      resolvers.get(1)!(outcome);
+      await vi.waitFor(() => expect(claims.releaseClaimRow).toHaveBeenCalledWith(1));
+      await loop.tickOnce();
+
+      expect(started(run)).toEqual([1, 2]);
+      await loop.stop(0);
+    });
+
+    it('claims overlapping tickets as before when the switch is off', async () => {
+      const claims = overlapClaims({ 1: ['src/a.ts'], 2: ['src/a.ts'] });
+      const { loop, run } = setup(claims, [issue(1), issue(2)], { serialiseOverlaps: false });
+
+      await loop.tickOnce();
+      await loop.tickOnce();
+
+      expect(started(run)).toEqual([1, 2]);
+      expect(claims.overlappingClaim).not.toHaveBeenCalled();
+      await loop.stop(0);
+    });
+
+    it('does not let a held ticket stall the queue or take a slot', async () => {
+      const claims = overlapClaims({ 1: ['src/a.ts'], 2: ['src/a.ts'], 3: ['src/c.ts'] });
+      const { loop, run } = setup(claims, [issue(1)], { maxConcurrent: 2 });
+      await loop.tickOnce();
+      // 2 ranks before 3 (lower number) but is held by 1
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(1), issue(2), issue(3)]);
+
+      await loop.tickOnce();
+
+      expect(started(run)).toEqual([1, 3]);
+      expect(loop.inFlight().map((f) => f.issue)).toEqual([1, 3]);
+      expect(claims.claim).not.toHaveBeenCalledWith(2, expect.anything());
+      await loop.stop(0);
+    });
+
+    it('runs the ticket when the overlap check fails', async () => {
+      const claims = overlapClaims({});
+      claims.overlappingClaim.mockImplementation(() => {
+        throw new Error('db locked');
+      });
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { loop, run } = setup(claims, [issue(1)]);
+
+      await loop.tickOnce();
+
+      expect(started(run)).toEqual([1]);
+      expect(error).toHaveBeenCalled();
+      error.mockRestore();
+      await loop.stop(0);
+    });
+  });
 });

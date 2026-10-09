@@ -34,7 +34,7 @@ import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.j
 import { withCheckSlot } from '../tools/check-slots.js';
 import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
-import { planBrief, planIssue, type SplitChild } from '../roles/plan.js';
+import { planBrief, planIssue, plannedFiles, type SplitChild } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
 import type { ModelProvider } from '../providers/types.js';
@@ -135,6 +135,8 @@ export interface RunIssueParams {
   }) => Promise<string>;
   /** Write and review a plan before the first worker round (config `plan_review`). */
   planReview?: { maxRounds: number };
+  /** Saves the approved plan's file list on the ticket, so the scheduler can hold overlapping tickets. */
+  savePlannedFiles?: (number: number, paths: string[]) => void;
   baseBranch?: string;
   /**
    * The base branch lives in this checkout (local tracker, docs/local-first-workflow.md):
@@ -236,6 +238,7 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
     checkTimeoutMs = DEFAULT_CHECK_TIMEOUT_MS,
     planReview,
     planWriter,
+    savePlannedFiles,
     planReviewer,
     worker = runWorker,
     eventLog,
@@ -569,6 +572,13 @@ ${tail(output, 1500)}`);
           return { outcome: 'split', prNumber, message: `Issue #${issue.number} split into ${filed.map((n) => `#${n}`).join(', ')}` };
         }
         if (planned) planNote = planBrief(planned);
+        if (planned?.approved && savePlannedFiles) {
+          try {
+            savePlannedFiles(issue.number, plannedFiles(planned.plan));
+          } catch (error) {
+            console.warn(`Issue #${issue.number}: could not save the planned files: ${errorText(error)}`);
+          }
+        }
       }
       await setStateLabel(github, issue.number, STATE_LABELS.working);
       recordProgress('worker_round', { round, model: assignment.model });

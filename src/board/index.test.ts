@@ -267,6 +267,58 @@ describe('LocalBoard claims', () => {
     return { board, clock };
   }
 
+  it('finds a claimed ticket that shares a planned path and holds with a note naming it', () => {
+    const { board } = clocked();
+    const a = board.addTicket({ title: 'A' }).number;
+    const b = board.addTicket({ title: 'B' }).number;
+    board.setPlannedFiles(a, ['src/a.ts', './src/x.ts']);
+    board.setPlannedFiles(b, ['SRC\\A.ts']);
+    board.claim(a, 'w1');
+
+    expect(board.overlappingClaim(b)).toEqual({ number: a, paths: ['src/a.ts'] });
+    board.holdTicket(b, a);
+    board.holdTicket(b, a);
+    expect(board.comments(b).map((c) => c.body)).toEqual([`held: overlaps #${a}`]);
+  });
+
+  it('finds no overlap for disjoint paths, an unclaimed blocker or a ticket without a plan', () => {
+    const { board } = clocked();
+    const a = board.addTicket({ title: 'A' }).number;
+    const b = board.addTicket({ title: 'B' }).number;
+    const c = board.addTicket({ title: 'C' }).number;
+    board.setPlannedFiles(a, ['src/a.ts']);
+    board.setPlannedFiles(b, ['src/b.ts']);
+    board.claim(a, 'w1');
+
+    expect(board.overlappingClaim(b)).toBeUndefined();
+    expect(board.overlappingClaim(c)).toBeUndefined();
+    board.setPlannedFiles(c, ['src/a.ts']);
+    board.releaseClaimRow(a);
+    expect(board.overlappingClaim(c)).toBeUndefined();
+  });
+
+  it('releases the held ticket when the blocker is merged, and when it is reverted', () => {
+    const { board } = clocked();
+    const a = board.addTicket({ title: 'A' }).number;
+    const b = board.addTicket({ title: 'B' }).number;
+    board.setPlannedFiles(a, ['src/a.ts']);
+    board.setPlannedFiles(b, ['src/a.ts']);
+
+    // merged: closed with genesis:merged, then the run ends and drops its claim
+    board.claim(a, 'w1');
+    expect(board.overlappingClaim(b)?.number).toBe(a);
+    board.setLabels(a, ['genesis:merged']);
+    board.releaseClaimRow(a);
+    expect(board.overlappingClaim(b)).toBeUndefined();
+
+    // reverted: reopened without genesis:merged for a new run, its stale claim dropped
+    board.claim(a, 'w1');
+    expect(board.overlappingClaim(b)?.number).toBe(a);
+    board.setLabels(a, []);
+    board.releaseClaimRow(a);
+    expect(board.overlappingClaim(b)).toBeUndefined();
+  });
+
   it('releases a stale claim and returns the ticket to its previous column', () => {
     const { board, clock } = clocked();
     const n = board.addTicket({ title: 'T', labels: ['genesis:working'] }).number;

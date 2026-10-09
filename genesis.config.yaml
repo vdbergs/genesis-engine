@@ -230,6 +230,7 @@ ceo:
 scheduler:
   trigger: cubefarm # cubefarm = external trigger (default); internal = this scheduler
   interval_minutes: 5 # only used when trigger is 'internal'
+  serialise_overlaps: true # hold a ticket while a claimed ticket plans to edit the same files (default true; the ticket's serialiseOverlaps)
 
 approvals:
   # allow: no prompt. ask: pause that task and ask the owner. deny: never.

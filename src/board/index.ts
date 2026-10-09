@@ -239,6 +239,11 @@ export function boardColumn(item: Pick<BoardItem, 'state' | 'labels' | 'shippedF
   return 'backlog';
 }
 
+/** Forward slashes, no leading `./`, lower case: the form planned paths are compared in. */
+export function normalisePath(path: string): string {
+  return path.trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '').toLowerCase();
+}
+
 export class LocalBoard implements GitHubClient {
   private readonly db: DatabaseSync;
   private readonly repoRoot: string;
@@ -257,6 +262,7 @@ export class LocalBoard implements GitHubClient {
     const columns = this.db.prepare('PRAGMA table_info(items)').all() as Array<{ name: string }>;
     if (!columns.some((c) => c.name === 'loaded_flight')) this.db.exec('ALTER TABLE items ADD COLUMN loaded_flight INTEGER');
     if (!columns.some((c) => c.name === 'ticket_kind')) this.db.exec("ALTER TABLE items ADD COLUMN ticket_kind TEXT NOT NULL DEFAULT 'normal'");
+    if (!columns.some((c) => c.name === 'planned_files')) this.db.exec('ALTER TABLE items ADD COLUMN planned_files TEXT');
     this.repoRoot = options.repoRoot;
     this.baseBranch = options.baseBranch ?? 'main';
     this.git = options.git ?? defaultGit;
@@ -309,6 +315,42 @@ export class LocalBoard implements GitHubClient {
           'ON CONFLICT(number) DO UPDATE SET worker_id = excluded.worker_id, claimed_at = excluded.claimed_at, heartbeat_at = excluded.heartbeat_at, previous_labels = excluded.previous_labels',
       )
       .run(number, workerId, now, now, JSON.stringify(item.labels));
+  }
+
+  /** Save the files the approved plan will touch (compared with other claimed tickets before a claim). */
+  setPlannedFiles(number: number, paths: string[]): void {
+    this.require(number);
+    const normalised = [...new Set(paths.map(normalisePath).filter((p) => p !== ''))];
+    this.db.prepare('UPDATE items SET planned_files = ? WHERE number = ?').run(JSON.stringify(normalised), number);
+  }
+
+  /** The files saved for a ticket (empty when its plan is not approved yet). */
+  plannedFiles(number: number): string[] {
+    const row = this.db.prepare('SELECT planned_files FROM items WHERE number = ?').get(number) as { planned_files: string | null } | undefined;
+    return row?.planned_files ? (JSON.parse(row.planned_files) as string[]) : [];
+  }
+
+  /**
+   * The first claimed ticket (other than this one) that shares a planned file with it, with the shared paths.
+   * Release is implicit: a claim row goes when its run ends (merged, reverted or failed), see releaseClaimRow.
+   */
+  overlappingClaim(number: number): { number: number; paths: string[] } | undefined {
+    const mine = new Set(this.plannedFiles(number));
+    if (mine.size === 0) return undefined;
+    const claimed = this.db.prepare('SELECT number FROM claims WHERE number != ? ORDER BY number').all(number) as Array<{ number: number }>;
+    for (const other of claimed) {
+      const paths = this.plannedFiles(other.number).filter((p) => mine.has(p));
+      if (paths.length > 0) return { number: other.number, paths };
+    }
+    return undefined;
+  }
+
+  /** Note on the ticket that it waits for `blocker`; not repeated while it is still the latest comment. */
+  holdTicket(number: number, blocker: number): void {
+    const note = `held: overlaps #${blocker}`;
+    const latest = this.db.prepare('SELECT body FROM comments WHERE number = ? ORDER BY id DESC LIMIT 1').get(number) as { body: string } | undefined;
+    if (latest?.body === note) return;
+    this.addComment(number, 'genesis', note);
   }
 
   /** The worker is alive: push the claim's deadline out. */

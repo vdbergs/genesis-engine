@@ -233,6 +233,8 @@ export interface RealIssueRunnerOptions {
   activity?: Map<number, number>;
   /** The staff board's log (local tracker): a session per agent, for the web view. */
   staff?: StaffStarter;
+  /** Saves an approved plan's file list on the ticket (local tracker). */
+  savePlannedFiles?: RunIssueParams['savePlannedFiles'];
   run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
   /** Branch checked out in the main checkout; defaults to asking git. */
   mainBranch?: () => Promise<string>;
@@ -381,6 +383,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         factory: factoryId,
         eventLog: options.eventLog,
         staff: options.staff,
+        savePlannedFiles: options.savePlannedFiles,
         triage,
         routing,
         passFail,

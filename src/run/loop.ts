@@ -54,6 +54,10 @@ export interface ClaimStore {
   resetReleaseCount(number: number): void;
   /** Release claims without a heartbeat for `timeoutMs`; returns the released ticket numbers. */
   sweepStaleClaims(timeoutMs: number): number[];
+  /** The claimed ticket that shares a planned file with this one, if any. */
+  overlappingClaim?(number: number): { number: number; paths: string[] } | undefined;
+  /** Note on the board that the ticket is held back by `blocker`. */
+  holdTicket?(number: number, blocker: number): void;
 }
 
 /** Options for creating a RunLoop. */
@@ -82,6 +86,8 @@ export interface RunLoopOptions {
   now?: () => number;
   /** Claims each running issue and releases the ones whose worker went silent (local board). */
   claims?: ClaimStore;
+  /** Hold back a ticket whose planned files overlap a claimed ticket (config `scheduler.serialise_overlaps`). Default true. */
+  serialiseOverlaps?: boolean;
   /** Worker id written on claims. Default `<factoryId>-<pid>`. */
   workerId?: string;
   /** A claim without a heartbeat for this long (ms) is released. Default 15 minutes. */
@@ -281,7 +287,7 @@ export class RunLoop {
         !this.state.finished.has(issue.number) &&
         filter(issue),
     );
-    const nextIssue = await pickNextIssue(availableIssues, this.options.github);
+    const nextIssue = await pickNextIssue(this.withoutHeld(availableIssues), this.options.github);
 
     if (!nextIssue) {
       return; // Nothing to do.
@@ -291,6 +297,19 @@ export class RunLoop {
     // with no await between, so the two cannot both take the issue.
     if (this.state.activeIssueNumbers.has(nextIssue.number) || !filter(nextIssue)) {
       return;
+    }
+
+    // Claim before any slot is taken, with no await since the checks above, so a held ticket
+    // takes no slot and two ticks cannot both pass the overlap check.
+    const claims = this.options.claims;
+    if (claims) {
+      if (this.overlapBlocker(nextIssue.number) !== undefined) return;
+      try {
+        claims.claim(nextIssue.number, this.workerId());
+        this.startHeartbeat();
+      } catch (error) {
+        console.error(`Could not claim issue #${nextIssue.number}:`, error);
+      }
     }
 
     console.log(`Picked issue #${nextIssue.number}: ${nextIssue.title}`);
@@ -311,17 +330,29 @@ export class RunLoop {
     const abortWithShutdown = (): void => controller.abort();
     if (this.state.controller.signal.aborted) abortWithShutdown();
     else this.state.controller.signal.addEventListener('abort', abortWithShutdown, { once: true });
-    if (this.options.claims) {
-      try {
-        this.options.claims.claim(nextIssue.number, this.workerId());
-        this.startHeartbeat();
-      } catch (error) {
-        console.error(`Could not claim issue #${nextIssue.number}:`, error);
-      }
-    }
     this.runIssueInBackground(nextIssue).catch((error) => {
       console.error(`Error running issue #${nextIssue.number}:`, error);
     });
+  }
+
+  // The claimed ticket that shares planned files with this one; fails open (undefined) on a board error.
+  private overlapBlocker(issueNumber: number): number | undefined {
+    const claims = this.options.claims;
+    if (!claims?.overlappingClaim || this.options.serialiseOverlaps === false) return undefined;
+    try {
+      const blocker = claims.overlappingClaim(issueNumber);
+      if (blocker === undefined) return undefined;
+      claims.holdTicket?.(issueNumber, blocker.number);
+      return blocker.number;
+    } catch (error) {
+      console.error(`Could not check issue #${issueNumber} for overlapping claims:`, error);
+      return undefined;
+    }
+  }
+
+  // Held tickets are dropped before the pick, so one that ranks first does not stall the queue.
+  private withoutHeld(issues: GitHubIssue[]): GitHubIssue[] {
+    return issues.filter((issue) => this.overlapBlocker(issue.number) === undefined);
   }
 
   private async runIssueInBackground(issue: GitHubIssue): Promise<void> {

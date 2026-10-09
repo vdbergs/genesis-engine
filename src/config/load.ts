@@ -418,6 +418,7 @@ const configSchema = z.object({
         error: "scheduler.trigger must be 'cubefarm' or 'internal'",
       }),
       interval_minutes: positiveInt('scheduler.interval_minutes').optional(),
+      serialise_overlaps: z.boolean({ error: 'scheduler.serialise_overlaps must be true or false' }).default(true),
     })
     .optional(),
   board: z
