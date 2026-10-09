@@ -129,6 +129,8 @@ export interface SnapshotDeps {
   nextDeparture?: number | null;
   /** Set while a drain is requested: how many tickets are still finishing. */
   draining?: { tickets: number } | null;
+  /** Changes merged to main since the running build started and not yet live (absent when none). */
+  pendingChanges?: { count: number; urgent: number; oldestAt: number } | null;
   /** Set in replay mode: the playback speed. */
   replay?: { speed: number };
   /** How many lines (worker slots) each factory shows: `caps.max_concurrent_claude_sessions`; 1 when absent. */
@@ -487,6 +489,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
       ...(deps.pendingCrates !== undefined ? { pendingCrates: deps.pendingCrates } : {}),
       ...(deps.nextDeparture !== undefined ? { nextDeparture: deps.nextDeparture } : {}),
       ...(deps.draining ? { draining: deps.draining } : {}),
+      ...(deps.pendingChanges ? { pendingChanges: deps.pendingChanges } : {}),
       ...(deps.replay ? { replay: deps.replay } : {}),
     },
     factories,

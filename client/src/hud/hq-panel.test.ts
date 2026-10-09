@@ -65,3 +65,41 @@ describe('HQ drain status line', () => {
     expect(line().hidden).toBe(true);
   });
 });
+
+describe('HQ panel pending changes', () => {
+  let root: HTMLElement;
+  let store: WorldStore;
+  const at = new Date(2026, 9, 9, 9, 15).getTime();
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    root = document.createElement('div');
+    document.body.append(root);
+    store = new WorldStore();
+    store.applySnapshot(busySnapshot);
+    mountHqPanel(root, store, { send: async () => ({}) }, () => undefined);
+  });
+
+  const line = (): HTMLElement => root.querySelector('[data-testid="hq-pending"]') as HTMLElement;
+  const withPending = (count: number) => ({
+    ...busySnapshot,
+    hq: { ...busySnapshot.hq, pendingChanges: { count, urgent: 0, oldestAt: at } },
+  });
+
+  it('is hidden when nothing waits', () => {
+    expect(line().hidden).toBe(true);
+  });
+
+  it('shows the count and the oldest time, live, and hides again at zero', () => {
+    store.applySnapshot(withPending(2));
+    expect(line().hidden).toBe(false);
+    expect(line().textContent).toBe('2 changes waiting to go live (since 09:15)');
+
+    store.refreshSnapshot(withPending(1));
+    expect(line().textContent).toBe('1 change waiting to go live (since 09:15)');
+
+    store.refreshSnapshot(busySnapshot);
+    expect(line().hidden).toBe(true);
+    expect(store.getState().pendingChanges).toBeNull();
+  });
+});

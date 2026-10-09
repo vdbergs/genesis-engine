@@ -54,6 +54,21 @@ export function mountHqPanel(
   };
   renderDrain();
   const unsubscribeDrain = store.subscribe('hq', renderDrain);
+  const pendingLine = el('p', { cls: 'ge-hq-pending', testid: 'hq-pending' });
+  pendingLine.setAttribute('role', 'status');
+  const renderPending = (): void => {
+    const pending = store.getState().pendingChanges;
+    pendingLine.hidden = !pending || pending.count === 0;
+    if (!pending || pending.count === 0) {
+      pendingLine.textContent = '';
+      return;
+    }
+    const d = new Date(pending.oldestAt);
+    const since = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    pendingLine.textContent = `${pending.count} ${pending.count === 1 ? 'change' : 'changes'} waiting to go live (since ${since})`;
+  };
+  renderPending();
+  const unsubscribePending = store.subscribe('hq', renderPending);
   const list = el('ul', { cls: 'ge-factory-issues-list', testid: 'factory-list' });
   list.setAttribute('aria-label', 'Factories');
   // Phones only (CSS hides it elsewhere): the title becomes a tab that opens the panel.
@@ -77,7 +92,7 @@ export function mountHqPanel(
   // Inside the title, so the badge adds no height and the panel does not grow over the agent panel.
   const title = el('h2', { cls: 'ge-hq-title', text: 'HQ' });
   title.append(' ', mode);
-  panel.append(toggle, title, controls, drainLine, list);
+  panel.append(toggle, title, controls, drainLine, pendingLine, list);
   root.append(panel);
 
   const { backdrop, dialog } = modalShell(root, {
@@ -170,6 +185,7 @@ export function mountHqPanel(
       unsubscribe();
       unsubscribeProposals();
       unsubscribeDrain();
+      unsubscribePending();
       unsubscribeMode();
       modal.close();
       panel.remove();

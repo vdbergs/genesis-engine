@@ -33,6 +33,7 @@ import { TokenLedger } from '../caps/token-ledger.js';
 import { WorktreeManager } from '../git/worktrees.js';
 import { createClaudeBackends } from '../providers/registry.js';
 import { factoryHealthLines } from '../ceo/factory-stats.js';
+import { PendingTracker, pendingChangeLines } from '../pending/index.js';
 import { ChiefEngineer, chiefEngineerConfig } from '../chief-engineer/index.js';
 import { createChiefEngineerActions } from '../chief-engineer/actions.js';
 import { createChiefEngineerSchedule, type ChiefEngineerSchedule } from '../chief-engineer/schedule.js';
@@ -146,6 +147,10 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   // Full checks share this PC: at most tools.max_parallel_checks run at once (default 3).
   setParallelChecks(config.tools.max_parallel_checks);
   const board = local ? new LocalBoard({ dbPath: boardDbPath(stateDir), repoRoot }) : undefined;
+  const pending = board
+    ? new PendingTracker({ repoRoot, labelsOf: (ticket) => board.get(ticket)?.labels ?? [], minIntervalMs: 5000 })
+    : undefined;
+  void pending?.start();
   const github: GitHubClient = board
     ? board
     : useRealGitHub
@@ -408,6 +413,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             needsYou: needsYouIssues.map((issue) => `#${issue.number}: ${issue.title}`),
             doneTitles: board?.doneTitles() ?? [],
             factoryHealth: factoryHealthLines(eventLog, Date.now()),
+            pendingChanges: pending ? pendingChangeLines(await pending.refresh()) : [],
           },
         };
       },

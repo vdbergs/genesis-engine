@@ -56,6 +56,8 @@ export interface PlanContext {
   request?: string;
   /** The "Factory health" section lines (see factory-stats.ts); left out when empty or missing. */
   factoryHealth?: string[];
+  /** The "Changes waiting to go live" section lines (see pending/index.ts); left out when empty or missing. */
+  pendingChanges?: string[];
 }
 
 export { PROPOSAL_CATEGORIES, type ProposalCategory };
@@ -142,7 +144,7 @@ export function buildPrompt(context: PlanContext, max: number): string {
     '## Needs you',
     list(context.needsYou),
     '',
-    ...(context.factoryHealth?.length ? [...context.factoryHealth, ''] : []),
+    ...(context.factoryHealth?.length ? [...context.factoryHealth, ''] : []), ...(context.pendingChanges?.length ? [...context.pendingChanges, ''] : []),
     '## Already proposed, waiting for the owner (do not propose these again)',
     list(context.pendingTitles ?? []),
     '',

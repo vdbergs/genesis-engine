@@ -227,6 +227,8 @@ export interface WorldSnapshot {
     nextDeparture?: number | null;
     /** Set while Genesis drains for a restart: tickets still finishing, no new work. */
     draining?: { tickets: number } | null;
+    /** Changes merged to main since the running build started, waiting to go live. */
+    pendingChanges?: { count: number; urgent: number; oldestAt: number } | null;
     /** Set when the server is replaying a recording (`genesis serve --replay`) rather than running live. */
     replay?: { speed: number };
   };

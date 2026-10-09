@@ -691,6 +691,15 @@ describe('CeoSchedule', () => {
   });
 });
 
+describe('buildPrompt pending changes', () => {
+  it('includes the waiting-to-go-live section, and omits it when empty', () => {
+    const lines = ['## Changes waiting to go live', '2 changes waiting to go live (since 09:15)'];
+    expect(buildPrompt({ ...context, pendingChanges: lines }, 3)).toContain('2 changes waiting to go live (since 09:15)');
+    expect(buildPrompt({ ...context, pendingChanges: [] }, 3)).not.toContain('waiting to go live');
+    expect(buildPrompt(context, 3)).not.toContain('waiting to go live');
+  });
+});
+
 describe('buildPrompt factory health', () => {
   it('includes the Factory health section when there are stats', () => {
     const prompt = buildPrompt({ ...context, factoryHealth: ['## Factory health (last 7 days)', '- Rescues: 2'] }, 3);

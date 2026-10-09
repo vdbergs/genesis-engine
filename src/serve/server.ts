@@ -36,6 +36,7 @@ import {
   REFERENCES_REPO_PATH,
 } from '../references/index.js';
 import { spawnGitRunner } from '../git/worktrees.js';
+import { PendingTracker, pendingChangeLines, type PendingState } from '../pending/index.js';
 import { savingsReport } from '../savings/index.js';
 import { fetchHeadroomDay, withHeadroomDay, type HeadroomDay } from '../savings/headroom-day.js';
 import { handleReviewRoute } from './review-endpoint.js';
@@ -194,6 +195,9 @@ export class GenesisServer {
   private readonly runStartedAtMs: number;
   /** The staff board's log on the board database, opened on first use. */
   private staffLog: StaffLog | undefined;
+  /** Changes on main since this build started; needs the local board for ticket labels. */
+  private pending: PendingTracker | undefined;
+  private pendingState: PendingState = { changes: [], oldestAt: null };
 
   constructor(
     private serveConfig: ServeConfig,
@@ -212,6 +216,16 @@ export class GenesisServer {
     const hostname = this.serveConfig.hostname || '127.0.0.1';
     if (hostname !== '127.0.0.1' && hostname !== 'localhost') {
       throw new Error(`Invalid hostname: ${hostname}. Only 127.0.0.1 and localhost are allowed.`);
+    }
+
+    const localBoard = this.deps.board;
+    if (localBoard) {
+      this.pending = new PendingTracker({
+        repoRoot: this.deps.references?.repoRoot ?? process.cwd(),
+        labelsOf: (ticket) => localBoard.get(ticket)?.labels ?? [],
+        minIntervalMs: 5000,
+      });
+      await this.pending.start();
     }
 
     this.server = createServer((req, res) => this.handleRequest(req, res));
@@ -403,6 +417,8 @@ export class GenesisServer {
     }
     const live = await this.deps.live?.read();
     const board = this.deps.board;
+    if (this.pending) this.pendingState = await this.pending.refresh();
+    const waiting = this.pendingState;
     return buildSnapshot({
       lines: this.lines,
       lineCount: this.deps.config.caps?.max_concurrent_claude_sessions ?? 1,
@@ -435,6 +451,15 @@ export class GenesisServer {
       ...(live?.rescueIssues ? { rescueIssues: live.rescueIssues } : {}),
       ...(this.deps.stateDir && isDraining(this.deps.stateDir)
         ? { draining: { tickets: (live?.activeIssues ?? []).length } }
+        : {}),
+      ...(waiting.oldestAt !== null
+        ? {
+            pendingChanges: {
+              count: waiting.changes.length,
+              urgent: waiting.changes.filter((c) => c.urgency === 'urgent').length,
+              oldestAt: waiting.oldestAt,
+            },
+          }
         : {}),
       ...(this.deps.replay ? { replay: this.deps.replay } : {}),
       nowMs: Date.now(),
@@ -1241,6 +1266,7 @@ export class GenesisServer {
       .map((n) => (titles[String(n)] ? `#${n}: ${titles[String(n)]}` : `#${n}`));
     return { roadmap, openIssueTitles, mergedPrTitles, needsYou, doneTitles: this.deps.board?.doneTitles() ?? [],
       factoryHealth: factoryHealthLines(this.deps.eventLog, Date.now()),
+      pendingChanges: pendingChangeLines(this.pendingState),
     };
   }
 
