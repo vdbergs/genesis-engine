@@ -7,7 +7,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Agent, Factory } from '@world/types';
-import { roadStartZ } from '../roads';
 import type { Vec2 } from '../visuals';
 import { lineSignState, roomSignState, type SignState } from '../sign-state';
 import type { LineState } from '../line-stage';
@@ -86,14 +85,15 @@ const YARD_Z = 2.5;
 
 /**
  * Waypoints from HQ to a spot at a zone (`zone` assembly-local, `spot` zone-local),
- * factory-local: down the road, in at the roller door, through the yard into the hall.
+ * factory-local: along the street path to the door (`approach`), in at the roller door,
+ * through the yard into the hall.
  */
-export function visitPoints(distance: number, zone: Vec2, spot: Vec2): Vec2[] {
+export function visitPoints(approach: readonly Vec2[], zone: Vec2, spot: Vec2): Vec2[] {
   const hall = roomOrigin('assembly');
   const x = hall.x + zone.x + spot.x;
   const z = hall.z + zone.z + spot.z;
   return [
-    { x: 0, z: roadStartZ(distance) },
+    ...approach,
     { x: 0, z: YARD_Z },
     { x: AISLE_X, z: YARD_Z },
     { x: AISLE_X, z },

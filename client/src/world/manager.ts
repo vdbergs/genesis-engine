@@ -12,7 +12,8 @@ import type { BoardData } from '../data/board-api';
 import type { StaffMember } from '../data/staff-api';
 import { lineStates, type LineState } from './line-stage';
 import type { VisitState } from './visits';
-import { commuterWants, CommuterTracker, roadGraph, type CommuterState, type DrainGate } from './commuters';
+import { townBounds, type Bounds } from './camera-fit';
+import { commuterWants, CommuterTracker, HQ_NODE, roadGraph, routePoints, type CommuterState, type DrainGate } from './commuters';
 import { CommutersMesh } from './greybox/commuter';
 import { CarsMesh } from './greybox/cars';
 import { TripTracker } from './trips';
@@ -21,7 +22,7 @@ import { HqFlowMesh } from './greybox/hq-flow';
 import { MarkersMesh } from './greybox/markers';
 import { activeMarkers, HQ_ANCHOR, type Marker } from './markers';
 import { placeFactories, type FactoryPlacement } from './layout';
-import { placementsKey, planTown, wholeTownRadius, type Airfield, type TownProp } from './town';
+import { HQ_FOOTPRINT, placementsKey, planTown, wholeTownRadius, type Airfield, type TownProp } from './town';
 import { townLayoutFor, workerSlotIds, type TownLayout } from '@world/town-layout';
 import { buildTownDecor, type TownDecor } from './greybox/town-decor';
 import { FlightDirector, type FlightView } from './flights';
@@ -38,12 +39,14 @@ import { RecyclingMesh } from './greybox/recycling';
 import { QaLabMesh, testerWorking } from './greybox/qa-lab';
 import { ArchiveMesh } from './greybox/archive';
 import { ArchiveTruck } from './archive-trips';
+import { CargoTruck } from './cargo-truck';
 import { ArtRoomMesh } from './greybox/art-room';
 import { ArtRoomTrips } from './art-trips';
 import { CanteenMesh } from './greybox/canteen';
 import { LunchTrips } from './lunch-trips';
 import { busyWorkerKeys } from '../data/store';
 import { buildGreyboxCountdown, buildGreyboxSkipped, buildGreyboxStrip } from './greybox/airfield';
+import { buildGreyboxTruck, spinWheels, type GreyboxVehicleParts } from './greybox/figures';
 import { tagEntity, type EntityType } from './entities';
 import { EntityHighlighter } from './highlight';
 import type { LegendInput } from './legend-counts';
@@ -104,7 +107,8 @@ export class WorldManager extends EventTarget {
   private airfield: Airfield | null = null;
   private airfieldKey = '';
   private decor: TownDecor | null = null;
-  private rerouted = new Set<string>();
+  private layoutBounds: Bounds | null = null;
+  private hqAt: { x: number; z: number } | null = null;
   private layoutSource: ((previous: ReadonlyMap<string, number>) => Promise<TownLayout>) | null = null;
   private flightView: FlightView = this.flights.view(0);
   private latest = new Map<string, Factory>();
@@ -128,6 +132,9 @@ export class WorldManager extends EventTarget {
   /** The truck that brings archived tickets' boxes to the archive building. */
   private readonly archiveTruck = new ArchiveTruck(roadGraph({ roads: [] }));
   private readonly archiveMesh: ArchiveMesh | null;
+  /** The plane's cargo truck: warehouse to apron and back along the cargo road on each shipped flight. */
+  private readonly cargoTruck = new CargoTruck(roadGraph({ roads: [] }));
+  private readonly cargoTruckMesh: GreyboxVehicleParts | null;
   /** Design requests walk to the art room; finished designs come back by truck. */
   readonly artTrips = new ArtRoomTrips(roadGraph({ roads: [] }));
   private readonly artMesh: ArtRoomMesh | null;
@@ -187,6 +194,12 @@ export class WorldManager extends EventTarget {
     if (this.carsMesh) scene.add(this.carsMesh.group);
     this.archiveMesh = style === 'greybox' ? new ArchiveMesh() : null;
     if (this.archiveMesh) scene.add(this.archiveMesh.group, this.archiveMesh.truck);
+    this.cargoTruckMesh = style === 'greybox' ? buildGreyboxTruck() : null;
+    if (this.cargoTruckMesh) {
+      tagEntity(this.cargoTruckMesh.object, 'warehouse');
+      this.cargoTruckMesh.object.visible = false;
+      scene.add(this.cargoTruckMesh.object);
+    }
     this.artMesh = style === 'greybox' ? new ArtRoomMesh() : null;
     if (this.artMesh) scene.add(this.artMesh.group, this.artMesh.truck, this.artMesh.walkers);
     this.canteenMesh = style === 'greybox' ? new CanteenMesh() : null;
@@ -221,23 +234,20 @@ export class WorldManager extends EventTarget {
       const existing = this.factories.get(factoryId)?.mesh;
       if (existing) {
         existing.setFactory(factory);
-        existing.setHqDistance(Math.hypot(position.x, position.z));
+        this.approachTo(existing, factoryId, position);
         continue;
       }
       const asset = buildFactory(this.style, factory, this.createCanvas);
       const mesh = asset.mesh;
       mesh.group.position.set(position.x, position.y, position.z);
-      // The road to HQ is as long as the slot is far from it.
-      mesh.setHqDistance(Math.hypot(position.x, position.z));
-      // Face the front (door, window) towards HQ.
-      mesh.group.lookAt(0, 0, 0);
+      // The front (door, window) faces +z, onto the street; visitors arrive along the street path.
+      this.approachTo(mesh, factoryId, position);
       // So it can be picked before the next render updates matrices.
       mesh.group.updateMatrixWorld(true);
       mesh.group.userData.factoryId = factoryId;
       this.factories.set(factoryId, asset);
       this.scene.add(asset.object);
     }
-    this.hideReroutedRoads();
     this.syncLines();
   }
 
@@ -287,12 +297,10 @@ export class WorldManager extends EventTarget {
     return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
   }
 
-  /** A factory the layout links to a nearer factory shows that road (town-decor), not a straight one to HQ. */
-  private hideReroutedRoads(): void {
-    for (const [id, asset] of this.factories) {
-      const road = asset.mesh.roadMesh;
-      if (road) road.group.visible = !this.rerouted.has(id);
-    }
+  /** Give a factory the street path from HQ to its door, in its own coordinates. */
+  private approachTo(mesh: FactoryMesh, factoryId: string, position: { x: number; z: number }): void {
+    const points = routePoints(this.trips.graph, HQ_NODE, `yard:${factoryId}`);
+    if (points) mesh.setApproach(points.map((p) => ({ x: p.x - position.x, z: p.z - position.z })));
   }
 
   /** The local board: a worker heads back to HQ once its ticket leaves In progress. */
@@ -353,7 +361,7 @@ export class WorldManager extends EventTarget {
       usage: this.usage,
     });
     if (!this.markersMesh) return;
-    const anchors = new Map<string, { x: number; z: number }>([[HQ_ANCHOR, { x: 0, z: 0 }]]);
+    const anchors = new Map<string, { x: number; z: number }>([[HQ_ANCHOR, this.hqAt ?? HQ_FOOTPRINT.centre]]);
     for (const p of this.placements) anchors.set(p.factoryId, p.position);
     this.markersMesh.update(this.activeMarkerList, anchors);
   }
@@ -442,7 +450,7 @@ export class WorldManager extends EventTarget {
   legendInput(): LegendInput {
     return {
       gateClosed: this.gate.closed,
-      roads: [...this.factories.keys()].filter((id) => !this.rerouted.has(id)).length,
+      roads: this.decor?.roads,
       lines: [...this.lineState.values()],
       held: this.held,
       headroomDown: this.headroomDownSince !== null,
@@ -487,6 +495,7 @@ export class WorldManager extends EventTarget {
     this.refreshMarkers();
     if (event.kind === 'flight') {
       this.flights.handleFlight(event.status, nowMs, event.items);
+      if (event.status === 'shipped') this.cargoTruck.ship(event.items);
       this.updateAirfield(nowMs);
       return;
     }
@@ -522,6 +531,17 @@ export class WorldManager extends EventTarget {
       this.archiveTruck.step(dt);
       this.archiveMesh.setCount(this.archiveTruck.count());
       this.archiveMesh.updateTruck(this.archiveTruck.state());
+    }
+    if (this.cargoTruckMesh) {
+      this.cargoTruck.step(dt);
+      const truck = this.cargoTruck.state();
+      const { object, wheels } = this.cargoTruckMesh;
+      object.visible = truck !== null;
+      if (truck) {
+        object.position.set(truck.x, 0, truck.z);
+        object.rotation.y = truck.heading;
+      }
+      spinWheels(wheels, truck !== null, timeMs);
     }
     this.artTrips.step(dt);
     this.artMesh?.update(this.artTrips.view());
@@ -605,6 +625,15 @@ export class WorldManager extends EventTarget {
     };
   }
 
+  /** Viewport pixel position of HQ, for QA (null when behind the camera). */
+  hqScreenPosition(): { x: number; y: number } | null {
+    const p = this.hqAsset.object.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 2, 0));
+    p.project(this.camera);
+    if (p.z > 1) return null;
+    const rect = this.dom.getBoundingClientRect();
+    return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
+  }
+
   select(id: string | null): void {
     const next = id && this.factories.has(id) ? id : null;
     if (next === this.selected) return;
@@ -679,11 +708,19 @@ export class WorldManager extends EventTarget {
       this.scene.remove(this.decor.group);
       this.decor.dispose();
     }
-    this.rerouted = new Set(layout.roads.filter((r) => r.to !== 'hq' && r.from !== 'airstrip').map((r) => r.from));
+    this.layoutBounds = townBounds(layout);
+    const hq = layout.buildings.find((b) => b.type === 'hq');
+    this.hqAt = hq ?{ x: hq.position.x, z: hq.position.z } : null;
+    if (hq) {
+      // The HQ props, name plate, signs and highlight are children of this object, so they move with it.
+      this.hqAsset.object.position.set(hq.position.x, 0, hq.position.z);
+      this.hqAsset.object.rotation.y = hq.yaw;
+      this.hqAsset.object.updateMatrixWorld(true);
+    }
     this.decor = buildTownDecor(layout, new Set(this.latest.keys()));
     this.scene.add(this.decor.group);
     for (const [id, line] of this.lineState) this.decor.setLine(id, line);
-    this.hideReroutedRoads();
+    this.refreshMarkers();
   }
 
   /** Where the greybox town's layout comes from when a server answers (GET /api/town-layout). */
@@ -727,6 +764,7 @@ export class WorldManager extends EventTarget {
       this.trips.graph = roadGraph(plan);
       this.recycling.graph = this.trips.graph;
       this.archiveTruck.graph = this.trips.graph;
+      this.cargoTruck.graph = this.trips.graph;
       this.artTrips.graph = this.trips.graph;
       this.lunchTrips.graph = this.trips.graph;
       this.flow.graph = this.trips.graph;
@@ -763,6 +801,16 @@ export class WorldManager extends EventTarget {
     build('prop.tree', plan.trees);
   }
 
+  /** The ground rectangle that holds the greybox town's buildings and streets, or null before it is drawn. */
+  get townBoundsRect(): Bounds | null {
+    return this.layoutBounds;
+  }
+
+  /** The centre of HQ in the greybox town's layout, or null before it is drawn: where the phone starts. */
+  get hqCentre(): { x: number; z: number } | null {
+    return this.hqAt;
+  }
+
   /** Radius of the circle round HQ that holds the whole town (outlying sites too), for camera framing. */
   get townRadius(): number {
     const placements = placeFactories([...this.slots.keys()], this.slots);
@@ -793,6 +841,7 @@ export class WorldManager extends EventTarget {
     this.auditMesh?.dispose();
     this.labMesh?.dispose();
     this.archiveMesh?.dispose();
+    if (this.cargoTruckMesh) this.scene.remove(this.cargoTruckMesh.object);
     this.artMesh?.dispose();
     this.canteenMesh?.dispose();
     if (this.markersMesh) {

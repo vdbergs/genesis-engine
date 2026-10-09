@@ -46,6 +46,39 @@ const factoryFor = (ticket: number): string => FACTORIES[ticket % FACTORIES.leng
 const tracker = (): TripTracker => new TripTracker(graph, factoryFor);
 const sorted = (trips: Trip[]): Trip[] => [...trips].sort((a, b) => a.ticket - b.ticket);
 
+describe('a trip from HQ to Line 3', () => {
+  it('follows the street path: every point is on a street or a driveway', () => {
+    const plan = planTown(placeFactories(FACTORIES));
+    const at = (f: (typeof plan.factories)[number]): boolean =>
+      Math.hypot(f.footprint.centre.x - 18.9, f.footprint.centre.z + 52.5) < 0.5;
+    const line3 = plan.factories.find(at)!.factoryId;
+    const segments = [
+      ...plan.streets.map((s) => ({ a: s.a, b: s.b, half: s.width / 2 })),
+      ...plan.driveways.map((d) => ({ a: d.door, b: d.end, half: 2.5 })),
+    ];
+    const offNetwork = (p: { x: number; z: number }): number =>
+      Math.min(
+        ...segments.map(({ a, b, half }) => {
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+          return Math.hypot(p.x - (a.x + t * dx), p.z - (a.z + t * dz)) - half;
+        }),
+      );
+    const t = new TripTracker(graph, () => line3);
+    t.diff(board({ 2: 'backlog' }), board({ 2: 'in-progress' }));
+    let seen = 0;
+    for (let i = 0; i < 400 && (seen === 0 || t.states().length > 0); i++) {
+      t.step(100);
+      for (const s of t.states()) {
+        expect(offNetwork(s), `${s.x},${s.z}`).toBeLessThanOrEqual(1e-6);
+        seen++;
+      }
+    }
+    expect(seen).toBeGreaterThan(10);
+  });
+});
+
 describe('a Headroom outage', () => {
   const pos = (t: TripTracker): string => JSON.stringify(t.states().map((s) => [s.x, s.z]));
 

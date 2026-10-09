@@ -1,14 +1,16 @@
 /**
- * Greybox town extras drawn from the layout: a grey road strip from the warehouse and from
- * the airstrip to HQ, and a text label over HQ, the warehouse and the airstrip. A factory's
- * building already carries its own nameplate and road; a further worker slot of a factory
+ * Greybox town extras drawn from the layout: the streets, their driveways, the Gate B footpath
+ * and a stop sign on every approach of every crossing, and a text label over HQ, the warehouse
+ * and the airstrip. A factory's building already carries its own nameplate; a further worker slot of a factory
  * (`factory#agent`) has no building, so it is drawn here as a labelled grey block with its road.
  */
 import * as THREE from 'three';
-import { GATE_A_ID, parseWorkerSlotId, type TownBuilding, type TownLayout } from '@world/town-layout';
+import { GATE_A_ID, GATE_B_ID, PARKING_ID, parseWorkerSlotId, type TownBuilding, type TownLayout } from '@world/town-layout';
+import type { Vec2 } from '@world/town';
 import { ROAD_WIDTH } from '@world/road-consts';
 import { greyboxMaterials } from './palette';
 import { createSignBoard, type SignBoard } from './sign';
+import { tagEntity } from '../entities';
 import { lineSignState } from '../sign-state';
 import type { LineState } from '../line-stage';
 
@@ -24,6 +26,10 @@ const PLOT_HEIGHT = 3;
 const PLOT_LABEL_HEIGHT = 5;
 const BAY_WIDTH = 0.3;
 const BAY_LENGTH = 4;
+
+/** The staff footpath from Gate B to the lot, and how far a stop sign stands off its approach's axis. */
+const FOOTPATH_WIDTH = 1.6;
+const STOP_SIDE = 2.2;
 
 const stripGeo = new THREE.BoxGeometry(1, 1, 1);
 /** A worker slot block's height, and its label's height above the ground. */
@@ -61,6 +67,8 @@ export interface TownDecor {
   /** Label texts shown, the number of extra road strips drawn and of worker slot blocks, for QA. */
   readonly labels: string[];
   readonly roads: number;
+  /** The stop signs drawn, one on each approach of every crossing. */
+  readonly stops: number;
   readonly slots: number;
   /** The gate markers, parking bays and plot blocks drawn, for QA. */
   readonly gates: number;
@@ -73,7 +81,7 @@ export interface TownDecor {
   dispose(): void;
 }
 
-/** `buildings`: the factories drawn as buildings of their own (each with its straight road to HQ). */
+/** `buildings`: the factories drawn as buildings of their own; the rest get a block here. */
 export function buildTownDecor(layout: TownLayout, buildings: ReadonlySet<string>): TownDecor {
   const group = new THREE.Group();
   group.name = 'prop.town-decor'; // Scenery to the legend: it repeats pieces the town already tags.
@@ -163,23 +171,53 @@ export function buildTownDecor(layout: TownLayout, buildings: ReadonlySet<string
     lineBoards.set(b.id, board);
     slots++;
   }
-  // Factory buildings draw their own straight road to HQ; the rest (airfield, worker slot blocks,
-  // factories linked to a nearer one, the gates, the lot and the plots) are drawn here.
-  const spokes = layout.roads.filter((r) => !(buildings.has(r.from) && r.to === 'hq'));
-  for (const r of spokes) {
-    const length = Math.hypot(r.b.x - r.a.x, r.b.z - r.a.z);
-    const strip = new THREE.Mesh(stripGeo, greyboxMaterials.road);
-    strip.name = `road.${r.from}`;
-    strip.scale.set(ROAD_WIDTH, 0.05, Math.max(length, 0.001));
-    strip.position.set((r.a.x + r.b.x) / 2, 0.025, (r.a.z + r.b.z) / 2);
-    strip.rotation.y = Math.atan2(r.b.x - r.a.x, r.b.z - r.a.z);
-    strip.receiveShadow = true;
-    group.add(strip);
+  // The streets, then the driveways and the Gate B footpath, then a stop sign on every approach.
+  let roads = 0;
+  // Every strip is the `road.strip` element; which street or driveway it is sits in `userData.street`.
+  const strip = (name: string, a: Vec2, b: Vec2, width: number): void => {
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    const mesh = new THREE.Mesh(stripGeo, greyboxMaterials.road);
+    mesh.name = 'road.strip';
+    mesh.userData.street = name;
+    mesh.scale.set(width, 0.05, Math.max(length, 0.001));
+    mesh.position.set((a.x + b.x) / 2, 0.025, (a.z + b.z) / 2);
+    mesh.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
+    mesh.receiveShadow = true;
+    group.add(tagEntity(mesh, 'road'));
+    roads++;
+  };
+  for (const s of layout.streets) strip(`street.${s.id}`, s.a, s.b, s.width);
+  // The airport road and the taxiway are streets already; their driveways would only overlap them.
+  for (const d of layout.driveways) {
+    if (d.street !== 'airport' && d.street !== 'taxiway') strip(`driveway.${d.building}`, d.door, d.end, ROAD_WIDTH);
+  }
+  const footpath = layout.roads.find((r) => r.from === GATE_B_ID && r.to === PARKING_ID);
+  if (footpath) strip('footpath.gate-b', footpath.a, footpath.b, FOOTPATH_WIDTH);
+  let stops = 0;
+  for (const c of layout.crossings) {
+    for (const stop of c.stops) {
+      // Beside the lane, off the street's axis.
+      const vertical = stop.approach === 'north' || stop.approach === 'south';
+      const side = STOP_SIDE * (stop.approach === 'north' || stop.approach === 'west' ? -1 : 1);
+      const at = { x: stop.at.x + (vertical ? side : 0), z: stop.at.z + (vertical ? 0 : side) };
+      const sign = new THREE.Group();
+      sign.name = `stop-sign.${c.id}.${stop.approach}`;
+      const pole = new THREE.Mesh(stripGeo, greyboxMaterials.wallTop);
+      pole.scale.set(0.15, 2.2, 0.15);
+      pole.position.set(at.x, 1.1, at.z);
+      const plate = new THREE.Mesh(stripGeo, greyboxMaterials.wall);
+      plate.scale.set(vertical ? 0.9 : 0.1, 0.9, vertical ? 0.1 : 0.9);
+      plate.position.set(at.x, 2.4, at.z);
+      sign.add(pole, plate);
+      group.add(sign);
+      stops++;
+    }
   }
   return {
     group,
     labels,
-    roads: spokes.length,
+    roads,
+    stops,
     slots,
     gates,
     bays,

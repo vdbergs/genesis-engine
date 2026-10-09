@@ -35,6 +35,8 @@ import {
 import { createTestScene, disposeTestScene } from './render/test-scene';
 import { demoFactoryCount, withDemoFactories } from './world/demo';
 import { WorldManager, type LineDetail } from './world/manager';
+import { BOUNDS_MARGIN, fitBounds, fitHq } from './world/camera-fit';
+import { isPhoneLayout } from './hud/phone';
 import { warehouseCrateIds } from './world/flights';
 import { parseStyle } from './world/assets';
 import { greyboxMaterials } from './world/greybox/palette';
@@ -55,6 +57,8 @@ export interface GenesisStats {
   setQuality(quality: Quality): void;
   /** Viewport pixel position of a factory building, for QA to click on. */
   factoryScreen(id: string): { x: number; y: number } | null;
+  /** Viewport pixel position of HQ, for QA. */
+  hqScreen(): { x: number; y: number } | null;
   /** Viewport position of the sign of the line working on `issue`, for QA. */
   lineScreen(issue: number): { x: number; y: number } | null;
   /** Current world store state, for QA. */
@@ -217,18 +221,29 @@ const HOME_ELEVATION = Math.asin(HOME_DIRECTION.y);
 function frameTown(): void {
   const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
   const halfFovX = Math.atan(Math.tan(halfFov) * camera.aspect);
-  const radius = worldManager.townRadius * HOME_MARGIN;
-  // Sideways the ground circle spans its full width; seen from above at an angle it is
-  // squashed vertically, and its near edge (closer to the camera) sets the height.
-  const across = radius / Math.sin(halfFovX);
-  const down = radius * Math.cos(HOME_ELEVATION) + (radius * Math.sin(HOME_ELEVATION)) / Math.tan(halfFov);
-  const fitted = Math.max(across, down, 60);
+  const bounds = worldManager.townBoundsRect;
+  let fitted: number;
+  let target = { x: 0, z: 0 };
+  if (bounds) {
+    // The greybox town is a block of streets: fit its bounds at the current aspect.
+    ({ target, distance: fitted } = fitBounds(bounds, camera.fov, camera.aspect, HOME_DIRECTION, BOUNDS_MARGIN));
+  } else {
+    const radius = worldManager.townRadius * HOME_MARGIN;
+    // Sideways the ground circle spans its full width; seen from above at an angle it is
+    // squashed vertically, and its near edge (closer to the camera) sets the height.
+    const across = radius / Math.sin(halfFovX);
+    const down = radius * Math.cos(HOME_ELEVATION) + (radius * Math.sin(HOME_ELEVATION)) / Math.tan(halfFov);
+    fitted = Math.max(across, down, 60);
+  }
   // A big town must still fit: let the owner zoom out a bit past the framing, and see that far.
   controls.maxDistance = Math.max(180, fitted * 1.5);
   camera.far = Math.max(1000, controls.maxDistance * 2);
+  // The phone starts close on HQ; the owner can still zoom out to the whole town.
+  const hq = worldManager.hqCentre;
+  if (bounds && hq && isPhoneLayout()) ({ target, distance: fitted } = fitHq(hq, camera.fov, camera.aspect, HOME_DIRECTION));
   camera.updateProjectionMatrix();
-  controls.target.set(0, 0, 0);
-  camera.position.copy(HOME_DIRECTION).multiplyScalar(fitted);
+  controls.target.set(target.x, 0, target.z);
+  camera.position.copy(HOME_DIRECTION).multiplyScalar(fitted).add(controls.target);
   controls.update();
 }
 // Frame once, when the first factories arrive; after that the owner's camera is theirs.
@@ -371,6 +386,7 @@ const genesis: GenesisStats = {
     applyQuality();
   },
   factoryScreen: (id) => worldManager.screenPosition(id),
+  hqScreen: () => worldManager.hqScreenPosition(),
   lineScreen: (issue) => worldManager.lineScreenPosition(issue),
   get world() {
     return worldData.store.getState();

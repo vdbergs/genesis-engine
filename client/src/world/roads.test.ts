@@ -1,16 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { roadLength, roadStartZ, visitPoints } from './roads';
+import { visitPoints } from './roads';
 import { makeRoute, pointAt } from './visits';
 
 describe('visit route', () => {
-  it('starts at the road end, goes round the building and ends on the pad', () => {
-    const points = visitPoints(40, 3, { x: 1, z: 1 });
-    expect(points[0]).toEqual({ x: 0, z: roadStartZ(40) });
-    expect(points.length).toBeGreaterThan(3);
+  it('starts at the street approach, goes round the building and ends on the pad', () => {
+    const approach = [
+      { x: -20, z: 30 },
+      { x: 0, z: 30 },
+      { x: 0, z: 8 },
+    ];
+    const points = visitPoints(approach, 3, { x: 1, z: 1 });
+    expect(points.slice(0, 3)).toEqual(approach);
+    expect(points.length).toBeGreaterThan(5);
     const route = makeRoute(points);
     const last = points[points.length - 1]!;
-    const straight = Math.hypot(points[0]!.x - last.x, points[0]!.z - last.z);
-    expect(route.length).toBeGreaterThan(straight);
     expect(pointAt(route, route.length)).toMatchObject(last);
     // Every position along it lies on one of the legs between the points.
     for (let s = 0; s <= route.length; s += 0.25) {
@@ -24,10 +27,5 @@ describe('visit route', () => {
       });
       expect(onLeg).toBe(true);
     }
-  });
-
-  it('lengthens the road with the distance to HQ, never below zero', () => {
-    expect(roadLength(50)).toBeGreaterThan(roadLength(30));
-    expect(roadLength(0)).toBe(0);
   });
 });

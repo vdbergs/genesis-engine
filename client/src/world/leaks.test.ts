@@ -54,7 +54,6 @@ function life(disposed: Set<Resource>): Set<Resource> {
     }
   };
   const mesh = new FactoryMesh(busy, fakeCanvas);
-  mesh.setHqDistance(30);
   mesh.setPlateDistance(20);
   const crowd = [
     agent('worker-1', 'worker', 'compacting'),

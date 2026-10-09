@@ -6,7 +6,8 @@ import { getSlot, SLOT_NAMES } from '.';
 import { loadAsset, resetLoader } from './loader';
 import { MANIFEST } from './manifest';
 import { ManifestSchema } from './manifest.schema';
-import { RoadMesh } from '../roads';
+import { buildTownLayout } from '@world/town-layout';
+import { buildTownDecor } from '../greybox/town-decor';
 import { GE } from '../palette';
 
 function fakeCanvas(): HTMLCanvasElement {
@@ -32,10 +33,12 @@ function greyboxSceneIds(): Set<string> {
     });
     asset.dispose();
   }
-  // The road's surface; its dashes are one instanced decoration on top, not an element.
-  for (const piece of new RoadMesh(20, 'greybox').group.children) {
-    if (!(piece instanceof THREE.InstancedMesh)) ids.add(piece.name);
-  }
+  // The streets' surface: every street and driveway strip of the town decor.
+  const decor = buildTownDecor(buildTownLayout(['a/f1']), new Set(['a/f1']));
+  decor.group.traverse((o) => {
+    if (o.name === 'road.strip') ids.add(o.name);
+  });
+  decor.dispose();
   return ids;
 }
 

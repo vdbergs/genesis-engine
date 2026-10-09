@@ -108,10 +108,14 @@ export function roadGraph(
     const points = [...onStreets.get(s.id)!].sort(([, p], [, q]) => (horizontal ? p.x - q.x : p.z - q.z));
     for (let i = 0; i + 1 < points.length; i++) link(points[i]![0], points[i + 1]![0]);
   }
-  // The cargo road runs on south of the north street to the apron's yard.
+  // The cargo road runs on south of the north street to the apron's edge, then across the apron to its yard.
   const cargo = streets.find((s) => s.id === 'cargo');
   const cargoCrossing = crossings.find((c) => c.streets.includes('cargo'));
-  if (cargo && cargoCrossing && nodes.has('yard:apron')) link(cargoCrossing.id, 'yard:apron');
+  if (cargo && cargoCrossing && nodes.has('yard:apron')) {
+    nodes.set('end:cargo', cargo.b);
+    link(cargoCrossing.id, 'end:cargo');
+    link('end:cargo', 'yard:apron');
+  }
   // The taxiway leaves the apron for the runway.
   for (const d of plan.driveways ?? []) if (d.street === 'taxiway' && nodes.has('yard:apron')) link(`end:${d.building}`, 'yard:apron');
   // Gate A and Gate B are doors on HQ's walls; a footpath leads from Gate B to the lot.
@@ -159,6 +163,12 @@ export function pathBetween(graph: RoadGraph, a: string, b: string): string[] | 
   const path = [b];
   while (path[0] !== a) path.unshift(previous.get(path[0]!)!);
   return path;
+}
+
+/** The street, driveway and footpath polyline from node `a` to node `b`, or null if there is no way. */
+export function routePoints(graph: RoadGraph, a: string, b: string): Vec2[] | null {
+  const path = pathBetween(graph, a, b);
+  return path ? path.map((n) => ({ ...graph.nodes.get(n)! })) : null;
 }
 
 export type CommuterTarget = 'factory' | 'hq';

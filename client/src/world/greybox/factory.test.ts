@@ -189,7 +189,7 @@ describe('greybox factory', () => {
   });
 
   it('walks visitors in at the roller door and through the hall doorway', () => {
-    const points = visitPoints(40, { x: 0, z: 0.6 }, { x: 0, z: 0.8 });
+    const points = visitPoints([{ x: 0, z: 20 }, { x: 0, z: 4.4 }], { x: 0, z: 0.6 }, { x: 0, z: 0.8 });
     const end = points.at(-1)!;
     const hall = roomOrigin('assembly');
     expect(end.x).toBeCloseTo(hall.x);
@@ -232,7 +232,6 @@ describe('greybox factory', () => {
 
   it('stays within 12,000 triangles per factory, figures and all', () => {
     const asset = build();
-    asset.mesh.setHqDistance(40);
     asset.update(undefined, 0);
     expect(triangles(asset.object)).toBeLessThanOrEqual(12000);
     asset.dispose();
@@ -250,10 +249,7 @@ describe('greybox factory', () => {
     // The busy fixture padded to ten, as `?fixture=busy&factories=10` shows it: needs-you and closed looks included.
     const town = withDemoFactories(busySnapshot.factories, 10);
     const assets = town.map((f) => build(f));
-    assets.forEach((a, i) => {
-      a.mesh.setHqDistance(40 + i * 10);
-      a.update(undefined, 0);
-    });
+    assets.forEach((a) => a.update(undefined, 0));
     assets[0]!.mesh.setHighlight(true, true);
     // Everything each factory draws, nameplate, halo, ring, road, zones, dock, press and visitors
     // included; only the agent figures are left out, as they come from the figure slot.

@@ -29,7 +29,7 @@ const NEEDS_YOU_REASON_ENTRIES: Record<`marker.needs-you.${NeedsYouReason}`, Ent
 export const ENTITY_REGISTRY = {
   hq: { name: 'HQ', meaning: 'The headquarters: the CEO, the fuel gauge, the status sign and the baler.' },
   factory: { name: 'Factory', meaning: 'One repository; its rooms are the zones where agents work.' },
-  road: { name: 'Road', meaning: 'The road between HQ and a factory that workers and visitors use.' },
+  road: { name: 'Road', meaning: 'A street, driveway or footpath; cars and workers move only along these.' },
   car: { name: 'Car', meaning: 'A rescue chief driving to a factory to take over a stuck issue.' },
   worker: { name: 'Worker', meaning: 'A person walking between HQ and a factory for a ticket in progress.' },
   agent: { name: 'Agent', meaning: 'An AI agent at a desk in a factory, working on its issue.' },

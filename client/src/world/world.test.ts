@@ -9,10 +9,13 @@ import { demoFactoryCount, withDemoFactories } from './demo';
 import { GE } from './palette';
 import { WorldStore } from '../data/store';
 import type { AgentFigure } from './figures';
-import { roadLength } from './roads';
 import { isVisitor } from './visits';
 import { warehouseCrateIds } from './flights';
 import { figureSpot, pressSpot, REVIEW_PRESS_POS } from './visuals';
+import { townLayoutFor } from '@world/town-layout';
+import { placeFactories } from './layout';
+import { HQ_ANCHOR } from './markers';
+import { MarkersMesh } from './greybox/markers';
 
 /** A canvas stand-in for Node: records the text drawn on it. */
 function fakeCanvas(): HTMLCanvasElement {
@@ -276,23 +279,36 @@ describe('WorldManager', () => {
     world.dispose();
   });
 
-  it('lays a road per factory, follows layout changes and drops it with the factory', () => {
+  it('draws no road from a factory to HQ, and keeps a factory across layout changes', () => {
     const { world } = setup();
     world.sync([factory('a/one'), factory('a/two')]);
     const one = world.factory('a/one')!;
-    const two = world.factory('a/two')!;
-    expect(one.roadMesh).not.toBeNull();
-    expect(two.roadMesh).not.toBeNull();
-    expect(one.roadMesh!.group.parent).toBe(one.group);
-    const dispose = vi.spyOn(two.roadMesh!, 'dispose');
+    expect(one.group.getObjectByName('road.strip')).toBeUndefined();
+    world.sync([factory('a/one'), factory('a/three')]);
+    expect(world.factory('a/one')).toBe(one);
+    expect(world.factory('a/two')).toBeUndefined();
+  });
 
-    world.sync([factory('a/one'), factory('a/three'), factory('a/four'), factory('a/five')]);
-    expect(world.factory('a/one')!.roadMesh).toBe(one.roadMesh);
-    expect(world.factory('a/three')!.roadMesh).not.toBeNull();
-    expect(dispose).toHaveBeenCalled();
-    expect(two.roadMesh!.group.parent).toBeNull();
-    const distance = Math.hypot(one.group.position.x, one.group.position.z);
-    expect(one.roadMesh!.length).toBeCloseTo(roadLength(distance));
+  it('builds HQ at the layout HQ centre, with its markers, and leaves nothing tagged hq at the origin', () => {
+    const update = vi.spyOn(MarkersMesh.prototype, 'update');
+    const { scene, world } = setup();
+    const factories = [factory('a/one'), factory('a/two')];
+    world.sync(factories);
+    const layoutHq = townLayoutFor(placeFactories(factories.map((f) => f.id))).buildings.find((b) => b.type === 'hq')!;
+    expect(world.hqCentre!.x).toBeCloseTo(layoutHq.position.x, 1);
+    expect(world.hqCentre!.z).toBeCloseTo(layoutHq.position.z, 1);
+    const tagged: THREE.Object3D[] = [];
+    scene.traverse((o) => {
+      if (o.userData.entityType === 'hq') tagged.push(o);
+    });
+    expect(tagged.length).toBeGreaterThan(0);
+    const at = tagged[0]!.getWorldPosition(new THREE.Vector3());
+    expect(at.x).toBeCloseTo(layoutHq.position.x, 1);
+    expect(at.z).toBeCloseTo(layoutHq.position.z, 1);
+    for (const o of tagged) expect(Math.hypot(...o.getWorldPosition(new THREE.Vector3()).toArray())).toBeGreaterThan(1);
+    expect(update.mock.lastCall![1].get(HQ_ANCHOR)).toEqual(world.hqCentre);
+    update.mockRestore();
+    world.dispose();
   });
 
   it('updates in place and removes and disposes buildings that leave', () => {

@@ -24,7 +24,8 @@ import {
   zoneSpot,
   type FactoryShell,
 } from './greybox/factory';
-import { RoadMesh, roadLength, visitRoute } from './roads';
+import { visitRoute } from './roads';
+import type { Vec2 } from './town';
 import { VisitTracker, isVisitor, makeRoute, type Route, type VisitState } from './visits';
 import { VisitorsMesh } from './visitors';
 import type { LineState } from './line-stage';
@@ -345,10 +346,10 @@ export class FactoryMesh {
   private readonly zones = new Map<string, ZoneMesh>();
   private readonly dock: DockMesh;
   private readonly reviewPress: ReviewPressMesh;
-  private road: RoadMesh | null = null;
   private readonly visitors: VisitorsMesh;
   private readonly visits: VisitTracker;
-  private hqDistance = 0;
+  /** The street path from HQ to this building's door, factory-local (the door faces +z). */
+  private approach: Vec2[] = [{ x: 0, z: 12 }];
   private cameraDistance = 100;
   private lastVisitMs: number | null = null;
   private zoneIds: string[] = [];
@@ -466,20 +467,9 @@ export class FactoryMesh {
     return this.shell?.lineSignPosition() ?? null;
   }
 
-  /** Lay the road to HQ for a building `distance` away from it. */
-  setHqDistance(distance: number): void {
-    this.hqDistance = distance;
-    const length = roadLength(distance);
-    if (this.road) {
-      this.road.setLength(length);
-    } else {
-      this.road = new RoadMesh(length, this.style);
-      this.group.add(this.road.group);
-    }
-  }
-
-  get roadMesh(): RoadMesh | null {
-    return this.road;
+  /** Set the street path visitors take from HQ to this building's door (factory-local points). */
+  setApproach(points: readonly Vec2[]): void {
+    if (points.length > 0) this.approach = points.map((p) => ({ ...p }));
   }
 
   /** Follow a factory's state; redraws the plaque only when its text or colours change. */
@@ -534,8 +524,8 @@ export class FactoryMesh {
     if (index < 0) return null;
     const at = this.zoneAt(index, this.zoneIds.length);
     const spot = { x: 0, z: 0.8 };
-    if (this.shell) return makeRoute(shellVisitPoints(this.hqDistance, at, spot));
-    return visitRoute(this.hqDistance, at.x, spot);
+    if (this.shell) return makeRoute(shellVisitPoints(this.approach, at, spot));
+    return visitRoute(this.approach, at.x, spot);
   }
 
   /** Zone origin: hall-local in the greybox assembly room, else in the row behind the building. */
@@ -661,11 +651,6 @@ export class FactoryMesh {
     for (const sprite of [this.nameplate, this.halo]) {
       sprite.removeFromParent();
       disposeObject(sprite);
-    }
-    // The road shares its strip geometry and material; it owns only its dashes.
-    if (this.road) {
-      this.group.remove(this.road.group);
-      this.road.dispose();
     }
     this.shell?.dispose();
     disposeObject(this.group);

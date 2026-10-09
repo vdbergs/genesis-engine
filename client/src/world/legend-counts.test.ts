@@ -23,7 +23,7 @@ describe('legendCounts', () => {
     expect(legendCounts(world.legendInput())).toEqual({
       hq: 1,
       factory: 4,
-      road: 0,
+      road: 25,
       car: 2,
       worker: 3,
       agent: 4,

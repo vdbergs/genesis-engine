@@ -6,7 +6,7 @@
  */
 
 import type { BoardColumnId, BoardData } from '../data/board-api';
-import { GATE_A_NODE, GATE_B_NODE, HQ_NODE, COMMUTER_SPEED, type RoadGraph } from './commuters';
+import { GATE_A_NODE, GATE_B_NODE, HQ_NODE, COMMUTER_SPEED, routePoints, type RoadGraph } from './commuters';
 import { laneSite, type Trip } from './trips';
 import type { Vec2 } from './town';
 import { PARKING_SPACES } from './town';
@@ -162,10 +162,9 @@ export class HqFlow {
   }
 
   private walk(key: string, from: string, to: string): void {
-    const a = this.graph.nodes.get(from);
-    const b = this.graph.nodes.get(to);
-    if (!a || !b) return;
-    const route = makeRoute([a, b]);
+    const points = routePoints(this.graph, from, to);
+    if (!points) return;
+    const route = makeRoute(points);
     const unique = `${key}#${this.seq++}`;
     this.walkers.set(unique, {
       key: unique,

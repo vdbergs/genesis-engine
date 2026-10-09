@@ -15,6 +15,12 @@ import {
 const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => `owner/repo-${i}`);
 const town = (n: number) => planTown(placeFactories(ids(n)));
 
+/** Every street and driveway as a strip: its ends and half its width. */
+const strips = (plan: ReturnType<typeof town>) => [
+  ...plan.streets.map((s) => ({ a: s.a, b: s.b, half: s.width / 2 })),
+  ...plan.driveways.map((d) => ({ a: d.door, b: d.end, half: ROAD_WIDTH / 2 })),
+];
+
 describe.each([1, 4, 10])('town with %i factories', (n) => {
   const plan = town(n);
 
@@ -43,6 +49,7 @@ describe.each([1, 4, 10])('town with %i factories', (n) => {
       for (const road of plan.roads) {
         expect(distanceToSegment(prop, road.from, road.to)).toBeGreaterThan(ROAD_WIDTH / 2);
       }
+      for (const s of strips(plan)) expect(distanceToSegment(prop, s.a, s.b)).toBeGreaterThan(s.half);
       expect(distanceToFootprint(prop, plan.hq)).toBeGreaterThanOrEqual(1);
       for (const f of plan.factories) expect(distanceToFootprint(prop, f.footprint)).toBeGreaterThanOrEqual(1);
     }
@@ -59,6 +66,13 @@ describe.each([1, 4, 10])('town with %i factories', (n) => {
         const t = k / 20;
         const p = { x: road.from.x + (road.to.x - road.from.x) * t, z: road.from.z + (road.to.z - road.from.z) * t };
         expect(distanceToFootprint(p, yard)).toBeGreaterThan(ROAD_WIDTH / 2);
+      }
+    }
+    for (const s of strips(plan)) {
+      for (let k = 0; k <= 20; k++) {
+        const t = k / 20;
+        const p = { x: s.a.x + (s.b.x - s.a.x) * t, z: s.a.z + (s.b.z - s.a.z) * t };
+        expect(distanceToFootprint(p, yard)).toBeGreaterThan(s.half);
       }
     }
     for (const prop of [...plan.lamps, ...plan.trees]) expect(distanceToFootprint(prop, yard)).toBeGreaterThanOrEqual(1);
