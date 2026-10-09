@@ -292,6 +292,12 @@ describe('World snapshot', () => {
   });
 
   describe('mapEventToWorldEvent', () => {
+    it('shows a filed worker review request in the feed', () => {
+      expect(
+        mapEventToWorldEvent({ kind: 'run_progress', factory: 'f1', issue: 5, stage: 'review_filed', detail: 'Header', timestamp: 9 }),
+      ).toMatchObject({ kind: 'summary', issue: 5, text: 'Sent a visual for review: Header' });
+    });
+
     it('maps a check-slot event, keeping the ticket only when it has one', () => {
       expect(mapEventToWorldEvent({ kind: 'check_slot', phase: 'queued', id: 3, ticket: 12, timestamp: 5 })).toEqual({
         kind: 'check_slot',

@@ -5,6 +5,7 @@
 
 import { LocalBoard, boardDbPath } from '../board/index.js';
 import { StaffLog } from '../staff/index.js';
+import { ReviewStore } from '../review/index.js';
 import { ticketLine } from '../board/owner.js';
 import { setCheckSlotReporter, setParallelChecks } from '../tools/check-slots.js';
 import { createFlightSchedule, snapshotFailedAlert, type FlightSchedule } from '../board/flight.js';
@@ -291,6 +292,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             activity,
             savePlannedFiles: board ? (number, paths) => board.setPlannedFiles(number, paths) : undefined,
             staff,
+            reviews: board ? new ReviewStore({ board, dir: join(stateDir, 'reviews') }) : undefined,
             savings,
             gate,
             localWorktrees: local,

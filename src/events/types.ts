@@ -170,7 +170,7 @@ export interface HeadroomBlockedEvent {
 /** A step of `genesis run` on one issue: picked, worker round, PR opened, merged, needs-you. */
 export type RunProgressEvent = RunProgressBase &
   (
-    | { stage: 'picked' | 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'merged'; reason?: undefined }
+    | { stage: 'picked' | 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'review_filed' | 'merged'; reason?: undefined }
     // Needs-you always says why; events logged before reason codes existed lack it and count as `other`.
     | { stage: 'needs_you'; reason: NeedsYouReason }
   );

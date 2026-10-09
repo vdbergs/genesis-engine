@@ -35,7 +35,7 @@ import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
 import type { StaffRecorder } from '../staff/index.js';
 import { DEFAULT_PLANNER_MAX_TURNS } from './plan.js';
 import type { WorkerResult } from './worker.js';
-import { AMBIGUITY_RULE, buildUserPrompt, type PriorFailure, workerNotesSections } from './worker.js';
+import { AMBIGUITY_RULE, REVIEW_REQUEST_RULE, buildUserPrompt, type PriorFailure, workerNotesSections } from './worker.js';
 
 /** Claude Code's built-in tools a worker may use. */
 export const WORKER_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'];
@@ -199,6 +199,7 @@ function buildSystemPrompt(
       + 'it takes minutes, and the orchestrator runs it (and the browser tests for client/ changes) after you stop.',
     'Change only what the ticket needs: no reformatting or tidying of files you did not otherwise change.',
     AMBIGUITY_RULE,
+    REVIEW_REQUEST_RULE,
   ];
   parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups, priorFailure));
   return parts.join('\n');

@@ -52,6 +52,31 @@ describe('ReviewStore', () => {
     expect(() => store.answer(999, { decision: 'approve' })).toThrow(expect.objectContaining({ code: 'not_found' }));
   });
 
+  it('answering a blocking request calls back for its ticket; a plain one does not', () => {
+    const moved: number[] = [];
+    const watched = new ReviewStore({ board, dir: join(dir, 'reviews'), onBlockingAnswered: (n) => void moved.push(n) });
+    const ticket = board.addTicket({ title: 'T' });
+    const plain = watched.create({ ...base, ticket: ticket.number });
+    const blocking = watched.create({ ...base, ticket: ticket.number, blocking: true });
+    expect(blocking.blocking).toBe(true);
+    watched.answer(plain.id, { decision: 'approve' });
+    expect(moved).toEqual([]);
+    watched.answer(blocking.id, { decision: 'approve' });
+    expect(moved).toEqual([ticket.number]);
+  });
+
+  it('hands an answer to the next round once, and not a dismissed one', () => {
+    const ticket = board.addTicket({ title: 'T' });
+    const a = store.create({ ...base, ticket: ticket.number });
+    expect(store.takeAnswered(ticket.number)).toBeUndefined();
+    store.answer(a.id, { decision: 'changes', note: 'Bigger text' });
+    expect(store.takeAnswered(ticket.number)).toMatchObject({ id: a.id, answer: 'Bigger text' });
+    expect(store.takeAnswered(ticket.number)).toBeUndefined();
+    const b = store.create({ ...base, ticket: ticket.number });
+    store.answer(b.id, { decision: 'dismiss' });
+    expect(store.takeAnswered(ticket.number)).toBeUndefined();
+  });
+
   it('asking for changes needs a note', () => {
     const r = store.create(base);
     expect(() => store.answer(r.id, { decision: 'changes' })).toThrow(ReviewError);

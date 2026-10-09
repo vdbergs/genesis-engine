@@ -222,6 +222,15 @@ export const AMBIGUITY_RULE =
   'If a requirement is ambiguous, choose the most reasonable reading, implement it, '
   + 'and state the reading you chose in your final message.';
 
+/** How a worker asks the owner to look at a visual (both worker prompts carry it). */
+export const REVIEW_REQUEST_RULE =
+  'To show the owner a visual (a screenshot of a UI you built, a mock-up) and ask a question about it, write the files '
+  + 'into `.genesis-review/` in the worktree: `request.json` as `{ "title": "...", "question": "...", "blocking": false }` '
+  + 'plus the images (png, jpg, svg or html; at most 10 files of 5 MB). Take a screenshot with '
+  + '`npx playwright screenshot <url> .genesis-review/shot.png`. Set `blocking` to true only when you cannot go on without '
+  + 'the answer: the ticket then waits for the owner and the answer comes back in your next round. The folder is removed '
+  + 'after your round and never becomes part of your change.';
+
 /**
  * The plan, must-fix notes and optional follow-ups both worker prompts end with.
  * Empty when there are none.
@@ -272,6 +281,7 @@ function buildSystemPrompt(
     '',
     'Change only what the ticket needs: no reformatting or tidying of files you did not otherwise change.',
     AMBIGUITY_RULE,
+    REVIEW_REQUEST_RULE,
     'When you are done making changes, say "DONE" and the tests will be run to verify your work.',
   ];
   parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups, priorFailure));

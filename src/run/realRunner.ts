@@ -40,6 +40,7 @@ import { plannerMaxTurns } from '../roles/plan.js';
 import { runWorker } from '../roles/worker.js';
 import { runIssue, STATE_LABELS, type IssueWorkspace, type RunIssueParams, type WorkerFn } from '../runner/issueRunner.js';
 import type { StaffStarter } from '../staff/index.js';
+import type { ReviewStore } from '../review/index.js';
 import type { IssueRunner, Outcome } from './loop.js';
 
 /** Labels that mean Genesis is working an issue; cleared when a run ends without a result. */
@@ -258,6 +259,8 @@ export interface RealIssueRunnerOptions {
   activity?: Map<number, number>;
   /** The staff board's log (local tracker): a session per agent, for the web view. */
   staff?: StaffStarter;
+  /** The review inbox: worker review requests are filed here and the owner's answers read from it. */
+  reviews?: ReviewStore;
   /** Saves an approved plan's file list on the ticket (local tracker). */
   savePlannedFiles?: RunIssueParams['savePlannedFiles'];
   run?: (params: RunIssueParams) => ReturnType<typeof runIssue>;
@@ -411,6 +414,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         factory: factoryId,
         eventLog: options.eventLog,
         staff: options.staff,
+        reviews: options.reviews,
         savePlannedFiles: options.savePlannedFiles,
         triage,
         routing,

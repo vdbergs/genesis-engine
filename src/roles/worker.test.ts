@@ -281,6 +281,9 @@ describe('runWorker', () => {
     expect(system).toContain('Must fix (from the reviewer/critic or the last check):\n- Reviewer: page 2 starts at item 12');
     expect(system).toContain('Optional follow-ups (only if trivial; never required):\n- rename pager to paginator');
     expect(system).toContain(AMBIGUITY_RULE);
+    for (const text of ['.genesis-review/', 'request.json', 'title', 'question', 'blocking', 'npx playwright screenshot']) {
+      expect(system).toContain(text);
+    }
     expect(system).not.toContain('GitHub issue');
   });
 

@@ -13,6 +13,7 @@ export const NEEDS_YOU_REASONS = [
   'worker-stalled',
   'headroom-down',
   'chief-engineer',
+  'owner-review',
   'other',
 ] as const;
 

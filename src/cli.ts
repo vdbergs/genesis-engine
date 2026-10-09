@@ -5,6 +5,7 @@ import { GreyboxSignoffStore } from './greybox/index.js';
 import { SwitchoverCommand } from './commands/switchover.js';
 import { LocalBoard, boardDbPath } from './board/index.js';
 import { ReviewStore } from './review/index.js';
+import { moveTicket } from './board/owner.js';
 import { parseSpeed } from './replay/index.js';
 import { buildReplayDeps } from './replay/serve.js';
 import { describeNextFlight } from './board/flight.js';
@@ -457,7 +458,20 @@ async function main(): Promise<void> {
           provider: replay ? undefined : lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings, openLedger()))),
           configPath: resolveConfigPath(configPath),
           board,
-          reviews: board ? new ReviewStore({ board, dir: join(stateDir, 'reviews') }) : undefined,
+          reviews: board
+            ? new ReviewStore({
+                board,
+                dir: join(stateDir, 'reviews'),
+                // A blocking request's ticket waits in Needs you; the answer reopens it.
+                onBlockingAnswered: (ticket) => {
+                  try {
+                    moveTicket(board, ticket, 'backlog', { signedOff: new GreyboxSignoffStore({ stateDir }).signedOff() });
+                  } catch (error) {
+                    console.warn(`Could not return #${ticket} to the backlog: ${error instanceof Error ? error.message : String(error)}`);
+                  }
+                },
+              })
+            : undefined,
           greybox: new GreyboxSignoffStore({ stateDir }),
           flightMinutes: config.flight?.minutes,
           references: {

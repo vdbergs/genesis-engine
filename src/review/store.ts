@@ -34,6 +34,8 @@ export interface ReviewRequest {
   status: ReviewStatus;
   answer: string | null;
   files: string[];
+  /** The asker waits for the answer (its ticket is in Needs you until then). */
+  blocking: boolean;
   createdAt: number;
   answeredAt: number | null;
   archivedAt: number | null;
@@ -55,6 +57,7 @@ export interface ReviewNewRequest {
   title: string;
   question: string;
   files?: { name: string; data: Buffer | Uint8Array }[];
+  blocking?: boolean;
 }
 
 interface Row {
@@ -67,6 +70,7 @@ interface Row {
   status: ReviewStatus;
   answer: string | null;
   files: string;
+  blocking: number;
   created_at: number;
   answered_at: number | null;
   archived_at: number | null;
@@ -103,6 +107,8 @@ export function reviewFileType(name: string): string | undefined {
 export interface ReviewStoreOptions {
   /** The local board: its database holds the requests; answers are commented on the ticket. */
   board: { database: DatabaseSync; addComment(number: number, author: string, body: string): void };
+  /** Called once a blocking request is answered, to put its ticket back in the backlog. */
+  onBlockingAnswered?: (ticket: number) => void;
   /** Where the files live, e.g. `.state/reviews`. */
   dir: string;
   now?: () => number;
@@ -116,6 +122,10 @@ export class ReviewStore {
     this.db = options.board.database;
     this.now = options.now ?? Date.now;
     this.db.exec(SCHEMA);
+    // Older databases lack these columns; CREATE TABLE IF NOT EXISTS does not add them.
+    const columns = (this.db.prepare('PRAGMA table_info(review_requests)').all() as Array<{ name: string }>).map((c) => c.name);
+    if (!columns.includes('blocking')) this.db.exec('ALTER TABLE review_requests ADD COLUMN blocking INTEGER NOT NULL DEFAULT 0');
+    if (!columns.includes('delivered')) this.db.exec('ALTER TABLE review_requests ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0');
   }
 
   create(input: ReviewNewRequest): ReviewRequest {
@@ -137,8 +147,8 @@ export class ReviewStore {
     let id: number;
     try {
       const result = this.db
-        .prepare('INSERT INTO review_requests (ticket, from_role, from_model, title, question, files, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(input.ticket ?? null, input.fromRole, input.fromModel, input.title.trim(), input.question.trim(), JSON.stringify([...names]), this.now());
+        .prepare('INSERT INTO review_requests (ticket, from_role, from_model, title, question, files, blocking, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(input.ticket ?? null, input.fromRole, input.fromModel, input.title.trim(), input.question.trim(), JSON.stringify([...names]), input.blocking ? 1 : 0, this.now());
       id = Number(result.lastInsertRowid);
       this.db.exec('COMMIT');
     } catch (error) {
@@ -211,6 +221,20 @@ export class ReviewStore {
     }
   }
 
+  /**
+   * The latest approved or changes-requested answer on a ticket that no worker round has been told
+   * about yet; every answered request of the ticket is marked delivered, so it is handed over once.
+   */
+  takeAnswered(ticket: number): ReviewRequest | undefined {
+    const rows = this.rows(
+      'SELECT * FROM review_requests WHERE ticket = ? AND delivered = 0 AND answered_at IS NOT NULL ORDER BY answered_at DESC, id DESC',
+      ticket,
+    );
+    if (rows.length === 0) return undefined;
+    this.db.prepare('UPDATE review_requests SET delivered = 1 WHERE ticket = ? AND answered_at IS NOT NULL').run(ticket);
+    return rows.find((r) => r.status === 'approved' || r.status === 'changes_requested');
+  }
+
   answer(id: number, input: { decision: ReviewDecision; note?: string }): ReviewRequest {
     const request = this.get(id);
     if (!request) throw new ReviewError('not_found', 'no such review request');
@@ -227,6 +251,7 @@ export class ReviewStore {
       const text = status === 'approved' ? 'Owner review: approved' : `Owner review: changes requested: ${note}`;
       this.options.board.addComment(request.ticket, 'owner', text);
     }
+    if (request.blocking && request.ticket !== null) this.options.onBlockingAnswered?.(request.ticket);
     this.sweep();
     return this.get(id)!;
   }
@@ -242,6 +267,7 @@ export class ReviewStore {
       status: row.status,
       answer: row.answer,
       files: JSON.parse(row.files) as string[],
+      blocking: row.blocking === 1,
       createdAt: row.created_at,
       answeredAt: row.answered_at,
       archivedAt: row.archived_at,

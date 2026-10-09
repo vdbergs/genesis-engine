@@ -191,6 +191,9 @@ describe('runAgentWorker', () => {
     expect(system).toContain('Must fix (from the reviewer/critic or the last check):\\n- Critic: no test for page 2');
     expect(system).toContain('Optional follow-ups (only if trivial; never required):\\n- rename pager to paginator');
     expect(system).toContain(AMBIGUITY_RULE);
+    for (const text of ['.genesis-review/', 'request.json', 'title', 'question', 'blocking', 'npx playwright screenshot']) {
+      expect(system).toContain(text);
+    }
     expect(system).not.toContain('GitHub issue');
     expect(system).not.toContain('Previous session notes');
   });

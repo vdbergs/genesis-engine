@@ -60,6 +60,7 @@ import { verdictText, type StaffRecorder, type StaffRole, type StaffStarter } fr
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
 import type { NeedsYouReason } from '../needs-you/reasons.js';
 import { trimNotes } from '../needs-you/trim.js';
+import { collectReviewRequest, type ReviewStore } from '../review/index.js';
 import type { NotifyFunction } from '../needs-you/types.js';
 import { ROUND_FAILURE_REASONS, type Event, type RoundFailureReason } from '../events/types.js';
 
@@ -174,6 +175,11 @@ export interface RunIssueParams {
    * reviewer and critic call, so the owner can watch each agent work. Absent: not recorded.
    */
   staff?: StaffStarter;
+  /**
+   * The review inbox: a worker's `.genesis-review/` request is filed here after its round, and the
+   * owner's answer goes to the next round. Absent: requests are dropped.
+   */
+  reviews?: ReviewStore;
   /** Factory ID for event logging. */
   factory?: string;
   /** Sets size and risk for the ticket; defaults to the rules only. */
@@ -374,6 +380,15 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   // Why the last round failed for a process reason (turn limit, no changes, browser tests,
   // verify, conflict): for the next worker round only, never for the judges.
   let processNotes: string[] = [];
+  // The owner's answer to a review request an earlier round filed: the next round's must-fix notes.
+  const answered = params.reviews?.takeAnswered(issue.number);
+  if (answered) {
+    processNotes.push(
+      answered.status === 'approved'
+        ? `Owner review of '${answered.title}': approved`
+        : `Owner review of '${answered.title}': changes requested: ${answered.answer ?? ''}`,
+    );
+  }
   let pendingStartNote = startNote;
   // Worker rounds this pick that only fixed a conflict with the base (not on the ladder).
   let conflictRounds = 0;
@@ -506,7 +521,7 @@ ${tail(output, 1500)}`);
 
   /** Record a progress step (worker round, PR opened, merged, needs-you) to the event log. */
   const recordProgress = (
-    stage: 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'merged',
+    stage: 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'review_filed' | 'merged',
     extra: { round?: number; model?: string; pr?: number; detail?: string } = {},
   ): void => {
     eventLog?.record({ kind: 'run_progress', factory, issue: issue.number, stage, ...extra, timestamp: Date.now() });
@@ -677,8 +692,15 @@ ${tail(output, 1500)}`);
         timestamp: Date.now(),
       });
       fullCheckRan = false;
+      // The worker's own end waits until a review request it left is filed, so that line lands in its session.
+      let workerEnd: Parameters<StaffRecorder['end']> | undefined;
+      const workerStaff: StaffRecorder | undefined = workerSession && {
+        line: (kind, text) => workerSession.line(kind, text),
+        progress: (update) => workerSession.progress(update),
+        end: (...args) => void (workerEnd ??= args),
+      };
       const workerResult = await worker({
-        staff: workerSession,
+        staff: workerStaff,
         issue,
         worktree: worktree.path,
         provider,
@@ -696,8 +718,29 @@ ${tail(output, 1500)}`);
         failStaff(workerSession, error);
         throw error;
       });
-      // The Agent SDK worker ends its session itself; this covers the tool-loop worker.
-      workerSession?.end(...workerStaffEnd(workerResult));
+      // A review request the worker left for the owner: filed now, so the folder never reaches the diff.
+      const reviewRequest = collectReviewRequest(worktree.path);
+      let blockingReview = false;
+      if (reviewRequest && params.reviews) {
+        try {
+          params.reviews.create({
+            ticket: issue.number,
+            fromRole: 'worker',
+            fromModel: assignment.model,
+            title: reviewRequest.title,
+            question: reviewRequest.question,
+            files: reviewRequest.files,
+            blocking: reviewRequest.blocking,
+          });
+          recordProgress('review_filed', { round, model: assignment.model, detail: reviewRequest.title });
+          workerSession?.line('status', `sent a visual for review: ${reviewRequest.title}`);
+          blockingReview = reviewRequest.blocking;
+        } catch (error) {
+          console.warn(`Issue #${issue.number}: could not file the review request: ${errorText(error)}`);
+        }
+      }
+      // The Agent SDK worker ends its session itself (deferred above); this covers the tool-loop worker.
+      workerSession?.end(...(workerEnd ?? workerStaffEnd(workerResult)));
 
       if (workerResult.outcome === 'stopped') {
         return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} worker stopped` };
@@ -709,6 +752,12 @@ ${tail(output, 1500)}`);
           prNumber,
           message: `Issue #${issue.number} worker error: ${workerResult.errorCode ?? 'unknown'}${workerResult.errorDetail ? ` (${workerResult.errorDetail})` : ''}`,
         };
+      }
+      if (blockingReview) {
+        await clearStateLabels(github, issue.number);
+        await handleNeedsYou(issue, escalationHistory, github, notify, 'owner-review');
+        recordNeedsYou('owner-review');
+        return { outcome: 'needs_you', prNumber, message: `Issue #${issue.number} is waiting for the owner's review` };
       }
       // `done` means the full check passed; `turn_limit` after a check ran means it never passed.
       if ((workerResult.outcome === 'done' || workerResult.outcome === 'turn_limit') && (workerResult.outcome === 'done' || fullCheckRan)) {

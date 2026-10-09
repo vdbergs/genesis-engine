@@ -438,8 +438,9 @@ export class WorktreeManager {
     }
     const target = this.worktreePath(issueNumber);
     await this.requireRegistered(target);
-    await this.exec(['add', '-A'], target);
-    const status = await this.exec(['status', '--porcelain=v1'], target);
+    // A worker's review request (.genesis-review/) is for the owner, never part of the change.
+    await this.exec(['add', '-A', '--', '.', ':(exclude).genesis-review'], target);
+    const status = await this.exec(['status', '--porcelain=v1', '--', '.', ':(exclude).genesis-review'], target);
     if (status.trim() === '') {
       return { committed: false, commit: null };
     }

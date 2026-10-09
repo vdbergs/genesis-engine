@@ -272,6 +272,15 @@ export function mapEventToWorldEvent(
             round: event.round ?? 1,
             timestamp: event.timestamp,
           };
+        case 'review_filed':
+          return {
+            kind: 'summary',
+            factory: event.factory,
+            agentId: workerOf(event.factory, event.issue),
+            issue: event.issue,
+            text: `Sent a visual for review${event.detail ? `: ${event.detail}` : ''}`,
+            timestamp: event.timestamp,
+          };
         case 'pr_opened':
           return {
             kind: 'summary',

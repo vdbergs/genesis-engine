@@ -9,7 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { testConfig } from '../config/test-config.js';
@@ -31,6 +31,8 @@ import { checkSlots } from '../tools/check-slots.js';
 import type { QaResult } from '../roles/agentQa.js';
 import { changedFiles, isUiChange, runIssue, runUiCheck, toRoundFailureReason, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
 import { layaChatReply } from '../providers/laya-chat-stub.js';
+import { LocalBoard } from '../board/index.js';
+import { ReviewStore } from '../review/index.js';
 
 // The real reviewer and critic (through the fake provider), wrapped so tests can see
 // what each was given and script a verdict the provider cannot (followups).
@@ -1486,6 +1488,110 @@ describe('browser tests for UI changes', () => {
     } finally {
       rmSync(empty, { recursive: true, force: true });
     }
+  });
+});
+
+describe('worker review requests', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  let stateDir: string;
+  let board: LocalBoard;
+  let moved: number[];
+  let reviews: ReviewStore;
+
+  beforeEach(() => {
+    stateDir = mkdtempSync(path.join(tmpdir(), 'genesis-runner-reviews-'));
+    board = new LocalBoard({ dbPath: path.join(stateDir, 'board.db'), repoRoot: stateDir });
+    board.addTicket({ title: 'Fix issue' });
+    moved = [];
+    reviews = new ReviewStore({ board, dir: path.join(stateDir, 'reviews'), onBlockingAnswered: (n) => void moved.push(n) });
+  });
+
+  afterEach(() => {
+    board.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  /** A worker whose first round leaves `.genesis-review/` behind; later rounds just pass. */
+  const reviewingWorker = (blocking: boolean, rounds: RunWorkerParams[] = []) =>
+    vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      rounds.push(params);
+      if (rounds.length === 1) {
+        const dir = path.join(params.worktree, '.genesis-review');
+        mkdirSync(dir);
+        writeFileSync(path.join(dir, 'request.json'), JSON.stringify({ title: 'Header', question: 'Readable?', blocking }));
+        writeFileSync(path.join(dir, 'shot.png'), PNG);
+      }
+      return { outcome: 'done', turns: 1, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+  it('files one request with its png, keeps the folder out of the commit, and shows it on the feed and Staff board', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const dir = path.join(fixture.workspace.root, 'issue-1', '.genesis-review');
+    const folderAtCommit: boolean[] = [];
+    const commitAll = fixture.workspace.commitAll.bind(fixture.workspace);
+    fixture.workspace.commitAll = async (n, message) => {
+      folderAtCommit.push(existsSync(dir));
+      return commitAll(n, message);
+    };
+    const events: Event[] = [];
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:') });
+
+    const result = await fixture.run({ worker: reviewingWorker(false), reviews, staff, factory: 'f1', eventLog: { record: (e) => void events.push(e) } });
+
+    expect(result.outcome).toBe('merged');
+    expect(folderAtCommit).not.toContain(true);
+    const filed = reviews.listOpen();
+    expect(filed).toHaveLength(1);
+    expect(filed[0]).toMatchObject({ ticket: 1, fromRole: 'worker', title: 'Header', question: 'Readable?', files: ['shot.png'], blocking: false });
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'run_progress', stage: 'review_filed', issue: 1, detail: 'Header' }));
+    const worker = staff.view().recent.find((m) => m.role === 'worker')!;
+    expect(staff.detail(worker.id)!.lines.map((l) => l.text)).toContain('sent a visual for review: Header');
+  });
+
+  it("a blocking request moves the ticket to Needs you, waiting for the owner's review; the answer returns it to the backlog", async () => {
+    const fixture = setupFixture();
+    const events: Event[] = [];
+    const notify = vi.fn(async () => {});
+
+    const result = await fixture.run({ worker: reviewingWorker(true), reviews, notify, eventLog: { record: (e) => void events.push(e) } });
+
+    expect(result.outcome).toBe('needs_you');
+    expect(fixture.github.getIssue(1).labels).toEqual(['needs-you']);
+    expect(fixture.github.getIssue(1).state).toBe('open');
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'run_progress', stage: 'needs_you', reason: 'owner-review' }));
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("waiting for the owner's review"), 'owner-review');
+    expect(fixture.github.getComments(1).join('\n')).toContain("Waiting for the owner's review");
+
+    reviews.answer(reviews.listOpen()[0]!.id, { decision: 'approve' });
+    expect(moved).toEqual([1]);
+  });
+
+  it("the next round's worker gets the owner's answer: approved, or changes requested as a must-fix", async () => {
+    const first = setupFixture();
+    await first.run({ worker: reviewingWorker(true), reviews });
+    reviews.answer(reviews.listOpen()[0]!.id, { decision: 'changes', note: 'Bigger text' });
+
+    const second = setupFixture();
+    second.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const rounds: RunWorkerParams[] = [];
+    rounds.push({} as RunWorkerParams); // past the round that files a request
+    expect((await second.run({ worker: reviewingWorker(false, rounds), reviews })).outcome).toBe('merged');
+    expect(rounds[1]?.rejectionNotes).toContain("Owner review of 'Header': changes requested: Bigger text");
+
+    // An approval, and the answer is handed over only once.
+    const r = reviews.create({ ticket: 1, fromRole: 'worker', fromModel: 'muse', title: 'Footer', question: 'Ok?' });
+    reviews.answer(r.id, { decision: 'approve' });
+    const third = setupFixture();
+    third.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const notes: Array<string[] | undefined> = [];
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      notes.push(params.rejectionNotes);
+      return { outcome: 'done', turns: 1, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+    expect((await third.run({ worker, reviews })).outcome).toBe('merged');
+    expect(notes[0]).toContain("Owner review of 'Footer': approved");
+    expect(notes[0]?.join('\n')).not.toContain('Bigger text');
   });
 });
 
