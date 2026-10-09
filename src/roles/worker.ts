@@ -71,6 +71,8 @@ export interface WorkerResult {
   errorCode?: string;
   /** Human-readable error text, when there is one. */
   errorDetail?: string;
+  /** A turn_limit outcome that came from the round time limit (`foreman.round_limit_minutes`). */
+  timeLimited?: boolean;
 }
 
 interface ProviderMessage {

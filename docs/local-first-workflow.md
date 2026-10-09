@@ -46,6 +46,13 @@ Flights are recorded on the board and appear in the event feed ("Flight 12 took 
 
 GitHub Actions is switched off (the workflows only run when started by hand); every check runs locally. Nothing else talks to GitHub: no issues, no pull requests, no per-issue pushes.
 
+## Keeping work moving: test slots and the Foreman
+
+- **Test slots** (`tools.max_parallel_checks`, 2): full checks (the verify and the browser tests) queue for a slot, so the PC is never overloaded. Workers may not run the whole suite themselves (`npm test`, `npm run verify`, a bare `vitest run`); they run the test files for what they changed, and the full check runs in a slot when they stop.
+- **Load failures**: a full check that fails only on timeouts, in tests the ticket did not change, is the PC being busy, not the code. It runs again alone (an exclusive slot); a real failure goes straight back to the worker, with no re-run. If it fails on load again, the worker is told it is the factory's problem and not to debug it.
+- **Round time limit** (`foreman.round_limit_minutes`, 60): a worker round ends after this much work (slot waits not counted), like a turn limit, and the next round starts with a note to take a more direct approach.
+- **The Foreman** (`foreman.interval_minutes`, 10): checks every ticket in progress and records a "Foreman" session on the Staff board, one line per ticket: its step, minutes in it, last action, and OK, SLOW (45 min in a step) or STUCK (90 min in a step, 15 min with no activity, the full check failed 3 times this round, or in progress on the board with no agent on it). A ticket that becomes stuck sends the owner one notice. It is plain rules, no model call.
+
 ## The roster
 
 | Role | Model | Jobs |

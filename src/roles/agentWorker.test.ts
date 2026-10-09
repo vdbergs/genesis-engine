@@ -7,7 +7,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { guardToolUse, PLANNER_TOOLS, runAgentPlanner, runAgentWorker, WORKER_TOOLS } from './agentWorker.js';
+import { guardToolUse, LOAD_FAILURE_PROMPT, PLANNER_TOOLS, runAgentPlanner, runAgentWorker, runsWholeSuite, WHOLE_SUITE_DENIED, WORKER_TOOLS } from './agentWorker.js';
 import type { AgentQuery, ClaudeAgentConfig } from '../providers/claude-agent.js';
 import type { GitHubIssue } from '../github/types.js';
 import type { ToolsConfig } from '../config/types.js';
@@ -264,49 +264,84 @@ describe('runAgentWorker', () => {
     expect(result).toMatchObject({ outcome: 'done', turns: 4 });
   });
 
-  it('retries a failed test run once and counts a pass as done, with a retried note', async () => {
+  /** A worktree whose test fails with `firstOutput` on the first run and passes after. */
+  function worktreeFailingOnce(firstOutput: string): string {
     const worktree = tempDir();
-    // Fails on the first run, passes on the second.
-    const script = "const fs=require('fs');if(fs.existsSync('ran'))process.exit(0);fs.writeFileSync('ran','1');process.exit(1)";
+    writeFileSync(path.join(worktree, 'first.txt'), firstOutput);
+    const script =
+      "const fs=require('fs');fs.appendFileSync('order','test;');if(fs.existsSync('ran'))process.exit(0);" +
+      "fs.writeFileSync('ran','1');console.error(fs.readFileSync('first.txt','utf8'));process.exit(1)";
     writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ name: 'wt', scripts: { test: `node -e "${script}"` } }));
+    return worktree;
+  }
+  const LOAD_TIMEOUT = 'FAIL  src/git/worktrees.test.ts > mergeBase > merges\nError: Test timed out in 60000ms.';
+
+  it('re-runs a check that failed only on load timeouts alone, and counts a pass as done', async () => {
+    const worktree = worktreeFailingOnce(LOAD_TIMEOUT);
     const { query, calls } = scripted(() => [assistant('m'), success()]);
     const staff = fakeStaff();
-    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, staff });
-    expect(result.outcome).toBe('done');
-    expect(calls).toHaveLength(1);
-    expect(result.testOutput).toContain('(retried: first run failed)');
-    expect(staff.lines.some(([kind, text]) => kind === 'status' && text === 'Tests failed, retrying once')).toBe(true);
-    expect(staff.lines.some(([kind, text]) => kind === 'test' && text.startsWith('Tests passed (retried)'))).toBe(true);
-  });
-
-  it('calls beforeCheck before every test run, the retry included', async () => {
-    const worktree = tempDir();
-    const script = "const fs=require('fs');fs.appendFileSync('order','test;');if(fs.existsSync('ran'))process.exit(0);fs.writeFileSync('ran','1');process.exit(1)";
-    writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ name: 'wt', scripts: { test: `node -e "${script}"` } }));
-    const { query } = scripted(() => [assistant('m'), success()]);
     const beforeCheck = vi.fn(async () => {
       appendFileSync(path.join(worktree, 'order'), 'hook;');
     });
-    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, beforeCheck });
+    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, staff, beforeCheck, changedFiles: async () => ['src/a.ts'] });
     expect(result.outcome).toBe('done');
-    expect(beforeCheck).toHaveBeenCalledTimes(2);
+    expect(calls).toHaveLength(1);
+    expect(result.testOutput).toContain('(re-run alone: the first run failed on load timeouts)');
     expect(readFileSync(path.join(worktree, 'order'), 'utf8')).toBe('hook;test;hook;test;');
+    expect(staff.lines.some(([, text]) => text.startsWith('Tests failed only on load timeouts'))).toBe(true);
+    expect(staff.lines.some(([kind, text]) => kind === 'status' && text === 'Running the full tests (test) alone')).toBe(true);
+    expect(staff.lines.some(([kind, text]) => kind === 'test' && text.startsWith('Tests passed (re-run alone)'))).toBe(true);
   });
 
-  it('treats a test run that fails twice as a failure and resumes the session', async () => {
+  it('sends a failure in the code straight back to the worker, without a re-run', async () => {
+    const worktree = worktreeFailingOnce('FAIL  src/a.test.ts > a\nAssertionError: expected 1 to be 2');
+    const { query, calls } = scripted((_call, index) => [assistant(`m${index}`), success()]);
+    const staff = fakeStaff();
+    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, staff, changedFiles: async () => [] });
+    expect(result.outcome).toBe('done');
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prompt).toContain('Test command failed');
+    expect(readFileSync(path.join(worktree, 'order'), 'utf8')).toBe('test;test;');
+  });
+
+  it('tells the worker a repeated load failure is the factory, not its code', async () => {
     const worktree = worktreeWithTest(1);
+    writeFileSync(
+      path.join(worktree, 'package.json'),
+      JSON.stringify({ name: 'wt', scripts: { test: 'node -e "console.error(\'Error: [vitest-worker]: Timeout calling \\"onTaskUpdate\\"\');process.exit(1)"' } }),
+    );
     const { query, calls } = scripted((_call, index) => {
-      if (index === 1) {
-        writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ name: 'wt', scripts: { test: 'node -e "process.exit(0)"' } }));
-      }
+      if (index === 1) writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ name: 'wt', scripts: { test: 'node -e "process.exit(0)"' } }));
+      return [assistant(`m${index}`), success()];
+    });
+    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, changedFiles: async () => [] });
+    expect(result.outcome).toBe('done');
+    expect(calls[1]!.prompt).toContain(LOAD_FAILURE_PROMPT);
+  });
+
+  it('ends the round at the time limit, not counting time waiting for a test slot', async () => {
+    let clock = 0;
+    const { query, calls } = scripted((_call, index) => {
+      clock += 40 * 60_000; // each session call takes 40 minutes
       return [assistant(`m${index}`), success()];
     });
     const staff = fakeStaff();
-    await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, staff });
+    const result = await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(1),
+      config,
+      roleConfig,
+      toolsConfig,
+      query,
+      staff,
+      roundLimitMinutes: 60,
+      now: () => clock,
+      changedFiles: async () => [],
+    });
     expect(calls).toHaveLength(2);
-    expect(calls[1]!.prompt).toContain('Test command failed');
-    expect(staff.lines.filter(([, text]) => text === 'Tests failed, retrying once')).toHaveLength(1);
-    expect(staff.lines.filter(([kind, text]) => kind === 'status' && text.startsWith('Running the full tests'))).toHaveLength(3);
+    expect(result).toMatchObject({ outcome: 'turn_limit', timeLimited: true });
+    expect(staff.lines.some(([, text]) => text === 'Round time limit reached (60 minutes of work)')).toBe(true);
+    expect(staff.ended).toEqual([['failed', 'time limit']]);
   });
 
   it('stops before starting when the stop signal is already aborted', async () => {
@@ -461,18 +496,16 @@ describe('runAgentWorker on the staff board', () => {
     });
     const staff = fakeStaff();
 
-    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, staff });
+    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, staff, changedFiles: async () => [] });
 
     expect(result.outcome).toBe('done');
     // Each test run is announced ("Running the full tests") before its result.
-    expect(staff.lines.map(([kind]) => kind)).toEqual(['say', 'tool', 'output', 'status', 'status', 'status', 'test', 'say', 'status', 'test']);
+    expect(staff.lines.map(([kind]) => kind)).toEqual(['say', 'tool', 'output', 'status', 'test', 'say', 'status', 'test']);
     expect(staff.lines[1]).toEqual(['tool', 'Read: src/a.ts']);
     expect(staff.lines[2]).toEqual(['output', 'export const a = 1;']);
     expect(staff.lines[3]![1]).toMatch(/^Running the full tests/);
-    expect(staff.lines[4]![1]).toBe('Tests failed, retrying once');
-    expect(staff.lines[5]![1]).toMatch(/^Running the full tests/);
-    expect(staff.lines[6]![1]).toMatch(/^Tests failed/);
-    expect(staff.lines[9]![1]).toMatch(/^Tests passed/);
+    expect(staff.lines[4]![1]).toMatch(/^Tests failed/);
+    expect(staff.lines[7]![1]).toMatch(/^Tests passed/);
     expect(staff.progressed).toContainEqual({ turns: 1 });
     expect(staff.progressed.at(-1)).toEqual({ turns: 2, tokens: { input: 200, output: 40 } });
     expect(staff.ended).toEqual([['done', 'tests passed']]);
@@ -538,7 +571,7 @@ describe('guardToolUse', () => {
     ['Edit', { file_path: 'src/a.ts' }],
     ['Glob', { pattern: '**/*.ts' }],
     ['Grep', { pattern: 'x', path: 'src' }],
-    ['Bash', { command: 'npm test' }],
+    ['Bash', { command: 'npx vitest run src/a.test.ts' }],
     ['Bash', { command: 'git add -A && git commit -m "x"' }],
     ['Bash', { command: 'node script.js > /dev/null' }],
     ['Bash', { command: 'git fetch origin main && git merge origin/main' }],
@@ -547,7 +580,7 @@ describe('guardToolUse', () => {
     ['Bash', { command: 'git status && git log --oneline -3' }],
     ['Bash', { command: 'git branch --show-current' }],
     ['Bash', { command: 'npx prettier --write src/a.ts client/src/b.ts' }],
-    ['Bash', { command: 'npm run verify' }],
+    ['Bash', { command: 'npm run lint' }],
   ])('allows %s %j', (tool, input) => {
     expect(guardToolUse(worktree, tool, input).behavior).toBe('allow');
   });
@@ -578,6 +611,37 @@ describe('guardToolUse', () => {
     ['Task', {}],
   ])('denies %s %j', (tool, input) => {
     expect(guardToolUse(worktree, tool, input).behavior).toBe('deny');
+  });
+
+  it('denies running the whole test suite, and allows test files and other commands', () => {
+    for (const command of [
+      'npm run verify',
+      'npm test',
+      'npm test -w client',
+      'npm run test:e2e:verify',
+      'npx vitest run',
+      'npx vitest run --reporter=dot > .vt.log 2>&1; grep -A40 Unhandled .vt.log',
+      'cd client && npx vitest run --exclude src/git/worktrees.test.ts',
+      'npx vitest',
+      'node node_modules/vitest/vitest.mjs run',
+      'npx playwright test',
+    ]) {
+      expect(runsWholeSuite(command), command).toBe(true);
+    }
+    for (const command of [
+      'npx vitest run src/world/town.test.ts',
+      'npx vitest run src/world -t "plots"',
+      'cd client && npx vitest run src/hud 2>&1 | tail -5',
+      'npx playwright test e2e/board.spec.ts',
+      'npx tsc --noEmit -p .',
+      'npm run lint',
+      'npm run build',
+      'git log --oneline -3',
+    ]) {
+      expect(runsWholeSuite(command), command).toBe(false);
+    }
+    const dir = tempDir();
+    expect(guardToolUse(dir, 'Bash', { command: 'npm run verify' })).toEqual({ behavior: 'deny', message: WHOLE_SUITE_DENIED });
   });
 
   it('denies a symlink that points outside the worktree', () => {

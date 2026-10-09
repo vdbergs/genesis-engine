@@ -250,6 +250,22 @@ export interface AuditConfig {
   token_cap?: number;
 }
 
+/** The Foreman: checks every ticket in progress, reports, and limits how long a worker round may run. */
+export interface ForemanConfig {
+  /** Report on every ticket in progress this many minutes apart (default 10). */
+  interval_minutes?: number;
+  /** A worker round ends after this many minutes of work, not counting test-slot waits (default 60). */
+  round_limit_minutes?: number;
+  /** A ticket in one step this long is slow (default 45). */
+  slow_minutes?: number;
+  /** A ticket in one step this long is stuck (default 90). */
+  stuck_minutes?: number;
+  /** An agent with no activity this long is stuck; a test run or a slot wait gets twice as long (default 15). */
+  idle_minutes?: number;
+  /** A round whose full check failed this many times is stuck (default 3). */
+  failed_checks?: number;
+}
+
 export interface CeoConfig {
   /** The most issue proposals one planning pass may keep. */
   max_proposals: number;
@@ -389,6 +405,8 @@ export interface GenesisConfig {
   ceo?: CeoConfig;
   /** Auditor and performance review; built-in defaults apply when absent. */
   audit?: AuditConfig;
+  /** The Foreman's checks and the worker round time limit; built-in defaults apply when absent. */
+  foreman?: ForemanConfig;
   /** Plan review before coding (see src/roles/plan.ts). Off when absent. */
   plan_review?: PlanReviewConfig;
   /** The read-only planner session (see runAgentPlanner); built-in defaults apply when absent. */

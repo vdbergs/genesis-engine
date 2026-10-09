@@ -248,7 +248,7 @@ async function main(): Promise<void> {
     try {
       const config = loadConfig(configPath);
 
-      const { runLoop, poller, chiefEngineer, ceo, audit, flights, cleanup } = await buildRunLoop({
+      const { runLoop, poller, chiefEngineer, ceo, audit, foreman, flights, cleanup } = await buildRunLoop({
         config,
         // The same id `genesis serve` shows, so the view matches the run's events.
         factoryId: `${process.env.GITHUB_OWNER || 'vdbergs'}/${process.env.GITHUB_REPO || 'genesis-engine'}`,
@@ -281,6 +281,7 @@ async function main(): Promise<void> {
         chiefEngineer?.start();
         ceo?.start();
         audit?.start();
+        foreman?.start();
         flights?.start();
         if (flights) console.log(`Flights: ${describeNextFlight(flights.nextDeparture(), Date.now(), config.flight?.minutes ?? 0)}, the warehouse flies to GitHub`);
         // Check for new work every 10 s: issues take minutes, and each check calls GitHub.

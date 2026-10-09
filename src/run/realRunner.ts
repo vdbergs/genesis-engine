@@ -9,6 +9,7 @@
  * - Worktrees live under `<repoRoot>/.genesis/worktrees`.
  */
 
+import { foremanConfig } from '../foreman/index.js';
 import { execFile } from 'node:child_process';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -143,6 +144,7 @@ export function chooseWorker(config: GenesisConfig, gate?: HeadroomGate, stateDi
       const startedAt = Date.now();
       const result = await runAgentWorker({
         ...params,
+        roundLimitMinutes: foremanConfig(config).round_limit_minutes,
         swarm: config.roles.swarm?.model,
         config: { models, proxyUrl, auth: 'subscription' },
       });

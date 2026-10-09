@@ -68,6 +68,12 @@ export interface CeoNoticeNotification {
   text: string;
 }
 
+/** The Foreman found tickets stuck: what each one is doing and why it counts as stuck. */
+export interface ForemanAlertNotification {
+  type: 'foreman_alert';
+  text: string;
+}
+
 /** Union of all notification types. */
 export type Notification =
   | UsageAlertNotification
@@ -77,7 +83,8 @@ export type Notification =
   | ApprovalNeededNotification
   | ProxyDownNotification
   | CeoProposalsNotification
-  | CeoNoticeNotification;
+  | CeoNoticeNotification
+  | ForemanAlertNotification;
 
 /** Notifier interface: implementations send notifications to various outputs. */
 export interface Notifier {

@@ -136,7 +136,7 @@ tools:
   ui_paths: [ client/ ]
   # At most this many full checks (verify, browser tests, flight verify) run at once; more queue.
   # Ten at once timed out the slow git tests (2026-10-08).
-  max_parallel_checks: 3
+  max_parallel_checks: 2
   max_output_bytes: 100000 # cap output size at 100 KB per tool call
 
 dispatcher:
@@ -240,6 +240,14 @@ ceo:
 audit:
   interval_minutes: 120 # an audit of the last period runs this often (default 120)
   token_cap: 60000 # most tokens (input + output) one audit run may use; the run stops cleanly at the cap
+
+foreman:
+  interval_minutes: 10 # report on every ticket in progress this often (Staff board, and a phone notice when one gets stuck)
+  round_limit_minutes: 60 # a worker round ends after this many minutes of work (test-slot waits not counted), like a turn limit
+  slow_minutes: 45 # a ticket in one step this long is reported as slow
+  stuck_minutes: 90 # a ticket in one step this long is reported as stuck
+  idle_minutes: 15 # an agent with no activity this long is stuck (a test run or slot wait gets twice as long)
+  failed_checks: 3 # a round whose full check failed this many times is stuck
 
 scheduler:
   trigger: cubefarm # cubefarm = external trigger (default); internal = this scheduler

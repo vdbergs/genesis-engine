@@ -270,6 +270,15 @@ const auditSchema = z.object({
   token_cap: positiveInt('audit.token_cap').optional(),
 }).strict();
 
+const foremanSchema = z.object({
+  interval_minutes: positiveInt('foreman.interval_minutes').optional(),
+  round_limit_minutes: positiveInt('foreman.round_limit_minutes').optional(),
+  slow_minutes: positiveInt('foreman.slow_minutes').optional(),
+  stuck_minutes: positiveInt('foreman.stuck_minutes').optional(),
+  idle_minutes: positiveInt('foreman.idle_minutes').optional(),
+  failed_checks: positiveInt('foreman.failed_checks').optional(),
+}).strict();
+
 const approvalsSchema = z.object({
   allow: z.array(approvalRuleSchema, { error: 'approvals.allow must be an array' }),
   ask: z.array(approvalRuleSchema, { error: 'approvals.ask must be an array' }),
@@ -413,6 +422,7 @@ const configSchema = z.object({
   lunch: lunchSchema.optional(),
   ceo: ceoSchema.optional(),
   audit: auditSchema.optional(),
+  foreman: foremanSchema.optional(),
   tracker: z.enum(['local', 'github'], { error: 'tracker must be "local" or "github"' }).optional(),
   flight: z
     .object({

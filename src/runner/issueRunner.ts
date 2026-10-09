@@ -832,6 +832,15 @@ ${tail(output, 1500)}`);
       if ((workerResult.outcome === 'done' || workerResult.outcome === 'turn_limit') && (workerResult.outcome === 'done' || fullCheckRan)) {
         eventLog?.record({ kind: 'full_check_result', factory, issue: issue.number, pass: workerResult.outcome === 'done', timestamp: Date.now() });
       }
+      if (workerResult.outcome === 'turn_limit' && workerResult.timeLimited) {
+        rejectRound(
+          assignment.model,
+          'worker hit the round time limit without passing tests',
+          ['The previous attempt ran out of time without passing the tests. Take a more direct approach, and stop once the change is done.'],
+          workerResult.turns,
+        );
+        continue;
+      }
       if (workerResult.outcome === 'turn_limit') {
         rejectRound(
           assignment.model,

@@ -47,6 +47,8 @@ import { ProposalStore } from '../ceo/index.js';
 import { createCeoSchedule, type CeoSchedule } from '../ceo/schedule.js';
 import { auditConfig, runAudit } from '../audit/index.js';
 import { createAuditSchedule, type AuditSchedule } from '../audit/schedule.js';
+import { createForeman, foremanConfig } from '../foreman/index.js';
+import { STATE_LABELS } from '../runner/issueRunner.js';
 import { GreyboxSignoffStore, greyboxIssueFilter } from '../greybox/index.js';
 import { NEEDS_YOU_LABEL } from './loop.js';
 import { checkHealth } from '../providers/headroom.js';
@@ -105,6 +107,8 @@ export interface BuildRunLoopResult {
   ceo?: CeoSchedule;
   /** The auditor and performance review schedule; start it with the loop. Absent on fake GitHub. */
   audit?: AuditSchedule;
+  /** The Foreman's checks on every ticket in progress; start it with the loop. Absent without a staff board. */
+  foreman?: AuditSchedule;
   /** The local board, when `tracker: local`. */
   board?: LocalBoard;
   /** The plane's schedule; start it with the loop (local tracker only). */
@@ -496,6 +500,31 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     });
   }
 
+  // The Foreman: every foreman.interval_minutes, what each ticket in progress is doing and whether it is stuck.
+  const workingStages = new Set<string>(Object.values(STATE_LABELS).filter((label) => label !== STATE_LABELS.merged));
+  const foremanSettings = foremanConfig(config);
+  const foreman = staff
+    ? (() => {
+        const checker = createForeman({
+          staff,
+          activeTickets: async () =>
+            (await github.listOpenIssues())
+              .filter((issue) => issue.labels.some((label) => workingStages.has(label)))
+              .map((issue) => ({ number: issue.number, title: issue.title })),
+          notifier,
+          config: foremanSettings,
+        });
+        return createAuditSchedule({
+          runAudit: async () => {
+            await checker.check();
+          },
+          intervalMs: foremanSettings.interval_minutes * 60_000,
+          isDraining: draining,
+          log: (line) => console.log(line.replace(/^Audit/, 'Foreman')),
+        });
+      })()
+    : undefined;
+
   // The plane: every flight.minutes the warehouse (merged locally) flies to GitHub.
   const flights =
     board && config.flight
@@ -541,6 +570,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     await chiefEngineer?.stop();
     await ceo?.stop();
     await audit?.stop();
+    await foreman?.stop();
     await runLoop.stop();
     // Event log writes synchronously, so no explicit flush needed
   };
@@ -554,6 +584,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     chiefEngineer,
     ceo,
     audit,
+    foreman,
     board,
     flights,
     cleanup,

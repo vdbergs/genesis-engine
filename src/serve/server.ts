@@ -120,6 +120,7 @@ const ROLE_WORDS: Record<string, string> = {
   artist: 'Artist',
   auditor: 'auditor',
   performance_reviewer: 'performance reviewer',
+  foreman: 'foreman',
 };
 
 /** The agents working right now, from the staff board: all of them run in parallel. */

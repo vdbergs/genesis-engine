@@ -63,6 +63,42 @@ describe('withCheckSlot', () => {
     }
   });
 
+  it('runs an exclusive check alone: it waits for the others, and the checks behind it wait for it', async () => {
+    setParallelChecks(2);
+    const order: string[] = [];
+    const first = deferred();
+    const alone = deferred();
+    const a = withCheckSlot(async () => {
+      order.push('a');
+      await first.promise;
+    });
+    const x = withCheckSlot(
+      async () => {
+        order.push('x');
+        await alone.promise;
+      },
+      undefined,
+      undefined,
+      undefined,
+      { exclusive: true },
+    );
+    const b = withCheckSlot(async () => {
+      order.push('b');
+    });
+    await tick();
+    // A slot is free, but the exclusive check waits for "a", and "b" queues behind it.
+    expect(order).toEqual(['a']);
+    first.resolve();
+    await tick();
+    await tick();
+    expect(order).toEqual(['a', 'x']);
+    expect(checkSlots()).toMatchObject({ running: 1, waiting: 1 });
+    alone.resolve();
+    await Promise.all([a, x, b]);
+    expect(order).toEqual(['a', 'x', 'b']);
+    expect(checkSlots()).toMatchObject({ running: 0, waiting: 0 });
+  });
+
   it('frees the slot when a check fails', async () => {
     setParallelChecks(1);
     await expect(withCheckSlot(async () => Promise.reject(new Error('boom')))).rejects.toThrow('boom');

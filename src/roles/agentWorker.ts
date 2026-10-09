@@ -29,8 +29,11 @@ import {
   type AgentQuery,
   type ClaudeAgentConfig,
 } from '../providers/claude-agent.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.js';
 import { withCheckSlot } from '../tools/check-slots.js';
+import { loadOnlyFailure } from '../tools/check-failure.js';
 import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
 import type { StaffRecorder } from '../staff/index.js';
 import { DEFAULT_PLANNER_MAX_TURNS } from './plan.js';
@@ -75,6 +78,15 @@ export interface RunAgentWorkerParams {
   staff?: StaffRecorder;
   /** Runs inside the check slot, right before the full tests (e.g. rebase onto main). */
   beforeCheck?: () => Promise<void>;
+  /**
+   * The most minutes a round may work, not counting time waiting for a test slot (the Foreman's
+   * `foreman.round_limit_minutes`). Past it the round ends at the next turn boundary like a turn limit.
+   */
+  roundLimitMinutes?: number;
+  /** Files this ticket changed (repo-relative), to tell a load failure from a code failure. Default: git against main. */
+  changedFiles?: () => Promise<string[]>;
+  /** Clock, injected for testing. */
+  now?: () => number;
   /** Agent SDK `query`, injected for testing. */
   query?: AgentQuery;
   /** Base environment for the session; defaults to `process.env`. */
@@ -120,6 +132,57 @@ const WHOLE_REPO_FORMAT = /(^|[\s;&|(])(npm\s+run\s+format|(npx\s+)?prettier\s+(
 const BRANCH_COMMANDS =
   /(^|[\s;&|(])git\s+(?:-c\s+\S+\s+)*(switch|worktree|stash|reset\s+--hard|clean\s+-\S*f|branch\s+-[^\s]*[dDfmM]|checkout(?![^;&|]*\s--(\s|$)))/;
 
+/** Flags of vitest and Playwright that take the next word as their value. */
+const VALUE_FLAGS = new Set([
+  '--reporter', '--exclude', '-t', '--testNamePattern', '--project', '--config', '-c', '--dir', '--root', '-r',
+  '--pool', '--maxWorkers', '--shard', '--outputFile', '--grep', '-g', '--grep-invert', '--workers', '-j', '--retries',
+]);
+
+/**
+ * Whether a shell command runs a whole test suite: `npm test`, `npm run verify` or `npm run test…`,
+ * `vitest` or `playwright test` without a file or folder to run. On 2026-10-09 workers ran the
+ * full suite on their own beside the full checks, and the load made every check time out.
+ */
+export function runsWholeSuite(command: string): boolean {
+  for (const segment of command.split(/&&|\|\||[;&|>]/)) {
+    const words = segment.trim().split(/\s+/).map((w) => w.replace(/^['"]|['"]$/g, '')).filter((w) => w !== '');
+    const npm = words.indexOf('npm');
+    if (npm !== -1) {
+      const rest = words.slice(npm + 1).filter((w) => !w.startsWith('-'));
+      if (rest[0] === 'test' || rest[0] === 't') return true;
+      if (rest[0] === 'run' && rest[1] !== undefined && /^(verify|test)(:|$)/.test(rest[1])) return true;
+    }
+    const runner = words.findIndex((w) => /(^|[\\/])(vitest|playwright)(\.m?js)?$/.test(w));
+    if (runner === -1) continue;
+    const isPlaywright = /playwright/.test(words[runner]!);
+    let args = words.slice(runner + 1);
+    if (isPlaywright) {
+      if (args[0] !== 'test') continue;
+      args = args.slice(1);
+    } else if (args[0] === 'run' || args[0] === 'watch') {
+      args = args.slice(1);
+    }
+    let positional = 0;
+    for (let i = 0; i < args.length; i += 1) {
+      const word = args[i]!;
+      if (word.startsWith('-')) {
+        if (VALUE_FLAGS.has(word)) i += 1;
+        continue;
+      }
+      if (/^\d+$/.test(word)) continue; // a stray "2" from "2>&1"
+      positional += 1;
+    }
+    if (positional === 0) return true;
+  }
+  return false;
+}
+
+/** Said to a worker that tries to run the whole suite. */
+export const WHOLE_SUITE_DENIED =
+  'Running the whole test suite yourself is not allowed: it takes minutes and overloads the PC every ticket shares, ' +
+  "which makes everyone's checks time out. Run the test files for the code you changed, e.g. `npx vitest run src/a.test.ts` " +
+  '(or `cd client && npx vitest run src/x.test.ts`). When you stop, the orchestrator runs the full check in a test slot.';
+
 /**
  * Best-effort restriction of a Claude Code tool call to the worktree.
  *
@@ -157,6 +220,9 @@ export function guardToolUse(
         'Formatting the whole repository is not allowed: reviewers reject unrelated changes. ' +
           'Format only the files you changed, e.g. `npx prettier --write src/a.ts`.',
       );
+    }
+    if (runsWholeSuite(command)) {
+      return deny(WHOLE_SUITE_DENIED);
     }
     if (BRANCH_COMMANDS.test(command)) {
       return deny(
@@ -245,6 +311,10 @@ function endStaffSession(staff: StaffRecorder | undefined, result: WorkerResult)
       staff.end('done', 'tests passed');
       return;
     case 'turn_limit':
+      if (result.timeLimited) {
+        staff.end('failed', 'time limit');
+        return;
+      }
       staff.line('status', 'Turn limit reached');
       staff.end('failed', 'turn limit');
       return;
@@ -285,6 +355,13 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
   let costUsd = 0;
   let testOutput = '';
   let prompt = buildUserPrompt(issue);
+  const now = params.now ?? Date.now;
+  const startedAt = now();
+  // Time spent waiting for a test slot is the factory's, not the round's.
+  let slotWaitMs = 0;
+  const limitMs = params.roundLimitMinutes !== undefined ? params.roundLimitMinutes * 60_000 : undefined;
+  const overTime = (): boolean => limitMs !== undefined && now() - startedAt - slotWaitMs >= limitMs;
+  const changedFiles = params.changedFiles ?? (() => gitChangedFiles(worktree));
 
   const result = (outcome: WorkerResult['outcome'], extra: Partial<WorkerResult> = {}): WorkerResult => ({
     outcome,
@@ -298,9 +375,17 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
     return result('error', { errorCode: mapped.code, errorDetail: mapped.message });
   };
 
+  const timeLimit = (): WorkerResult => {
+    params.staff?.line('status', `Round time limit reached (${params.roundLimitMinutes} minutes of work)`);
+    return result('turn_limit', { timeLimited: true });
+  };
+
   while (turns < turnLimit) {
     if (stop?.aborted) {
       return result('stopped');
+    }
+    if (overTime()) {
+      return timeLimit();
     }
 
     const abortController = new AbortController();
@@ -331,6 +416,7 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
     let finished: Extract<SDKMessage, { type: 'result' }> | undefined;
     let sessionError: string | undefined;
     let stoppedMidRun = false;
+    let overTimeMidRun = false;
 
     try {
       for await (const message of runQuery({ prompt, options })) {
@@ -342,6 +428,11 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
           // A new turn is starting; the previous one (and its tool calls) is complete.
           if (stop?.aborted) {
             stoppedMidRun = true;
+            abortController.abort();
+            break;
+          }
+          if (overTime()) {
+            overTimeMidRun = true;
             abortController.abort();
             break;
           }
@@ -368,6 +459,9 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
     if (stoppedMidRun) {
       return result('stopped');
     }
+    if (overTimeMidRun) {
+      return timeLimit();
+    }
     if (!finished) {
       return errorResult(sessionError ?? 'no result');
     }
@@ -391,43 +485,79 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
 
     // The model says it is done: run the tests to verify.
     // Without blocking: the verify takes minutes, and every other ticket runs in this process.
-    const verifyOnce = (): Promise<string> =>
-      withCheckSlot(
-        async () => {
-          await params.beforeCheck?.();
-          return executeToolAsync(
-            { name: 'run_command', input: { command: testCommand } },
-            worktree,
-            verifyToolsConfig(toolsConfig, testCommand),
-          );
-        },
-        ({ running }) => params.staff?.line('status', `Waiting for a test slot (${running} checks running)`),
-        () => params.staff?.line('status', `Running the full tests (${testCommand})`),
-        params.issue.number,
-      );
-    try {
-      let retried = false;
+    const attempt = async (exclusive: boolean): Promise<{ ok: boolean; output: string }> => {
+      let waitingSince: number | undefined;
       try {
-        testOutput = await verifyOnce();
-      } catch {
-        // Under load a slow test can fail for code the worker never touched: run it once more.
-        retried = true;
-        params.staff?.line('status', 'Tests failed, retrying once');
-        testOutput = await verifyOnce();
+        const output = await withCheckSlot(
+          async () => {
+            await params.beforeCheck?.();
+            return executeToolAsync(
+              { name: 'run_command', input: { command: testCommand } },
+              worktree,
+              verifyToolsConfig(toolsConfig, testCommand),
+            );
+          },
+          ({ running }) => {
+            waitingSince = now();
+            params.staff?.line('status', exclusive ? `Waiting to run the tests alone (${running} checks running)` : `Waiting for a test slot (${running} checks running)`);
+          },
+          () => {
+            if (waitingSince !== undefined) slotWaitMs += now() - waitingSince;
+            params.staff?.line('status', `Running the full tests (${testCommand})${exclusive ? ' alone' : ''}`);
+          },
+          params.issue.number,
+          { exclusive },
+        );
+        return { ok: true, output };
+      } catch (error) {
+        return { ok: false, output: error instanceof ToolError ? error.message : String(error) };
       }
-      if (retried) testOutput = `(retried: first run failed)\n${testOutput}`;
-      params.staff?.line('test', `Tests passed${retried ? ' (retried)' : ''}
+    };
+    let check = await attempt(false);
+    let reranAlone = false;
+    if (!check.ok && loadOnlyFailure(check.output, await changedFiles())) {
+      // Timeouts in code this ticket never touched: the PC was busy. Run it again with the PC to itself.
+      reranAlone = true;
+      params.staff?.line('status', 'Tests failed only on load timeouts in code this ticket did not change; running them again alone');
+      check = await attempt(true);
+    }
+    if (check.ok) {
+      testOutput = reranAlone ? `(re-run alone: the first run failed on load timeouts)\n${check.output}` : check.output;
+      params.staff?.line('test', `Tests passed${reranAlone ? ' (re-run alone)' : ''}
 ${outputTail(testOutput)}`.trim());
       return result('done', { commitSha: '' });
-    } catch (error) {
-      testOutput = error instanceof ToolError ? error.message : String(error);
-      params.staff?.line('test', `Tests failed
+    }
+    testOutput = check.output;
+    params.staff?.line('test', `Tests failed
 ${outputTail(testOutput)}`.trim());
+    if (loadOnlyFailure(testOutput, await changedFiles())) {
+      params.staff?.line('status', "Failed on load timeouts again, not on this ticket's code");
+      prompt = `${LOAD_FAILURE_PROMPT}\n\nTest output:\n${testOutput}`;
+    } else {
       prompt = `Test command failed:\n${testOutput}\nPlease try again or make further changes.`;
     }
   }
 
   return result('turn_limit');
+}
+
+/** Said to the worker when the full check failed twice on load timeouts in code it did not change. */
+export const LOAD_FAILURE_PROMPT =
+  'The full check failed again, but only on timeouts in tests this ticket did not change: the PC was busy, ' +
+  'this is a factory problem and not your code. Do not investigate or work around it (no test, config or tooling ' +
+  'changes for it). If your change is complete, stop now and the check runs again; otherwise finish the ticket and stop.';
+
+const execFileAsync = promisify(execFile);
+
+/** Files changed on this branch since it left main, committed or not; empty when git cannot tell. */
+async function gitChangedFiles(worktree: string): Promise<string[]> {
+  try {
+    const { stdout: base } = await execFileAsync('git', ['merge-base', 'HEAD', 'main'], { cwd: worktree });
+    const { stdout } = await execFileAsync('git', ['diff', '--name-only', base.trim()], { cwd: worktree });
+    return stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+  } catch {
+    return [];
+  }
 }
 
 function errorText(error: unknown): string {

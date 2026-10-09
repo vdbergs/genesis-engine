@@ -14,7 +14,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 /** `checks`: a test run Genesis does itself (browser tests, the verify after merging main). */
-export type StaffRole = 'planner' | 'plan_reviewer' | 'worker' | 'checks' | 'reviewer' | 'critic' | 'qa' | 'artist' | 'auditor' | 'performance_reviewer';
+export type StaffRole = 'planner' | 'plan_reviewer' | 'worker' | 'checks' | 'reviewer' | 'critic' | 'qa' | 'artist' | 'auditor' | 'performance_reviewer' | 'foreman';
 export type StaffStatus = 'working' | 'done' | 'failed' | 'stopped';
 export type StaffLineKind = 'say' | 'tool' | 'output' | 'test' | 'status' | 'verdict';
 
@@ -291,6 +291,22 @@ export class StaffLog implements StaffStarter {
       .prepare('SELECT id, at, kind, text FROM staff_lines WHERE session = ? AND id > ? ORDER BY id LIMIT ?')
       .all(sessionId, after ?? 0, MAX_DETAIL_LINES) as unknown as StaffLine[];
     return { member: toMember(row), lines: lines.map((l) => ({ id: l.id, at: l.at, kind: l.kind, text: l.text })) };
+  }
+
+  /** How many times this session's full check failed ("Tests failed" test lines). */
+  failedChecks(id: string): number {
+    const match = /^s-(\d+)$/.exec(id);
+    if (!match) return 0;
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS n FROM staff_lines WHERE session = ? AND kind = 'test' AND text LIKE 'Tests failed%'")
+      .get(Number(match[1])) as { n: number };
+    return row.n;
+  }
+
+  /** When the ticket's last agent session ended; undefined when none has. */
+  lastEndedAt(issue: number): number | undefined {
+    const row = this.db.prepare('SELECT MAX(ended_at) AS at FROM staff_sessions WHERE issue = ?').get(issue) as { at: number | null };
+    return row.at ?? undefined;
   }
 
   private insertLine(sessionId: number, kind: StaffLineKind, text: string): void {

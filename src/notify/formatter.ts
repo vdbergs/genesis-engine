@@ -109,5 +109,7 @@ export function formatNotification(msg: Notification): string {
       return formatCeoProposals(msg);
     case 'ceo_notice':
       return formatCeoNotice(msg);
+    case 'foreman_alert':
+      return msg.text;
   }
 }
