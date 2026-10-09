@@ -117,6 +117,8 @@ export type RolesConfig = Record<RoleName, RoleAssignment> & {
   swarm?: RoleAssignment;
   /** Checks the change in the running app before it merges (optional: absent, no QA step). */
   qa?: RoleAssignment;
+  /** Designs the SVG/HTML mock-ups workers ask for (optional: absent, design requests are ignored). */
+  artist?: RoleAssignment;
   /** Gathers the facts of the last period and writes the audit report (optional: absent, no audit). */
   auditor?: RoleAssignment;
   /** Turns the audit report into findings and at most 3 suggestions for the CEO. */

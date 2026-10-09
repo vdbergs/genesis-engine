@@ -10,7 +10,7 @@
  */
 
 import { execFile } from 'node:child_process';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { GenesisConfig, LayaConfig, RoleName, TierName } from '../config/types.js';
 import { resolveConfigPath } from '../config/index.js';
@@ -34,6 +34,7 @@ import { LocalSystemOneProvider } from '../providers/local-systemone.js';
 import type { HeadroomGate } from '../providers/headroom-gate.js';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
 import { runAgentPlanReviewer } from '../roles/agentPlanReviewer.js';
+import { artistPrompt, artistSystem, runAgentArtist } from '../roles/agentArtist.js';
 import { qaPrompt, qaSystem, runAgentQa } from '../roles/agentQa.js';
 import { runAgentPlanner, runAgentWorker } from '../roles/agentWorker.js';
 import { plannerMaxTurns } from '../roles/plan.js';
@@ -231,6 +232,36 @@ export function chooseQa(config: GenesisConfig, stateDir: string): RunIssueParam
   };
 }
 
+/**
+ * Artist (`roles.artist`, optional) on a Claude model with the subscription plan designs what a
+ * worker asked for in a session whose only writable place is `<stateDir>/design/<ticket>/round-N/`.
+ * Without the role or on other setups design requests are ignored (undefined here).
+ */
+export function chooseArtist(config: GenesisConfig, stateDir: string): RunIssueParams['artist'] {
+  const role = config.roles.artist;
+  if (!role || config.claude_auth === 'api_key' || config.models[role.model]?.provider !== 'claude') return undefined;
+  const models = claudeModels(config);
+  return async ({ issue, request, round, worktree, staff }) => {
+    const outputDir = join(stateDir, 'design', String(issue.number), `round-${round}`);
+    rmSync(outputDir, { recursive: true, force: true });
+    mkdirSync(outputDir, { recursive: true });
+    const result = await runAgentArtist({
+      worktree,
+      system: artistSystem(),
+      prompt: artistPrompt({ ...request, outputDir }),
+      roleConfig: role,
+      outputDir,
+      staff,
+      config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
+    });
+    const files = readdirSync(outputDir)
+      .sort()
+      .filter((name) => statSync(join(outputDir, name)).isFile())
+      .map((name) => ({ name, data: readFileSync(join(outputDir, name)) }));
+    return { summary: result.summary, files };
+  };
+}
+
 export interface RealIssueRunnerOptions {
   /** Local-first: worktrees start from local main and never push (see WorktreeManager). */
   localWorktrees?: boolean;
@@ -414,6 +445,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         planWriter: choosePlanWriter(config),
         planReviewer: choosePlanReviewer(config),
         qa: chooseQa(config, join(repoRoot, '.state')),
+        artist: chooseArtist(config, join(repoRoot, '.state')),
         worker: activity ? (params) => worker({ ...params, onActivity: touch }) : worker,
         factory: factoryId,
         eventLog: options.eventLog,

@@ -298,6 +298,15 @@ describe('World snapshot', () => {
       ).toMatchObject({ kind: 'summary', issue: 5, text: 'Sent a visual for review: Header' });
     });
 
+    it('shows design requests and deliveries in the feed', () => {
+      expect(
+        mapEventToWorldEvent({ kind: 'run_progress', factory: 'f1', issue: 5, stage: 'design_requested', detail: 'Login', timestamp: 9 }),
+      ).toMatchObject({ kind: 'summary', issue: 5, text: 'Asked the artist for a design: Login' });
+      expect(
+        mapEventToWorldEvent({ kind: 'run_progress', factory: 'f1', issue: 5, stage: 'design_done', detail: 'Login', timestamp: 10 }),
+      ).toMatchObject({ kind: 'summary', issue: 5, text: 'The artist delivered a design: Login' });
+    });
+
     it('maps a check-slot event, keeping the ticket only when it has one', () => {
       expect(mapEventToWorldEvent({ kind: 'check_slot', phase: 'queued', id: 3, ticket: 12, timestamp: 5 })).toEqual({
         kind: 'check_slot',

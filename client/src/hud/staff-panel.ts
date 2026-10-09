@@ -23,7 +23,7 @@ export const STAFF_MAX_LINES = 2_000;
 const FOLLOW_SLACK_PX = 24;
 
 /** The pipeline's order: a ticket meets these roles in this order. */
-const ROLE_ORDER: StaffRole[] = ['planner', 'plan_reviewer', 'worker', 'checks', 'reviewer', 'critic', 'qa', 'auditor', 'performance_reviewer'];
+const ROLE_ORDER: StaffRole[] = ['planner', 'plan_reviewer', 'worker', 'checks', 'reviewer', 'critic', 'qa', 'artist', 'auditor', 'performance_reviewer'];
 const ROLE_NAMES: Record<StaffRole, [one: string, many: string]> = {
   planner: ['Planner', 'planners'],
   plan_reviewer: ['Plan reviewer', 'plan reviewers'],
@@ -33,6 +33,7 @@ const ROLE_NAMES: Record<StaffRole, [one: string, many: string]> = {
   reviewer: ['Reviewer', 'reviewers'],
   critic: ['Critic', 'critics'],
   qa: ['QA', 'QA'],
+  artist: ['Artist', 'artists'],
   auditor: ['Auditor', 'auditors'],
   performance_reviewer: ['Performance reviewer', 'performance reviewers'],
 };

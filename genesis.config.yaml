@@ -81,6 +81,7 @@ roles:
   chief_engineer: { model: opus, effort: medium } # unblocks PRs, QA, CI and agents within the approval policy
   plan_reviewer: { model: opus, effort: medium } # approves the worker's plan before any code is written
   qa: { model: sonnet, effort: medium } # checks the change in the running app after the critic approves, before the merge
+  artist: { model: sonnet, effort: medium } # designs the greybox SVG/HTML mock-ups workers ask for
   auditor: { model: haiku, effort: low } # writes the factual audit report every audit.interval_minutes
   performance_reviewer: { model: sonnet, effort: medium } # turns the audit report into findings and at most 3 CEO suggestions
   swarm: { model: haiku } # scouts the lead engineer runs in parallel: AST parsing, grep scans, API docs

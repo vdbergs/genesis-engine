@@ -34,6 +34,8 @@ import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.j
 import { withCheckSlot } from '../tools/check-slots.js';
 import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { planBrief, planIssue, plannedFiles, planStepCount, type SplitChild } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
@@ -60,7 +62,8 @@ import { verdictText, type StaffRecorder, type StaffRole, type StaffStarter } fr
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
 import type { NeedsYouReason } from '../needs-you/reasons.js';
 import { trimNotes } from '../needs-you/trim.js';
-import { collectReviewRequest, type ReviewStore } from '../review/index.js';
+import { DESIGN_OUTPUT_SUBDIR, DESIGN_REQUEST_DIR, collectDesignRequest } from '../design/index.js';
+import { REVIEW_MAX_FILE_BYTES, REVIEW_MAX_FILES, collectReviewRequest, reviewFileType, safeReviewFileName, type ReviewStore } from '../review/index.js';
 import { closeFinishedParents, type SplitStore } from './splits.js';
 import type { NotifyFunction } from '../needs-you/types.js';
 import { ROUND_FAILURE_REASONS, type Event, type RoundFailureReason } from '../events/types.js';
@@ -156,6 +159,18 @@ export interface RunIssueParams {
     /** QA's staff board session, to record what it does and says. */
     staff?: StaffRecorder;
   }) => Promise<QaResult>;
+  /**
+   * Designs what a worker asked for in `.genesis-design/request.json`; see runAgentArtist. Absent
+   * (or no `roles.artist`): design requests are ignored. Returns the files the artist wrote.
+   */
+  artist?: (args: {
+    issue: GitHubIssue;
+    request: { title: string; need: string; why: string };
+    round: number;
+    worktree: string;
+    /** The artist's staff board session, to record what it does and says. */
+    staff?: StaffRecorder;
+  }) => Promise<{ summary: string; files: { name: string; data: Buffer }[] }>;
   /** Write and review a plan before the first worker round (config `plan_review`). */
   planReview?: { maxRounds: number };
   /** Saves the approved plan's file list on the ticket, so the scheduler can hold overlapping tickets. */
@@ -398,6 +413,8 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   let conflictRounds = 0;
   // The approved plan (or the draft and the reviewer's notes) goes to every worker round.
   let planNote: string | undefined;
+  /** Where the artist's design is, told to the worker in every later round. */
+  let designNote: string | undefined;
 
   // The main tip a drift was last reported for: a retried check does not report it twice.
   let driftReportedFor: string | undefined;
@@ -525,7 +542,7 @@ ${tail(output, 1500)}`);
 
   /** Record a progress step (worker round, PR opened, merged, needs-you) to the event log. */
   const recordProgress = (
-    stage: 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'review_filed' | 'merged',
+    stage: 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'review_filed' | 'design_requested' | 'design_done' | 'merged',
     extra: { round?: number; model?: string; pr?: number; detail?: string } = {},
   ): void => {
     eventLog?.record({ kind: 'run_progress', factory, issue: issue.number, stage, ...extra, timestamp: Date.now() });
@@ -713,6 +730,7 @@ ${tail(output, 1500)}`);
         ...(followups.length > 0 && { followups }),
         ...(priorFailure && { priorFailure }),
         handoffNote: planNote || undefined,
+        ...(designNote && { designNote }),
         stop,
         toolsConfig: config.tools,
         turnLimit: STUCK_TURN_THRESHOLD,
@@ -741,6 +759,52 @@ ${tail(output, 1500)}`);
           blockingReview = reviewRequest.blocking;
         } catch (error) {
           console.warn(`Issue #${issue.number}: could not file the review request: ${errorText(error)}`);
+        }
+      }
+      // A design the worker asked for: the artist makes it and the files go to the worktree's design folder.
+      const designRequest = collectDesignRequest(worktree.path);
+      const artistRole = config.roles.artist;
+      if (designRequest && params.artist && artistRole) {
+        recordProgress('design_requested', { round, model: artistRole.model, detail: designRequest.title });
+        const artistSession = startStaff('artist', artistRole.model, round);
+        try {
+          const design = await params.artist({ issue, request: designRequest, round, worktree: worktree.path, staff: artistSession });
+          const kept: { name: string; data: Buffer }[] = [];
+          for (const file of design.files) {
+            const name = safeReviewFileName(file.name);
+            if (!name || kept.length >= REVIEW_MAX_FILES || file.data.length > REVIEW_MAX_FILE_BYTES) continue;
+            if (!reviewFileType(name) && !name.toLowerCase().endsWith('.md')) continue;
+            kept.push({ name, data: file.data });
+          }
+          const outDir = join(worktree.path, DESIGN_REQUEST_DIR, DESIGN_OUTPUT_SUBDIR);
+          rmSync(outDir, { recursive: true, force: true });
+          mkdirSync(outDir, { recursive: true });
+          for (const file of kept) writeFileSync(join(outDir, file.name), file.data);
+          designNote = [
+            `Design "${designRequest.title}" is in \`${DESIGN_REQUEST_DIR}/${DESIGN_OUTPUT_SUBDIR}/\`: ${kept.map((file) => file.name).join(', ') || 'no files'}.`,
+            design.summary,
+          ].join('\n');
+          recordProgress('design_done', { round, model: artistRole.model, detail: designRequest.title });
+          artistSession?.end('done', 'design delivered');
+          if (designRequest.askOwner && params.reviews) {
+            try {
+              params.reviews.create({
+                ticket: issue.number,
+                fromRole: 'artist',
+                fromModel: artistRole.model,
+                title: designRequest.title,
+                question: designRequest.why || designRequest.need,
+                files: kept.filter((file) => reviewFileType(file.name)),
+                blocking: false,
+              });
+              recordProgress('review_filed', { round, model: artistRole.model, detail: designRequest.title });
+            } catch (error) {
+              console.warn(`Issue #${issue.number}: could not file the design for review: ${errorText(error)}`);
+            }
+          }
+        } catch (error) {
+          failStaff(artistSession, error);
+          console.warn(`Issue #${issue.number}: the artist failed: ${errorText(error)}`);
         }
       }
       // The Agent SDK worker ends its session itself (deferred above); this covers the tool-loop worker.

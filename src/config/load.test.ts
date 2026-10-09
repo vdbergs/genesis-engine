@@ -334,6 +334,24 @@ describe('loadConfig', () => {
     ).toBeUndefined();
   });
 
+  it('loads the optional artist role (sonnet, medium), clamps its effort, and loads without it', () => {
+    expect(loadConfig(writeVariant(() => {})).roles.artist).toEqual({ model: 'sonnet', effort: 'medium' });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const clamped = loadConfig(
+      writeVariant((cfg) => {
+        cfg.roles.artist.effort = 'high';
+      }),
+    );
+    expect(clamped.roles.artist?.effort).toBe('medium');
+    expect(
+      loadConfig(
+        writeVariant((cfg) => {
+          delete cfg.roles.artist;
+        }),
+      ).roles.artist,
+    ).toBeUndefined();
+  });
+
   it('throws on a missing file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'genesis-config-test-'));
     expect(() => loadConfig(join(dir, 'does-not-exist.yaml'))).toThrowError(/not found/);

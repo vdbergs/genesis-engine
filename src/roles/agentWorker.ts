@@ -35,7 +35,7 @@ import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
 import type { StaffRecorder } from '../staff/index.js';
 import { DEFAULT_PLANNER_MAX_TURNS } from './plan.js';
 import type { WorkerResult } from './worker.js';
-import { AMBIGUITY_RULE, REVIEW_REQUEST_RULE, buildUserPrompt, type PriorFailure, workerNotesSections } from './worker.js';
+import { AMBIGUITY_RULE, DESIGN_REQUEST_RULE, REVIEW_REQUEST_RULE, buildUserPrompt, type PriorFailure, workerNotesSections } from './worker.js';
 
 /** Claude Code's built-in tools a worker may use. */
 export const WORKER_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'];
@@ -50,6 +50,8 @@ export interface RunAgentWorkerParams {
   rejectionNotes?: string[];
   /** The plan (or handoff) for this ticket, shown under "Plan for this ticket". */
   handoffNote?: string;
+  /** Where the artist's design is and what it shows, when this ticket's worker asked for one. */
+  designNote?: string;
   /** Non-blocking follow-ups from the reviewers: optional, only if trivial. */
   followups?: string[];
   /** Why the previous round failed (rounds 2 and later). */
@@ -186,6 +188,7 @@ function buildSystemPrompt(
   handoffNote?: string,
   followups: string[] = [],
   priorFailure?: PriorFailure,
+  designNote?: string,
 ): string {
   const parts: string[] = [
     'You are a software factory worker. Your job is to solve a ticket from the local board by writing code.',
@@ -200,8 +203,9 @@ function buildSystemPrompt(
     'Change only what the ticket needs: no reformatting or tidying of files you did not otherwise change.',
     AMBIGUITY_RULE,
     REVIEW_REQUEST_RULE,
+    DESIGN_REQUEST_RULE,
   ];
-  parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups, priorFailure));
+  parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups, priorFailure, designNote));
   return parts.join('\n');
 }
 
@@ -270,7 +274,7 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
   } = params;
   const runQuery = params.query ?? defaultAgentQuery;
   const modelId = resolveModelId(config, roleConfig.model);
-  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote, followups, params.priorFailure);
+  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote, followups, params.priorFailure, params.designNote);
 
   let turns = 0;
   let sessionId: string | undefined;

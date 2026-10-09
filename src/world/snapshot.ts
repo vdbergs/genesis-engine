@@ -283,6 +283,24 @@ export function mapEventToWorldEvent(
             text: `Sent a visual for review${event.detail ? `: ${event.detail}` : ''}`,
             timestamp: event.timestamp,
           };
+        case 'design_requested':
+          return {
+            kind: 'summary',
+            factory: event.factory,
+            agentId: workerOf(event.factory, event.issue),
+            issue: event.issue,
+            text: `Asked the artist for a design${event.detail ? `: ${event.detail}` : ''}`,
+            timestamp: event.timestamp,
+          };
+        case 'design_done':
+          return {
+            kind: 'summary',
+            factory: event.factory,
+            agentId: workerOf(event.factory, event.issue),
+            issue: event.issue,
+            text: `The artist delivered a design${event.detail ? `: ${event.detail}` : ''}`,
+            timestamp: event.timestamp,
+          };
         case 'pr_opened':
           return {
             kind: 'summary',

@@ -33,6 +33,8 @@ export interface RunWorkerParams {
   rejectionNotes?: string[];
   /** The plan (or handoff) for this ticket, shown under "Plan for this ticket". */
   handoffNote?: string;
+  /** Where the artist's design is and what it shows, when this ticket's worker asked for one. */
+  designNote?: string;
   /** Non-blocking follow-ups from the reviewers: optional, only if trivial. */
   followups?: string[];
   /** Why the previous round failed (rounds 2 and later), with the cap on the excerpt. */
@@ -106,7 +108,7 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
   const messages: ProviderMessage[] = [];
 
   // Build system prompt
-  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote, followups, params.priorFailure);
+  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote, followups, params.priorFailure, params.designNote);
   messages.push({ role: 'system', content: systemPrompt });
 
   // Build initial user prompt
@@ -231,6 +233,13 @@ export const REVIEW_REQUEST_RULE =
   + 'the answer: the ticket then waits for the owner and the answer comes back in your next round. The folder is removed '
   + 'after your round and never becomes part of your change.';
 
+/** How a worker asks the artist for a design (both worker prompts carry it). */
+export const DESIGN_REQUEST_RULE =
+  'To have something designed (a mock-up of a screen, a diagram, a layout), write `.genesis-design/request.json` in the worktree as '
+  + '`{ "title": "...", "need": "what is needed", "why": "what it is for", "askOwner": false }`. The artist designs it as greybox '
+  + 'SVG or HTML and the files appear in `.genesis-design/out/` in your next round, which tells you so. Set `askOwner` to true '
+  + 'to also put the design in front of the owner. The folder never becomes part of your change.';
+
 /**
  * The plan, must-fix notes and optional follow-ups both worker prompts end with.
  * Empty when there are none.
@@ -240,12 +249,16 @@ export function workerNotesSections(
   handoffNote?: string,
   followups: string[] = [],
   priorFailure?: PriorFailure,
+  designNote?: string,
 ): string[] {
   const parts: string[] = [];
   if (priorFailure) {
     parts.push('', `Previous round failed because: ${priorFailure.reason}`);
     const excerpt = priorFailure.excerpt.slice(0, priorFailure.cap ?? 800);
     if (excerpt) parts.push(excerpt);
+  }
+  if (designNote) {
+    parts.push('', 'Design from the artist:', designNote);
   }
   if (handoffNote) {
     parts.push('', 'Plan for this ticket:', handoffNote);
@@ -267,6 +280,7 @@ function buildSystemPrompt(
   handoffNote?: string,
   followups: string[] = [],
   priorFailure?: PriorFailure,
+  designNote?: string,
 ): string {
   const parts: string[] = [
     'You are a software factory worker. Your job is to solve tickets from the local board by writing code.',
@@ -282,9 +296,10 @@ function buildSystemPrompt(
     'Change only what the ticket needs: no reformatting or tidying of files you did not otherwise change.',
     AMBIGUITY_RULE,
     REVIEW_REQUEST_RULE,
+    DESIGN_REQUEST_RULE,
     'When you are done making changes, say "DONE" and the tests will be run to verify your work.',
   ];
-  parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups, priorFailure));
+  parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups, priorFailure, designNote));
   return parts.join('\n');
 }
 

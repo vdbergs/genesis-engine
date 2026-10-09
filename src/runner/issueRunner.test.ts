@@ -9,7 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { testConfig } from '../config/test-config.js';
@@ -1545,6 +1545,109 @@ describe('browser tests for UI changes', () => {
     } finally {
       rmSync(empty, { recursive: true, force: true });
     }
+  });
+});
+
+describe('worker design requests', () => {
+  const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+  let stateDir: string;
+  let board: LocalBoard;
+  let reviews: ReviewStore;
+
+  beforeEach(() => {
+    stateDir = mkdtempSync(path.join(tmpdir(), 'genesis-runner-design-'));
+    board = new LocalBoard({ dbPath: path.join(stateDir, 'board.db'), repoRoot: stateDir });
+    board.addTicket({ title: 'Fix issue' });
+    reviews = new ReviewStore({ board, dir: path.join(stateDir, 'reviews') });
+  });
+
+  afterEach(() => {
+    board.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  const withArtist = (): GenesisConfig => {
+    const config = createTestConfig();
+    config.roles.artist = { model: 'sonnet', effort: 'medium' };
+    return config;
+  };
+
+  /** A worker whose first round leaves a design request behind; later rounds just pass. */
+  const designingWorker = (askOwner: boolean, rounds: RunWorkerParams[] = []) =>
+    vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      rounds.push(params);
+      if (rounds.length === 1) {
+        const dir = path.join(params.worktree, '.genesis-design');
+        mkdirSync(dir);
+        writeFileSync(path.join(dir, 'request.json'), JSON.stringify({ title: 'Login screen', need: 'A login mock-up', why: 'To confirm', askOwner }));
+      }
+      return { outcome: 'done', turns: 1, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+  const artist = () =>
+    vi.fn<NonNullable<RunIssueParams['artist']>>(async () => ({
+      summary: 'A grey login form',
+      files: [
+        { name: 'login.svg', data: SVG },
+        { name: 'evil.exe', data: SVG },
+        { name: '../escape.svg', data: SVG },
+      ],
+    }));
+
+  it("runs the artist, delivers its files to the worktree's design folder and tells the next round", async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('reject', ['Tidy up']), verdict('approve'), verdict('approve')]);
+    const rounds: RunWorkerParams[] = [];
+    const delivered: string[][] = [];
+    const base = designingWorker(false, rounds);
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      const out = path.join(params.worktree, '.genesis-design', 'out');
+      if (rounds.length === 1) delivered.push(readdirSync(out).sort());
+      return base(params);
+    });
+    const run = artist();
+    const events: Event[] = [];
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:') });
+
+    const result = await fixture.run({ config: withArtist(), worker, artist: run, reviews, staff, factory: 'f1', eventLog: { record: (e) => void events.push(e) } });
+
+    expect(result.outcome).toBe('merged');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]?.[0]?.request).toMatchObject({ title: 'Login screen', need: 'A login mock-up', why: 'To confirm' });
+    expect(delivered).toEqual([['escape.svg', 'login.svg']]);
+    expect(rounds[0]!.designNote).toBeUndefined();
+    expect(rounds[1]!.designNote).toContain('.genesis-design/out/');
+    expect(rounds[1]!.designNote).toContain('login.svg');
+    expect(rounds[1]!.designNote).toContain('A grey login form');
+    expect(reviews.listOpen()).toHaveLength(0);
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'run_progress', stage: 'design_requested', issue: 1, detail: 'Login screen' }));
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'run_progress', stage: 'design_done', issue: 1, detail: 'Login screen' }));
+    expect(staff.view().recent.find((m) => m.role === 'artist')).toMatchObject({ status: 'done', model: 'sonnet', issue: 1 });
+  });
+
+  it('files the design for the owner only when the request asks', async () => {
+    const asking = setupFixture();
+    asking.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    await asking.run({ config: withArtist(), worker: designingWorker(true), artist: artist(), reviews });
+    expect(reviews.listOpen()).toHaveLength(1);
+    expect(reviews.listOpen()[0]).toMatchObject({ ticket: 1, fromRole: 'artist', title: 'Login screen', files: ['login.svg', 'escape.svg'], blocking: false });
+
+    const quiet = setupFixture();
+    quiet.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    await quiet.run({ config: withArtist(), worker: designingWorker(false), artist: artist(), reviews });
+    expect(reviews.listOpen()).toHaveLength(1);
+  });
+
+  it('goes on without a design when the artist fails', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:') });
+
+    const result = await fixture.run({ config: withArtist(), worker: designingWorker(false), artist: async () => Promise.reject(new Error('no model')), staff });
+
+    expect(result.outcome).toBe('merged');
+    expect(staff.view().recent.find((m) => m.role === 'artist')).toMatchObject({ status: 'failed' });
   });
 });
 

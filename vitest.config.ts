@@ -13,7 +13,7 @@ export default defineConfig({
     teardownTimeout: 10_000,
     // One worker per core starves the machine when the real-git tests all run at once: they
     // time out, and vitest fails the run with "Timeout calling onTaskUpdate" even if every test passed.
-    // 8 still hit it while other factory runs shared the machine.
-    maxWorkers: 4,
+    // 8 still hit it while other factory runs shared the machine, and so did 4 (#391).
+    maxWorkers: 3,
   },
 });

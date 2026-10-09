@@ -10,7 +10,7 @@ import { describe, expect, it, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { AMBIGUITY_RULE, buildUserPrompt, runWorker } from './worker.js';
+import { AMBIGUITY_RULE, DESIGN_REQUEST_RULE, buildUserPrompt, runWorker, workerNotesSections } from './worker.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import { ProviderError } from '../providers/types.js';
 import type { GitHubIssue } from '../github/types.js';
@@ -57,6 +57,18 @@ function createTestIssue(): GitHubIssue {
     state: 'open',
   };
 }
+
+describe('design requests', () => {
+  it('describes the request file and puts the design note in the notes sections', () => {
+    expect(DESIGN_REQUEST_RULE).toContain('.genesis-design/request.json');
+    expect(workerNotesSections([], undefined, [], undefined, 'Design is in .genesis-design/out/: a.svg')).toEqual([
+      '',
+      'Design from the artist:',
+      'Design is in .genesis-design/out/: a.svg',
+    ]);
+    expect(workerNotesSections([], undefined)).toEqual([]);
+  });
+});
 
 describe('runWorker', () => {
   it('returns done outcome when model stops making tool calls', async () => {

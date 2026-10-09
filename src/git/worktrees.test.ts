@@ -210,13 +210,16 @@ describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_T
     expect(diff).toContain('+fixed');
   });
 
-  it('commitAll is a no-op on a clean tree', async () => {
+  it("commitAll is a no-op on a clean tree, and leaves the artist's .genesis-design folder out", async () => {
     const { manager } = makeFixture();
-    await manager.create(11);
+    const created = await manager.create(11);
     await expect(manager.commitAll(11, 'nothing to do')).resolves.toEqual({
       committed: false,
       commit: null,
     });
+    mkdirSync(path.join(created.path, '.genesis-design', 'out'), { recursive: true });
+    writeFileSync(path.join(created.path, '.genesis-design', 'out', 'a.svg'), '<svg/>');
+    await expect(manager.commitAll(11, 'only design')).resolves.toEqual({ committed: false, commit: null });
   });
 
   it('refuses invalid issue numbers and duplicate creation', async () => {

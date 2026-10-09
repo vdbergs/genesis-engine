@@ -117,6 +117,7 @@ const ROLE_WORDS: Record<string, string> = {
   reviewer: 'reviewer',
   critic: 'critic',
   qa: 'QA',
+  artist: 'Artist',
   auditor: 'auditor',
   performance_reviewer: 'performance reviewer',
 };

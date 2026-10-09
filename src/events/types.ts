@@ -42,7 +42,7 @@ export interface ReviewVerdictEvent {
   factory: string;
   issue: number;
   /** Who gave the verdict; plan_reviewer reviews the plan before coding. */
-  role: RoleName | 'plan_reviewer' | 'qa';
+  role: RoleName | 'plan_reviewer' | 'qa' | 'artist';
   rung: number;
   pass: boolean;
   /** Model that produced the verdict. */
@@ -172,7 +172,7 @@ export interface HeadroomBlockedEvent {
 /** A step of `genesis run` on one issue: picked, worker round, PR opened, merged, needs-you. */
 export type RunProgressEvent = RunProgressBase &
   (
-    | { stage: 'picked' | 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'review_filed' | 'merged'; reason?: undefined }
+    | { stage: 'picked' | 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'review_filed' | 'design_requested' | 'design_done' | 'merged'; reason?: undefined }
     // Needs-you always says why; events logged before reason codes existed lack it and count as `other`.
     | { stage: 'needs_you'; reason: NeedsYouReason }
   );
@@ -187,7 +187,10 @@ interface RunProgressBase {
   model?: string;
   /** Pull request number, for `pr_opened` and `merged`. */
   pr?: number;
-  /** What happened, for `main_merged` (Genesis merged the base into an approved branch itself). */
+  /**
+   * What happened, for `main_merged` (Genesis merged the base into an approved branch itself),
+   * or the request's title for `review_filed`, `design_requested` and `design_done`.
+   */
   detail?: string;
   timestamp: number;
 }

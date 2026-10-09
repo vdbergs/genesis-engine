@@ -156,6 +156,22 @@ describe('runAgentWorker', () => {
     expect(sonnet.calls[0]!.options.effort).toBe('medium');
   });
 
+  it('carries the design request rule and tells the worker where the artist put its design', async () => {
+    const { query, calls } = scripted(() => [assistant('m1'), success()]);
+    await runAgentWorker({
+      issue,
+      worktree: worktreeWithTest(0),
+      config,
+      roleConfig,
+      toolsConfig,
+      query,
+      designNote: 'Design "Login" is in .genesis-design/out/: login.svg',
+    });
+    const system = JSON.stringify(calls[0]!.options.systemPrompt);
+    expect(system).toContain('.genesis-design/request.json');
+    expect(system).toContain('Design from the artist:\\nDesign \\"Login\\" is in .genesis-design/out/: login.svg');
+  });
+
   it('puts the handoff note and rejection notes in the system prompt', async () => {
     const { query, calls } = scripted(() => [assistant('m1'), success()]);
     await runAgentWorker({

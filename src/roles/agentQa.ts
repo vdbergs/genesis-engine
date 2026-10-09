@@ -118,7 +118,7 @@ export function parseQaResult(text: string): QaResult | undefined {
 }
 
 /** Whether `target` is inside `dir` (resolved against `base`). */
-function insideDir(base: string, dir: string, target: string): boolean {
+export function insideDir(base: string, dir: string, target: string): boolean {
   const relative = path.relative(path.resolve(base, dir), path.resolve(base, target));
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
