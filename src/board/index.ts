@@ -474,12 +474,13 @@ export class LocalBoard implements GitHubClient {
       )
       .all(cutoff) as Array<{ number: number }>;
     const archived: number[] = [];
+    // One timestamp for the whole sweep, so its events read back as one batch.
+    const at = this.now();
     for (const { number } of due) {
       const item = this.get(number);
       if (!item || boardColumn(item) !== 'github-sync') continue;
       this.db.exec('BEGIN');
       try {
-        const at = this.now();
         this.db.prepare('UPDATE items SET archived_at = ? WHERE number = ?').run(at, number);
         this.db.prepare('INSERT INTO board_events (at, kind, number, worker_id, detail) VALUES (?, ?, ?, ?, ?)').run(at, 'archived', number, null, `flight ${item.shippedFlight}`);
         this.db.exec('COMMIT');

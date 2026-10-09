@@ -14,6 +14,30 @@ afterEach(() => {
   for (const b of boards.splice(0)) b.close();
 });
 
+describe('boardView archive', () => {
+  it('counts the archive and lists each sweep as one batch of tickets', () => {
+    const HOUR = 3_600_000;
+    let at = 1_000_000;
+    const board = new LocalBoard({ dbPath: ':memory:', repoRoot: '.', now: () => at++ });
+    boards.push(board);
+    const ship = (title: string): number => {
+      const t = board.addTicket({ title, labels: ['genesis:merged'], state: 'closed' });
+      board.finishFlight(board.startFlight().id, { status: 'shipped', items: [t.number] });
+      return t.number;
+    };
+    const a = ship('One');
+    const b = ship('Two');
+    const c = ship('Three');
+    at += 3 * HOUR;
+    board.sweepArchive(2 * HOUR);
+    const view = boardView(board);
+    expect(view.archived).toBe(board.listArchive().length);
+    expect(view.archived).toBe(3);
+    expect(view.archiveSweeps).toHaveLength(1);
+    expect(view.archiveSweeps[0]!.tickets).toEqual([a, b, c]);
+  });
+});
+
 describe('boardView flights', () => {
   it('reports N skipped flights as one summary entry', () => {
     const board = newBoard();

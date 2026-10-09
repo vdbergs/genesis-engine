@@ -120,8 +120,26 @@ export interface BoardView {
   /** Epoch ms of the next flight, or null when none is scheduled. */
   nextDeparture: number | null;
   flightMinutes: number | null;
+  /** Every archived ticket: the archive building's count. */
+  archived: number;
+  /** The last few archive sweeps that archived tickets, oldest first: the boxes a truck delivers. */
+  archiveSweeps: Array<{ at: number; tickets: number[] }>;
   /** The last few flights, newest first. */
   flights: Array<({ kind: 'flight' } & Pick<Flight, 'id' | 'status' | 'items' | 'finishedAt' | 'message'>) | { kind: 'skipped'; count: number }>;
+}
+
+const ARCHIVE_SWEEPS_SHOWN = 10;
+
+/** The `archived` events grouped by timestamp (one sweep stamps them alike), oldest first, last few only. */
+function archiveSweeps(board: LocalBoard): BoardView['archiveSweeps'] {
+  const sweeps: BoardView['archiveSweeps'] = [];
+  for (const e of board.listEvents()) {
+    if (e.kind !== 'archived') continue;
+    const last = sweeps[sweeps.length - 1];
+    if (last && last.at === e.at) last.tickets.push(e.number);
+    else sweeps.push({ at: e.at, tickets: [e.number] });
+  }
+  return sweeps.slice(-ARCHIVE_SWEEPS_SHOWN);
 }
 
 /** The board for the web view: tickets by column (only the latest in GitHub sync), the waiting count and flights. */
@@ -146,6 +164,8 @@ export function boardView(board: LocalBoard, options: { flightMinutes?: number |
     pendingCrates: byColumn.get('shipped')?.length ?? 0,
     nextDeparture: board.nextDeparture(),
     flightMinutes: options.flightMinutes ?? null,
+    archived: board.listArchive().length,
+    archiveSweeps: archiveSweeps(board),
     flights: [
       ...(skipped > 0 ? [{ kind: 'skipped' as const, count: skipped }] : []),
       ...board.flights(options.flightLimit ?? 5).map((f) => ({

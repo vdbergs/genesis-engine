@@ -33,6 +33,8 @@ import { AuditRoundMesh } from './greybox/audit-round';
 import { LayaDesk, type LayaDeskView } from './laya-desk';
 import { LayaDeskMesh } from './greybox/laya-desk';
 import { ReviewOfficeMesh } from './greybox/review-office';
+import { ArchiveMesh } from './greybox/archive';
+import { ArchiveTruck } from './archive-trips';
 import { buildGreyboxCountdown, buildGreyboxSkipped, buildGreyboxStrip } from './greybox/airfield';
 import { tagEntity, type EntityType } from './entities';
 import { EntityHighlighter } from './highlight';
@@ -110,6 +112,9 @@ export class WorldManager extends EventTarget {
   /** Cars carrying tickets between HQ, the factories and the warehouse; on the roads of the commuters. */
   private readonly trips = new TripTracker(roadGraph({ roads: [] }), (ticket) => this.factoryHolding(ticket));
   private readonly carsMesh: CarsMesh | null;
+  /** The truck that brings archived tickets' boxes to the archive building. */
+  private readonly archiveTruck = new ArchiveTruck(roadGraph({ roads: [] }));
+  private readonly archiveMesh: ArchiveMesh | null;
   /** Greybox only: the Gate A queue, the Gate B walkers and the cars in the lot. */
   private readonly flow = new HqFlow(roadGraph({ roads: [] }));
   private readonly flowMesh: HqFlowMesh | null;
@@ -159,6 +164,8 @@ export class WorldManager extends EventTarget {
     if (this.officeMesh) scene.add(this.officeMesh.group);
     this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
     if (this.carsMesh) scene.add(this.carsMesh.group);
+    this.archiveMesh = style === 'greybox' ? new ArchiveMesh() : null;
+    if (this.archiveMesh) scene.add(this.archiveMesh.group, this.archiveMesh.truck);
     this.flowMesh = style === 'greybox' ? new HqFlowMesh() : null;
     if (this.flowMesh) scene.add(this.flowMesh.group);
     this.markersMesh = style === 'greybox' ? new MarkersMesh() : null;
@@ -276,6 +283,10 @@ export class WorldManager extends EventTarget {
         this.flow.restore(board);
       }
       this.boardSeen = this.boardSeen || board !== null;
+    }
+    if (this.archiveMesh) {
+      if (previous) this.archiveTruck.diff(previous, board);
+      else this.archiveTruck.restore(board, Date.now());
     }
     this.syncCommuters();
     this.refreshMarkers();
@@ -448,6 +459,11 @@ export class WorldManager extends EventTarget {
     this.hq.setHeadroomDown?.(this.headroomDownSince, this.clock());
     this.trips.step(dt);
     this.carsMesh?.update(this.trips.states());
+    if (this.archiveMesh) {
+      this.archiveTruck.step(dt);
+      this.archiveMesh.setCount(this.archiveTruck.count());
+      this.archiveMesh.updateTruck(this.archiveTruck.state());
+    }
     this.flow.arrive(this.trips.takeArrived());
     this.flow.step(dt);
     this.flowMesh?.update(this.flow, new Set(this.trips.states().map((c) => c.ticket)), timeMs);
@@ -552,6 +568,9 @@ export class WorldManager extends EventTarget {
     this.checksMesh?.place(plan.checkYard.centre.x, plan.checkYard.centre.z, plan.checkYard.yaw);
     this.layaMesh?.place(plan.layaDesk.centre.x, plan.layaDesk.centre.z, plan.layaDesk.yaw);
     this.officeMesh?.place(plan.reviewOffice.centre.x, plan.reviewOffice.centre.z, plan.reviewOffice.yaw);
+    const archive = plan.plots.find((p) => p.id === 'archive')?.footprint;
+    // The plots are laid out with yaw 0; the archive's open front turns towards HQ.
+    if (archive) this.archiveMesh?.place(archive.centre.x, archive.centre.z, Math.atan2(-archive.centre.x, -archive.centre.z));
     this.airfield = { warehouse, strip, park, heading };
     this.warehouseAsset.object.position.set(warehouse.centre.x, 0, warehouse.centre.z);
     this.warehouseAsset.object.rotation.y = warehouse.yaw;
@@ -630,6 +649,7 @@ export class WorldManager extends EventTarget {
       const plan = planTown(this.placements);
       this.commuters.graph = roadGraph(plan);
       this.trips.graph = roadGraph(plan);
+      this.archiveTruck.graph = this.trips.graph;
       this.flow.graph = this.trips.graph;
       this.audit.graph = this.trips.graph;
       this.flow.setLotSpaces(plan.lot.spaces);
@@ -686,6 +706,7 @@ export class WorldManager extends EventTarget {
     this.layaMesh?.dispose();
     this.auditMesh?.dispose();
     this.officeMesh?.dispose();
+    this.archiveMesh?.dispose();
     if (this.markersMesh) {
       this.scene.remove(this.markersMesh.group);
       this.markersMesh.dispose();

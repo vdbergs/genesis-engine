@@ -50,6 +50,7 @@ export const ENTITY_REGISTRY = {
     meaning: 'An amber square lamp that pulses when a decision fell back to the cloud model.',
   },
   'review-office': { name: 'Review office', meaning: 'Where reviewers and critics work; a ticket\'s car stops here for review.' },
+  archive: { name: 'Archive', meaning: 'Where old tickets are kept: a truck brings one box per archived ticket, and the sign counts them all.' },
   'marker.needs-you': { name: 'Needs-you marker', meaning: 'A pulsing halo: this factory is waiting on you.' },
   'marker.round-badge': { name: 'Round badge', meaning: "R<n> on a busy line's sign: the worker round its ticket is on." },
   'marker.round-warning': {

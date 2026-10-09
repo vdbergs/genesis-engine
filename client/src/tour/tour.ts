@@ -481,8 +481,8 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   laya: ['laya-desk', 'laya-desk.local', 'laya-desk.fallback'],
 };
 
-/** Legend entries that are the town itself rather than a mechanic. The waiting lane and the beacon are part of HQ. */
-export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory'];
+/** Legend entries that are the town itself rather than a mechanic. The waiting lane and the beacon are part of HQ; the archive truck is part of the archive. */
+export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory', 'archive'];
 
 /**
  * The legend entries the tour does not show: ones no mechanic claims (and that are not on the

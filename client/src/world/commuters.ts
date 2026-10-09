@@ -65,12 +65,13 @@ export function roadGraph(
     link(HQ_NODE, 'gate:warehouse');
     link('gate:warehouse', 'yard:warehouse');
   }
-  // The check bays and the review office get the same kind of spoke: a yard at their front, a gate halfway.
+  // The check bays, the review office and the archive get the same kind of spoke: a yard at their front, a gate halfway.
   // The auditor's and performance review offices are plots; they get a spoke too.
   const plot = (id: string): Footprint | undefined => plan.plots?.find((p) => p.id === id)?.footprint;
   for (const [name, footprint] of [
     ['bays', plan.checkYard],
     ['office', plan.reviewOffice],
+    ['archive', plot('archive')],
     ['auditors-office', plot('auditors-office')],
     ['performance-review-office', plot('performance-review-office')],
   ] as const) {

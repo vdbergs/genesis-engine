@@ -47,6 +47,10 @@ export interface BoardData {
   /** Epoch ms of the next flight, or null when none is scheduled. */
   nextDeparture: number | null;
   flightMinutes: number | null;
+  /** Every archived ticket: the archive building's count. */
+  archived?: number;
+  /** The last few archive sweeps that archived tickets, oldest first. */
+  archiveSweeps?: Array<{ at: number; tickets: number[] }>;
   /** Newest first. */
   flights: BoardFlight[];
 }
@@ -261,6 +265,8 @@ export class FixtureBoardApi implements BoardApi {
       warehouse: columns.filter((c) => c.id === 'shipped' || c.id === 'warehouse').reduce((n, c) => n + c.items.length, 0),
       nextDeparture: this.nextDeparture,
       flightMinutes: 30,
+      archived: this.archived.size,
+      archiveSweeps: [],
       flights: structuredClone(this.flights),
     });
   }
