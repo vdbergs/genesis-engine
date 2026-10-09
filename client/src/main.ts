@@ -21,6 +21,7 @@ import type { CommandSink } from './hud/controls';
 import { mountLimitPrompt } from './hud/limit-prompt';
 import { mountNeedsYouPrompt } from './hud/needs-you-prompt';
 import { mountHud } from './hud/hud';
+import { mountTourBar } from './tour/tour-bar';
 import { storeSource } from './hud/source';
 import { Effects } from './render/effects';
 import { createPainterlyMaterial } from './render/painterly-material';
@@ -404,7 +405,13 @@ resize();
 if (framed) frameTown();
 applyQuality();
 
+let lastTourFrame: number | null = null;
 function frame(now: number): void {
+  if (worldData.tour) {
+    // A long gap (a hidden tab) must not skip steps the owner wanted to watch.
+    worldData.tour.tick(Math.min(now - (lastTourFrame ?? now), 250));
+    lastTourFrame = now;
+  }
   controls.update();
   worldManager.update(now);
   effects.render();
@@ -459,6 +466,12 @@ const unmountHud = mountHud(hudRoot, storeSource(worldData.store), () => reopenL
   townFeed: worldData.town,
 });
 import.meta.hot?.dispose(unmountHud);
+
+// The sign-off tour (`?tour`): a caption bar with pause, step and restart.
+if (worldData.tour) {
+  const tourBar = mountTourBar(hudRoot, worldData.tour);
+  import.meta.hot?.dispose(() => tourBar.destroy());
+}
 
 // Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).
 const managerConsole = mountConsole(hudRoot, { api: worldData.config, store: worldData.store });

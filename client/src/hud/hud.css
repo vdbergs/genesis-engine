@@ -2489,3 +2489,50 @@
     height: 220px;
   }
 }
+
+.ge-tour-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(12px + var(--ge-safe-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: min(720px, calc(100vw - 24px));
+  padding: 8px 12px;
+  color: var(--ge-ink);
+  background: var(--ge-paper);
+  border: 2px solid var(--ge-ink);
+  border-radius: 6px;
+  pointer-events: auto;
+}
+.ge-tour-caption {
+  font-weight: 700;
+  flex: 1 1 220px;
+}
+.ge-tour-progress {
+  color: var(--ge-ink-soft);
+}
+.ge-tour-controls,
+.ge-tour-end,
+.ge-tour-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ge-tour-bar [hidden] {
+  display: none;
+}
+.ge-tour-bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (max-width: 700px) {
+  .ge-tour-bar .ge-hq-btn {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+}

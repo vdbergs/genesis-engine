@@ -341,6 +341,11 @@ export class WorldStore {
     this.commit({ ...this.state, mechanics: [...this.state.mechanics, tag] });
   }
 
+  /** Forget everything the world learned (the tour's restart); the connection stays. */
+  reset(): void {
+    this.commit({ ...initialState(), connection: this.state.connection, source: this.state.source });
+  }
+
   setConnection(connection: ConnectionState, source: DataSource = this.state.source): void {
     this.commit({ ...this.state, connection, source });
   }

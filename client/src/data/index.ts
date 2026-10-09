@@ -11,6 +11,7 @@ import { FixtureStaffApi, ServerStaffApi, type StaffApi } from './staff-api';
 import { FixturePlayer, isFixtureName, type FixtureName } from './fixture';
 import { WorldStore } from './store';
 import type { SceneCommand } from '../town/commands';
+import { TourPlayer, parseSpeed } from '../tour/player';
 import { createTownSource, resolveSource, type TownFeed } from '../town/source';
 
 export * from './store';
@@ -49,6 +50,8 @@ export interface WorldData {
   onSceneCommands(listener: (commands: SceneCommand[]) => void): () => void;
   // GET /api/town-layout for the given sticky slots; rejects in fixture mode (the client lays the town out itself).
   townLayout(previous: ReadonlyMap<string, number>): Promise<TownLayout>;
+  /** The sign-off tour's player, present only with `?tour`; the page drives it from its frame loop. */
+  tour?: TourPlayer;
   stop(): void;
 }
 
@@ -80,7 +83,8 @@ export function resolveServer(param: string | null, pageOrigin: string | null = 
 
 /**
  * Start the data layer from the page's query string. `?fixture=quiet|busy|limit`
- * plays a fixture with no server; otherwise connect to `?server=` (default
+ * plays a fixture with no server; `?tour` (with `&speed=`) plays the sign-off tour the same
+ * way, with pause, step and restart; otherwise connect to `?server=` (default
  * http://127.0.0.1:8790) and fall back to the `busy` fixture if nothing answers.
  */
 export function startWorldData(search: string, api?: WorldApi): WorldData {
@@ -119,6 +123,26 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
   };
 
   if (isFixtureName(fixtureParam)) return playFixture(fixtureParam);
+
+  // `?tour` plays the sign-off tour on the fixture world; no server api, connection or town source is built.
+  if (params.has('tour')) {
+    const tour = new TourPlayer(store, parseSpeed(params.get('speed')));
+    return {
+      store,
+      tour,
+      sendCommand: () => Promise.reject(new Error('no commands during the tour')),
+      config: fixtureConfig,
+      references: fixtureReferences,
+      ceoChat: fixtureChat,
+      board: fixtureBoard,
+      staff: fixtureStaff,
+      reviews: fixtureReviews,
+      savings: () => Promise.reject(new Error('no savings data in fixture mode')),
+      onSceneCommands,
+      townLayout: () => Promise.reject(new Error('no town layout endpoint in fixture mode')),
+      stop: () => undefined,
+    };
+  }
 
   const pageOrigin =
     import.meta.env.DEV || typeof location === 'undefined' || !location.origin.startsWith('http')
