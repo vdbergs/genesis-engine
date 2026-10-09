@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { ENTITY_REGISTRY, ENTITY_TYPES, entityTypeOf, missingEntries, tagEntity, type EntityEntry } from './entities';
 import { seededTown } from './legend-fixture';
+import { NEEDS_YOU_REASONS } from './markers';
 
 /** Pieces that are scenery, not something the legend explains. */
 const isScenery = (obj: THREE.Object3D): boolean => {
@@ -65,5 +66,12 @@ describe('entity registry', () => {
     const root = tagEntity(new THREE.Group(), 'warehouse');
     root.add(new THREE.Mesh());
     expect(entityTypeOf(root.children[0])).toBe('warehouse');
+  });
+
+  it('has a legend entry for every needs-you reason code', () => {
+    for (const reason of NEEDS_YOU_REASONS) {
+      expect(ENTITY_TYPES).toContain(`marker.needs-you.${reason}`);
+      expect(ENTITY_REGISTRY[`marker.needs-you.${reason}`].name).toContain(reason);
+    }
   });
 });

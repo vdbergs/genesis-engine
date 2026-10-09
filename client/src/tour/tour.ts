@@ -367,7 +367,14 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   rescue: ['car'],
   // The cleaning crew is not a legend entry.
   cleaning: [],
-  'needs-you': ['marker.needs-you'],
+  'needs-you': [
+    'marker.needs-you',
+    'marker.needs-you.unknown',
+    'marker.needs-you.rounds-exhausted',
+    'marker.needs-you.approval',
+    'marker.needs-you.conflict',
+    'marker.needs-you.drift',
+  ],
   limits: ['marker.fuel-limit'],
   shipped: ['warehouse', 'crate', 'marker.warehouse-overflow'],
   flight: ['airstrip', 'plane', 'marker.plane-grounded', 'marker.countdown'],

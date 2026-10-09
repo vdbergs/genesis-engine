@@ -4,11 +4,27 @@
  * legend can find and highlight them and a test can tell a spawned piece nobody described.
  */
 import type * as THREE from 'three';
+import type { NeedsYouReason } from './markers';
 
 export interface EntityEntry {
   name: string;
   meaning: string;
 }
+
+/** The text label a needs-you marker shows, per reason code. */
+const NEEDS_YOU_REASON_ENTRIES: Record<`marker.needs-you.${NeedsYouReason}`, EntityEntry> = {
+  'marker.needs-you.unknown': { name: 'Needs you: unknown', meaning: 'The label when the reason was not recorded.' },
+  'marker.needs-you.rounds-exhausted': {
+    name: 'Needs you: rounds-exhausted',
+    meaning: 'The ticket used up its rounds without passing.',
+  },
+  'marker.needs-you.approval': { name: 'Needs you: approval', meaning: 'The ticket waits for your approval.' },
+  'marker.needs-you.conflict': {
+    name: 'Needs you: conflict',
+    meaning: 'The ticket conflicts with main and needs a decision.',
+  },
+  'marker.needs-you.drift': { name: 'Needs you: drift', meaning: 'Main moved under the ticket and it could not be redone.' },
+};
 
 export const ENTITY_REGISTRY = {
   hq: { name: 'HQ', meaning: 'The headquarters: the CEO, the fuel gauge, the status sign and the baler.' },
@@ -42,6 +58,7 @@ export const ENTITY_REGISTRY = {
     name: 'Grounded sign',
     meaning: 'The last flight was grounded; it stays until the next one.',
   },
+  ...NEEDS_YOU_REASON_ENTRIES,
 } as const satisfies Record<string, EntityEntry>;
 
 export type EntityType = keyof typeof ENTITY_REGISTRY;

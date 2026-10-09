@@ -18,6 +18,13 @@ export const MARKER_KINDS: Record<MarkerKind, { figure: string; label: string }>
   limit: { figure: 'barrier', label: 'Limit' },
 };
 
+/** Reason codes a needs-you marker can show; anything else (or none) reads as `unknown`. */
+export const NEEDS_YOU_REASONS = ['unknown', 'rounds-exhausted', 'approval', 'conflict', 'drift'] as const;
+export type NeedsYouReason = (typeof NEEDS_YOU_REASONS)[number];
+
+const reasonOf = (reason: string | undefined): NeedsYouReason =>
+  NEEDS_YOU_REASONS.find((r) => r === reason) ?? 'unknown';
+
 export const HQ_ANCHOR = 'hq';
 
 export interface Marker {
@@ -26,6 +33,8 @@ export interface Marker {
   anchor: string;
   /** Needs-you: how many tickets wait on the owner. */
   count?: number;
+  /** Needs-you: the reason code of the latest needs-you event still in the events. */
+  reason?: NeedsYouReason;
 }
 
 export interface MarkerInput {
@@ -48,6 +57,7 @@ export function activeMarkers({ events, factories, board, usage }: MarkerInput):
   const cleaning = new Set<string>(); // factory
   const limits = new Set<string>(); // factory
   const reviewed = new Set<string>(); // factory#issue whose review ended in the events
+  const needsYou = new Map<string, NeedsYouReason>(); // factory#issue -> latest reason
   const known = new Set(factories.map((f) => f.id));
   for (const e of events) {
     switch (e.kind) {
@@ -58,8 +68,15 @@ export function activeMarkers({ events, factories, board, usage }: MarkerInput):
       case 'escalation':
         rescues.add(issueKey(e.factory, e.issue));
         break;
-      case 'issue_finished':
       case 'needs_you':
+        needsYou.delete(issueKey(e.factory, e.issue)); // re-insert so the last entry is the newest event
+        needsYou.set(issueKey(e.factory, e.issue), reasonOf(e.reason));
+        rescues.delete(issueKey(e.factory, e.issue));
+        reviews.delete(issueKey(e.factory, e.issue));
+        reviewed.add(issueKey(e.factory, e.issue));
+        break;
+      case 'issue_finished':
+        needsYou.delete(issueKey(e.factory, e.issue));
         rescues.delete(issueKey(e.factory, e.issue));
         reviews.delete(issueKey(e.factory, e.issue));
         reviewed.add(issueKey(e.factory, e.issue));
@@ -99,7 +116,7 @@ export function activeMarkers({ events, factories, board, usage }: MarkerInput):
   const count = board
     ? (board.columns.find((c) => c.id === 'needs-you')?.items.length ?? 0)
     : factories.reduce((n, f) => n + (f.needsYou?.length ?? 0), 0);
-  if (count > 0) out.push({ kind: 'needs-you', anchor: HQ_ANCHOR, count });
+  if (count > 0) out.push({ kind: 'needs-you', anchor: HQ_ANCHOR, count, reason: [...needsYou.values()].pop() ?? 'unknown' });
   // Once the owner has acted (usage no longer awaits the CEO) the barrier comes down.
   for (const factory of limits) {
     if (known.has(factory) && (usage === null || usage.awaitingCEO)) out.push({ kind: 'limit', anchor: factory });

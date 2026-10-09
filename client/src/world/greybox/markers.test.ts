@@ -39,6 +39,13 @@ describe('greybox markers', () => {
     mesh.dispose();
   });
 
+  it('puts the reason code in the needs-you label', () => {
+    const mesh = new MarkersMesh();
+    mesh.update([{ kind: 'needs-you', anchor: 'hq', count: 2, reason: 'drift' }], anchors);
+    expect(mesh.group.getObjectByName('label.Needs you (2) · drift')).toBeDefined();
+    mesh.dispose();
+  });
+
   it('skips a marker whose anchor is not in the town', () => {
     const mesh = new MarkersMesh();
     mesh.update([{ kind: 'rescue', anchor: 'o/gone' }], anchors);

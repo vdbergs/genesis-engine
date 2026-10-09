@@ -91,7 +91,8 @@ export class MarkersMesh {
       const slot = perAnchor.get(marker.anchor) ?? 0;
       perAnchor.set(marker.anchor, slot + 1);
       const { label } = MARKER_KINDS[marker.kind];
-      const text = marker.count === undefined ? label : `${label} (${marker.count})`;
+      const counted = marker.count === undefined ? label : `${label} (${marker.count})`;
+      const text = marker.reason === undefined ? counted : `${counted} · ${marker.reason}`;
       let d = this.drawn.get(name);
       if (d && d.sprite.name !== `label.${text}`) {
         this.release(d);
@@ -101,7 +102,7 @@ export class MarkersMesh {
         const object = figure(marker.kind);
         object.name = `marker.${name}`;
         const sprite = labelSprite(text);
-        sprite.position.y = 7;
+        sprite.position.y = marker.reason === undefined ? 7 : 8.5; // clear of the flag
         object.add(sprite);
         this.group.add(object);
         d = { object, sprite };

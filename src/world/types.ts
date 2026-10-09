@@ -185,7 +185,7 @@ export type WorldEvent =
       text: string;
       timestamp: number;
     }
-  | { kind: 'needs_you'; factory: string; issue: number; timestamp: number }
+  | { kind: 'needs_you'; factory: string; issue: number; reason?: string; timestamp: number }
   | { kind: 'proxy_down'; message: string; timestamp: number }
   | {
       kind: 'flight';
