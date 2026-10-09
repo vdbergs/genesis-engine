@@ -31,6 +31,8 @@ export interface BoardCommandOptions {
   snapshotDir?: string;
   /** Whether the owner signed off the greybox (painterly tickets stay Parked until then); default no. */
   greyboxSignedOff?: () => boolean;
+  /** Merged parts of a visual set that wait for the rest of the set: part number to parent number. */
+  waitingParts?: () => Record<number, number>;
   out?: (text: string) => void;
   err?: (text: string) => void;
 }
@@ -92,12 +94,16 @@ export class BoardCommand {
       return 0;
     }
     const tickets = this.board.list('issue');
+    const waiting = this.options.waitingParts?.() ?? {};
     for (const column of COLUMNS) {
       if (only && column !== only) continue;
       const items = tickets.filter((t) => boardColumn(t) === column);
       if (items.length === 0 && !only) continue;
       this.out(`\n${column.toUpperCase()} (${items.length})\n`);
-      for (const t of items) this.out(`  #${t.number}  ${t.title}\n`);
+      for (const t of items) {
+        const parent = waiting[t.number];
+        this.out(`  #${t.number}  ${t.title}${parent === undefined ? '' : `  (done, waiting for the rest of #${parent})`}\n`);
+      }
     }
     return 0;
   }

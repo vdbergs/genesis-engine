@@ -156,7 +156,16 @@ class FakeWorkspace implements IssueWorkspace {
   /** Runs on each merge of the base (e.g. to make the verify fail afterwards). */
   onMerge?: (dir: string) => void;
 
-  async create(issueNumber: number): Promise<CreatedWorktree> {
+  /** Options each create() got, and the branches ensureBranch() was asked for. */
+  readonly createOptions: Array<{ resume?: boolean; startFrom?: string } | undefined> = [];
+  readonly ensured: string[] = [];
+
+  async ensureBranch(name: string): Promise<void> {
+    this.ensured.push(name);
+  }
+
+  async create(issueNumber: number, options?: { resume?: boolean; startFrom?: string }): Promise<CreatedWorktree> {
+    this.createOptions.push(options);
     const dir = path.join(this.root, `issue-${issueNumber}`);
     mkdirSync(dir);
     return { issueNumber, branch: branchForIssue(issueNumber), path: dir };
@@ -635,6 +644,90 @@ describe('runIssue', () => {
     expect(systemPrompt(workerRequests(fixture.provider)[0])).toContain('Approved plan');
     expect(systemPrompt(workerRequests(fixture.provider)[0])).toContain('PLAN: change src/a.ts');
     expect(recorded).toContainEqual(expect.objectContaining({ kind: 'review_verdict', role: 'plan_reviewer', pass: true }));
+  });
+
+  describe('visual set', () => {
+    // Fixture ticket (#1) is a part of parent #2; #3 is its other part.
+    async function setupSet(visual: boolean, otherPartMerged: boolean) {
+      const fixture = setupFixture();
+      await fixture.github.createIssue({ title: 'Parent', body: '', labels: ['genesis:parked', 'needs-you'] });
+      await fixture.github.createIssue({ title: 'Other part', body: '' });
+      await fixture.github.closeIssue(3);
+      const splits = new SplitStore(mkdtempSync(path.join(tmpdir(), 'genesis-runner-sets-')));
+      splits.record(2, [1, 3]);
+      if (visual) splits.markSet(2);
+      if (visual && otherPartMerged) splits.markMerged(2, 3);
+      fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+      return { fixture, splits };
+    }
+
+    it('merges the first part into the set branch, not main', async () => {
+      const { fixture, splits } = await setupSet(true, false);
+
+      const result = await fixture.run({ splits });
+
+      expect(result.outcome).toBe('merged');
+      expect(fixture.github.getPullRequest(result.prNumber!)).toMatchObject({ base: 'genesis/set-2', merged: true });
+      expect(fixture.github.getIssue(2).state).toBe('open');
+      expect(splits.waitingParts()).toEqual({ 1: 2 });
+    });
+
+    it('starts a part from the set branch', async () => {
+      const { fixture, splits } = await setupSet(true, true);
+
+      await fixture.run({ splits });
+
+      expect(fixture.workspace.ensured).toEqual(['genesis/set-2']);
+      expect(fixture.workspace.createOptions[0]).toEqual({ resume: true, startFrom: 'genesis/set-2' });
+    });
+
+    it('merges the whole set into main when the last part merges', async () => {
+      const { fixture, splits } = await setupSet(true, true);
+
+      const result = await fixture.run({ splits });
+
+      expect(result.outcome).toBe('merged');
+      const setPr = fixture.github.getPullRequest(result.prNumber! + 1);
+      expect(setPr).toMatchObject({ head: 'genesis/set-2', base: 'main', merged: true });
+      expect(fixture.github.getIssue(2).state).toBe('closed');
+      expect(splits.isSet(2)).toBe(false);
+    });
+
+    it('leaves the parent open and asks the owner when the set cannot be merged', async () => {
+      const { fixture, splits } = await setupSet(true, true);
+      const merge = fixture.github.mergePullRequest.bind(fixture.github);
+      let merges = 0;
+      fixture.github.mergePullRequest = async (n, options) => {
+        if (++merges > 1) throw new Error('conflict with main');
+        return merge(n, options);
+      };
+
+      const result = await fixture.run({ splits });
+
+      expect(result.outcome).toBe('merged');
+      expect(fixture.github.getIssue(2).state).toBe('open');
+      expect(fixture.github.getIssue(2).labels).toContain('needs-you');
+      expect(splits.isSet(2)).toBe(true);
+    });
+
+    it('does not treat a part as last while another is unmerged', () => {
+      const splits = new SplitStore(mkdtempSync(path.join(tmpdir(), 'genesis-runner-sets-')));
+      splits.record(2, [1, 3]);
+      splits.markSet(2);
+      expect(splits.isLastPart(2, 1)).toBe(false);
+      splits.markMerged(2, 3);
+      expect(splits.isLastPart(2, 1)).toBe(true);
+    });
+
+    it('still merges each part of a non-visual split into main', async () => {
+      const { fixture, splits } = await setupSet(false, false);
+
+      const result = await fixture.run({ splits });
+
+      expect(fixture.github.getPullRequest(result.prNumber!)).toMatchObject({ base: 'main', merged: true });
+      expect(fixture.workspace.ensured).toEqual([]);
+      expect(fixture.workspace.createOptions[0]).toEqual({ resume: true });
+    });
   });
 
   describe('split parent', () => {

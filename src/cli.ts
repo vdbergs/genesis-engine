@@ -58,6 +58,7 @@ import { FileNotifier } from './notify/file.js';
 import { chooseArtist, RoutingProvider } from './run/realRunner.js';
 import { createClaudeBackends } from './providers/registry.js';
 import type { ModelProvider } from './providers/types.js';
+import { SplitStore } from './runner/splits.js';
 
 /** A provider built on its first call (a failure to build surfaces on that call, not at startup). */
 function lazyProvider(build: () => ModelProvider): ModelProvider {
@@ -691,6 +692,7 @@ async function main(): Promise<void> {
       board,
       snapshotDir: join(stateDir, 'snapshots'),
       greyboxSignedOff: () => greybox.signedOff(),
+      waitingParts: () => new SplitStore(stateDir).waitingParts(),
       flight: flight
         ? {
             repoRoot: process.cwd(),

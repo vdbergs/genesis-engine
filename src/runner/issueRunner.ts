@@ -74,7 +74,9 @@ import { ROUND_FAILURE_REASONS, type Event, type RoundFailureReason } from '../e
  */
 export interface IssueWorkspace {
   /** `resume` continues in a worktree an earlier process left for the issue. */
-  create(issueNumber: number, options?: { resume?: boolean }): Promise<CreatedWorktree>;
+  create(issueNumber: number, options?: { resume?: boolean; startFrom?: string }): Promise<CreatedWorktree>;
+  /** Create a branch at the default branch unless it exists (the set branch of a visual split). */
+  ensureBranch?(name: string): Promise<unknown>;
   commitAll(issueNumber: number, message: string): Promise<{ committed: boolean; commit: string | null }>;
   push(issueNumber: number): Promise<unknown>;
   diff(issueNumber: number): Promise<string>;
@@ -370,11 +372,17 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   }
   const escalationHistory: EscalationHistory = { attempts: [] };
 
+  const setParent = params.splits?.parentOf(issue.number);
+  const setBranch = params.splits && setParent !== undefined && params.splits.isSet(setParent) ? params.splits.setBranch(setParent) : undefined;
+  const targetBase = setBranch ?? baseBranch;
+
   let worktree: CreatedWorktree;
   try {
     // The run loop runs an issue once at a time, so a worktree that already exists
     // was left by an earlier Genesis process: continue in it.
-    worktree = await worktreeManager.create(issue.number, { resume: true });
+    // A part of a visual set builds on the set branch, which holds the parts merged before it.
+    if (setBranch) await worktreeManager.ensureBranch?.(setBranch);
+    worktree = await worktreeManager.create(issue.number, { resume: true, ...(setBranch ? { startFrom: setBranch } : {}) });
   } catch (error) {
     return { outcome: 'error', message: `Issue #${issue.number} worktree setup failed: ${errorText(error)}` };
   }
@@ -594,6 +602,37 @@ ${tail(output, 1500)}`);
     await github.comment(issue.number, body).catch((error: unknown) => {
       console.warn(`Issue #${issue.number}: could not comment on the ticket: ${errorText(error)}`);
     });
+  };
+
+  /**
+   * The last part of a visual set merged: the whole set goes to main in one PR. A failure
+   * leaves the set branch and the parent open and tells the owner (needs-you on the parent).
+   */
+  const shipSet = async (parent: number, branch: string): Promise<boolean> => {
+    try {
+      const open = (await github.listOpenPullRequests()).find((pr) => pr.head === branch);
+      const pr =
+        open ??
+        (await github.openPullRequest({
+          title: `Set of #${parent}: all parts together`,
+          body: `The parts of #${parent} together.\n\nAutomated by Genesis Engine`,
+          head: branch,
+          base: baseBranch,
+        }));
+      const setChecks = await waitForChecks(github, pr.number, { pollMs: checkPollMs, timeoutMs: checkTimeoutMs, shouldStop });
+      if (setChecks !== 'success') throw new Error(`the set PR #${pr.number} checks ended as ${setChecks}`);
+      await github.mergePullRequest(pr.number, { mergeMethod });
+      params.splits?.removeSet(parent);
+      await github.comment(parent, `All parts of the set are merged into ${baseBranch} together (PR #${pr.number}).`).catch(() => undefined);
+      return true;
+    } catch (error) {
+      console.warn(`Issue #${issue.number}: could not merge the set ${branch} into ${baseBranch}: ${errorText(error)}`);
+      await github.addLabels(parent, ['needs-you']).catch(() => undefined);
+      await github
+        .comment(parent, `Every part is merged into ${branch}, but the set could not be merged into ${baseBranch}: ${errorText(error)}. Merge ${branch} into ${baseBranch} by hand.`)
+        .catch(() => undefined);
+      return false;
+    }
   };
 
   /** Post a rejection comment on the PR if it exists. */
@@ -904,7 +943,7 @@ ${tail(output, 1500)}`);
           title: buildPRTitle(issue.title, issue.number, round),
           body: `Fixes #${issue.number}\n\nAutomated by Genesis Engine`,
           head: worktree.branch,
-          base: baseBranch,
+          base: targetBase,
         });
         prNumber = pr.number;
         recordProgress('pr_opened', { pr: prNumber });
@@ -1132,7 +1171,15 @@ ${tail(output, 1500)}`);
       recordProgress('merged', { pr: prNumber });
       const splitParent = params.splits?.parentOf(issue.number);
       if (params.splits && splitParent !== undefined) {
-        await closeFinishedParents(github, params.splits, [splitParent]).catch(() => undefined);
+        // A visual set closes its parent only once the whole set is in main.
+        let closeParent = !setBranch;
+        if (setBranch) {
+          params.splits.markMerged(splitParent, issue.number);
+          if (params.splits.isLastPart(splitParent, issue.number)) {
+            closeParent = await shipSet(splitParent, setBranch);
+          }
+        }
+        if (closeParent) await closeFinishedParents(github, params.splits, [splitParent]).catch(() => undefined);
       }
       if (approvedFollowups.length > 0) {
         await comment(['Follow-ups from review', '', ...approvedFollowups.map((f) => `- ${f}`)].join('\n'));
@@ -1265,6 +1312,8 @@ async function splitTicket(github: GitHubClient, issue: GitHubIssue, children: S
     filed.push(created.number);
   }
   splits?.record(issue.number, filed);
+  // Parts of owner-visible work go live together, never one by one.
+  if (labels.some((l) => l === 'owner-signoff' || l === 'visual-client')) splits?.markSet(issue.number);
   await clearStateLabels(github, issue.number);
   await github.addLabels(issue.number, ['genesis:parked', 'needs-you']);
   await github.comment(

@@ -152,6 +152,22 @@ describe('LocalBoard tickets', () => {
 });
 
 describe('LocalBoard pull requests', () => {
+  it('merges a PR based on a set branch into that branch, leaving main and the checkout alone', async () => {
+    const { repo, board } = setup();
+    git(['branch', 'genesis/set-9', 'main'], repo);
+    branch(repo, 'genesis/issue-1', 'b.txt', 'bee\n');
+    const mainBefore = git(['rev-parse', 'main'], repo).trim();
+
+    const pr = await board.openPullRequest({ title: 'Part one', head: 'genesis/issue-1', base: 'genesis/set-9' });
+    expect((await board.getPullRequestChecks(pr.number)).state).toBe('success');
+    await board.mergePullRequest(pr.number);
+
+    expect(git(['rev-parse', 'main'], repo).trim()).toBe(mainBefore);
+    expect(git(['show', 'genesis/set-9:b.txt'], repo)).toBe('bee\n');
+    expect(git(['log', '-1', '--format=%s', 'genesis/set-9'], repo).trim()).toBe(`Part one (#${pr.number})`);
+    expect(board.get(pr.number)).toMatchObject({ state: 'closed', merged: true });
+  });
+
   it('opens a PR for a local branch, passes checks when it merges cleanly, and squash-merges into main', async () => {
     const { repo, board } = setup();
     const issue = board.addTicket({ title: 'Add b' });

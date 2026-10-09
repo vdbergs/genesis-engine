@@ -52,6 +52,76 @@ export class SplitStore {
     return found ? Number(found[0]) : undefined;
   }
 
+  /** Branch a visual set collects its merged parts on, until the last part ships the set. */
+  setBranch(parent: number): string {
+    return `genesis/set-${parent}`;
+  }
+
+  /** Parents that form a visual set, with the parts already merged into the set branch. */
+  sets(): Record<number, number[]> {
+    try {
+      const parsed = JSON.parse(readFileSync(this.setsPath, 'utf8')) as Record<string, unknown> | null;
+      const result: Record<number, number[]> = {};
+      for (const [parent, merged] of Object.entries(parsed ?? {})) {
+        if (Array.isArray(merged)) result[Number(parent)] = merged.filter((p): p is number => typeof p === 'number');
+      }
+      return result;
+    } catch {
+      return {};
+    }
+  }
+
+  /** The parent's parts form a visual set: they go live together. */
+  markSet(parent: number): void {
+    const sets = this.sets();
+    if (!sets[parent]) this.writeSets({ ...sets, [parent]: [] });
+  }
+
+  isSet(parent: number): boolean {
+    return this.sets()[parent] !== undefined;
+  }
+
+  /** A part's PR merged into the set branch. */
+  markMerged(parent: number, part: number): void {
+    const sets = this.sets();
+    const merged = sets[parent] ?? [];
+    if (!merged.includes(part)) this.writeSets({ ...sets, [parent]: [...merged, part] });
+  }
+
+  /** Every other part is already merged into the set branch (failed, cooling or closed-unmerged parts do not count). */
+  isLastPart(parent: number, part: number): boolean {
+    const merged = this.sets()[parent] ?? [];
+    const parts = this.partsOf(parent) ?? [];
+    return parts.length > 0 && parts.every((p) => p === part || merged.includes(p));
+  }
+
+  /** The set shipped to main: forget it. */
+  removeSet(parent: number): void {
+    const sets = this.sets();
+    delete sets[parent];
+    this.writeSets(sets);
+  }
+
+  /** Merged parts whose set has not reached main yet: part number to its parent. */
+  waitingParts(): Record<number, number> {
+    const result: Record<number, number> = {};
+    for (const [parent, merged] of Object.entries(this.sets())) {
+      for (const part of merged) result[part] = Number(parent);
+    }
+    return result;
+  }
+
+  private get setsPath(): string {
+    return join(this.stateDir, 'sets.json');
+  }
+
+  private writeSets(sets: Record<number, number[]>): void {
+    mkdirSync(this.stateDir, { recursive: true });
+    const tmp = `${this.setsPath}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(sets, null, 2));
+    renameSync(tmp, this.setsPath);
+  }
+
   private write(all: Record<number, number[]>): void {
     mkdirSync(this.stateDir, { recursive: true });
     const tmp = `${this.filePath}.${process.pid}.tmp`;

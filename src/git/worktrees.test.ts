@@ -363,6 +363,25 @@ describe('injectable git runner (offline, no shell strings)', () => {
     ]);
   });
 
+  it('starts a new branch from startFrom (a visual set branch) in local mode', async () => {
+    const fake = new FakeGitRunner([
+      createGitResult(), // rev-parse default branch
+      createGitResult({ exitCode: 1 }), // local branch ref missing
+      createGitResult(), // worktree add
+    ]);
+    const manager = new WorktreeManager({
+      repoRoot: path.join(tmpdir(), 'genesis-fake-repo'),
+      worktreesDir: mkdtempSync(path.join(tmpdir(), 'genesis-fake-wt-')),
+      runner: fake.runner,
+      local: true,
+    });
+
+    const created = await manager.create(7, { startFrom: 'genesis/set-3' });
+
+    const add = fake.calls.find((call) => call.args[0] === 'worktree' && call.args[1] === 'add');
+    expect(add?.args).toEqual(['worktree', 'add', created.path, '-b', 'genesis/issue-7', 'genesis/set-3']);
+  });
+
   it('enforces the dirty-worktree refusal without touching git removal', async () => {
     const worktreesDir = mkdtempSync(path.join(tmpdir(), 'genesis-fake-wt-'));
     const target = path.join(worktreesDir, 'issue-6');

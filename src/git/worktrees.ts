@@ -353,8 +353,11 @@ export class WorktreeManager {
    * `resume` is set: then it is returned as is, uncommitted work included.
    * The issue runner resumes, because a worktree left by a previous Genesis
    * process (stopped or restarted mid-run) is the work to continue.
+   *
+   * `startFrom` starts a new branch from that branch instead (a part of a visual
+   * set builds on the set branch); an existing branch is reused as is.
    */
-  async create(issueNumber: number, options: { resume?: boolean } = {}): Promise<CreatedWorktree> {
+  async create(issueNumber: number, options: { resume?: boolean; startFrom?: string } = {}): Promise<CreatedWorktree> {
     assertValidIssueNumber(issueNumber);
     const branch = branchForIssue(issueNumber);
     const target = this.worktreePath(issueNumber);
@@ -389,7 +392,7 @@ export class WorktreeManager {
       if (await this.refExists(`refs/heads/${branch}`)) {
         await this.exec(['worktree', 'add', target, branch], this.repoRoot);
       } else {
-        await this.exec(['worktree', 'add', target, '-b', branch, this.defaultBranch], this.repoRoot);
+        await this.exec(['worktree', 'add', target, '-b', branch, options.startFrom ?? this.defaultBranch], this.repoRoot);
       }
       return { issueNumber, branch, path: target };
     }
@@ -424,9 +427,16 @@ export class WorktreeManager {
     } else if (await this.refExists(`refs/remotes/${remoteBranch}`)) {
       await this.exec(['worktree', 'add', target, '-b', branch, remoteBranch], this.repoRoot);
     } else {
-      await this.exec(['worktree', 'add', target, '-b', branch, startPoint], this.repoRoot);
+      await this.exec(['worktree', 'add', target, '-b', branch, options.startFrom ?? startPoint], this.repoRoot);
     }
     return { issueNumber, branch, path: target };
+  }
+
+  /** Create branch `name` at `from` (the default branch) unless it exists; true when created. */
+  async ensureBranch(name: string, from: string = this.defaultBranch): Promise<boolean> {
+    if (await this.refExists(`refs/heads/${name}`)) return false;
+    await this.exec(['branch', name, from], this.repoRoot);
+    return true;
   }
 
   /** List every registered worktree, with issue numbers parsed where possible. */

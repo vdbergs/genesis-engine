@@ -781,7 +781,7 @@ export class LocalBoard implements GitHubClient {
   async getPullRequestChecks(number: number): Promise<PullRequestChecksStatus> {
     const pull = this.requirePull(number);
     try {
-      this.git(['merge-tree', '--write-tree', this.baseBranch, pull.head!], this.repoRoot);
+      this.git(['merge-tree', '--write-tree', pull.base ?? this.baseBranch, pull.head!], this.repoRoot);
       return { state: 'success', total: 1, succeeded: 1, failed: 0, pending: 0 };
     } catch {
       return { state: 'pending', total: 1, succeeded: 0, failed: 0, pending: 1, conflicted: true };
@@ -798,6 +798,21 @@ export class LocalBoard implements GitHubClient {
   private mergeNow(number: number): void {
     const pull = this.requirePull(number);
     if (pull.state !== 'open') throw new GitHubValidationError(`#${number} is not open.`);
+    const base = pull.base ?? this.baseBranch;
+    if (base !== this.baseBranch) {
+      // A part of a visual set: squash onto the set branch ref, leaving the main checkout alone.
+      try {
+        const tree = this.git(['merge-tree', '--write-tree', base, pull.head!], this.repoRoot).trim().split(/\r?\n/)[0];
+        const old = this.git(['rev-parse', '--verify', `refs/heads/${base}`], this.repoRoot).trim();
+        const commit = this.git(['commit-tree', tree, '-p', old, '-m', `${pull.title} (#${number})`], this.repoRoot).trim();
+        this.git(['update-ref', `refs/heads/${base}`, commit, old], this.repoRoot);
+      } catch (error) {
+        throw new GitHubValidationError(`Merging #${number} (${pull.head}) into ${base} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      const at = this.now();
+      this.db.prepare("UPDATE items SET state = 'closed', merged = 1, merged_at = ?, updated_at = ? WHERE number = ?").run(at, at, number);
+      return;
+    }
     const branch = this.git(['branch', '--show-current'], this.repoRoot).trim();
     if (branch !== this.baseBranch) {
       throw new GitHubValidationError(`The main checkout is on "${branch}", not ${this.baseBranch}; not merging #${number}.`);

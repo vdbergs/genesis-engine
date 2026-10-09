@@ -108,6 +108,16 @@ describe('genesis board', () => {
     expect(out.join('')).toContain(`#${t.number}  Archived work`);
   });
 
+  it('shows a merged part of a visual set as waiting for the rest of the set', async () => {
+    const { board, out } = setup();
+    const part = board.addTicket({ title: 'Layout data', labels: ['genesis:merged'], state: 'closed' });
+    const command = new BoardCommand({ board, waitingParts: () => ({ [part.number]: 9 }), out: (t) => out.push(t), err: (t) => out.push(t) });
+
+    expect(await command.execute(['list'])).toBe(0);
+
+    expect(out.join('')).toContain(`#${part.number}  Layout data  (done, waiting for the rest of #9)`);
+  });
+
   it('imports GitHub issues keeping their numbers and labels, and continues numbering after --reserve', async () => {
     const { dir, board, command } = setup();
     const file = path.join(dir, 'issues.json');
