@@ -134,6 +134,8 @@ export interface HeadroomDownEvent {
 /** One watchdog restart of the Headroom service, and whether the proxy came back. */
 export interface HeadroomRestartEvent {
   kind: 'headroom_restart';
+  /** Marks the entry in the outage log as an automatic restart by the watchdog. */
+  reason: 'watchdog-restart';
   factory: string;
   attempt: number;
   outcome: 'restarted' | 'failed' | 'timeout';

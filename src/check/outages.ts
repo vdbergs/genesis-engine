@@ -11,16 +11,22 @@ import type { CheckResult } from './index.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WINDOW_DAYS = 7;
+/** More than this many watchdog restarts within 24 hours flags the line. */
+const MAX_RESTARTS_PER_DAY = 3;
 
 type OutageEvent = HeadroomOutageStartEvent | HeadroomOutageEndEvent;
 
-/** The outage start and end events of the last 7 days, oldest first. */
-export function readOutageEvents(eventsDir: string, nowMs: number): OutageEvent[] {
+/** Events of the last 7 days from the daily logs whose parsed line passes `accept`, oldest first. */
+function readWindowEvents<T extends { timestamp: number }>(
+  eventsDir: string,
+  nowMs: number,
+  accept: (event: { kind?: string; durationMs?: unknown }) => boolean,
+): T[] {
   const days = new Set<string>();
   for (let i = 0; i <= WINDOW_DAYS; i++) {
     days.add(new Date(nowMs - i * DAY_MS).toISOString().split('T')[0]);
   }
-  const found: OutageEvent[] = [];
+  const found: T[] = [];
   for (const day of days) {
     const file = join(eventsDir, `events.${day}.jsonl`);
     if (!existsSync(file)) {
@@ -29,13 +35,8 @@ export function readOutageEvents(eventsDir: string, nowMs: number): OutageEvent[
     for (const line of readFileSync(file, 'utf-8').split('\n')) {
       try {
         const event = JSON.parse(line) as { kind?: string; timestamp?: unknown; durationMs?: unknown };
-        if (
-          (event.kind === 'headroom_outage_start' || event.kind === 'headroom_outage_end') &&
-          typeof event.timestamp === 'number' &&
-          event.timestamp >= nowMs - WINDOW_DAYS * DAY_MS &&
-          (event.kind === 'headroom_outage_start' || typeof event.durationMs === 'number')
-        ) {
-          found.push(event as OutageEvent);
+        if (typeof event.timestamp === 'number' && event.timestamp >= nowMs - WINDOW_DAYS * DAY_MS && accept(event)) {
+          found.push(event as unknown as T);
         }
       } catch {
         // A blank or malformed line is skipped.
@@ -43,6 +44,33 @@ export function readOutageEvents(eventsDir: string, nowMs: number): OutageEvent[
     }
   }
   return found.sort((a, b) => a.timestamp - b.timestamp);
+}
+
+/** The outage start and end events of the last 7 days, oldest first. */
+export function readOutageEvents(eventsDir: string, nowMs: number): OutageEvent[] {
+  return readWindowEvents<OutageEvent>(
+    eventsDir,
+    nowMs,
+    (event) =>
+      (event.kind === 'headroom_outage_start' || event.kind === 'headroom_outage_end') &&
+      (event.kind === 'headroom_outage_start' || typeof event.durationMs === 'number'),
+  );
+}
+
+/** Timestamps of the watchdog restarts of the last 7 days, oldest first. */
+export function readWatchdogRestarts(eventsDir: string, nowMs: number): number[] {
+  return readWindowEvents<{ timestamp: number }>(eventsDir, nowMs, (event) => event.kind === 'headroom_restart').map(
+    (event) => event.timestamp,
+  );
+}
+
+/** Restart total over the window, the count in the 24 hours before now, and whether that is flapping. */
+export function summarizeRestarts(
+  timestamps: number[],
+  nowMs: number,
+): { total: number; last24h: number; flagged: boolean } {
+  const last24h = timestamps.filter((t) => t >= nowMs - DAY_MS).length;
+  return { total: timestamps.length, last24h, flagged: last24h > MAX_RESTARTS_PER_DAY };
 }
 
 /**
@@ -92,12 +120,19 @@ function formatDuration(ms: number): string {
 /** The check line; information only, it never fails the check. */
 export function checkOutages(eventsDir: string, nowMs: number = Date.now()): CheckResult {
   const { count, downMs, ongoingMs } = summarizeOutages(readOutageEvents(eventsDir, nowMs), nowMs);
-  if (count === 0) {
-    return { ok: true, message: `no headroom outages in ${WINDOW_DAYS} days` };
+  const restarts = summarizeRestarts(readWatchdogRestarts(eventsDir, nowMs), nowMs);
+  let message =
+    count === 0
+      ? `no headroom outages in ${WINDOW_DAYS} days`
+      : `${count} ${count === 1 ? 'outage' : 'outages'}, ${formatDuration(downMs)} down in ${WINDOW_DAYS} days`;
+  if (ongoingMs !== undefined) {
+    message += ` | ongoing: ${formatDuration(ongoingMs)} so far (or loop restarted)`;
   }
-  const base = `${count} ${count === 1 ? 'outage' : 'outages'}, ${formatDuration(downMs)} down in ${WINDOW_DAYS} days`;
-  if (ongoingMs === undefined) {
-    return { ok: true, message: base };
+  if (restarts.total > 0) {
+    message += ` | ${restarts.total} watchdog ${restarts.total === 1 ? 'restart' : 'restarts'} in ${WINDOW_DAYS} days`;
   }
-  return { ok: true, message: `${base} | ongoing: ${formatDuration(ongoingMs)} so far (or loop restarted)` };
+  if (restarts.flagged) {
+    message += ` | ⚠ flapping: ${restarts.last24h} restarts in 24h`;
+  }
+  return { ok: true, message };
 }

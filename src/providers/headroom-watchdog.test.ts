@@ -74,10 +74,15 @@ describe('headroom watchdog', () => {
   it('writes a headroom_restart event per attempt with timestamp and outcome', async () => {
     const failed = await run([false], {}, true, 5);
     expect(failed.events).toHaveLength(failed.restartArgs.length);
-    expect(failed.events[0]).toMatchObject({ kind: 'headroom_restart', factory: 'o/r', attempt: 1, outcome: 'failed' });
+    expect(failed.events[0]).toMatchObject({ kind: 'headroom_restart',
+      reason: 'watchdog-restart',
+      factory: 'o/r',
+      attempt: 1,
+      outcome: 'failed',
+    });
     const ok = await run([false, false, false, true, true], {}, false, 5);
     expect(ok.events).toHaveLength(1);
-    expect(ok.events[0]).toMatchObject({ kind: 'headroom_restart', outcome: 'restarted' });
+    expect(ok.events[0]).toMatchObject({ kind: 'headroom_restart', reason: 'watchdog-restart', outcome: 'restarted' });
     expect(typeof (ok.events[0] as { timestamp: number }).timestamp).toBe('number');
   });
 });

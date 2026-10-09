@@ -93,7 +93,14 @@ export async function runHeadroomWatchdog(deps: HeadroomWatchdogDeps, opts: Head
 
     attempt += 1;
     const outcome = await tryRestart();
-    deps.recordEvent({ kind: 'headroom_restart', factory: opts.factory, attempt, outcome, timestamp: deps.now() });
+    deps.recordEvent({
+      kind: 'headroom_restart',
+      reason: 'watchdog-restart',
+      factory: opts.factory,
+      attempt,
+      outcome,
+      timestamp: deps.now(),
+    });
     if (outcome === 'restarted') {
       failures = 0;
       failedRestarts = 0;

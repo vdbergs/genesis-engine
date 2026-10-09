@@ -23,7 +23,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-type Seed = { kind: 'headroom_outage_start' | 'headroom_outage_end'; timestamp: number; durationMs?: number };
+type Seed = { kind: 'headroom_outage_start' | 'headroom_outage_end' | 'headroom_restart'; timestamp: number; durationMs?: number };
 
 function seed(events: Seed[]): void {
   const byDay = new Map<string, string[]>();
@@ -37,6 +37,7 @@ function seed(events: Seed[]): void {
 }
 
 const start = (ageMs: number): Seed => ({ kind: 'headroom_outage_start', timestamp: NOW - ageMs });
+const restart = (ageMs: number): Seed => ({ kind: 'headroom_restart', timestamp: NOW - ageMs });
 const end = (ageMs: number, durationMs: number): Seed => ({ kind: 'headroom_outage_end', timestamp: NOW - ageMs, durationMs });
 
 describe('checkOutages', () => {
@@ -74,5 +75,34 @@ describe('checkOutages', () => {
     const { message } = checkOutages(dir, NOW);
     expect(message).toContain('2 outages, 5m down');
     expect(message).toContain('ongoing: 5m so far');
+  });
+
+  it('counts the watchdog restarts of the last 7 days and leaves out older ones', () => {
+    seed([restart(DAY_MS), restart(3 * DAY_MS), restart(6 * DAY_MS), restart(8 * DAY_MS)]);
+    expect(checkOutages(dir, NOW)).toEqual({
+      ok: true,
+      message: 'no headroom outages in 7 days | 3 watchdog restarts in 7 days',
+    });
+  });
+
+  it('adds the restart count after the outage totals', () => {
+    seed([start(2 * DAY_MS), end(2 * DAY_MS - 5 * MIN_MS, 5 * MIN_MS), restart(2 * DAY_MS)]);
+    expect(checkOutages(dir, NOW).message).toBe('1 outage, 5m down in 7 days | 1 watchdog restart in 7 days');
+  });
+
+  it('flags the line for 4 restarts within 24 hours', () => {
+    seed([restart(60 * MIN_MS), restart(180 * MIN_MS), restart(360 * MIN_MS), restart(600 * MIN_MS)]);
+    expect(checkOutages(dir, NOW).message).toBe(
+      'no headroom outages in 7 days | 4 watchdog restarts in 7 days | ⚠ flapping: 4 restarts in 24h',
+    );
+  });
+
+  it('does not flag 3 restarts in 24 hours or 4 restarts spread over 3 days', () => {
+    seed([restart(60 * MIN_MS), restart(180 * MIN_MS), restart(360 * MIN_MS)]);
+    expect(checkOutages(dir, NOW).message).not.toContain('flapping');
+    rmSync(dir, { recursive: true, force: true });
+    dir = mkdtempSync(join(tmpdir(), 'outages-test-'));
+    seed([restart(60 * MIN_MS), restart(DAY_MS + 60 * MIN_MS), restart(2 * DAY_MS), restart(2.5 * DAY_MS)]);
+    expect(checkOutages(dir, NOW).message).not.toContain('flapping');
   });
 });
