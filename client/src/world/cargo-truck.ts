@@ -8,10 +8,12 @@
 import { routePoints, type RoadGraph } from './commuters';
 import { crateCount } from './flights';
 import { CAR_SPEED, WAREHOUSE_NODE } from './trips';
+import type { Traffic } from './traffic';
 import { makeRoute, pointAt, VisitTimeline } from './visits';
 
 /** The apron's yard on the road graph. */
 export const APRON_NODE = 'yard:apron';
+const TRUCK_ID = 'cargo-truck';
 
 export interface CargoTruckState {
   x: number;
@@ -30,6 +32,9 @@ export class CargoTruck {
   /** Crates per queued run. */
   private queue: number[] = [];
   private current: { crates: number; legs: Leg[]; leg: number } | null = null;
+
+  /** The stop signs the truck obeys; without it the truck drives freely. */
+  traffic: Traffic | null = null;
 
   constructor(public graph: RoadGraph) {}
 
@@ -56,9 +61,19 @@ export class CargoTruck {
       }
       const run = this.current;
       const leg = run.legs[run.leg]!;
+      const before = leg.timeline.s;
       leg.timeline.step(dt, true);
+      if (this.traffic) {
+        const free = leg.timeline.s - before;
+        const allowed = this.traffic.advance(TRUCK_ID, leg.points, before, free, dt);
+        if (allowed < free) {
+          leg.timeline.s = before + allowed;
+          leg.timeline.phase = 'arriving';
+        }
+      }
       dt = 0;
       if (leg.timeline.phase !== 'working') return;
+      this.traffic?.release(TRUCK_ID);
       if (run.leg === 0) {
         run.leg = 1;
         continue;

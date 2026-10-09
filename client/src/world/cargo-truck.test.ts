@@ -3,7 +3,8 @@ import { APRON_NODE, CargoTruck } from './cargo-truck';
 import { roadGraph } from './commuters';
 import { placeFactories } from './layout';
 import { planTown } from './town';
-import { WAREHOUSE_NODE } from './trips';
+import { STOP_HOLD_MS, Traffic } from './traffic';
+import { CAR_SPEED, WAREHOUSE_NODE } from './trips';
 
 const plan = planTown(placeFactories(['o/f0', 'o/f1', 'o/f2']));
 const graph = roadGraph(plan);
@@ -80,5 +81,23 @@ describe('the cargo truck', () => {
     truck.ship(2);
     truck.step(100);
     expect(truck.state()).toBeNull();
+  });
+
+  it('pauses at the stop line of the cargo crossing', () => {
+    const crossing = plan.crossings.find((c) => c.streets.includes('cargo'))!;
+    const truck = new CargoTruck(graph);
+    truck.traffic = new Traffic(plan.crossings, CAR_SPEED);
+    truck.ship(1);
+    const stops = crossing.stops.map((s) => s.at);
+    let still = 0;
+    let last: { x: number; z: number } | null = null;
+    for (let i = 0; i < 4000; i++) {
+      truck.step(50);
+      const s = truck.state();
+      if (!s) break;
+      if (last && last.x === s.x && last.z === s.z && stops.some((p) => Math.hypot(p.x - s.x, p.z - s.z) < 0.1)) still++;
+      last = s;
+    }
+    expect(still * 50).toBeGreaterThanOrEqual(STOP_HOLD_MS - 100);
   });
 });

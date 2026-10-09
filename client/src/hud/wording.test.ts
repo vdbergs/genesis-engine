@@ -32,6 +32,11 @@ describe('owner-facing wording', () => {
     expect(formatEventText(finished)).toBe('Back from lunch: restarting on the new build');
   });
 
+  it('says a ticket was stopped at the drain limit and its work is saved', () => {
+    const stopped = { kind: 'drain_stopped', factory: 'f', ticket: 7, minutes: 45, timestamp: 3 } as WorldEvent;
+    expect(formatEventText(stopped)).toBe('Lunch break: stopped #7 after 45 minutes, its work is saved');
+  });
+
   it('has no drain in the text literals of src/ or client/src/', () => {
     const offenders = [...sources('src'), ...sources('client/src')].flatMap((file) =>
       literals(file)

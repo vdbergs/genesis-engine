@@ -78,6 +78,10 @@ export interface GenesisStats {
   readonly town: { labels: string[]; roads: number };
   /** Check bays drawn in the town, how many hold a check, and the queue outside, for QA. */
   readonly checks: { bays: number; occupied: number; queue: number };
+  /** Every car on the streets and the cargo truck when it is out, for QA. */
+  readonly cars: { id: string; x: number; z: number }[];
+  /** Centre the camera on a ground point, as the owner's pan and zoom would, for QA. */
+  lookAt(x: number, z: number, distance?: number): void;
   /** Fog distances, ground disc radius, camera far plane and camera distance, QA. */
   readonly view: { fogNear: number; fogFar: number; groundRadius: number; cameraFar: number; distance: number };
   /** Feed a world event through the store, for QA (a fixture flight, say). */
@@ -418,6 +422,17 @@ const genesis: GenesisStats = {
     });
     const { occupied, queue } = worldManager.checkBays;
     return { bays, occupied, queue: queue.length };
+  },
+  get cars() {
+    return worldManager.carPositions;
+  },
+  lookAt: (x, z, distance) => {
+    cameraTouched = true;
+    const offset = camera.position.clone().sub(controls.target);
+    if (distance !== undefined) offset.setLength(distance);
+    controls.target.set(x, 0, z);
+    camera.position.copy(controls.target).add(offset);
+    controls.update();
   },
   get view() {
     const fog = scene.fog as THREE.Fog;

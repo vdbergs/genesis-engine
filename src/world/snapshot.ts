@@ -259,6 +259,8 @@ export function mapEventToWorldEvent(
 
     case 'drain_finished':
       return { kind: 'drain_finished', factory: event.factory, timestamp: event.timestamp };
+    case 'drain_stopped':
+      return { kind: 'drain_stopped', factory: event.factory, ticket: event.ticket, minutes: event.minutes, timestamp: event.timestamp };
 
     case 'ticket_held':
       return { kind: 'ticket_held', factory: event.factory, ticket: event.ticket, blocker: event.blocker, timestamp: event.timestamp };

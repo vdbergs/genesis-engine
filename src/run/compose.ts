@@ -6,6 +6,7 @@
 import { LocalBoard, boardColumn, boardDbPath } from '../board/index.js';
 import { ChatStore } from '../ceo/chat.js';
 import { createLunchController } from './lunch.js';
+import { lunchSettings } from '../lunch/index.js';
 import { readCommit, readViewCommit } from '../serve/build-info.js';
 import { StaffLog } from '../staff/index.js';
 import { ReviewStore } from '../review/index.js';
@@ -353,6 +354,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     canStartNewIssue,
     isClaudePaused,
     isDraining: draining,
+    maxDrainMs: lunchSettings(config).max_drain_minutes * 60_000,
     maxConcurrent: config.caps?.max_concurrent_claude_sessions ?? 1,
     issueFilter: (issue) =>
       !fixing.has(issue.number) && (issueFilter?.(issue) ?? true) && (greyboxGate?.(issue) ?? true),
@@ -590,7 +592,6 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
           board,
           repoRoot,
           minutes: config.flight.minutes,
-          isDraining: draining,
           remote: config.flight.remote,
           branch: config.flight.branch,
           verifyCommand: config.flight.verify_command,

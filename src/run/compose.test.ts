@@ -397,6 +397,20 @@ describe('buildRunLoop (compose)', () => {
     await result.cleanup();
   });
 
+  it('gives the run loop maxDrainMs from lunch.max_drain_minutes', async () => {
+    const result = await buildRunLoop({
+      config: { ...minimalConfig, lunch: { ...minimalConfig.lunch, max_drain_minutes: 30 } } as GenesisConfig,
+      factoryId: 'test-factory',
+      stateDir,
+      useRealGitHub: false,
+      notifier: fakeNotifier,
+    });
+
+    expect(result.runLoop['options'].maxDrainMs).toBe(30 * 60_000);
+
+    await result.cleanup();
+  });
+
   it('defaults to 1 concurrent session when not specified', async () => {
     const configNoCaps = {
       ...minimalConfig,

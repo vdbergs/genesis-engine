@@ -396,6 +396,11 @@ export class LocalBoard implements GitHubClient {
     this.addComment(number, 'genesis', note);
   }
 
+  /** Note on the ticket that the lunch break time limit stopped it; its work is saved. */
+  noteDrainStopped(number: number, minutes: number): void {
+    this.addComment(number, 'genesis', `Lunch break: stopped after ${minutes} minutes, its work is saved`);
+  }
+
   /** The worker is alive: push the claim's deadline out. */
   heartbeat(number: number): void {
     this.db.prepare('UPDATE claims SET heartbeat_at = ? WHERE number = ?').run(this.now(), number);

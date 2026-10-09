@@ -201,6 +201,10 @@ const FIXTURES: Record<FixtureName, Fixture> = {
         }),
       },
       {
+        at: 16_000,
+        event: (timestamp) => ({ kind: 'drain_stopped', factory: BUSY, ticket: 43, minutes: 45, timestamp }),
+      },
+      {
         at: 17_000,
         event: (timestamp) => ({ kind: 'needs_you', factory: BUSY, issue: 39, timestamp }),
       },

@@ -219,7 +219,6 @@ export function createFlightSchedule(
     onFlight?: (flight: Flight) => void;
     onSkip?: () => void;
     now?: () => number;
-    isDraining?: () => boolean;
   },
 ): FlightSchedule {
   const now = options.now ?? Date.now;
@@ -240,7 +239,6 @@ export function createFlightSchedule(
     if (flying) return null;
     next = now() + every;
     options.board.setNextDeparture(next);
-    if (options.isDraining?.()) return null; // nothing new leaves while draining; the timer waits a full period
     flying = runFlight(options);
     try {
       const flight = await flying;

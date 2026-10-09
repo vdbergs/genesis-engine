@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { stopAndCross } from './town-v2-stop';
 
 // The whole town at 1280x720, for the owner's sign-off next to docs/visual/town-v2-plan.png.
 test.use({ viewport: { width: 1280, height: 720 } });
@@ -20,9 +21,14 @@ test('?fixture=greybox frames the whole town of streets at 1280x720', async ({
   );
   for (const f of factories) expect(hq!.x).toBeLessThan(f!.x);
   await testInfo.attach('town-v2-1280x720', {
-    body: await page.screenshot(),
+    body: await page.screenshot({ path: '../docs/visual/screenshots/town-v2-1280x720.png' }),
     contentType: 'image/png',
   });
+});
+
+test('a car stops at a stop sign, then crosses', async ({ page }, testInfo) => {
+  test.setTimeout(60_000);
+  await stopAndCross(page, testInfo, '1280x720');
 });
 
 test('default view shows every building with no fog over it', async ({ page }, testInfo) => {
