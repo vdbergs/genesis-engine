@@ -68,6 +68,29 @@ describe('/api/board', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('lists archived tickets at /api/board/archive, filtered by q, and keeps them off the board', async () => {
+    const ship = (title: string): number => {
+      const t = board.addTicket({ title, labels: ['genesis:merged'], state: 'closed' });
+      board.finishFlight(board.startFlight().id, { status: 'shipped', items: [t.number] });
+      return t.number;
+    };
+    const first = ship('Config: claim timeout');
+    const second = ship('Docs: the greybox palette');
+    expect(board.sweepArchive(-1_000_000)).toEqual([first, second]);
+    await start(true);
+
+    const all = (await (await fetch(url('/archive'))).json()) as { items: Array<{ number: number; column: string }> };
+    expect(all.items.map((i) => i.number).sort()).toEqual([first, second]);
+    expect(all.items.every((i) => i.column === 'archived')).toBe(true);
+    const found = (await (await fetch(url('/archive?q=palette'))).json()) as { items: Array<{ number: number }> };
+    expect(found.items.map((i) => i.number)).toEqual([second]);
+    const byNumber = (await (await fetch(url(`/archive?q=${encodeURIComponent(`#${first}`)}`))).json()) as { items: Array<{ number: number }> };
+    expect(byNumber.items.map((i) => i.number)).toEqual([first]);
+
+    const view = (await (await fetch(url())).json()) as { columns: Array<{ items: unknown[] }> };
+    expect(view.columns.flatMap((c) => c.items)).toEqual([]);
+  });
+
   it('lists tickets by column, with the warehouse, next flight and last flights', async () => {
     board.addTicket({ title: 'An idea', labels: ['idea'], source: 'owner' });
     board.addTicket({ title: 'Next up' });

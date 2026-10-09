@@ -169,6 +169,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       ticket: (n) => (fallback ? fixtureBoard : serverBoard).ticket(n),
       add: (r) => (fallback ? fixtureBoard : serverBoard).add(r),
       move: (n, to) => (fallback ? fixtureBoard : serverBoard).move(n, to),
+      archive: (q) => (fallback ? fixtureBoard : serverBoard).archive(q),
     },
     staff: {
       view: () => (fallback ? fixtureStaff : serverStaff).view(),

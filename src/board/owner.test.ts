@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalBoard } from './index.js';
-import { boardView } from './owner.js';
+import { archiveView, boardView } from './owner.js';
 
 const boards: LocalBoard[] = [];
 
@@ -42,5 +42,34 @@ describe('boardView flights', () => {
     const flights = boardView(board).flights;
     expect(flights.filter((f) => f.kind === 'skipped')).toEqual([{ kind: 'skipped', count: 2 }]);
     expect(flights.filter((f) => f.kind === 'flight')).toMatchObject([{ id: flight.id, status: 'shipped' }]);
+  });
+});
+
+describe('archiveView', () => {
+  const HOUR = 3_600_000;
+
+  it('takes archived tickets off the board and lists them newest first, searchable by number or title', () => {
+    let at = 100 * HOUR;
+    const board = new LocalBoard({ dbPath: ':memory:', repoRoot: '.', now: () => at });
+    boards.push(board);
+    const ship = (title: string): number => {
+      const t = board.addTicket({ title, labels: ['genesis:merged'], state: 'closed' });
+      board.finishFlight(board.startFlight().id, { status: 'shipped', items: [t.number] });
+      return t.number;
+    };
+    const first = ship('Config: claim timeout');
+    at += 3 * HOUR;
+    board.sweepArchive(2 * HOUR);
+    const second = ship('Docs: the greybox palette');
+    at += 3 * HOUR;
+    board.sweepArchive(2 * HOUR);
+    const recent = ship('Still on GitHub sync');
+
+    expect(boardView(board).columns.flatMap((c) => c.items.map((i) => i.number))).toEqual([recent]);
+    expect(archiveView(board).map((t) => t.number)).toEqual([second, first]);
+    expect(archiveView(board, `#${first}`).map((t) => t.number)).toEqual([first]);
+    expect(archiveView(board, String(second)).map((t) => t.number)).toEqual([second]);
+    expect(archiveView(board, 'PALETTE').map((t) => t.number)).toEqual([second]);
+    expect(archiveView(board, 'nothing')).toEqual([]);
   });
 });

@@ -93,6 +93,21 @@ describe('genesis board restore', () => {
 });
 
 describe('genesis board', () => {
+  it('leaves archived tickets out of `list` and shows them with `list archive`', async () => {
+    const { board, out, command } = setup();
+    const t = board.addTicket({ title: 'Archived work', labels: ['genesis:merged'], state: 'closed' });
+    board.finishFlight(board.startFlight().id, { status: 'shipped', items: [t.number] });
+    expect(board.sweepArchive(-1)).toEqual([t.number]);
+    board.addTicket({ title: 'Open work' });
+
+    expect(await command.execute(['list'])).toBe(0);
+    expect(out.join('')).toContain('Open work');
+    expect(out.join('')).not.toContain('Archived work');
+    out.length = 0;
+    expect(await command.execute(['list', 'archive'])).toBe(0);
+    expect(out.join('')).toContain(`#${t.number}  Archived work`);
+  });
+
   it('imports GitHub issues keeping their numbers and labels, and continues numbering after --reserve', async () => {
     const { dir, board, command } = setup();
     const file = path.join(dir, 'issues.json');

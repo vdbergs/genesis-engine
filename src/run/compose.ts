@@ -108,6 +108,11 @@ export function claimTimeoutMs(config: GenesisConfig): number {
   return (config.board?.claim_timeout_minutes ?? 15) * 60_000;
 }
 
+/** How long a ticket stays in GitHub sync before it is archived (ms). */
+export function archiveAfterMs(config: GenesisConfig): number {
+  return (config.board?.archive_after_minutes ?? 120) * 60_000;
+}
+
 /**
  * Build and wire the RunLoop with all real components: GitHub, FactoryStore,
  * UsagePoller, EventLog, and Notifier. All dependencies are injectable for
@@ -299,6 +304,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     claims: board,
     serialiseOverlaps: config.scheduler?.serialise_overlaps ?? true,
     claimTimeoutMs: claimTimeoutMs(config),
+    archiveAfterMs: archiveAfterMs(config),
     lastActivity: (number) => activity.get(number),
     healthCheck: injectedHealthCheck ?? (useRealGitHub ? () => checkHealth(config.compression.proxy) : undefined),
   });

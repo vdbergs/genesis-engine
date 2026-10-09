@@ -384,6 +384,8 @@ export interface GenesisConfig {
 export interface BoardConfig {
   /** Minutes without a heartbeat before a claimed ticket is released (default 15). */
   claim_timeout_minutes: number;
+  /** Minutes a ticket stays in GitHub sync before it moves to the archive (default 120). */
+  archive_after_minutes: number;
 }
 
 /** Plan review: the worker's model writes a plan; `roles.plan_reviewer` approves it before coding. */

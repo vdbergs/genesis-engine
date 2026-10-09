@@ -54,6 +54,8 @@ export interface ClaimStore {
   resetReleaseCount(number: number): void;
   /** Release claims without a heartbeat for `timeoutMs`; returns the released ticket numbers. */
   sweepStaleClaims(timeoutMs: number): number[];
+  /** Archive tickets that have been on GitHub for `afterMs`; returns the archived ticket numbers. */
+  sweepArchive?(afterMs: number): number[];
   /** The claimed ticket that shares a planned file with this one, if any. */
   overlappingClaim?(number: number): { number: number; paths: string[] } | undefined;
   /** Note on the board that the ticket is held back by `blocker`. */
@@ -92,6 +94,8 @@ export interface RunLoopOptions {
   workerId?: string;
   /** A claim without a heartbeat for this long (ms) is released. Default 15 minutes. */
   claimTimeoutMs?: number;
+  /** A ticket on GitHub for this long (ms) is archived. Default 2 hours. */
+  archiveAfterMs?: number;
   /**
    * Epoch ms of the issue's last sign of progress. The heartbeat only beats while this is newer than
    * the claim timeout, so a hung worker is released. Without it the heartbeat beats for as long as
@@ -266,6 +270,7 @@ export class RunLoop {
     this.picking = true;
     try {
       this.sweepClaims();
+      this.sweepArchive();
       if (await this.proxyHealthy()) {
         await this.pickNext();
       }
@@ -462,6 +467,17 @@ export class RunLoop {
       if (succeeded) claims.resetReleaseCount(issueNumber);
     } catch (error) {
       console.error(`Could not clear the claim on issue #${issueNumber}:`, error);
+    }
+  }
+
+  // Move tickets that have been on GitHub long enough to the archive.
+  private sweepArchive(): void {
+    const claims = this.options.claims;
+    if (!claims?.sweepArchive) return;
+    try {
+      for (const number of claims.sweepArchive(this.options.archiveAfterMs ?? 2 * 60 * 60 * 1000)) console.log(`Archived ticket #${number}`);
+    } catch (error) {
+      console.error('Archive sweep failed:', error);
     }
   }
 

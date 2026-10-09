@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { GenesisConfig } from '../config/types.js';
-import { buildRunLoop, claimTimeoutMs } from './compose.js';
+import { archiveAfterMs, buildRunLoop, claimTimeoutMs } from './compose.js';
 import { FakeNotifier } from '../notify/fake.js';
 import { readRecording } from '../replay/index.js';
 import { GreyboxSignoffStore } from '../greybox/index.js';
@@ -97,7 +97,12 @@ describe('buildRunLoop (compose)', () => {
 
   it('claimTimeoutMs defaults to 15 minutes and follows board.claim_timeout_minutes', () => {
     expect(claimTimeoutMs(minimalConfig)).toBe(900_000);
-    expect(claimTimeoutMs({ ...minimalConfig, board: { claim_timeout_minutes: 5 } })).toBe(300_000);
+    expect(claimTimeoutMs({ ...minimalConfig, board: { claim_timeout_minutes: 5, archive_after_minutes: 120 } })).toBe(300_000);
+  });
+
+  it('archiveAfterMs defaults to 2 hours and follows board.archive_after_minutes', () => {
+    expect(archiveAfterMs(minimalConfig)).toBe(7_200_000);
+    expect(archiveAfterMs({ ...minimalConfig, board: { claim_timeout_minutes: 15, archive_after_minutes: 30 } })).toBe(1_800_000);
   });
 
   it('builds a RunLoop with all real components', async () => {

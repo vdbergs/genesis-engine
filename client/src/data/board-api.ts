@@ -20,7 +20,7 @@ export interface BoardCard {
   number: number;
   title: string;
   labels: string[];
-  column: BoardColumnId | 'closed';
+  column: BoardColumnId | 'archived' | 'closed';
   /** Epoch ms. */
   updatedAt: number;
   /** 'owner', 'ceo', 'genesis' or 'github#123'. */
@@ -84,6 +84,8 @@ export interface BoardApi {
   /** Resolve with the server's verdict, including a refusal; reject only if it cannot be reached. */
   add(request: AddTicketRequest): Promise<BoardOutcome>;
   move(number: number, to: BoardMoveTarget): Promise<BoardOutcome>;
+  /** Archived tickets, newest first; `query` is a ticket number or part of a title. Read-only. */
+  archive(query?: string): Promise<BoardCard[]>;
 }
 
 /** Typed client for `/api/board` on `genesis serve`. */
@@ -107,6 +109,12 @@ export class ServerBoardApi implements BoardApi {
     const res = await this.fetchImpl(`${this.baseUrl}/api/board/${number}`);
     if (!res.ok) throw new Error(res.status === 404 ? `#${number} is not on the board` : `ticket failed: HTTP ${res.status}`);
     return (await res.json()) as BoardTicket;
+  }
+
+  async archive(query = ''): Promise<BoardCard[]> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/board/archive?q=${encodeURIComponent(query)}`);
+    if (!res.ok) throw new Error(`archive failed: HTTP ${res.status}`);
+    return ((await res.json()) as { items: BoardCard[] }).items;
   }
 
   add(request: AddTicketRequest): Promise<BoardOutcome> {
@@ -172,6 +180,8 @@ export class FixtureBoardApi implements BoardApi {
   /** Pushed to GitHub by a flight (GitHub sync), and on the plane right now (Warehouse). */
   private readonly synced = new Set<number>([201, 202]);
   private readonly loaded = new Set<number>([220]);
+  /** On GitHub long enough to be archived. */
+  private readonly archived = new Set<number>([195, 196]);
   private readonly nextDeparture: number;
   private readonly flights: BoardFlight[];
 
@@ -218,6 +228,8 @@ export class FixtureBoardApi implements BoardApi {
         comments: [{ id: 4, author: 'genesis', body: 'Three attempts failed; the owner decides.', createdAt: now - 90 * min }],
       }),
       t(225, 'Painterly pass on the factory', ['needs-you', 'genesis:parked']),
+      t(196, 'Docs: the greybox palette', ['genesis:merged'], { state: 'closed' }),
+      t(195, 'Config: claim timeout', ['genesis:merged'], { state: 'closed' }),
       t(222, 'Asset manifest and loader', ['genesis:merged'], { state: 'closed' }),
       t(220, 'Switch-over: the factory runs itself', ['genesis:merged'], { state: 'closed' }),
       t(202, 'Roadmap: greybox first', ['genesis:merged'], { state: 'closed' }),
@@ -225,7 +237,7 @@ export class FixtureBoardApi implements BoardApi {
     ];
     this.nextDeparture = now + 12 * min + 34_000;
     this.flights = [{ kind: 'flight', id: 7, status: 'shipped', items: [201, 202], finishedAt: now - 18 * min, message: 'Shipped 2 ticket(s) to origin/main' }];
-    for (const ticket of this.tickets) ticket.column = columnOf(ticket, this.flightOf(ticket.number));
+    for (const ticket of this.tickets) ticket.column = this.archived.has(ticket.number) ? 'archived' : columnOf(ticket, this.flightOf(ticket.number));
   }
 
   private flightOf(number: number): 'ground' | 'loaded' | 'synced' {
@@ -272,6 +284,17 @@ export class FixtureBoardApi implements BoardApi {
     };
     this.tickets.unshift(ticket);
     return Promise.resolve({ ok: true, ticket: structuredClone(ticket) });
+  }
+
+  archive(query = ''): Promise<BoardCard[]> {
+    const q = query.trim().toLowerCase();
+    const wanted = /^#?(\d+)$/.exec(q);
+    return Promise.resolve(
+      this.tickets
+        .filter((t) => t.column === 'archived')
+        .filter((t) => q === '' || (wanted ? t.number === Number(wanted[1]) : t.title.toLowerCase().includes(q)))
+        .map(({ number, title, labels, column, updatedAt, source }) => ({ number, title, labels: [...labels], column, updatedAt, source })),
+    );
   }
 
   move(number: number, to: BoardMoveTarget): Promise<BoardOutcome> {

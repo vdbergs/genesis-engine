@@ -97,6 +97,13 @@ describe('loadConfig', () => {
     expect(() => loadConfig(boardOf({ claim_timeout_minutes: 0 }))).toThrow();
   });
 
+  it('reads board.archive_after_minutes (120 by default) and rejects non-positive values', () => {
+    const boardOf = (value: unknown) => writeVariant((cfg) => Object.assign(cfg, { board: value }));
+    expect(loadConfig(boardOf({})).board?.archive_after_minutes).toBe(120);
+    expect(loadConfig(boardOf({ archive_after_minutes: 30 })).board?.archive_after_minutes).toBe(30);
+    expect(() => loadConfig(boardOf({ archive_after_minutes: 0 }))).toThrow();
+  });
+
   it('defaults compression.watchdog.failure_threshold to 3 and rejects an invalid value', () => {
     const watchdogOf = (value: unknown) =>
       writeVariant((cfg) => {

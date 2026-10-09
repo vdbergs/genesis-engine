@@ -48,6 +48,7 @@ import { factoryHealthLines } from '../ceo/factory-stats.js';
 import { GitHubNotFoundError, GitHubValidationError } from '../github/types.js';
 import {
   addOwnerTicket,
+  archiveView,
   boardView,
   isMoveTarget,
   MAX_TICKET_BODY_LENGTH,
@@ -1049,6 +1050,12 @@ export class GenesisServer {
 
     if (req.method === 'GET' && pathname === '/api/board') {
       this.sendJson(req, res, 200, boardView(board, { flightMinutes: this.deps.flightMinutes ?? null }));
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/board/archive') {
+      const q = new URL(req.url ?? '', 'http://localhost').searchParams.get('q') ?? '';
+      this.sendJson(req, res, 200, { items: archiveView(board, q) });
       return;
     }
 

@@ -16,8 +16,11 @@ export function isMoveTarget(value: unknown): value is MoveTarget {
   return typeof value === 'string' && (MOVE_TARGETS as readonly string[]).includes(value);
 }
 
-/** The columns the board shows, in order (closed-unmerged tickets are not shown). */
-export const BOARD_COLUMNS: Array<Exclude<BoardColumn, 'closed'>> = [
+/** A column the board shows (closed-unmerged and archived tickets are not on it). */
+export type ShownColumn = Exclude<BoardColumn, 'closed' | 'archived'>;
+
+/** The columns the board shows, in order. */
+export const BOARD_COLUMNS: ShownColumn[] = [
   'ideas',
   'backlog',
   'planning',
@@ -33,6 +36,7 @@ export const BOARD_COLUMNS: Array<Exclude<BoardColumn, 'closed'>> = [
 ];
 
 const COLUMN_TITLES: Record<Exclude<BoardColumn, 'closed'>, string> = {
+  archived: 'Archive',
   ideas: 'Ideas',
   backlog: 'Backlog',
   planning: 'Planning',
@@ -106,7 +110,7 @@ export interface BoardCard {
 }
 
 export interface BoardView {
-  columns: Array<{ id: Exclude<BoardColumn, 'closed'>; title: string; items: BoardCard[] }>;
+  columns: Array<{ id: ShownColumn; title: string; items: BoardCard[] }>;
   /** Tickets merged locally and not on GitHub yet (Shipped plus Warehouse): the crates waiting for the plane. */
   warehouse: number;
   /** Shipped tickets not yet loaded on a flight: the crates the next plane carries. */
@@ -152,6 +156,16 @@ export function boardView(board: LocalBoard, options: { flightMinutes?: number |
       })),
     ],
   };
+}
+
+/** Archived tickets, most recently archived first; `query` is a ticket number (`#12` or `12`) or part of a title. */
+export function archiveView(board: LocalBoard, query = ''): BoardCard[] {
+  const q = query.trim().toLowerCase();
+  const number = /^#?(\d+)$/.exec(q);
+  return board
+    .listArchive()
+    .filter((t) => q === '' || (number ? t.number === Number(number[1]) : t.title.toLowerCase().includes(q)))
+    .map((t) => ({ number: t.number, title: t.title, labels: t.labels, column: 'archived' as const, updatedAt: t.updatedAt, source: t.source }));
 }
 
 /** Longest title and details the web view accepts for a new ticket. */

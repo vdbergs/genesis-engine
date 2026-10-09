@@ -404,3 +404,87 @@ describe('LocalBoard claims', () => {
     expect(board.sweepStaleClaims(TIMEOUT)).toEqual([]);
   });
 });
+
+describe('LocalBoard archive', () => {
+  const HOUR = 3_600_000;
+  const TWO_HOURS = 2 * HOUR;
+
+  // A board on an in-memory database with a clock the test moves.
+  function clocked(): { board: LocalBoard; clock: { at: number } } {
+    const clock = { at: 1_000 * HOUR };
+    const board = new LocalBoard({ dbPath: ':memory:', repoRoot: tmpdir(), now: () => clock.at });
+    boards.push(board);
+    return { board, clock };
+  }
+
+  // A ticket merged and shipped to GitHub by a flight that finished `agoMs` before now.
+  function shipped(board: LocalBoard, clock: { at: number }, title: string, agoMs: number): number {
+    const t = board.addTicket({ title, labels: ['genesis:merged'], state: 'closed' });
+    const start = clock.at;
+    clock.at -= agoMs;
+    board.finishFlight(board.startFlight().id, { status: 'shipped', items: [t.number] });
+    clock.at = start;
+    return t.number;
+  }
+
+  it('archives a ticket shipped 3 hours ago and leaves one shipped 1 hour ago', () => {
+    const { board, clock } = clocked();
+    const old = shipped(board, clock, 'Old', 3 * HOUR);
+    const recent = shipped(board, clock, 'Recent', HOUR);
+    expect(board.sweepArchive(TWO_HOURS)).toEqual([old]);
+    expect(boardColumn(board.get(old)!)).toBe('archived');
+    expect(boardColumn(board.get(recent)!)).toBe('github-sync');
+    expect(board.listEvents(old).map((e) => e.kind)).toEqual(['archived']);
+    expect(board.listEvents(recent)).toEqual([]);
+  });
+
+  it('is a no-op the second time, and leaves updated_at alone', () => {
+    const { board, clock } = clocked();
+    const n = shipped(board, clock, 'Old', 3 * HOUR);
+    const updatedAt = board.get(n)!.updatedAt;
+    expect(board.sweepArchive(TWO_HOURS)).toEqual([n]);
+    expect(board.sweepArchive(TWO_HOURS)).toEqual([]);
+    expect(board.listEvents(n)).toHaveLength(1);
+    expect(board.get(n)!.updatedAt).toBe(updatedAt);
+  });
+
+  it('leaves Shipped tickets alone however old they are', () => {
+    const { board, clock } = clocked();
+    const waiting = board.addTicket({ title: 'Waiting', labels: ['genesis:merged'], state: 'closed' });
+    clock.at += 10 * HOUR;
+    expect(board.sweepArchive(TWO_HOURS)).toEqual([]);
+    expect(boardColumn(board.get(waiting.number)!)).toBe('shipped');
+  });
+
+  it('lists the archive newest first and keeps archived titles in doneTitles', () => {
+    const { board, clock } = clocked();
+    const first = shipped(board, clock, 'First', 5 * HOUR);
+    board.sweepArchive(TWO_HOURS);
+    clock.at += HOUR;
+    const second = shipped(board, clock, 'Second', 4 * HOUR);
+    board.sweepArchive(TWO_HOURS);
+    expect(board.listArchive().map((i) => i.number)).toEqual([second, first]);
+    expect(board.doneTitles().sort()).toEqual(['First', 'Second']);
+    expect(board.awaitingSync()).toEqual([]);
+  });
+
+  it('adds the archived_at column to a board made before it existed', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'genesis-board-old-'));
+    try {
+      const dbPath = path.join(dir, 'board.db');
+      const old = new DatabaseSync(dbPath);
+      old.exec(`CREATE TABLE items (number INTEGER PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+        state TEXT NOT NULL DEFAULT 'open', labels TEXT NOT NULL DEFAULT '[]', head TEXT, base TEXT, merged INTEGER NOT NULL DEFAULT 0,
+        merged_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'genesis', shipped_flight INTEGER, loaded_flight INTEGER)`);
+      old.prepare("INSERT INTO items (number, kind, title, state, labels, created_at, updated_at, shipped_flight) VALUES (7, 'issue', 'Old', 'closed', '[\"genesis:merged\"]', 1, 1, 1)").run();
+      old.close();
+      const board = new LocalBoard({ dbPath, repoRoot: dir, now: () => 10 * HOUR });
+      expect(boardColumn(board.get(7)!)).toBe('github-sync');
+      expect(board.sweepArchive(TWO_HOURS)).toEqual([7]);
+      expect(boardColumn(board.get(7)!)).toBe('archived');
+      board.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

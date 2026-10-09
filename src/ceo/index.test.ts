@@ -23,6 +23,7 @@ import { RuleClassifier } from '../dispatcher/classify.js';
 import type { CeoConfig } from '../config/types.js';
 import { createCeoSchedule } from './schedule.js';
 import { GreyboxSignoffStore } from '../greybox/index.js';
+import { LocalBoard } from '../board/index.js';
 
 const context: PlanContext = {
   roadmap: 'ROADMAP: ship the visual factory',
@@ -204,6 +205,23 @@ describe('duplicate proposals', () => {
     const prompt = JSON.stringify(provider.requests[0]);
     expect(prompt).toContain('## Already done (do not propose again)');
     expect(prompt).toContain('Resource bar: show Headroom savings');
+  });
+
+  it('keeps archived tickets in the done list the prompt is given', async () => {
+    let at = 100 * 3_600_000;
+    const board = new LocalBoard({ dbPath: ':memory:', repoRoot: tmpdir(), now: () => at });
+    try {
+      const t = board.addTicket({ title: 'Docs: the greybox palette', labels: ['genesis:merged'], state: 'closed' });
+      board.finishFlight(board.startFlight().id, { status: 'shipped', items: [t.number] });
+      at += 3 * 3_600_000;
+      expect(board.sweepArchive(2 * 3_600_000)).toEqual([t.number]);
+      expect(board.doneTitles()).toEqual(['Docs: the greybox palette']);
+      const provider = new FakeProvider([createFakeResponse({ text: JSON.stringify([good]) })]);
+      await planProposals({ provider, config: testConfig(), context: { ...context, doneTitles: board.doneTitles() } });
+      expect(JSON.stringify(provider.requests[0])).toContain('Docs: the greybox palette');
+    } finally {
+      board.close();
+    }
   });
 });
 

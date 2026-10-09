@@ -446,6 +446,7 @@ const configSchema = z.object({
   board: z
     .object({
       claim_timeout_minutes: positiveInt('board.claim_timeout_minutes').default(15),
+      archive_after_minutes: positiveInt('board.archive_after_minutes').default(120),
     })
     .optional(),
 });

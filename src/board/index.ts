@@ -10,7 +10,7 @@
  * Columns (see `boardColumn`): Ideas → Backlog → Planning → Planning review → In progress →
  * Review → Critic review → (Needs you, Parked) → Shipped (merged into the local `main`) →
  * Warehouse (on the plane: the flight in the air is verifying and pushing it) → GitHub sync
- * (pushed to GitHub by a flight, the last step).
+ * (pushed to GitHub by a flight) → Archive (on GitHub for a while: off the board, kept as history).
  */
 
 import { execFileSync } from 'node:child_process';
@@ -50,6 +50,7 @@ export type BoardColumn =
   | 'shipped'
   | 'warehouse'
   | 'github-sync'
+  | 'archived'
   | 'closed';
 
 export interface BoardItem {
@@ -71,6 +72,8 @@ export interface BoardItem {
   shippedFlight: number | null;
   /** The flight carrying it right now (verifying and pushing); null on the ground. */
   loadedFlight: number | null;
+  /** When the sweep archived it (epoch ms); null while it is still on the board. */
+  archivedAt: number | null;
   /** 'incident' for tickets raised by an alert (e.g. Headroom down); they are not finished work. */
   ticketKind: 'normal' | 'incident';
 }
@@ -124,6 +127,7 @@ interface ItemRow {
   source: string;
   shipped_flight: number | null;
   loaded_flight: number | null;
+  archived_at: number | null;
   ticket_kind: 'normal' | 'incident';
 }
 
@@ -144,6 +148,7 @@ CREATE TABLE IF NOT EXISTS items (
   source TEXT NOT NULL DEFAULT 'genesis',
   shipped_flight INTEGER,
   loaded_flight INTEGER,
+  archived_at INTEGER,
   ticket_kind TEXT NOT NULL DEFAULT 'normal'
 );
 CREATE TABLE IF NOT EXISTS comments (
@@ -216,16 +221,17 @@ function toItem(row: ItemRow): BoardItem {
     source: row.source,
     shippedFlight: row.shipped_flight,
     loadedFlight: row.loaded_flight ?? null,
+    archivedAt: row.archived_at ?? null,
     ticketKind: row.ticket_kind === 'incident' ? 'incident' : 'normal',
   };
 }
 
 /** Which board column an issue belongs in, from its state and labels. */
-export function boardColumn(item: Pick<BoardItem, 'state' | 'labels' | 'shippedFlight'> & { loadedFlight?: number | null }): BoardColumn {
+export function boardColumn(item: Pick<BoardItem, 'state' | 'labels' | 'shippedFlight'> & { loadedFlight?: number | null; archivedAt?: number | null }): BoardColumn {
   const has = (label: string): boolean => item.labels.includes(label);
   if (item.state === 'closed') {
     if (!has('genesis:merged')) return 'closed';
-    if (item.shippedFlight !== null) return 'github-sync';
+    if (item.shippedFlight !== null) return item.archivedAt != null ? 'archived' : 'github-sync';
     return item.loadedFlight != null ? 'warehouse' : 'shipped';
   }
   if (has('genesis:parked')) return 'parked';
@@ -262,6 +268,7 @@ export class LocalBoard implements GitHubClient {
     this.db.exec(SCHEMA);
     const columns = this.db.prepare('PRAGMA table_info(items)').all() as Array<{ name: string }>;
     if (!columns.some((c) => c.name === 'loaded_flight')) this.db.exec('ALTER TABLE items ADD COLUMN loaded_flight INTEGER');
+    if (!columns.some((c) => c.name === 'archived_at')) this.db.exec('ALTER TABLE items ADD COLUMN archived_at INTEGER');
     if (!columns.some((c) => c.name === 'ticket_kind')) this.db.exec("ALTER TABLE items ADD COLUMN ticket_kind TEXT NOT NULL DEFAULT 'normal'");
     if (!columns.some((c) => c.name === 'planned_files')) this.db.exec('ALTER TABLE items ADD COLUMN planned_files TEXT');
     this.repoRoot = options.repoRoot;
@@ -433,6 +440,46 @@ export class LocalBoard implements GitHubClient {
     return released;
   }
 
+  /**
+   * Archive the GitHub sync tickets whose flight finished more than `afterMs` ago (the flight's finish
+   * time, else the ticket's last update). Records an 'archived' event for each; `updated_at` is left alone.
+   * Returns the archived ticket numbers.
+   */
+  sweepArchive(afterMs: number): number[] {
+    const cutoff = this.now() - afterMs;
+    const due = this.db
+      .prepare(
+        'SELECT i.number AS number FROM items i LEFT JOIN flights f ON f.id = i.shipped_flight ' +
+          "WHERE i.kind = 'issue' AND i.state = 'closed' AND i.shipped_flight IS NOT NULL AND i.archived_at IS NULL " +
+          'AND COALESCE(f.finished_at, i.updated_at) < ? ORDER BY i.number',
+      )
+      .all(cutoff) as Array<{ number: number }>;
+    const archived: number[] = [];
+    for (const { number } of due) {
+      const item = this.get(number);
+      if (!item || boardColumn(item) !== 'github-sync') continue;
+      this.db.exec('BEGIN');
+      try {
+        const at = this.now();
+        this.db.prepare('UPDATE items SET archived_at = ? WHERE number = ?').run(at, number);
+        this.db.prepare('INSERT INTO board_events (at, kind, number, worker_id, detail) VALUES (?, ?, ?, ?, ?)').run(at, 'archived', number, null, `flight ${item.shippedFlight}`);
+        this.db.exec('COMMIT');
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+      archived.push(number);
+    }
+    return archived;
+  }
+
+  /** Archived tickets, most recently archived first. */
+  listArchive(): BoardItem[] {
+    return this.list('issue')
+      .filter((i) => boardColumn(i) === 'archived')
+      .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || b.number - a.number);
+  }
+
   /** The board's event log, oldest first; one ticket's when `number` is given. */
   listEvents(number?: number): BoardEvent[] {
     const rows = (number === undefined
@@ -558,7 +605,7 @@ export class LocalBoard implements GitHubClient {
   }
 
   /**
-   * Titles of tickets closed (shipped, warehouse, GitHub sync or closed) in the last `days` days, for
+   * Titles of tickets closed (shipped, warehouse, GitHub sync, archived or closed) in the last `days` days, for
    * the planner. Incident tickets are left out and titles that differ only in case or spacing collapse to one. The board keeps no close time; closing sets `updated_at`, which stands in.
    */
   doneTitles(days = 60): string[] {
@@ -566,7 +613,7 @@ export class LocalBoard implements GitHubClient {
     const titles = new Map<string, string>();
     for (const i of this.list('issue')) {
       if (i.ticketKind === 'incident') continue;
-      if (!['shipped', 'warehouse', 'github-sync', 'closed'].includes(boardColumn(i)) || (i.mergedAt ?? i.updatedAt) < since) continue;
+      if (!['shipped', 'warehouse', 'github-sync', 'archived', 'closed'].includes(boardColumn(i)) || (i.mergedAt ?? i.updatedAt) < since) continue;
       const key = i.title.trim().replace(/\s+/g, ' ').toLowerCase();
       if (!titles.has(key)) titles.set(key, i.title);
     }

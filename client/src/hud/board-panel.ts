@@ -68,6 +68,9 @@ const MOVES: Array<{ to: BoardMoveTarget; text: string; hiddenIn: BoardCard['col
 ];
 const MOVABLE: Array<BoardCard['column']> = ['ideas', 'backlog', 'needs-you', 'parked'];
 
+/** The Archive tab's id; it sits after the board's columns and lists the archived tickets. */
+const ARCHIVE_TAB = 'archive';
+
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Where each ticket sits: number to column. */
@@ -139,6 +142,23 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
   const modal = makeModal(dialog, backdrop, { onEscape: () => close() });
   closeBtn.addEventListener('click', () => close());
 
+  // ---- the archive: a tab after the columns, with a search box ----
+  const archiveTab = el('button', { cls: 'ge-board-tab', testid: 'board-tab-archive', text: 'Archive' });
+  archiveTab.setAttribute('role', 'tab');
+  archiveTab.dataset.column = ARCHIVE_TAB;
+  archiveTab.setAttribute('aria-controls', 'ge-board-lane-archive');
+  const archiveLane = el('section', { cls: 'ge-board-lane', testid: 'board-lane-archive' });
+  archiveLane.id = 'ge-board-lane-archive';
+  archiveLane.dataset.column = ARCHIVE_TAB;
+  archiveLane.setAttribute('role', 'tabpanel');
+  archiveLane.setAttribute('aria-label', 'Archive');
+  const archiveSearch = el('input', { cls: 'ge-board-input', testid: 'board-archive-search', label: 'Search the archive by number or title' });
+  archiveSearch.type = 'search';
+  archiveSearch.placeholder = 'Search by number or title';
+  archiveSearch.autocomplete = 'off';
+  const archiveList = el('ul', { cls: 'ge-board-cards', testid: 'board-archive-list' });
+  archiveLane.append(el('h4', { cls: 'ge-board-lane-title', text: 'Archive' }), archiveSearch, archiveList);
+
   // ---- a ticket's detail ----
   const detailShell = modalShell(root, { cls: 'ge-board-detail-dialog', testid: 'board-detail', titleId: 'ge-board-detail-title' });
   const detailDialog = detailShell.dialog;
@@ -174,7 +194,10 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
 
   // ---- state ----
   let data: BoardData | null = null;
-  let active: BoardColumnId = 'ideas';
+  let active: BoardColumnId | typeof ARCHIVE_TAB = 'ideas';
+  /** The archive list for the current search; read-only. */
+  let archived: BoardCard[] = [];
+  let archiveToken = 0;
   let current: BoardTicket | null = null;
   let busy = false;
   let loadToken = 0;
@@ -189,7 +212,7 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
     countdown.textContent = data ? countdownText(data.nextDeparture, now()) : '';
   };
 
-  const selectLane = (id: BoardColumnId, focusTab = false): void => {
+  const selectLane = (id: BoardColumnId | typeof ARCHIVE_TAB, focusTab = false): void => {
     active = id;
     for (const tab of tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]')) {
       const selected = tab.dataset.column === id;
@@ -199,6 +222,29 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
     }
     for (const lane of lanes.querySelectorAll<HTMLElement>('.ge-board-lane')) lane.dataset.active = String(lane.dataset.column === id);
   };
+
+  const renderArchive = (): void => {
+    archiveTab.textContent = `Archive (${archived.length})`;
+    archiveList.replaceChildren();
+    if (archived.length === 0) archiveList.append(el('li', { cls: 'ge-board-empty', text: archiveSearch.value.trim() ? 'No archived ticket matches' : 'Nothing here' }));
+    for (const item of archived) archiveList.append(card(item));
+  };
+
+  async function loadArchive(): Promise<void> {
+    const token = ++archiveToken;
+    try {
+      const items = await api.archive(archiveSearch.value);
+      if (token !== archiveToken) return;
+      if (JSON.stringify(items) === JSON.stringify(archived)) return;
+      archived = items;
+      renderArchive();
+    } catch {
+      // The archive is history: a failed read keeps what is shown; the board's own errors are reported by load().
+    }
+  }
+
+  archiveTab.addEventListener('click', () => selectLane(ARCHIVE_TAB));
+  archiveSearch.addEventListener('input', () => void loadArchive());
 
   const card = (item: BoardCard): HTMLLIElement => {
     const li = el('li');
@@ -237,9 +283,11 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
     for (const lane of lanes.querySelectorAll<HTMLElement>('.ge-board-lane')) {
       laneScroll.set(lane.dataset.column ?? '', lane.querySelector<HTMLElement>('.ge-board-cards')?.scrollTop ?? 0);
     }
-    const focused = (dialog.ownerDocument.activeElement as HTMLElement | null)?.closest<HTMLElement>('.ge-board-card, .ge-board-tab');
+    const focused = (dialog.ownerDocument.activeElement as HTMLElement | null)?.closest<HTMLElement>('.ge-board-card, .ge-board-tab, [data-testid="board-archive-search"]');
     const refocus = focused
-      ? focused.dataset.number
+      ? focused === archiveSearch
+        ? '[data-testid="board-archive-search"]'
+        : focused.dataset.number
         ? `.ge-board-card[data-number="${focused.dataset.number}"]`
         : `.ge-board-tab[data-column="${focused.dataset.column}"]`
       : null;
@@ -267,6 +315,9 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
       lanes.append(lane);
       list.scrollTop = laneScroll.get(column.id) ?? 0;
     }
+    tabs.append(archiveTab);
+    lanes.append(archiveLane);
+    renderArchive();
     lanes.scrollLeft = scrollLeft;
     selectLane(active);
     if (refocus) dialog.querySelector<HTMLElement>(refocus)?.focus();
@@ -275,7 +326,7 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
   // Arrow keys move between tabs (the phone's column picker).
   tabs.addEventListener('keydown', (e) => {
     if (!data || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
-    const ids = data.columns.map((c) => c.id);
+    const ids: Array<BoardColumnId | typeof ARCHIVE_TAB> = [...data.columns.map((c) => c.id), ARCHIVE_TAB];
     const at = ids.indexOf(active);
     const next = ids[(at + (e.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length]!;
     e.preventDefault();
@@ -286,6 +337,7 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
     const token = ++loadToken;
     loading = true;
     lastLoad = now();
+    void loadArchive();
     try {
       const fresh = await api.board();
       if (token !== loadToken) return;
@@ -358,7 +410,7 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
         return;
       }
       form.reset();
-      if (outcome.ticket.column !== 'closed') active = outcome.ticket.column;
+      if (outcome.ticket.column !== 'closed' && outcome.ticket.column !== 'archived') active = outcome.ticket.column;
       await load();
     } catch (error) {
       addError.textContent = `Could not reach the server: ${errorText(error)}`;
@@ -378,7 +430,7 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
   // ---- detail ----
   const showTicket = (t: BoardTicket): void => {
     current = t;
-    const column = data?.columns.find((c) => c.id === t.column)?.title ?? t.column;
+    const column = t.column === 'archived' ? 'Archive' : (data?.columns.find((c) => c.id === t.column)?.title ?? t.column);
     detailTitle.textContent = `#${t.number} ${t.title}`;
     detailMeta.textContent = [column, `from ${t.source}`, t.labels.length ? `labels: ${t.labels.join(', ')}` : ''].filter(Boolean).join(' · ');
     detailBody.textContent = t.body.trim() ? plainText(t.body) : 'No details.';
@@ -440,7 +492,7 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
       }
       if (to === 'rejected') detailModal.close();
       else showTicket(outcome.ticket);
-      if (outcome.ticket.column !== 'closed') active = outcome.ticket.column;
+      if (outcome.ticket.column !== 'closed' && outcome.ticket.column !== 'archived') active = outcome.ticket.column;
       await load();
     } catch (error) {
       detailError.textContent = `Could not reach the server: ${errorText(error)}`;

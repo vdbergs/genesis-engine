@@ -3,7 +3,8 @@
  *
  * `genesis board list [<column>]`        tickets by column (ideas, backlog, planning, plan-review,
  *                                        in-progress, review, critic-review, needs-you, parked,
- *                                        shipped, warehouse, github-sync)
+ *                                        shipped, warehouse, github-sync); `list archive` shows the
+ *                                        archived tickets, newest first
  * `genesis board show <n>`               a ticket with its comments (reviewer and critic notes)
  * `genesis board add <title> [--body <text>] [--idea]`
  * `genesis board move <n> <column>`      ideas | backlog | parked | rejected
@@ -60,7 +61,7 @@ export class BoardCommand {
     try {
       switch (sub) {
         case 'list':
-          return this.list(rest[0] as BoardColumn | undefined);
+          return this.list(rest[0] as BoardColumn | 'archive' | undefined);
         case 'show':
           return this.show(Number(rest[0]));
         case 'add':
@@ -83,7 +84,13 @@ export class BoardCommand {
     }
   }
 
-  private list(only?: BoardColumn): number {
+  private list(only?: BoardColumn | 'archive'): number {
+    if (only === 'archive') {
+      const archived = this.board.listArchive();
+      this.out(`\nARCHIVE (${archived.length})\n`);
+      for (const t of archived) this.out(`  #${t.number}  ${t.title}\n`);
+      return 0;
+    }
     const tickets = this.board.list('issue');
     for (const column of COLUMNS) {
       if (only && column !== only) continue;

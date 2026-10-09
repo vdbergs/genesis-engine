@@ -894,6 +894,27 @@ describe('RunLoop', () => {
       expect(claims.resetReleaseCount).toHaveBeenCalledWith(1);
     });
 
+    it('sweeps the archive each tick with archiveAfterMs, and a failed sweep does not stop the tick', async () => {
+      mockGitHub.listOpenIssues = vi.fn(async () => []);
+      const sweepArchive = vi.fn((): number[] => {
+        throw new Error('db locked');
+      });
+      const claims = { ...fakeClaims(), sweepArchive };
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const loop = new RunLoop({
+        factoryId: 'f', github: mockGitHub, runner: { run: vi.fn() }, canStartNewIssue, isClaudePaused, maxConcurrent: 1,
+        claims, claimTimeoutMs: 60_000, archiveAfterMs: 7_200_000,
+      });
+
+      await loop.tickOnce();
+      await loop.stop();
+
+      expect(sweepArchive).toHaveBeenCalledWith(7_200_000);
+      expect(claims.sweepStaleClaims).toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith('Archive sweep failed:', expect.any(Error));
+      error.mockRestore();
+    });
+
     it('heartbeats a running issue while it shows activity, and stops when it goes silent', async () => {
       vi.useFakeTimers();
       try {

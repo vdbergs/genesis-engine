@@ -15,6 +15,13 @@ describe('ServerBoardApi', () => {
     expect(fetch.mock.calls.map((c) => c[0])).toEqual(['http://127.0.0.1:9999/api/board', 'http://127.0.0.1:9999/api/board/4']);
   });
 
+  it('reads the archive with the search text', async () => {
+    const fetch = vi.fn().mockResolvedValue(json(200, { items: [{ number: 195 }] }));
+    const api = new ServerBoardApi({ baseUrl: 'http://127.0.0.1:9999', fetch });
+    await expect(api.archive('claim time')).resolves.toEqual([{ number: 195 }]);
+    expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:9999/api/board/archive?q=claim%20time');
+  });
+
   it('says when the server has no board, or the ticket is unknown', async () => {
     const fetch = vi.fn().mockResolvedValue(json(404, { ok: false }));
     const api = new ServerBoardApi({ baseUrl: 'http://127.0.0.1:9999', fetch });
@@ -66,6 +73,15 @@ describe('FixtureBoardApi', () => {
     expect(board.flights[0]).toMatchObject({ status: 'shipped' });
     const review = board.columns.find((c) => c.id === 'review')!.items[0]!;
     expect((await api.ticket(review.number)).comments.length).toBeGreaterThan(0);
+  });
+
+  it('lists archived tickets apart from the board, and searches them by number or title', async () => {
+    const api = new FixtureBoardApi();
+    expect(JSON.stringify(await api.board())).not.toContain('Docs: the greybox palette');
+    expect((await api.archive()).map((t) => t.number)).toEqual([196, 195]);
+    expect((await api.archive('#195')).map((t) => t.number)).toEqual([195]);
+    expect((await api.archive('PALETTE')).map((t) => t.number)).toEqual([196]);
+    expect(await api.archive('nothing like this')).toEqual([]);
   });
 
   it('adds and moves tickets in memory', async () => {

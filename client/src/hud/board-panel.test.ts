@@ -68,6 +68,7 @@ describe('mountBoardPanel', () => {
       'shipped',
       'warehouse',
       'github-sync',
+      'archive',
     ]);
     expect(laneTitles('review')).toEqual(['#231 CI: time the test step out']);
     expect(laneTitles('critic-review')).toEqual(['#229 Headroom: fail closed when the proxy is down', '#227 CEO: skip work already done']);
@@ -149,7 +150,7 @@ describe('mountBoardPanel', () => {
     expect(laneTitles('backlog')[0]).toBe('#242 Fix it');
     expect(q('board-tab-backlog').getAttribute('aria-selected')).toBe('true');
 
-    const refusing: BoardApi = { ...api, board: () => api.board(), ticket: (n) => api.ticket(n), move: (n, t) => api.move(n, t), add: () => Promise.resolve({ ok: false, error: 'title is longer than 200 characters' }) };
+    const refusing: BoardApi = { ...api, board: () => api.board(), ticket: (n) => api.ticket(n), move: (n, t) => api.move(n, t), archive: (q) => api.archive(q), add: () => Promise.resolve({ ok: false, error: 'title is longer than 200 characters' }) };
     panel.destroy();
     panel = mountBoardPanel(root, refusing, { now: () => now });
     panel.open();
@@ -207,6 +208,7 @@ describe('mountBoardPanel', () => {
       },
       add: (r) => api.add(r),
       move: (n, t) => api.move(n, t),
+      archive: (q) => api.archive(q),
     });
     let hidden: boolean;
 
@@ -305,6 +307,7 @@ describe('mountBoardPanel', () => {
       board: () => api.board(),
       ticket: (n) => api.ticket(n),
       add: (r) => api.add(r),
+      archive: (q) => api.archive(q),
       move: () => Promise.reject(new Error('offline')),
     };
     panel.destroy();
@@ -318,11 +321,45 @@ describe('mountBoardPanel', () => {
     expect(q('board-detail-error').textContent).toBe('Could not reach the server: offline');
   });
 
+  it('has an Archive tab: archived tickets newest first, searchable, read-only', async () => {
+    panel.open();
+    await flush();
+    expect(q('board-tab-archive').textContent).toBe('Archive (2)');
+    q('board-tab-archive').click();
+    expect(q('board-tab-archive').getAttribute('aria-selected')).toBe('true');
+    const titles = (): string[] => [...root.querySelectorAll('[data-testid="board-archive-list"] .ge-board-card-title')].map((n) => n.textContent ?? '');
+    expect(titles()).toEqual(['#196 Docs: the greybox palette', '#195 Config: claim timeout']);
+    expect(root.querySelector('[data-testid="board-lane-archive"] [data-testid^="board-move-"]')).toBeNull();
+    expect(laneTitles('github-sync')).not.toContain('#196 Docs: the greybox palette');
+
+    const search = q<HTMLInputElement>('board-archive-search');
+    search.value = '#195';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    expect(titles()).toEqual(['#195 Config: claim timeout']);
+    search.value = 'palette';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    expect(titles()).toEqual(['#196 Docs: the greybox palette']);
+    search.value = 'zzz';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    expect(titles()).toEqual([]);
+
+    search.value = '';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    q('board-card-196').click();
+    await flush();
+    expect(q('board-detail-actions').hidden).toBe(true);
+  });
+
   it('shows a load error, and No flight scheduled without a departure', async () => {
     const empty: BoardApi = {
       board: vi.fn().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue({ columns: [], warehouse: 0, nextDeparture: null, flightMinutes: null, flights: [] }),
       ticket: (n) => api.ticket(n),
       add: (r) => api.add(r),
+      archive: (q) => api.archive(q),
       move: (n, t) => api.move(n, t),
     };
     panel.destroy();
