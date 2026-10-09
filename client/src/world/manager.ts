@@ -38,6 +38,8 @@ import { RecyclingMesh } from './greybox/recycling';
 import { QaLabMesh, testerWorking } from './greybox/qa-lab';
 import { ArchiveMesh } from './greybox/archive';
 import { ArchiveTruck } from './archive-trips';
+import { ArtRoomMesh } from './greybox/art-room';
+import { ArtRoomTrips } from './art-trips';
 import { buildGreyboxCountdown, buildGreyboxSkipped, buildGreyboxStrip } from './greybox/airfield';
 import { tagEntity, type EntityType } from './entities';
 import { EntityHighlighter } from './highlight';
@@ -123,6 +125,9 @@ export class WorldManager extends EventTarget {
   /** The truck that brings archived tickets' boxes to the archive building. */
   private readonly archiveTruck = new ArchiveTruck(roadGraph({ roads: [] }));
   private readonly archiveMesh: ArchiveMesh | null;
+  /** Design requests walk to the art room; finished designs come back by truck. */
+  readonly artTrips = new ArtRoomTrips(roadGraph({ roads: [] }));
+  private readonly artMesh: ArtRoomMesh | null;
   /** Greybox only: the Gate A queue, the Gate B walkers and the cars in the lot. */
   private readonly flow = new HqFlow(roadGraph({ roads: [] }));
   private readonly flowMesh: HqFlowMesh | null;
@@ -176,6 +181,8 @@ export class WorldManager extends EventTarget {
     if (this.carsMesh) scene.add(this.carsMesh.group);
     this.archiveMesh = style === 'greybox' ? new ArchiveMesh() : null;
     if (this.archiveMesh) scene.add(this.archiveMesh.group, this.archiveMesh.truck);
+    this.artMesh = style === 'greybox' ? new ArtRoomMesh() : null;
+    if (this.artMesh) scene.add(this.artMesh.group, this.artMesh.truck, this.artMesh.walkers);
     this.flowMesh = style === 'greybox' ? new HqFlowMesh() : null;
     if (this.flowMesh) scene.add(this.flowMesh.group);
     this.markersMesh = style === 'greybox' ? new MarkersMesh() : null;
@@ -452,6 +459,8 @@ export class WorldManager extends EventTarget {
       this.audit.apply(event, [...this.lineState.keys()], !history);
       return;
     }
+    // Replayed history shows no trips: only a live request or delivery walks or drives.
+    if (!history) this.artTrips.apply(event);
     this.recentEvents = [...this.recentEvents, event].slice(-200);
     this.refreshMarkers();
     if (event.kind === 'flight') {
@@ -492,6 +501,8 @@ export class WorldManager extends EventTarget {
       this.archiveMesh.setCount(this.archiveTruck.count());
       this.archiveMesh.updateTruck(this.archiveTruck.state());
     }
+    this.artTrips.step(dt);
+    this.artMesh?.update(this.artTrips.view());
     this.flow.arrive(this.trips.takeArrived());
     this.flow.step(dt);
     this.flowMesh?.update(this.flow, new Set(this.trips.states().map((c) => c.ticket)), timeMs);
@@ -608,6 +619,8 @@ export class WorldManager extends EventTarget {
     const archive = plan.plots.find((p) => p.id === 'archive')?.footprint;
     // The plots are laid out with yaw 0; the archive's open front turns towards HQ.
     if (archive) this.archiveMesh?.place(archive.centre.x, archive.centre.z, Math.atan2(-archive.centre.x, -archive.centre.z));
+    const art = plan.plots.find((p) => p.id === 'art-room')?.footprint;
+    if (art) this.artMesh?.place(art.centre.x, art.centre.z, Math.atan2(-art.centre.x, -art.centre.z));
     this.airfield = { warehouse, strip, park, heading };
     this.warehouseAsset.object.position.set(warehouse.centre.x, 0, warehouse.centre.z);
     this.warehouseAsset.object.rotation.y = warehouse.yaw;
@@ -688,6 +701,7 @@ export class WorldManager extends EventTarget {
       this.trips.graph = roadGraph(plan);
       this.recycling.graph = this.trips.graph;
       this.archiveTruck.graph = this.trips.graph;
+      this.artTrips.graph = this.trips.graph;
       this.flow.graph = this.trips.graph;
       this.audit.graph = this.trips.graph;
       this.flow.setLotSpaces(plan.lot.spaces);
@@ -752,6 +766,7 @@ export class WorldManager extends EventTarget {
     this.auditMesh?.dispose();
     this.labMesh?.dispose();
     this.archiveMesh?.dispose();
+    this.artMesh?.dispose();
     if (this.markersMesh) {
       this.scene.remove(this.markersMesh.group);
       this.markersMesh.dispose();

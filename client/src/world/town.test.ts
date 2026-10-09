@@ -82,6 +82,7 @@ describe.each([1, 4, 10])('town with %i factories', (n) => {
     expect(graph.nodes.has('door:b')).toBe(true);
     expect(graph.nodes.has('yard:bays')).toBe(true);
     expect(graph.nodes.has('yard:archive')).toBe(true);
+    expect(graph.nodes.has('yard:art-room')).toBe(true);
   });
 
   it('plants trees and lamps', () => {

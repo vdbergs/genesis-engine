@@ -308,10 +308,13 @@ describe('World snapshot', () => {
     it('shows design requests and deliveries in the feed', () => {
       expect(
         mapEventToWorldEvent({ kind: 'run_progress', factory: 'f1', issue: 5, stage: 'design_requested', detail: 'Login', timestamp: 9 }),
-      ).toMatchObject({ kind: 'summary', issue: 5, text: 'Asked the artist for a design: Login' });
+      ).toMatchObject({ kind: 'summary', issue: 5, text: 'Asked the artist for a design: Login', design: { phase: 'requested' } });
+      const done = mapEventToWorldEvent({ kind: 'run_progress', factory: 'f1', issue: 5, stage: 'design_done', detail: 'Login', timestamp: 10 });
+      expect(done).toMatchObject({ kind: 'summary', issue: 5, text: 'The artist delivered a design: Login', design: { phase: 'done' } });
+      expect(done).not.toHaveProperty('design.askOwner');
       expect(
-        mapEventToWorldEvent({ kind: 'run_progress', factory: 'f1', issue: 5, stage: 'design_done', detail: 'Login', timestamp: 10 }),
-      ).toMatchObject({ kind: 'summary', issue: 5, text: 'The artist delivered a design: Login' });
+        mapEventToWorldEvent({ kind: 'run_progress', factory: 'f1', issue: 5, stage: 'design_done', detail: 'Login', askOwner: true, timestamp: 10 }),
+      ).toMatchObject({ design: { phase: 'done', askOwner: true } });
     });
 
     it('maps a check-slot event, keeping the ticket only when it has one', () => {

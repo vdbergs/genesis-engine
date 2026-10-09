@@ -192,6 +192,8 @@ interface RunProgressBase {
    * or the request's title for `review_filed`, `design_requested` and `design_done`.
    */
   detail?: string;
+  /** For `design_done`: the design went to the owner's review inbox instead of back to the line. */
+  askOwner?: boolean;
   timestamp: number;
 }
 

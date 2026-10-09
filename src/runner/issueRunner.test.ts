@@ -1638,13 +1638,16 @@ describe('worker design requests', () => {
     expect(reviews.listOpen()).toHaveLength(0);
     expect(events).toContainEqual(expect.objectContaining({ kind: 'run_progress', stage: 'design_requested', issue: 1, detail: 'Login screen' }));
     expect(events).toContainEqual(expect.objectContaining({ kind: 'run_progress', stage: 'design_done', issue: 1, detail: 'Login screen' }));
+    expect(events.find((e) => e.kind === 'run_progress' && e.stage === 'design_done')).not.toHaveProperty('askOwner');
     expect(staff.view().recent.find((m) => m.role === 'artist')).toMatchObject({ status: 'done', model: 'sonnet', issue: 1 });
   });
 
   it('files the design for the owner only when the request asks', async () => {
     const asking = setupFixture();
     asking.provider.enqueueMany([verdict('approve'), verdict('approve')]);
-    await asking.run({ config: withArtist(), worker: designingWorker(true), artist: artist(), reviews });
+    const askingEvents: Event[] = [];
+    await asking.run({ config: withArtist(), worker: designingWorker(true), artist: artist(), reviews, eventLog: { record: (e) => void askingEvents.push(e) } });
+    expect(askingEvents).toContainEqual(expect.objectContaining({ kind: 'run_progress', stage: 'design_done', askOwner: true }));
     expect(reviews.listOpen()).toHaveLength(1);
     expect(reviews.listOpen()[0]).toMatchObject({ ticket: 1, fromRole: 'artist', title: 'Login screen', files: ['login.svg', 'escape.svg'], blocking: false });
 

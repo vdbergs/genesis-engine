@@ -549,7 +549,7 @@ ${tail(output, 1500)}`);
   /** Record a progress step (worker round, PR opened, merged, needs-you) to the event log. */
   const recordProgress = (
     stage: 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'review_filed' | 'design_requested' | 'design_done' | 'merged',
-    extra: { round?: number; model?: string; pr?: number; detail?: string } = {},
+    extra: { round?: number; model?: string; pr?: number; detail?: string; askOwner?: boolean } = {},
   ): void => {
     eventLog?.record({ kind: 'run_progress', factory, issue: issue.number, stage, ...extra, timestamp: Date.now() });
   };
@@ -795,7 +795,7 @@ ${tail(output, 1500)}`);
             `Design "${designRequest.title}" is in \`${DESIGN_REQUEST_DIR}/${DESIGN_OUTPUT_SUBDIR}/\`: ${kept.map((file) => file.name).join(', ') || 'no files'}.`,
             design.summary,
           ].join('\n');
-          recordProgress('design_done', { round, model: artistRole.model, detail: designRequest.title });
+          recordProgress('design_done', { round, model: artistRole.model, detail: designRequest.title, ...(designRequest.askOwner ? { askOwner: true } : {}) });
           artistSession?.end('done', 'design delivered');
           if (designRequest.askOwner && params.reviews) {
             try {

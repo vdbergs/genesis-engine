@@ -306,6 +306,7 @@ export function mapEventToWorldEvent(
             agentId: workerOf(event.factory, event.issue),
             issue: event.issue,
             text: `Asked the artist for a design${event.detail ? `: ${event.detail}` : ''}`,
+            design: { phase: 'requested' },
             timestamp: event.timestamp,
           };
         case 'design_done':
@@ -315,6 +316,7 @@ export function mapEventToWorldEvent(
             agentId: workerOf(event.factory, event.issue),
             issue: event.issue,
             text: `The artist delivered a design${event.detail ? `: ${event.detail}` : ''}`,
+            design: { phase: 'done', ...(event.askOwner ? { askOwner: true } : {}) },
             timestamp: event.timestamp,
           };
         case 'pr_opened':

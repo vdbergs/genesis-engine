@@ -72,6 +72,7 @@ export function roadGraph(
     ['bays', plan.checkYard],
     ['qa-lab', plot('qa-lab')],
     ['archive', plot('archive')],
+    ['art-room', plot('art-room')],
     ['auditors-office', plot('auditors-office')],
     ['performance-review-office', plot('performance-review-office')],
     ['recycling-yard', plot('recycling-yard')],

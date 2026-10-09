@@ -49,6 +49,7 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'laya-desk.fallback': 1,
     'qa-lab': 1,
     archive: 1,
+    'art-room': 1,
     'recycling-yard': 1,
     'review-crate': sum(factories.map((f) => Math.min(f.dockQueue.length, MAX_CRATES))),
     'marker.needs-you': factories.filter((f) => f.nameplate === 'needs-you').length,

@@ -56,6 +56,7 @@ export const ENTITY_REGISTRY = {
 
   'qa-lab': { name: 'QA lab', meaning: 'Where a tester checks a ticket on a screen; its car stops here while QA runs.' },
   archive: { name: 'Archive', meaning: 'Where old tickets are kept: a truck brings one box per archived ticket, and the sign counts them all.' },
+  'art-room': { name: 'Art room', meaning: 'Where the artist works at a desk on a design a line asked for; a truck delivers it.' },
   'marker.needs-you': { name: 'Needs-you marker', meaning: 'A pulsing halo: this factory is waiting on you.' },
   'marker.round-badge': { name: 'Round badge', meaning: "R<n> on a busy line's sign: the worker round its ticket is on." },
   'marker.round-warning': {

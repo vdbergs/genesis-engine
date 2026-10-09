@@ -34,6 +34,7 @@ describe('legendCounts', () => {
       'review-crate': 3,
       'qa-lab': 1,
       archive: 1,
+      'art-room': 1,
       'marker.needs-you': 2,
       'marker.fuel-limit': 1,
       'marker.warehouse-overflow': 1,

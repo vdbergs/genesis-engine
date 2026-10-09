@@ -191,6 +191,8 @@ export type WorldEvent =
       text: string;
       /** Worker round number, on a worker round's summary. */
       round?: number;
+      /** On the summary of a design request (`requested`) or delivery (`done`); `askOwner`: it went to the owner's review inbox. */
+      design?: { phase: 'requested' | 'done'; askOwner?: boolean };
       timestamp: number;
     }
   | { kind: 'needs_you'; factory: string; issue: number; reason?: string; timestamp: number }

@@ -35,7 +35,7 @@ describe('entity registry', () => {
         'hq', 'factory', 'road', 'car', 'worker', 'agent', 'warehouse', 'crate', 'airstrip', 'plane',
         'review-crate', 'marker.needs-you', 'marker.fuel-limit', 'marker.warehouse-overflow',
         'marker.plane-grounded', 'marker.flight-skipped', 'marker.countdown', 'check-bay', 'check-queue', 'marker.drain-gate', 'marker.held',
-        'marker.headroom-down', 'laya-desk', 'laya-desk.local', 'laya-desk.fallback', 'qa-lab', 'archive',
+        'marker.headroom-down', 'laya-desk', 'laya-desk.local', 'laya-desk.fallback', 'qa-lab', 'archive', 'art-room',
         'recycling-yard',
       ].sort(),
     );
