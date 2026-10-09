@@ -205,7 +205,8 @@ export type WorldEvent =
       timestamp: number;
     }
   | { kind: 'check_slot'; phase: 'queued' | 'started' | 'ended'; id: number; ticket?: number; timestamp: number }
-  | { kind: 'laya_decision'; factory: string; issue: number; role: 'routing' | 'pass_fail' | 'triage'; fallback: boolean; timestamp: number };
+  | { kind: 'laya_decision'; factory: string; issue: number; role: 'routing' | 'pass_fail' | 'triage'; fallback: boolean; timestamp: number }
+  | { kind: 'audit'; factory: string; phase: 'started' | 'report_written' | 'handed_to_ceo'; report?: string; proposals?: number; timestamp: number };
 
 /** Snapshot of the factory state at a point in time. */
 export interface WorldSnapshot {

@@ -28,6 +28,8 @@ import { FlightDirector, type FlightView } from './flights';
 import type { HeldTicket } from './held-lane';
 import { CheckBays, type CheckBaysView } from './check-bays';
 import { CheckBaysMesh } from './greybox/check-bays';
+import { AuditRound } from './audit-round';
+import { AuditRoundMesh } from './greybox/audit-round';
 import { LayaDesk, type LayaDeskView } from './laya-desk';
 import { LayaDeskMesh } from './greybox/laya-desk';
 import { ReviewOfficeMesh } from './greybox/review-office';
@@ -77,6 +79,9 @@ export class WorldManager extends EventTarget {
   /** Laya's decisions: local and cloud-fallback counts and the last type; drawn by the greybox town only. */
   private readonly laya = new LayaDesk();
   private readonly layaMesh: LayaDeskMesh | null;
+  /** The audit round: the auditor's car, the auditor and the reviewer; drawn by the greybox town only. */
+  private readonly audit = new AuditRound();
+  private readonly auditMesh: AuditRoundMesh | null;
   private readonly officeMesh: ReviewOfficeMesh | null;
   private readonly strip = buildGreyboxStrip();
   private readonly countdownLabel = buildGreyboxCountdown();
@@ -148,6 +153,8 @@ export class WorldManager extends EventTarget {
     if (this.checksMesh) scene.add(this.checksMesh.group);
     this.layaMesh = style === 'greybox' ? new LayaDeskMesh() : null;
     if (this.layaMesh) scene.add(this.layaMesh.group);
+    this.auditMesh = style === 'greybox' ? new AuditRoundMesh() : null;
+    if (this.auditMesh) scene.add(this.auditMesh.group);
     this.officeMesh = style === 'greybox' ? new ReviewOfficeMesh() : null;
     if (this.officeMesh) scene.add(this.officeMesh.group);
     this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
@@ -404,6 +411,11 @@ export class WorldManager extends EventTarget {
       this.laya.apply(event, !history);
       return;
     }
+    if (event.kind === 'audit') {
+      // The lines that are busy when the audit starts are the car's stops.
+      this.audit.apply(event, [...this.lineState.keys()], !history);
+      return;
+    }
     this.recentEvents = [...this.recentEvents, event].slice(-200);
     this.refreshMarkers();
     if (event.kind === 'flight') {
@@ -431,6 +443,8 @@ export class WorldManager extends EventTarget {
     this.commutersMesh?.update(this.commuters.states(), timeMs);
     this.checksMesh?.update(this.checks.view(), dt);
     this.layaMesh?.update(this.laya.view(), dt);
+    this.audit.step(dt);
+    this.auditMesh?.update(this.audit.view(), this.audit.graph, timeMs);
     this.hq.setHeadroomDown?.(this.headroomDownSince, this.clock());
     this.trips.step(dt);
     this.carsMesh?.update(this.trips.states());
@@ -617,6 +631,7 @@ export class WorldManager extends EventTarget {
       this.commuters.graph = roadGraph(plan);
       this.trips.graph = roadGraph(plan);
       this.flow.graph = this.trips.graph;
+      this.audit.graph = this.trips.graph;
       this.flow.setLotSpaces(plan.lot.spaces);
     }
     const wants = commuterWants([...this.latest.values()], this.board, this.placements, this.commuters.graph, this.gate);
@@ -669,6 +684,7 @@ export class WorldManager extends EventTarget {
     this.flowMesh?.dispose();
     this.checksMesh?.dispose();
     this.layaMesh?.dispose();
+    this.auditMesh?.dispose();
     this.officeMesh?.dispose();
     if (this.markersMesh) {
       this.scene.remove(this.markersMesh.group);

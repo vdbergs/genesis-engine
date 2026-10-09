@@ -238,6 +238,16 @@ export function mapEventToWorldEvent(
     case 'laya_decision':
       return { kind: 'laya_decision', factory: event.factory, issue: event.issue, role: event.role, fallback: event.fallback, timestamp: event.timestamp };
 
+    case 'audit':
+      return {
+        kind: 'audit',
+        factory: event.factory,
+        phase: event.phase,
+        ...(event.report !== undefined ? { report: event.report } : {}),
+        ...(event.proposals !== undefined ? { proposals: event.proposals } : {}),
+        timestamp: event.timestamp,
+      };
+
     case 'drain_started':
       return { kind: 'drain_started', factory: event.factory, tickets: event.tickets, timestamp: event.timestamp };
 

@@ -8,7 +8,7 @@
 import type { Factory } from '@world/types';
 import type { BoardData } from '../data/board-api';
 import type { FactoryPlacement } from './layout';
-import type { TownPlan, Vec2 } from './town';
+import type { Footprint, TownPlan, Vec2 } from './town';
 import { makeRoute, pointAt, VisitTimeline, type Route } from './visits';
 
 /** A worker strolls: slower than a car, a little slower than the cleaning crew. */
@@ -38,7 +38,7 @@ export function hasEdge(graph: RoadGraph, a: string, b: string): boolean {
  * HQ and a yard where it meets the factory's front. Every road is a spoke from HQ.
  */
 export function roadGraph(
-  plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan, 'airfield' | 'checkYard' | 'reviewOffice' | 'gates' | 'lot'>>,
+  plan: Pick<TownPlan, 'roads'> & Partial<Pick<TownPlan, 'airfield' | 'checkYard' | 'reviewOffice' | 'gates' | 'lot' | 'plots'>>,
 ): RoadGraph {
   const nodes = new Map<string, Vec2>([[HQ_NODE, { x: 0, z: 0 }]]);
   const edges = new Set<string>();
@@ -66,9 +66,13 @@ export function roadGraph(
     link('gate:warehouse', 'yard:warehouse');
   }
   // The check bays and the review office get the same kind of spoke: a yard at their front, a gate halfway.
+  // The auditor's and performance review offices are plots; they get a spoke too.
+  const plot = (id: string): Footprint | undefined => plan.plots?.find((p) => p.id === id)?.footprint;
   for (const [name, footprint] of [
     ['bays', plan.checkYard],
     ['office', plan.reviewOffice],
+    ['auditors-office', plot('auditors-office')],
+    ['performance-review-office', plot('performance-review-office')],
   ] as const) {
     if (!footprint) continue;
     const { x, z } = footprint.centre;

@@ -95,6 +95,8 @@ export function eventIcon(event: WorldEvent): string {
       return '▣';
     case 'laya_decision':
       return event.fallback ? '☁' : '◉';
+    case 'audit':
+      return '🔍';
     case 'drain_started':
       return '🚧';
     case 'drain_finished':
@@ -199,6 +201,12 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
     }
     case 'laya_decision':
       return `Laya ${event.fallback ? 'fell back to the cloud for' : 'decided'} ${LAYA_ROLE_LABEL[event.role]} on issue ${ref(event.issue)}`;
+    case 'audit':
+      return event.phase === 'started'
+        ? 'Audit started: the auditor visits the busy lines'
+        : event.phase === 'report_written'
+          ? 'Audit report written: off to the performance review office'
+          : 'Performance review done: handed to the CEO';
     case 'flight':
       if (event.status === 'shipped') return `Flight ${event.flight} took ${event.items} ticket${event.items === 1 ? '' : 's'} to GitHub`;
       if (event.status === 'grounded') return `Flight ${event.flight} grounded: the full check failed, nothing was pushed`;

@@ -329,6 +329,16 @@ describe('World snapshot', () => {
       ).toEqual({ kind: 'laya_decision', factory: 'f', issue: 7, role: 'pass_fail', fallback: true, timestamp: 8 });
     });
 
+    it('maps an audit event with its phase and extras', () => {
+      expect(mapEventToWorldEvent({ kind: 'audit', factory: 'f', phase: 'handed_to_ceo', proposals: 2, timestamp: 9 })).toEqual({
+        kind: 'audit',
+        factory: 'f',
+        phase: 'handed_to_ceo',
+        proposals: 2,
+        timestamp: 9,
+      });
+    });
+
     it('maps poller alerts: weekly_limit to limit_reached, alert to usage_alert, the rest to nothing', () => {
       const alert = (eventType: 'alert' | 'weekly_limit' | 'five_hour_pause'): Event => ({
         kind: 'poller_alert',
