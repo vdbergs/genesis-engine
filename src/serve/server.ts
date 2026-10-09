@@ -552,7 +552,7 @@ export class GenesisServer {
       return;
     }
     if (!this.deps.stateDir) {
-      this.sendJson(req, res, 501, { ok: false, error: 'This server has no state dir to put a drain request in' });
+      this.sendJson(req, res, 501, { ok: false, error: 'This server has no state dir to put a lunch break request in' });
       return;
     }
     const chunks: Buffer[] = [];

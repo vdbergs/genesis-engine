@@ -37,7 +37,7 @@ tools/genesis-supervisor.ps1
 
 It needs the orchestrator and client built, Headroom running (`tools/start-headroom.ps1`) and Claude Code logged in.
 
-After a drain (`genesis run` exits with code 75) it stops the view and test Headroom, waits 10 seconds, keeps `dist` as `dist.previous`, runs `npm run build`, starts everything again and runs `genesis check`. If the build or the check fails it restores `dist.previous`, starts everything on it and files a Needs-you notice naming the failed commit. Any other exit code stops everything. It clears a stale `.state/genesis-run.lock` before starting and logs each step with local times to `.state/supervisor.log`. The restart decisions are in `src/supervisor/restart.ts`.
+After a lunch break (`genesis run` exits with code 75) it stops the view and test Headroom, waits 10 seconds, keeps `dist` as `dist.previous`, runs `npm run build`, starts everything again and runs `genesis check`. If the build or the check fails it restores `dist.previous`, starts everything on it and files a Needs-you notice naming the failed commit. Any other exit code stops everything. It clears a stale `.state/genesis-run.lock` before starting and logs each step with local times to `.state/supervisor.log`. The restart decisions are in `src/supervisor/restart.ts`.
 
 For one issue, start to finish, `tools/start-genesis.ps1 -Issue 123 -Once` still works on its own.
 

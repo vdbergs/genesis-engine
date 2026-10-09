@@ -49,7 +49,7 @@ export class ServerConfigApi implements ConfigApi {
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { error?: string } | null;
-      throw new Error(body?.error ?? `drain failed: HTTP ${res.status}`);
+      throw new Error(body?.error ?? `lunch break failed: HTTP ${res.status}`);
     }
   }
 

@@ -58,7 +58,7 @@ export async function onGenesisExit(code: number, deps: RestartDeps): Promise<Ex
     await deps.stopAll();
     return 'stopped';
   }
-  log('Drained (exit 75): stopping the view and test Headroom');
+  log('Back from lunch (exit 75): stopping the view and test Headroom');
   await deps.stopAll();
   log(`Waiting ${RESTART_WAIT_MS / 1000} s`);
   await deps.sleep(RESTART_WAIT_MS);

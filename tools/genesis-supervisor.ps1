@@ -4,7 +4,7 @@
 #
 #   tools/genesis-supervisor.ps1 -Label genesis
 #
-# When genesis run drains (exit code 75) it stops the view and test Headroom, waits 10 seconds,
+# When genesis run takes its lunch break (exit code 75) it stops the view and test Headroom, waits 10 seconds,
 # keeps dist as dist.previous, runs `npm run build`, starts everything again and runs
 # `genesis check`. If the build or the check fails it restores dist.previous, starts everything on
 # it and files a Needs-you notice naming the failed commit. Any other exit code stops everything.
@@ -100,7 +100,7 @@ while ($true) {
         Stop-All
         exit $code
     }
-    Write-Step 'Drained (exit 75): stopping the view and test Headroom'
+    Write-Step 'Back from lunch (exit 75): stopping the view and test Headroom'
     Stop-All
     Write-Step 'Waiting 10 s'
     Start-Sleep -Seconds 10

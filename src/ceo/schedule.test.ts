@@ -59,7 +59,7 @@ describe('CeoSchedule while draining', () => {
     expect(getState).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
     expect(store.list()).toHaveLength(0);
-    expect(logs.filter((l) => l.includes('draining'))).toHaveLength(1);
+    expect(logs.filter((l) => l.includes('lunch break'))).toHaveLength(1);
 
     draining = false;
     await schedule.wake();

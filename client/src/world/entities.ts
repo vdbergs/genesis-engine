@@ -73,8 +73,8 @@ export const ENTITY_REGISTRY = {
     meaning: 'Time until the next plane leaves, and how many crates it will carry.',
   },
   'marker.drain-gate': {
-    name: 'Drain gate',
-    meaning: 'A striped barrier across HQ\'s gate: a drain is on, no new work starts and running tickets finish.',
+    name: 'Lunch break gate',
+    meaning: 'A striped barrier across HQ\'s gate: a lunch break is on, nothing new starts and running tickets finish.',
   },
   'marker.held': {
     name: 'Waiting on files',

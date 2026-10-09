@@ -50,11 +50,11 @@ foreach ($n in $Issue) { $runArgs += @('--issue', "$n") }
 if ($Label) { $runArgs += @('--label', $Label) }
 if ($Once) { $runArgs += '--once' }
 Write-Host "genesis $($runArgs -join ' ')  (GitHub: $env:GITHUB_OWNER/$env:GITHUB_REPO)"
-# Exit code 75 means a drain finished (genesis drain): rebuild and start again. Any other code stops here.
+# Exit code 75 means the lunch break is over (genesis lunch): rebuild and start again. Any other code stops here.
 while ($true) {
     node dist/cli.js @runArgs
     if ($LASTEXITCODE -ne 75) { break }
-    Write-Host 'Drained: restarting Genesis on the new build...'
+    Write-Host 'Back from lunch: restarting Genesis on the new build...'
     if (-not $NoBuild) {
         npm run build
         if ($LASTEXITCODE -ne 0) { throw 'build failed' }

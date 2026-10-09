@@ -49,7 +49,7 @@ export function mountHqPanel(
     const draining = store.getState().draining;
     drainLine.hidden = !draining;
     drainLine.textContent = draining
-      ? `Draining: ${draining.tickets} ${draining.tickets === 1 ? 'ticket' : 'tickets'} finishing, no new work`
+      ? `Lunch break: ${draining.tickets} ${draining.tickets === 1 ? 'ticket' : 'tickets'} finishing, nothing new starts`
       : '';
   };
   renderDrain();

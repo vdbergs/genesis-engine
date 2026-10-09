@@ -162,9 +162,9 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
     case 'issue_finished':
       return `Finished issue ${ref(event.issue)}`;
     case 'drain_started':
-      return 'Drain started: no new work, running tickets finish';
+      return 'Lunch break: running tickets finish, nothing new starts';
     case 'drain_finished':
-      return 'Drain finished: the gate is open again';
+      return 'Back from lunch: restarting on the new build';
     case 'ticket_held':
       return `Issue ${ref(event.ticket)} is waiting on files that ${ref(event.blocker)} is using`;
     case 'ticket_released':

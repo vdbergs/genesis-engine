@@ -41,7 +41,7 @@ describe('legend panel', () => {
     expect(count('factory')).toBe('0');
     expect(count('marker.drain-gate')).toBe('1');
     expect(root.querySelector('[data-testid="legend-marker.held"]')!.textContent).toContain('Waiting on files');
-    expect(root.querySelector('[data-testid="legend-marker.drain-gate"]')!.textContent).toContain('Drain gate');
+    expect(root.querySelector('[data-testid="legend-marker.drain-gate"]')!.textContent).toContain('Lunch break gate');
     expect(count('marker.round-badge')).toBe('2');
     expect(count('marker.round-warning')).toBe('1');
     expect(root.querySelector('[data-testid="legend-marker.round-badge"]')!.textContent).toContain('Round badge');

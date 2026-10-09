@@ -297,7 +297,7 @@ async function main(): Promise<void> {
           await flights?.landed();
           await cleanup();
           lock.release();
-          console.log('Drained: restarting on the new build.');
+          console.log('Back from lunch: restarting on the new build.');
           process.exitCode = DRAIN_RESTART_EXIT_CODE;
         }
       }

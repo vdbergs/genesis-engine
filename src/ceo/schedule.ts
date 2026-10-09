@@ -116,7 +116,7 @@ export function createCeoSchedule(options: CeoScheduleOptions): CeoSchedule {
   const runOnce = async (): Promise<void> => {
     if (stopped) return;
     if (isDraining?.()) {
-      if (lastSkip !== 'draining') log('CEO: draining, no new planning');
+      if (lastSkip !== 'draining') log('CEO: lunch break, no new planning');
       lastSkip = 'draining';
       return;
     }

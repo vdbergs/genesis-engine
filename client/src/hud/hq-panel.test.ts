@@ -56,10 +56,10 @@ describe('HQ drain status line', () => {
   it('shows how many tickets are finishing while draining, and hides again after', () => {
     store.applySnapshot({ ...busySnapshot, hq: { ...busySnapshot.hq, draining: { tickets: 2 } } });
     expect(line().hidden).toBe(false);
-    expect(line().textContent).toBe('Draining: 2 tickets finishing, no new work');
+    expect(line().textContent).toBe('Lunch break: 2 tickets finishing, nothing new starts');
 
     store.applySnapshot({ ...busySnapshot, hq: { ...busySnapshot.hq, draining: { tickets: 1 } } });
-    expect(line().textContent).toBe('Draining: 1 ticket finishing, no new work');
+    expect(line().textContent).toBe('Lunch break: 1 ticket finishing, nothing new starts');
 
     store.applySnapshot(busySnapshot);
     expect(line().hidden).toBe(true);

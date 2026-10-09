@@ -106,7 +106,7 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
   const drainBtn = el('button', { cls: 'ge-btn', testid: 'console-drain' });
   drainBtn.type = 'button';
   const renderDrainBtn = (): void => {
-    drainBtn.textContent = store.getState().draining ? 'Cancel drain' : 'Drain and restart';
+    drainBtn.textContent = store.getState().draining ? 'Cancel lunch break' : 'Lunch break and restart';
   };
   renderDrainBtn();
   const unsubscribeDrain = store.subscribe('hq', renderDrainBtn);
