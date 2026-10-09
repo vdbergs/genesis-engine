@@ -6,6 +6,8 @@
  * which handle output format.
  */
 
+import type { NeedsYouReason } from '../needs-you/reasons.js';
+
 /** Usage alert with weekday and current usage percentage. */
 export interface UsageAlertNotification {
   type: 'usage_alert';
@@ -33,6 +35,7 @@ export interface NeedsYouNotification {
   /** Absent when the item is not tied to one issue. */
   issue?: number;
   summary: string;
+  reason: NeedsYouReason;
 }
 
 /** An agent action needs the owner's approval. Answer with `genesis approvals`. */

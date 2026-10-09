@@ -43,7 +43,7 @@ describe('handleNeedsYou', () => {
     const notify = vi.fn();
 
     const issue = github.getIssue(1);
-    await handleNeedsYou(issue, emptyHistory, github, notify);
+    await handleNeedsYou(issue, emptyHistory, github, notify, 'other');
 
     expect(github.getIssue(1).labels).toContain('needs-you');
   });
@@ -55,7 +55,7 @@ describe('handleNeedsYou', () => {
     const notify = vi.fn();
 
     const issue = github.getIssue(1);
-    await handleNeedsYou(issue, sampleHistory, github, notify);
+    await handleNeedsYou(issue, sampleHistory, github, notify, 'other');
 
     const comments = github.getComments(1);
     expect(comments).toHaveLength(1);
@@ -76,7 +76,7 @@ describe('handleNeedsYou', () => {
     const notify = vi.fn();
 
     const issue = github.getIssue(1);
-    await handleNeedsYou(issue, emptyHistory, github, notify);
+    await handleNeedsYou(issue, emptyHistory, github, notify, 'other');
 
     const labels = github.getIssue(1).labels;
     expect(labels.filter((l) => l === 'needs-you')).toHaveLength(1);
@@ -89,7 +89,7 @@ describe('handleNeedsYou', () => {
     const notify = vi.fn();
 
     const issue = github.getIssue(1);
-    await handleNeedsYou(issue, sampleHistory, github, notify);
+    await handleNeedsYou(issue, sampleHistory, github, notify, 'other');
 
     const comments = github.getComments(1);
     expect(comments).toHaveLength(0);
@@ -108,7 +108,7 @@ describe('handleNeedsYou', () => {
     const notify = vi.fn();
 
     const issue = github.getIssue(1);
-    await handleNeedsYou(issue, history, github, notify);
+    await handleNeedsYou(issue, history, github, notify, 'other');
 
     const comments = github.getComments(1);
     expect(comments[0]).toContain('1 round');
@@ -122,7 +122,7 @@ describe('handleNeedsYou', () => {
     const notify = vi.fn();
 
     const issue = github.getIssue(1);
-    await handleNeedsYou(issue, sampleHistory, github, notify);
+    await handleNeedsYou(issue, sampleHistory, github, notify, 'other');
 
     expect(notify).toHaveBeenCalledTimes(1);
     const message = notify.mock.calls[0][0];
@@ -148,7 +148,7 @@ describe('handleNeedsYou', () => {
     };
 
     const issue = { number: 1, title: 'Broken', body: '', labels: [], state: 'open' as const };
-    await handleNeedsYou(issue, emptyHistory, failingGithub, notify);
+    await handleNeedsYou(issue, emptyHistory, failingGithub, notify, 'other');
 
     expect(failingGithub.addLabels).toHaveBeenCalledTimes(2);
     expect(failingGithub.comment).toHaveBeenCalledTimes(1);
@@ -167,7 +167,7 @@ describe('handleNeedsYou', () => {
     };
 
     const issue = { number: 42, title: 'Broken', body: '', labels: [], state: 'open' as const };
-    await handleNeedsYou(issue, sampleHistory, failingGithub, notify);
+    await handleNeedsYou(issue, sampleHistory, failingGithub, notify, 'other');
 
     expect(failingGithub.addLabels).toHaveBeenCalledTimes(2);
     expect(failingGithub.comment).not.toHaveBeenCalled();
@@ -183,10 +183,32 @@ describe('handleNeedsYou', () => {
     const notify = vi.fn();
 
     const issue = github.getIssue(1);
-    await handleNeedsYou(issue, emptyHistory, github, notify);
+    await handleNeedsYou(issue, emptyHistory, github, notify, 'other');
 
     expect(notify).toHaveBeenCalled();
     const message = notify.mock.calls[0][0];
     expect(message).toContain('#1');
+  });
+});
+
+describe('handleNeedsYou reason code', () => {
+  it('rejects a missing or invalid reason and changes nothing', async () => {
+    const github = new FakeGitHub({ issues: [{ title: 'Broken', labels: [] }] });
+    const notify = vi.fn();
+    const issue = github.getIssue(1);
+    // @ts-expect-error the reason is required
+    await expect(handleNeedsYou(issue, { attempts: [] }, github, notify)).rejects.toThrow(/reason code/);
+    // @ts-expect-error not a known code
+    await expect(handleNeedsYou(issue, { attempts: [] }, github, notify, 'because')).rejects.toThrow(/reason code/);
+    expect(github.getIssue(1).labels).not.toContain('needs-you');
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('puts the reason in the comment and the notification', async () => {
+    const github = new FakeGitHub({ issues: [{ title: 'Broken', labels: [] }] });
+    const notify = vi.fn();
+    await handleNeedsYou(github.getIssue(1), { attempts: [] }, github, notify, 'limit-hit');
+    expect(notify).toHaveBeenCalledWith(expect.any(String), 'limit-hit');
+    expect(github.getComments(1).join('\n')).toContain('limit-hit');
   });
 });

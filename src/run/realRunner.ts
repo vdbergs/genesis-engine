@@ -317,7 +317,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
     configPath: options.configPath,
     shadowDbPath: options.shadowDbPath,
     notify: (summary) =>
-      notifier.send({ type: 'needs_you', factory: factoryId, summary }).catch((error: unknown) => {
+      notifier.send({ type: 'needs_you', factory: factoryId, summary, reason: 'drift' }).catch((error: unknown) => {
         console.warn(`Laya drift: could not send the needs-you event (${error instanceof Error ? error.message : String(error)}): ${summary}`);
       }),
   });
@@ -373,7 +373,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
           touch();
           return shouldPause();
         },
-        notify: (message) => notifier.send({ type: 'needs_you', factory: factoryId, issue: issue.number, summary: message }),
+        notify: (message, reason) => notifier.send({ type: 'needs_you', factory: factoryId, issue: issue.number, summary: message, reason }),
         testCommand: config.tools.verify_command ?? 'test',
         localBase: options.localWorktrees === true,
         planReview: config.plan_review?.enabled ? { maxRounds: config.plan_review.max_rounds } : undefined,
@@ -394,7 +394,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
       if (branch !== '' && branch !== MAIN_BRANCH) {
         const summary = `The main checkout is on "${branch}", not ${MAIN_BRANCH}, after issue #${issue.number}. Switch it back before rebuilding.`;
         console.error(`WARNING: ${summary}`);
-        await notifier.send({ type: 'needs_you', factory: factoryId, summary }).catch(() => undefined);
+        await notifier.send({ type: 'needs_you', factory: factoryId, summary, reason: 'other' }).catch(() => undefined);
       }
       if (result.outcome === 'error' || result.outcome === 'stopped') {
         for (const label of IN_PROGRESS_LABELS) {

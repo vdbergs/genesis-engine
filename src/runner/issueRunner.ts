@@ -57,6 +57,7 @@ import { runWorker, type RunWorkerParams, type WorkerResult } from '../roles/wor
 import { reviewDiff, critique, getEffectiveRole } from '../roles/review.js';
 import { verdictText, type StaffRecorder, type StaffRole, type StaffStarter } from '../staff/index.js';
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
+import type { NeedsYouReason } from '../needs-you/reasons.js';
 import { trimNotes } from '../needs-you/trim.js';
 import type { NotifyFunction } from '../needs-you/types.js';
 import { ROUND_FAILURE_REASONS, type Event, type RoundFailureReason } from '../events/types.js';
@@ -484,10 +485,15 @@ ${tail(output, 1500)}`);
 
   /** Record a progress step (worker round, PR opened, merged, needs-you) to the event log. */
   const recordProgress = (
-    stage: 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'merged' | 'needs_you',
+    stage: 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'merged',
     extra: { round?: number; model?: string; pr?: number; detail?: string } = {},
   ): void => {
     eventLog?.record({ kind: 'run_progress', factory, issue: issue.number, stage, ...extra, timestamp: Date.now() });
+  };
+
+  /** Record that the issue needs the owner, and why. */
+  const recordNeedsYou = (reason: NeedsYouReason): void => {
+    eventLog?.record({ kind: 'run_progress', factory, issue: issue.number, stage: 'needs_you', reason, timestamp: Date.now() });
   };
 
   /** Start a staff board session for this issue; undefined without a staff log. */
@@ -551,8 +557,9 @@ ${tail(output, 1500)}`);
       const assignment = currentAssignment(ladderState, ladderConfig);
       if (assignment.kind === 'needs_you') {
         await clearStateLabels(github, issue.number);
-        await handleNeedsYou(issue, escalationHistory, github, notify);
-        recordProgress('needs_you');
+        const reason = ladderExhaustedReason(escalationHistory);
+        await handleNeedsYou(issue, escalationHistory, github, notify, reason);
+        recordNeedsYou(reason);
         return { outcome: 'needs_you', prNumber, message: `Issue #${issue.number} escalated to needs_you` };
       }
 
@@ -1010,6 +1017,15 @@ function prefixNotes(who: string, notes: string[]): string[] {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Why the ladder ran out, read from how the last rung's last round failed. */
+function ladderExhaustedReason(history: EscalationHistory): NeedsYouReason {
+  const last = history.attempts[history.attempts.length - 1]?.reason ?? '';
+  if (/turns without passing/.test(last)) return 'limit-hit';
+  if (/^CI checks|verify failed/.test(last)) return 'check-failed-3x';
+  if (/rejected/.test(last)) return 'plan-rejected';
+  return 'ladder-exhausted';
 }
 
 /** Record one failed round, merging consecutive rounds on the same model. */

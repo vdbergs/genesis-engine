@@ -18,6 +18,9 @@ import { checkSavings, formatSavingsTable, type LedgerSavings } from './savings.
 import { boardStateDir, findActiveRun } from '../run/lock.js';
 import { defaultShadowDbPath } from '../dispatcher/shadow.js';
 import { checkLaya } from './laya.js';
+import { EventLog } from '../events/index.js';
+import { collectFactoryStats } from '../ceo/factory-stats.js';
+import { topNeedsYouReasons } from '../needs-you/reasons.js';
 import { checkOutages } from './outages.js';
 import { checkRounds } from './rounds.js';
 import { join } from 'node:path';
@@ -46,6 +49,8 @@ export interface CheckReport {
   outages: CheckResult;
   /** Whether a factory loop holds the run lock; information only, it never fails the check. */
   loop: CheckResult;
+  /** The top 3 needs-you reasons over the last 7 days; information only, it never fails the check. */
+  needsYou: CheckResult;
   /** Age of the latest automatic board snapshot; old ones warn, it never fails the check. */
   snapshots: CheckResult;
   all_ok: boolean;
@@ -316,11 +321,24 @@ export async function runChecks(
     rounds: checkRounds(eventsDir),
     outages: checkOutages(eventsDir),
     loop: checkLoop(stateDir),
+    needsYou: checkNeedsYou(eventsDir),
     snapshots: checkSnapshots(stateDir, config?.flight?.minutes),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
     savings_obj: savings.savings,
   };
+}
+
+/** The top 3 needs-you reasons and their counts over the last 7 days. */
+export function checkNeedsYou(eventsDir: string, now: number = Date.now()): CheckResult {
+  try {
+    const stats = collectFactoryStats(new EventLog({ stateDir: eventsDir }), now);
+    const top = topNeedsYouReasons(stats.needsYouByReason);
+    if (top.length === 0) return { ok: true, message: 'none in the last 7 days' };
+    return { ok: true, message: `top reasons, last 7 days: ${top.map(([reason, n]) => `${reason} ${n}`).join(', ')}` };
+  } catch (error) {
+    return { ok: true, message: `could not read the event log: ${error instanceof Error ? error.message : String(error)}` };
+  }
 }
 
 /** Print the model and role table with clamped efforts. */
@@ -355,6 +373,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('round failures', report.rounds) + '\n');
   process.stdout.write(formatResult('headroom outages', report.outages) + '\n');
   process.stdout.write(formatResult('loop', report.loop) + '\n');
+  process.stdout.write(formatResult('needs-you', report.needsYou) + '\n');
   process.stdout.write(formatResult('board snapshot', report.snapshots) + '\n');
 
   if (options.savings) {

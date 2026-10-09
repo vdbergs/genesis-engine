@@ -101,23 +101,25 @@ describe('formatter', () => {
     it('formats needs you message', () => {
       const msg: NeedsYouNotification = {
         type: 'needs_you',
+        reason: 'drift',
         factory: 'alpha',
         issue: 42,
         summary: 'Critical bug in auth flow',
       };
       expect(formatNeedsYou(msg)).toBe(
-        'Issue #42 at factory alpha needs you: Critical bug in auth flow'
+        'Issue #42 at factory alpha needs you [drift]: Critical bug in auth flow'
       );
     });
 
     it('handles different issue numbers', () => {
       const msg: NeedsYouNotification = {
         type: 'needs_you',
+        reason: 'drift',
         factory: 'beta',
         issue: 123,
         summary: 'Test summary',
       };
-      expect(formatNeedsYou(msg)).toBe('Issue #123 at factory beta needs you: Test summary');
+      expect(formatNeedsYou(msg)).toBe('Issue #123 at factory beta needs you [drift]: Test summary');
     });
   });
 
@@ -172,12 +174,13 @@ describe('formatter', () => {
     it('dispatches to correct formatter for needs_you', () => {
       const msg: NeedsYouNotification = {
         type: 'needs_you',
+        reason: 'drift',
         factory: 'gamma',
         issue: 99,
         summary: 'Complex refactor',
       };
       expect(formatNotification(msg)).toBe(
-        'Issue #99 at factory gamma needs you: Complex refactor'
+        'Issue #99 at factory gamma needs you [drift]: Complex refactor'
       );
     });
 

@@ -442,7 +442,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             });
             if (flight.status === 'grounded') {
               void notifier
-                .send({ type: 'needs_you', factory: factoryId, summary: `Flight ${flight.id} grounded. ${flight.message.split('\n')[0]}` })
+                .send({ type: 'needs_you', factory: factoryId, summary: `Flight ${flight.id} grounded. ${flight.message.split('\n')[0]}`, reason: 'flight-grounded' })
                 .catch(() => undefined);
             }
           },

@@ -228,7 +228,7 @@ describe('createRealIssueRunner', () => {
 
   it('sends needs-you messages for the issue being run', async () => {
     const run = vi.fn(async (p: RunIssueParams) => {
-      await p.notify!('stuck after Opus');
+      await p.notify!('stuck after Opus', 'ladder-exhausted');
       return { outcome: 'needs_you' as const, message: 'x' };
     });
     const runner = createRealIssueRunner({
@@ -236,7 +236,7 @@ describe('createRealIssueRunner', () => {
       workspace, provider: new FakeProvider([]), worker: vi.fn(), run,
     });
     await runner.run(issue, new AbortController().signal);
-    expect(notifier.send).toHaveBeenCalledWith({ type: 'needs_you', factory: 'default', issue: 12, summary: 'stuck after Opus' });
+    expect(notifier.send).toHaveBeenCalledWith({ type: 'needs_you', factory: 'default', issue: 12, summary: 'stuck after Opus', reason: 'ladder-exhausted' });
   });
 
   it('sends one board needs-you event when live Laya triage drifts back to shadow', async () => {
@@ -298,7 +298,7 @@ describe('createRealIssueRunner', () => {
 
     expect(loadConfig(configPath).local.laya?.triage_mode).toBe('shadow');
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledWith({ type: 'needs_you', factory: 'default', summary: expect.stringContaining('0.0%') });
+    expect(send).toHaveBeenCalledWith({ type: 'needs_you', factory: 'default', summary: expect.stringContaining('0.0%'), reason: 'drift' });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ summary: expect.stringContaining('75.0%') }));
   });
 });

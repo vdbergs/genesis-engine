@@ -413,6 +413,9 @@ export class LocalBoard implements GitHubClient {
           if (count >= MAX_CLAIM_RELEASES) {
             this.setLabels(claim.number, [...previous.filter((l) => !STAGE_LABELS.includes(l)), 'needs-you']);
             this.addComment(claim.number, 'genesis', `The worker ${claim.worker_id} stopped responding ${count} times in a row; this ticket needs you.`);
+            this.db
+              .prepare('INSERT INTO board_events (at, kind, number, worker_id, detail) VALUES (?, ?, ?, ?, ?)')
+              .run(this.now(), 'needs-you', claim.number, claim.worker_id, 'worker-stalled');
           } else {
             this.setLabels(claim.number, previous);
           }

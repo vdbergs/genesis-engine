@@ -8,6 +8,8 @@
  * and notification are safe to retry or replay.
  */
 
+import type { NeedsYouReason } from './reasons.js';
+
 /** One rung attempt in the escalation history. */
 export interface RungAttempt {
   /** Model key (e.g. 'muse', 'sonnet', 'opus'). */
@@ -34,5 +36,5 @@ export interface EscalationHistory {
  * @param message Human-readable summary for the CEO (e.g. "Factory XYZ issue #42:
  *   Muse tried 3 rounds, Sonnet 2, Opus 2, then rejected. Last error: timeout.")
  */
-export type NotifyFunction = (message: string) => Promise<void>;
+export type NotifyFunction = (message: string, reason: NeedsYouReason) => Promise<void>;
 

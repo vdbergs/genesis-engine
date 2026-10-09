@@ -143,6 +143,7 @@ describe('Laya line', () => {
       outages: { ok: true, message: 'no headroom outages in 7 days' },
       laya: checkLaya(configWith({}), { dbPath, eventsDir }, NOW),
       loop: { ok: true, message: 'loop: not running' },
+      needsYou: { ok: true, message: 'none in the last 7 days' },
       snapshots: { ok: true, message: 'none yet' },
       all_ok: true,
     };

@@ -242,14 +242,14 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
       log(`Chief Engineer: critical path ${issues.map((n) => `#${n}`).join(', ')}`);
     },
 
-    async needsYou(message, target) {
+    async needsYou(message, target, reason) {
       if (target !== undefined) {
         await github.addLabels(target, [NEEDS_YOU_LABEL]);
         await github.comment(target, `**Chief Engineer:** ${message}`);
       }
       // The target may be a PR or an issue, so it goes in the summary rather than the issue field.
       const summary = target === undefined ? message : `#${target}: ${message}`;
-      await notifier.send({ type: 'needs_you', factory: factoryId, summary });
+      await notifier.send({ type: 'needs_you', factory: factoryId, summary, reason });
     },
   };
 }

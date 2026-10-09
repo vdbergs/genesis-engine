@@ -1,4 +1,5 @@
 import type { Event } from '../events/types.js';
+import { topNeedsYouReasons } from '../needs-you/reasons.js';
 
 /** How far back the factory health section looks. */
 export const FACTORY_HEALTH_WINDOW_MS = 7 * 86_400_000;
@@ -13,6 +14,8 @@ export interface FactoryStats {
   multiRoundTickets: number;
   ciRedByCause: Record<string, number>;
   needsYou: number;
+  /** Needs-you counts by reason code; events logged before reason codes existed count as `other`. */
+  needsYouByReason: Record<string, number>;
   layaFallbacks: number;
   driftReverts: number;
   /** Tickets behind each counter: `#12` for an issue, `PR #12` when the event carries no issue. */
@@ -52,6 +55,7 @@ export function collectFactoryStats(eventLog: EventSource, now: number): Factory
     multiRoundTickets: 0,
     ciRedByCause: {},
     needsYou: 0,
+    needsYouByReason: {},
     layaFallbacks: 0,
     driftReverts: 0,
     tickets: { ciRed: [], drift: [], needsYou: [], driftReverts: [] },
@@ -74,6 +78,8 @@ export function collectFactoryStats(eventLog: EventSource, now: number): Factory
           if (seen.has(dedupe)) break;
           seen.add(dedupe);
           stats.needsYou++;
+          const reason = event.reason ?? 'other';
+          stats.needsYouByReason[reason] = (stats.needsYouByReason[reason] ?? 0) + 1;
           needsYouTickets.add(`#${event.issue}`);
         }
         break;
@@ -115,13 +121,14 @@ export function factoryHealthLines(eventLog: EventSource, now: number, maxLines:
   const s = collectFactoryStats(eventLog, now);
   const causes = Object.entries(s.ciRedByCause).sort((a, b) => b[1] - a[1]);
   const redTotal = causes.reduce((n, [, c]) => n + c, 0);
+  const reasons = topNeedsYouReasons(s.needsYouByReason);
   if (!s.rescues && !s.multiRoundTickets && !redTotal && !s.needsYou && !s.layaFallbacks && !s.driftReverts) return [];
   const lines = [
     '## Factory health (last 7 days)',
     `- Rescues (tickets escalated): ${s.rescues}`,
     `- Tickets that needed ${MULTI_ROUND}+ rounds: ${s.multiRoundTickets}`,
     `- Red CI: ${redTotal}${causes.length ? ` (${causes.slice(0, 3).map(([c, n]) => `${c} ${n}`).join(', ')})` : ''}${listTickets(s.tickets.ciRed)}`,
-    `- Needs-you: ${s.needsYou}${listTickets(s.tickets.needsYou)}`,
+    `- Needs-you: ${s.needsYou}${reasons.length ? ` (${reasons.map(([r, n]) => `${r} ${n}`).join(', ')})` : ''}${listTickets(s.tickets.needsYou)}`,
   ];
   if (s.tickets.drift.length) lines.push(`- Drift: ${s.tickets.drift.length}${listTickets(s.tickets.drift)}`);
   if (s.layaFallbacks) lines.push(`- Laya fallbacks to the cloud model: ${s.layaFallbacks}`);

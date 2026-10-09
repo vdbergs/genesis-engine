@@ -11,15 +11,17 @@
 import type { GitHubIssue } from '../github/types.js';
 import type { EscalationHistory, NotifyFunction } from './types.js';
 import { trimNotes } from './trim.js';
+import { assertNeedsYouReason, type NeedsYouReason } from './reasons.js';
 
 const NEEDS_YOU_LABEL = 'needs-you';
 
 /** Format the escalation history into a summary comment. */
-function formatSummary(issue: GitHubIssue, history: EscalationHistory): string {
+function formatSummary(issue: GitHubIssue, history: EscalationHistory, reason: NeedsYouReason): string {
   const lines: string[] = [];
   lines.push(`## Escalation Summary for #${issue.number}`);
   lines.push('');
   lines.push('The escalation ladder has run out. This issue needs human review.');
+  lines.push(`**Reason:** ${reason}`);
   lines.push('');
 
   if (history.attempts.length === 0) {
@@ -56,7 +58,9 @@ export async function handleNeedsYou(
     comment(issueOrPrNumber: number, body: string): Promise<void>;
   },
   notify: NotifyFunction,
+  reason: NeedsYouReason,
 ): Promise<void> {
+  assertNeedsYouReason(reason);
   const hadLabel = issue.labels.includes(NEEDS_YOU_LABEL);
 
   async function executeWithRetry(): Promise<void> {
@@ -67,7 +71,7 @@ export async function handleNeedsYou(
         await github.addLabels(issue.number, [NEEDS_YOU_LABEL]);
 
         if (!hadLabel) {
-          const summary = formatSummary(issue, history);
+          const summary = formatSummary(issue, history, reason);
           await github.comment(issue.number, summary);
         }
 
@@ -92,7 +96,7 @@ export async function handleNeedsYou(
     )
     .join(', ');
 
-  await notify(`Issue #${issue.number}: ${summary}`);
+  await notify(`Issue #${issue.number}: ${summary}`, reason);
 }
 
 /**
@@ -104,3 +108,4 @@ export function isBlocked(issue: GitHubIssue): boolean {
 }
 
 export type { EscalationHistory, NotifyFunction } from './types.js';
+export type { NeedsYouReason } from './reasons.js';

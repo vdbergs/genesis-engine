@@ -21,6 +21,7 @@ import type { RequestContext } from '../approvals/service.js';
 import type { TokenLedger } from '../caps/token-ledger.js';
 import type { ChiefEngineerConfig, GenesisConfig, RoleAssignment } from '../config/types.js';
 import type { CheckState } from '../github/types.js';
+import type { NeedsYouReason } from '../needs-you/reasons.js';
 import type { ModelProvider } from '../providers/types.js';
 
 export const DEFAULT_CHIEF_ENGINEER_CONFIG: ChiefEngineerConfig = {
@@ -133,7 +134,7 @@ export interface ChiefEngineerActions {
   reassign(agentId: string, issue: number | undefined, note: string): Promise<void>;
   prioritise(issues: number[]): Promise<void>;
   /** A Needs-you item: asks and true blockers only. `target` is the PR or issue to label. */
-  needsYou(message: string, target?: number): Promise<void>;
+  needsYou(message: string, target: number | undefined, reason: NeedsYouReason): Promise<void>;
 }
 
 /** The slice of the approvals service the Chief Engineer needs. */
@@ -435,6 +436,8 @@ export class ChiefEngineer {
         this.capNotifiedDay = day;
         await this.o.actions.needsYou(
           `Chief Engineer reached its daily usage cap with ${fresh.length} blocked item(s) waiting.`,
+          undefined,
+          'limit-hit',
         );
       }
       return [];
@@ -602,7 +605,7 @@ export class ChiefEngineer {
       case 'prioritise':
         return actions.prioritise(item.kind === 'no_merge' ? item.criticalPath : []);
       case 'escalate':
-        return actions.needsYou(`Chief Engineer: ${describeItem(item)}. ${decision.reason}`, pr?.number ?? agent?.issue);
+        return actions.needsYou(`Chief Engineer: ${describeItem(item)}. ${decision.reason}`, pr?.number ?? agent?.issue, 'chief-engineer');
     }
   }
 }

@@ -370,7 +370,7 @@ describe('LocalBoard claims', () => {
     }
     expect(board.get(n)!.labels).toEqual(['needs-you']);
     expect((await board.listOpenIssues(['genesis:working'])).map((i) => i.number)).toEqual([]);
-    expect(board.listEvents(n)).toHaveLength(3);
+    expect(board.listEvents(n)).toHaveLength(4);
     clock.t += TIMEOUT * 2;
     expect(board.sweepStaleClaims(TIMEOUT)).toEqual([]);
     expect(boardColumn(board.get(n)!)).toBe('needs-you');

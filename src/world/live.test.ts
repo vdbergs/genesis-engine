@@ -120,7 +120,7 @@ describe('live snapshot', () => {
       queuedIssues: [],
       activeIssues: [],
       needsYouIssues: live.needsYouIssues,
-      eventLog: [{ kind: 'run_progress', factory: 'default', issue: 1, stage: 'needs_you', timestamp: NOW }],
+      eventLog: [{ kind: 'run_progress', factory: 'default', issue: 1, stage: 'needs_you', reason: 'other', timestamp: NOW }],
       factoryTiers: {},
       headroomTokensSavedToday: 0,
       proxyHealthy: true,
@@ -155,7 +155,7 @@ describe('live snapshot', () => {
     const base = { kind: 'run_progress' as const, factory: FACTORY, issue: 5, timestamp: 1 };
     expect(mapEventToWorldEvent({ ...base, stage: 'picked' })?.kind).toBe('issue_started');
     expect(mapEventToWorldEvent({ ...base, stage: 'merged', pr: 9 })?.kind).toBe('issue_finished');
-    expect(mapEventToWorldEvent({ ...base, stage: 'needs_you' })?.kind).toBe('needs_you');
+    expect(mapEventToWorldEvent({ ...base, stage: 'needs_you', reason: 'other' })?.kind).toBe('needs_you');
     expect(mapEventToWorldEvent({ ...base, stage: 'pr_opened', pr: 9 })).toMatchObject({ kind: 'summary', text: 'Opened PR #9 for issue #5' });
   });
 

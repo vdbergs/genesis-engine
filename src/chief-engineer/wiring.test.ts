@@ -309,11 +309,11 @@ describe('Chief Engineer wiring', () => {
       reserved: new Set(),
     });
 
-    await actions.needsYou('look at this', pr);
+    await actions.needsYou('look at this', pr, 'chief-engineer');
 
     expect(github.getPullRequest(pr).labels).toContain('needs-you');
     expect(notifier.messages).toEqual([
-      { type: 'needs_you', factory: 'o/r', summary: `#${pr}: look at this` },
+      { type: 'needs_you', factory: 'o/r', summary: `#${pr}: look at this`, reason: 'chief-engineer' },
     ]);
   });
 

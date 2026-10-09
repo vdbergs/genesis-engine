@@ -8,6 +8,7 @@
 
 import type { ModelName, RoleName } from '../config/types.js';
 import type { LayaReading } from '../dispatcher/triage.js';
+import type { NeedsYouReason } from '../needs-you/reasons.js';
 
 /** Model call event: tokens, duration, whether via proxy (always true). */
 export interface ModelCallEvent {
@@ -158,11 +159,17 @@ export interface HeadroomBlockedEvent {
 }
 
 /** A step of `genesis run` on one issue: picked, worker round, PR opened, merged, needs-you. */
-export interface RunProgressEvent {
+export type RunProgressEvent = RunProgressBase &
+  (
+    | { stage: 'picked' | 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'merged'; reason?: undefined }
+    // Needs-you always says why; events logged before reason codes existed lack it and count as `other`.
+    | { stage: 'needs_you'; reason: NeedsYouReason }
+  );
+
+interface RunProgressBase {
   kind: 'run_progress';
   factory: string;
   issue: number;
-  stage: 'picked' | 'worker_round' | 'pr_opened' | 'main_merged' | 'browser_tests' | 'merged' | 'needs_you';
   /** Worker round number, for `worker_round`. */
   round?: number;
   /** Model on the ladder rung, for `worker_round`. */

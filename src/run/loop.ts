@@ -530,7 +530,7 @@ export class RunLoop {
         }
         const created = await this.options.github.createIssue({
           title: HEADROOM_DOWN_TITLE,
-          body: 'The Headroom proxy failed 3 health checks in a row. Check the Headroom service; the factory resumes when it is healthy.',
+          body: 'The Headroom proxy failed 3 health checks in a row. Check the Headroom service; the factory resumes when it is healthy.\n\nNeeds-you reason: headroom-down',
           labels: [NEEDS_YOU_LABEL],
           incident: true,
         });

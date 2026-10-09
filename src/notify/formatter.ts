@@ -65,7 +65,7 @@ export function formatFiveHourPause(msg: FiveHourPauseNotification): string {
 /** Format a Needs You message. */
 export function formatNeedsYou(msg: NeedsYouNotification): string {
   const subject = msg.issue === undefined ? 'Something' : `Issue #${msg.issue}`;
-  return `${subject} at factory ${msg.factory} needs you: ${msg.summary}`;
+  return `${subject} at factory ${msg.factory} needs you [${msg.reason}]: ${msg.summary}`;
 }
 
 /** Format an approval request: who wants what, why, and how to answer. */
