@@ -38,6 +38,8 @@ export interface ReviewRequest {
   blocking: boolean;
   /** The CEO proposal this request illustrates; it stays open until that proposal is filed or rejected. */
   proposal: string | null;
+  /** CEO spec whose plan this request holds; the CEO files the tickets once it is approved. */
+  spec: string | null;
   createdAt: number;
   answeredAt: number | null;
   archivedAt: number | null;
@@ -61,6 +63,7 @@ export interface ReviewNewRequest {
   files?: { name: string; data: Buffer | Uint8Array }[];
   blocking?: boolean;
   proposal?: string | null;
+  spec?: string | null;
 }
 
 interface Row {
@@ -75,6 +78,7 @@ interface Row {
   files: string;
   blocking: number;
   proposal: string | null;
+  spec: string | null;
   created_at: number;
   answered_at: number | null;
   archived_at: number | null;
@@ -113,6 +117,8 @@ export interface ReviewStoreOptions {
   board: { database: DatabaseSync; addComment(number: number, author: string, body: string): void };
   /** Called once a blocking request is answered, to put its ticket back in the backlog. */
   onBlockingAnswered?: (ticket: number) => void;
+  /** Called once a request that holds a CEO spec's plan is answered. */
+  onSpecAnswered?: (request: ReviewRequest) => void;
   /** Where the files live, e.g. `.state/reviews`. */
   dir: string;
   now?: () => number;
@@ -130,6 +136,7 @@ export class ReviewStore {
     const columns = (this.db.prepare('PRAGMA table_info(review_requests)').all() as Array<{ name: string }>).map((c) => c.name);
     if (!columns.includes('blocking')) this.db.exec('ALTER TABLE review_requests ADD COLUMN blocking INTEGER NOT NULL DEFAULT 0');
     if (!columns.includes('proposal')) this.db.exec('ALTER TABLE review_requests ADD COLUMN proposal TEXT');
+    if (!columns.includes('spec')) this.db.exec('ALTER TABLE review_requests ADD COLUMN spec TEXT');
     if (!columns.includes('delivered')) this.db.exec('ALTER TABLE review_requests ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0');
   }
 
@@ -152,8 +159,8 @@ export class ReviewStore {
     let id: number;
     try {
       const result = this.db
-        .prepare('INSERT INTO review_requests (ticket, from_role, from_model, title, question, files, blocking, proposal, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(input.ticket ?? null, input.fromRole, input.fromModel, input.title.trim(), input.question.trim(), JSON.stringify([...names]), input.blocking ? 1 : 0, input.proposal ?? null, this.now());
+        .prepare('INSERT INTO review_requests (ticket, from_role, from_model, title, question, files, blocking, proposal, spec, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(input.ticket ?? null, input.fromRole, input.fromModel, input.title.trim(), input.question.trim(), JSON.stringify([...names]), input.blocking ? 1 : 0, input.proposal ?? null, input.spec ?? null, this.now());
       id = Number(result.lastInsertRowid);
       this.db.exec('COMMIT');
     } catch (error) {
@@ -272,7 +279,9 @@ export class ReviewStore {
     }
     if (request.blocking && request.ticket !== null) this.options.onBlockingAnswered?.(request.ticket);
     this.sweep();
-    return this.get(id)!;
+    const answered = this.get(id)!;
+    if (answered.spec) this.options.onSpecAnswered?.({ ...answered, status, answer: note || null });
+    return answered;
   }
 
   private rows(sql: string, ...params: number[]): ReviewRequest[] {
@@ -288,6 +297,7 @@ export class ReviewStore {
       files: JSON.parse(row.files) as string[],
       blocking: row.blocking === 1,
       proposal: row.proposal,
+      spec: row.spec ?? null,
       createdAt: row.created_at,
       answeredAt: row.answered_at,
       archivedAt: row.archived_at,

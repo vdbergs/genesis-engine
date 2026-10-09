@@ -16,6 +16,7 @@ import type { UsageReadingsSource } from '../usage/readings.js';
 import type { LiveData } from './live.js';
 import type { ProposalStore } from '../ceo/index.js';
 import type { ChatStore } from '../ceo/chat.js';
+import type { SpecDeps } from '../ceo/spec.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { SavingsStore } from '../savings/index.js';
 import type { LocalBoard } from '../board/index.js';
@@ -61,6 +62,8 @@ export interface ServeDependencies {
   proposalStore?: ProposalStore;
   /** Chat store; required for the CEO chat endpoint. */
   chatStore?: ChatStore;
+  /** Owner requests as specs (artist plan, owner approval, then tickets); without it the chat offers no `SPEC:`. */
+  specs?: SpecDeps;
   /** Model provider for CEO chat and planning. */
   provider?: ModelProvider;
   /**

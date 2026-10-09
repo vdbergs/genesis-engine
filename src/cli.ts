@@ -9,7 +9,10 @@ import { moveTicket } from './board/owner.js';
 import { parseSpeed } from './replay/index.js';
 import { buildReplayDeps } from './replay/serve.js';
 import { describeNextFlight } from './board/flight.js';
-import { existsSync, readFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { promisify } from 'node:util';
+import { handleSpecAnswer, SpecStore, type SpecDeps } from './ceo/spec.js';
+import type { GitHubIssue } from './github/types.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkHealth, headroomLaunchArgs, headroomLaunchEnv, proxyPort, RESTART_TIMEOUT_MS } from './providers/headroom.js';
@@ -52,7 +55,7 @@ import { ChatStore } from './ceo/chat.js';
 import { cancelLunch, startLunch, type LunchDeps } from './lunch/announce.js';
 import { readBuildInfo } from './serve/build-info.js';
 import { FileNotifier } from './notify/file.js';
-import { RoutingProvider } from './run/realRunner.js';
+import { chooseArtist, RoutingProvider } from './run/realRunner.js';
 import { createClaudeBackends } from './providers/registry.js';
 import type { ModelProvider } from './providers/types.js';
 
@@ -427,10 +430,15 @@ async function main(): Promise<void> {
       // The same board `genesis run` works from (local-first), or GitHub.
       const board = !replay && config.tracker === 'local' ? new LocalBoard({ dbPath: boardDbPath(stateDir), repoRoot: process.cwd() }) : undefined;
       const github = replay ? undefined : board ?? (process.env.GITHUB_TOKEN ? new OctokitGitHubClient({ owner, repo }) : undefined);
+      let specs: SpecDeps | undefined;
       const reviews = board
         ? new ReviewStore({
             board,
             dir: join(stateDir, 'reviews'),
+            // The owner's answer on a spec's plan files the ticket or sends the note back to the artist.
+            onSpecAnswered: (request) => {
+              if (specs) void handleSpecAnswer(specs, request);
+            },
             // A blocking request's ticket waits in Needs you; the answer reopens it.
             onBlockingAnswered: (ticket) => {
               try {
@@ -449,6 +457,42 @@ async function main(): Promise<void> {
       const chatStore = replay ? undefined : new ChatStore({ stateDir });
       // Built on the first chat message, so a server without Headroom settings still starts.
       const provider = replay ? undefined : lazyProvider(() => new RoutingProvider(config, createClaudeBackends(config), new SavingsRecorder(savings, openLedger())));
+      const artist = chooseArtist(config, stateDir);
+      const run = promisify(execFile);
+      if (board && reviews && chatStore && artist) {
+        specs = {
+          store: new SpecStore({ stateDir }),
+          github: board,
+          reviews,
+          drawPlan: async (spec, note) => {
+            const result = await artist({
+              issue: { number: spec.createdAt } as GitHubIssue,
+              request: {
+                title: spec.summary,
+                need: [
+                  `A top-down greybox plan (SVG or HTML) the owner approves before anything is built. The owner's words: ${spec.request}`,
+                  `What the owner will see: ${spec.ownerSees}`,
+                  'Draw exact positions and sizes, labelled on the picture, and list every position and size in your summary.',
+                  `Known values: ${JSON.stringify(spec.values)}`,
+                  note ? `The owner asked for these changes to your last plan: ${note}` : '',
+                ].filter(Boolean).join('\n'),
+                why: 'The owner approves this picture before tickets are filed.',
+              },
+              round: Date.now(),
+              worktree: process.cwd(),
+            });
+            const file = result.files[0];
+            if (!file) throw new Error('The artist drew nothing');
+            return { summary: result.summary, file };
+          },
+          commitPicture: async (path, data) => {
+            mkdirSync(dirname(join(process.cwd(), path)), { recursive: true });
+            writeFileSync(join(process.cwd(), path), data);
+            await run('git', ['add', '--', path]);
+            await run('git', ['commit', '-m', `Approved plan ${path}`, '--', path]);
+          },
+        };
+      }
       // The console's drain button starts a lunch break: the same announcement as the CEO's own.
       const lunchDeps: LunchDeps | undefined = chatStore && {
         stateDir,
@@ -504,6 +548,7 @@ async function main(): Promise<void> {
           github,
           proposalStore: new ProposalStore({ stateDir, onResolved: (id) => reviews?.archiveProposal(id) }),
           chatStore,
+          specs,
           provider,
           lunch: lunchDeps && { start: (reason) => startLunch(lunchDeps, reason), cancel: () => cancelLunch(lunchDeps) },
           configPath: resolveConfigPath(configPath),

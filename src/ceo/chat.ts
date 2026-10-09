@@ -14,6 +14,7 @@ import type { GenesisConfig } from '../config/types.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { ReviewStore } from '../review/store.js';
 import { fileChatDiagram, fileProposalDiagram } from '../review/ceo-request.js';
+import { advanceSpec, parseSpec, pendingSpecPrompt, questionsReply, specInstructions, type Spec, type SpecDeps } from './spec.js';
 import { parseDiagram, planProposals, type PlanContext, type ProposalDiagram, type ProposalStore } from './index.js';
 
 /** The most messages the chat file keeps. */
@@ -116,7 +117,7 @@ function list(items: string[]): string {
   return items.length ? items.map((i) => `- ${i}`).join('\n') : '(none)';
 }
 
-export function buildChatPrompt(context: ChatContext, history: ChatMessage[], message: string): string {
+export function buildChatPrompt(context: ChatContext, history: ChatMessage[], message: string, specs?: { pending?: Spec }): string {
   const past = history.map((m) => `${m.role === 'user' ? 'Owner' : 'CEO'}: ${m.content}`);
   return [
     'You are the CEO of Genesis Engine, an AI software factory. The owner is talking to you.',
@@ -127,6 +128,7 @@ export function buildChatPrompt(context: ChatContext, history: ChatMessage[], me
       + `then a line "${DIAGRAM_END}", then your plain text answer. The picture goes to the owner's review inbox; do not put markup anywhere else.`,
     `If, and only if, the owner asks you to plan, propose or file new work, do not answer: reply with one line "${PLAN_PREFIX} <what to plan, in the owner's words>".`,
     'Questions about existing work, progress or what comes next are questions, not planning requests.',
+    ...(specs ? [specInstructions()] : []),
     '',
     '## Factory state (snapshot)',
     context.snapshot,
@@ -140,6 +142,7 @@ export function buildChatPrompt(context: ChatContext, history: ChatMessage[], me
     '## Proposals waiting for the owner',
     list(context.pendingProposalTitles),
     '',
+    ...(specs ? pendingSpecPrompt(specs.pending) : []),
     ...(past.length ? ['## Conversation so far', ...past, ''] : []),
     `Owner: ${message}`,
   ].join('\n');
@@ -150,6 +153,28 @@ export function planningRequest(reply: string): string | null {
   const match = /^\s*PLAN:\s*([\s\S]*)$/i.exec(reply);
   if (!match) return null;
   return match[1].trim().split('\n')[0]!.trim();
+}
+
+/**
+ * The `SPEC:` or `ANSWERS:` reply of the model, acted on: a new spec is stored and its questions
+ * asked; answers update the pending spec, and once no question is left the spec moves on (tickets
+ * for non-visual work, the artist's plan for visual work). Undefined when the reply is neither.
+ */
+async function specTurn(deps: SpecDeps, reply: string, message: string, at: number): Promise<string | undefined> {
+  const match = /^\s*(SPEC|ANSWERS):\s*([\s\S]*)$/i.exec(reply);
+  if (!match) return undefined;
+  const fields = parseSpec(match[2]!);
+  if (!fields) return undefined;
+  const pending = match[1]!.toUpperCase() === 'ANSWERS' ? deps.store.pending() : undefined;
+  const spec = pending
+    ? deps.store.update(pending.id, fields)!
+    : deps.store.add({ ...fields, id: `spec-${at.toString(36)}`, request: message, status: 'questions', issues: [], createdAt: at });
+  if (spec.openQuestions.length) return questionsReply(spec);
+  try {
+    return await advanceSpec(deps, spec.id);
+  } catch (error) {
+    return `I could not move the spec for "${spec.summary}" on: ${error instanceof Error ? error.message : String(error)}. Tell me to try again.`;
+  }
 }
 
 export interface AnswerChatOptions {
@@ -166,6 +191,8 @@ export interface AnswerChatOptions {
   greybox?: { signedOff: () => boolean };
   /** Where a diagram is filed as a review request; without it diagrams are dropped. */
   reviews?: ReviewStore;
+  /** Turns owner requests for new work into specs; without it `SPEC:` is not offered to the model. */
+  specs?: SpecDeps;
   now?: () => number;
 }
 
@@ -190,7 +217,7 @@ export async function answerChat(options: AnswerChatOptions): Promise<ChatAnswer
     caller: 'ceo',
     model: role.model,
     effort: role.effort ?? 'low',
-    prompt: buildChatPrompt(context, store.list(), message),
+    prompt: buildChatPrompt(context, store.list(), message, options.specs && { pending: options.specs.store.pending() }),
   });
 
   const split = splitDiagram(response.text.trim());
@@ -198,7 +225,10 @@ export async function answerChat(options: AnswerChatOptions): Promise<ChatAnswer
   if (split.diagram) fileChatDiagram(options.reviews, message.length > 80 ? `${message.slice(0, 77)}...` : message, split.diagram);
   let titles: string[] = [];
   const request = planningRequest(reply);
-  if (request !== null) {
+  const specReply = options.specs ? await specTurn(options.specs, reply, message, now()) : undefined;
+  if (specReply !== undefined) {
+    reply = specReply;
+  } else if (request !== null) {
     if (!proposals || !planContext) {
       reply = 'I cannot plan from here: this server has no proposal store.';
     } else {

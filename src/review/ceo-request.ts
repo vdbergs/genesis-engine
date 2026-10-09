@@ -1,5 +1,6 @@
 import type { StoredProposal } from '../ceo/index.js';
-import { ReviewStore } from './store.js';
+import type { Spec } from '../ceo/spec.js';
+import { ReviewStore, type ReviewRequest } from './store.js';
 
 /** The model name the CEO's review requests carry. */
 const CEO_MODEL = 'ceo';
@@ -24,6 +25,20 @@ export function fileProposalDiagram(reviews: ReviewStore | undefined, stored: St
   } catch (error) {
     console.warn(`Could not file the diagram of "${stored.proposal.title}": ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+/** Files the artist's plan of a CEO spec as a blocking review request the owner approves or sends back. */
+export function fileSpecPlan(reviews: ReviewStore, spec: Spec, file: { name: string; data: Buffer }): ReviewRequest {
+  const title = spec.summary.length > 80 ? `${spec.summary.slice(0, 77)}...` : spec.summary;
+  return reviews.create({
+    fromRole: 'ceo',
+    fromModel: CEO_MODEL,
+    title,
+    question: `Plan for "${title}". Approve it and the CEO files the ticket with this picture; otherwise say what to change and the artist redraws it.`,
+    blocking: true,
+    spec: spec.id,
+    files: [file],
+  });
 }
 
 /** Files a diagram from a chat answer as a review request with no ticket and no proposal. */
