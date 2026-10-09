@@ -21,6 +21,7 @@ export const GE = {
   gaugeRed: 0xc23b2e,
   needsYou: 0xe0301e,
   needsYouGlow: 0xff8a73,
+  roundWarn: 0xf0b400,
   dim: 0x8c8576,
   paused: 0x6c7fa3,
   tidy: 0x6a8f9a,

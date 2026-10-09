@@ -62,6 +62,33 @@ describe('WorldStore', () => {
     expect(agents(store).some((a) => a.currentIssue === 99)).toBe(false);
   });
 
+  it('a worker round summary sets the line round; a new ticket or a finished one resets it', () => {
+    const store = busyStore();
+    const worker = () => agents(store).find((a) => a.id === 'worker-1')!;
+    const round = (n: number) =>
+      store.applyEvent({ kind: 'summary', factory: BUSY, agentId: 'worker-1', issue: 42, text: `Worker round ${n}`, round: n, timestamp: T });
+    round(1);
+    expect(worker().round).toBe(1);
+    round(2);
+    expect(worker().round).toBe(2);
+    // A summary without a round leaves it alone.
+    store.applyEvent({ kind: 'summary', factory: BUSY, agentId: 'worker-1', issue: 42, text: 'Opened PR', timestamp: T });
+    expect(worker().round).toBe(2);
+    // Another ticket landing on the line starts without the old round.
+    store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 42, timestamp: T });
+    expect(worker().round).toBeUndefined();
+    store.applyEvent({ kind: 'issue_started', factory: BUSY, issue: 99, timestamp: T });
+    expect(worker().round).toBeUndefined();
+    store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 99, timestamp: T });
+    // A late round summary leaves a stale round on the idle worker; the next ticket clears it.
+    round(3);
+    expect(worker().round).toBe(3);
+    store.applyEvent({ kind: 'issue_started', factory: BUSY, issue: 100, timestamp: T });
+    const taker = agents(store).filter((a) => a.currentIssue === 100);
+    expect(taker).toHaveLength(1);
+    expect(taker[0].round).toBeUndefined();
+  });
+
   it('a summary event updates that agent summary and joins the feed', () => {
     const store = busyStore();
     const before = busy(store);

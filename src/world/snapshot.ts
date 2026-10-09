@@ -51,6 +51,20 @@ function modelOf(deps: SnapshotDeps, factory: string, issue: number | undefined,
   return undefined;
 }
 
+/** The round `genesis run` last logged for this issue, falling back to the ladder's count of rounds used. */
+function roundOf(deps: SnapshotDeps, factory: string, issue: number | undefined): number | undefined {
+  if (issue === undefined) return undefined;
+  const ticket = deps.activeIssues.find((a) => a.factory === factory && a.issue === issue);
+  if (ticket?.round !== undefined) return ticket.round;
+  for (let i = deps.eventLog.length - 1; i >= 0; i--) {
+    const e = deps.eventLog[i];
+    if (e.kind !== 'run_progress' || e.factory !== factory || e.issue !== issue) continue;
+    if (e.stage === 'worker_round') return e.round ?? 1;
+    if (e.stage === 'picked') break;
+  }
+  return ticket?.roundsUsed ? ticket.roundsUsed : undefined;
+}
+
 /** The ladder's first model rung: who a fresh issue starts with. */
 function firstRungModel(escalation: EscalationConfig): string | undefined {
   const rung = escalation.find((step) => step !== 'needs_you');
@@ -82,6 +96,8 @@ export interface SnapshotDeps {
     /** Ladder position, when the caller knows it (GitHub labels don't say). */
     rungIndex?: number;
     roundsUsed?: number;
+    /** The worker round the issue is on, when the caller knows it (replay). */
+    round?: number;
     /** From the issue's `genesis:*` label; `review` and `approved` put the reviewer to work. */
     stage?: 'working' | 'review' | 'approved';
   }>;
@@ -253,6 +269,7 @@ export function mapEventToWorldEvent(
             agentId: workerOf(event.factory, event.issue),
             issue: event.issue,
             text: `Worker round ${event.round ?? 1} on issue #${event.issue}${event.model ? ` (${event.model})` : ''}`,
+            round: event.round ?? 1,
             timestamp: event.timestamp,
           };
         case 'pr_opened':
@@ -377,6 +394,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
       const id = lineAgentId(line);
       const ticket = deps.activeIssues.find((a) => a.factory === record.id && lineOf.get(`${a.factory}#${a.issue}`) === line);
       const working = ticket !== undefined && ticket.stage !== 'review' && ticket.stage !== 'approved';
+      const round = working ? roundOf(deps, record.id, ticket.issue) : undefined;
       return {
         id,
         name: `Line ${line + 1}`,
@@ -384,6 +402,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
         model: modelOf(deps, record.id, ticket?.issue, 'worker') ?? firstRungModel(deps.escalation) ?? 'muse',
         activity: working ? 'working' : 'idle',
         currentIssue: working ? ticket.issue : null,
+        ...(round !== undefined ? { round } : {}),
         contextFill: 0,
         ...summaryOf(deps, id),
       };

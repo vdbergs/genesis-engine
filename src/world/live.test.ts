@@ -159,6 +159,37 @@ describe('live snapshot', () => {
     expect(mapEventToWorldEvent({ ...base, stage: 'pr_opened', pr: 9 })).toMatchObject({ kind: 'summary', text: 'Opened PR #9 for issue #5' });
   });
 
+  it('carries the round on a worker round summary, keeping its text', () => {
+    const base = { kind: 'run_progress' as const, factory: FACTORY, issue: 5, timestamp: 1 };
+    expect(mapEventToWorldEvent({ ...base, stage: 'worker_round', round: 2, model: 'qwen' })).toMatchObject({
+      kind: 'summary',
+      round: 2,
+      text: 'Worker round 2 on issue #5 (qwen)',
+    });
+    expect(mapEventToWorldEvent({ ...base, stage: 'worker_round' })).toMatchObject({ round: 1 });
+  });
+
+  it('sets the busy worker round from the log, as after a page reload', () => {
+    const snapshot = buildSnapshot({
+      raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],
+      factoryStore: { factories: {} },
+      usageLimits,
+      factoryIds: [FACTORY],
+      escalation: [{ model: 'gemma', max_rounds: 1 }, 'needs_you'] as never,
+      queuedIssues: [],
+      activeIssues: [{ factory: FACTORY, issue: 7, stage: 'working' }],
+      eventLog: [
+        { kind: 'run_progress', factory: FACTORY, issue: 7, stage: 'worker_round', round: 1, model: 'qwen', timestamp: 1 },
+        { kind: 'run_progress', factory: FACTORY, issue: 7, stage: 'worker_round', round: 2, model: 'qwen', timestamp: 2 },
+      ] as never,
+      factoryTiers: {},
+      headroomTokensSavedToday: 0,
+      proxyHealthy: true,
+      nowMs: NOW,
+    });
+    expect(snapshot.factories[0].zones[0].agents[0].round).toBe(2);
+  });
+
   it('takes the worker and reviewer models from what genesis run logged for the in-flight issue', () => {
     const snapshot = buildSnapshot({
       raiseOptions: [0.6, 0.7, 0.8, 0.9, 0.99],

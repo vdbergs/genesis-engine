@@ -14,6 +14,8 @@ export interface SignState {
   kind: SignKind;
   text: string;
   stateColor: number;
+  /** A small plate in the sign's corner, e.g. the round badge `R2`; `warn` draws it highlighted. */
+  badge?: { text: string; warn: boolean };
 }
 
 const COLOR: Record<SignKind, number> = {
@@ -67,7 +69,9 @@ export function roomSignState(
 
 /** A production line's sign: "#248 Building" while it holds a ticket, a dimmed "Idle" otherwise. */
 export function lineSignState(line: LineState | null): SignState {
-  return line?.issue != null && line.stage ? sign('working', `#${line.issue} ${line.stage}`) : sign('idle');
+  if (line?.issue == null || !line.stage) return sign('idle');
+  const state = sign('working', `#${line.issue} ${line.stage}`);
+  return line.round !== null ? { ...state, badge: { text: `R${line.round}`, warn: line.roundWarning } } : state;
 }
 
 /** What the HQ sign says: needs-you when any item waits on the owner, else working or idle. */

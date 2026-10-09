@@ -68,7 +68,7 @@ export function createSignBoard(
     state: (i) => states[i] ?? null,
     set(i, state) {
       states[i] = state;
-      const key = `${state.kind}|${state.text}`;
+      const key = `${state.kind}|${state.text}|${state.badge ? `${state.badge.text}|${state.badge.warn}` : ''}`;
       if (key === keys[i]) return;
       keys[i] = key;
       const ctx = canvas?.getContext('2d');
@@ -88,7 +88,20 @@ export function createSignBoard(
         ctx.font = `700 ${size}px sans-serif`;
       }
       ctx.fillStyle = css(state.stateColor);
-      ctx.fillText(state.text, W / 2, top + H / 2);
+      ctx.fillText(state.text, W / 2, top + H / 2 + (state.badge ? 12 : 0));
+      if (state.badge) {
+        // A plate in the top-right corner, over the border; the text sits below it.
+        const bw = 76;
+        const bh = 36;
+        ctx.fillStyle = css(state.badge.warn ? GE.roundWarn : GE.paperShadow);
+        ctx.fillRect(W - bw - 6, top + 6, bw, bh);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = css(GE.ink);
+        ctx.strokeRect(W - bw - 6, top + 6, bw, bh);
+        ctx.font = '700 28px sans-serif';
+        ctx.fillStyle = css(GE.ink);
+        ctx.fillText(state.badge.text, W - bw / 2 - 6, top + 6 + bh / 2);
+      }
       texture.needsUpdate = true;
     },
     dispose() {

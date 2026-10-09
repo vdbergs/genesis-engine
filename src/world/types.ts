@@ -61,6 +61,8 @@ export interface Agent {
   activity: AgentActivity;
   /** Current issue number, or null if idle. */
   currentIssue: number | null;
+  /** Worker round the current issue is on; absent while idle or before the first round is known. */
+  round?: number;
   /** Context fill 0-1 (0 = empty, 1 = full). Drives visual clutter for local models. */
   contextFill: number;
   /** What the agent is doing right now, in plain words; absent until first summarised. */
@@ -187,6 +189,8 @@ export type WorldEvent =
       agentId: string;
       issue: number | null;
       text: string;
+      /** Worker round number, on a worker round's summary. */
+      round?: number;
       timestamp: number;
     }
   | { kind: 'needs_you'; factory: string; issue: number; reason?: string; timestamp: number }

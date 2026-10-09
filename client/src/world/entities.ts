@@ -51,6 +51,11 @@ export const ENTITY_REGISTRY = {
   },
   'review-office': { name: 'Review office', meaning: 'Where reviewers and critics work; a ticket\'s car stops here for review.' },
   'marker.needs-you': { name: 'Needs-you marker', meaning: 'A pulsing halo: this factory is waiting on you.' },
+  'marker.round-badge': { name: 'Round badge', meaning: "R<n> on a busy line's sign: the worker round its ticket is on." },
+  'marker.round-warning': {
+    name: 'Round 3+ warning',
+    meaning: 'An amber round badge: the ticket is on round 3 or later, a slow one.',
+  },
   'marker.fuel-limit': { name: 'Fuel limit ring', meaning: 'The usage limit on the fuel gauge.' },
   'marker.warehouse-overflow': {
     name: 'Overflow sign',

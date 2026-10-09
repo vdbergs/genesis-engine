@@ -117,7 +117,7 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
             assigned = true;
             return true;
           },
-          (a) => ({ ...a, currentIssue: event.issue, activity: 'working' }),
+          (a) => ({ ...a, currentIssue: event.issue, round: undefined, activity: 'working' }),
         );
       });
       break;
@@ -150,7 +150,7 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
         ...mapAgents(
           f,
           (a) => a.currentIssue === event.issue,
-          (a) => ({ ...a, currentIssue: null, activity: 'idle', contextFill: 0 }),
+          (a) => ({ ...a, currentIssue: null, round: undefined, activity: 'idle', contextFill: 0 }),
         ),
         nameplate: f.nameplate === 'needs-you' ? 'normal' : f.nameplate,
       }));
@@ -215,7 +215,11 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
         mapAgents(
           f,
           (a) => a.id === event.agentId,
-          (a) => ({ ...a, summary: { text: event.text, updatedAt: event.timestamp } }),
+          (a) => ({
+            ...a,
+            ...(event.round !== undefined ? { round: event.round } : {}),
+            summary: { text: event.text, updatedAt: event.timestamp },
+          }),
         ),
       );
       break;

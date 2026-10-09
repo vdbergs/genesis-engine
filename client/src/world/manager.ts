@@ -363,6 +363,7 @@ export class WorldManager extends EventTarget {
   legendInput(): LegendInput {
     return {
       gateClosed: this.gate.closed,
+      lines: [...this.lineState.values()],
       held: this.held,
       headroomDown: this.headroomDownSince !== null,
       factories: [...this.latest.values()],

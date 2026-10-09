@@ -8,6 +8,7 @@ import { EventLog } from '../events/index.js';
 import type { Event } from '../events/types.js';
 import { mapEventToWorldEvent } from '../world/snapshot.js';
 import { ReplaySource, parseSpeed, readRecording } from './index.js';
+import { ReplayLive } from './serve.js';
 
 const FIXTURE = join(process.cwd(), 'tests', 'fixtures', 'replay', 'greybox-session.jsonl');
 
@@ -143,5 +144,32 @@ describe('the greybox fixture', () => {
   it('is in time order', () => {
     const times = readRecording(FIXTURE).map((r) => r.t);
     expect([...times].sort((a, b) => a - b)).toEqual(times);
+  });
+});
+
+describe('ReplayLive rounds', () => {
+  const progress = (stage: 'picked' | 'worker_round' | 'merged' | 'needs_you', issue: number, round?: number): Event =>
+    ({ kind: 'run_progress', factory: 'acme/app', issue, stage, ...(round !== undefined ? { round } : {}), timestamp: 1 }) as Event;
+  const rounds = async (live: ReplayLive) => (await live.read()).activeIssues.map((a) => [a.issue, a.round]);
+
+  it('reports the round after worker_round events', async () => {
+    const live = new ReplayLive();
+    live.apply(progress('picked', 5));
+    live.apply(progress('worker_round', 5, 1));
+    live.apply(progress('worker_round', 5, 2));
+    expect(await rounds(live)).toEqual([[5, 2]]);
+  });
+
+  it('clears the round on merged, needs_you and a new picked', async () => {
+    const live = new ReplayLive();
+    live.apply(progress('worker_round', 5, 3));
+    live.apply(progress('merged', 5));
+    expect(await rounds(live)).toEqual([]);
+    live.apply(progress('worker_round', 6, 3));
+    live.apply(progress('needs_you', 6));
+    expect(await rounds(live)).toEqual([]);
+    live.apply(progress('worker_round', 7, 4));
+    live.apply(progress('picked', 7));
+    expect(await rounds(live)).toEqual([[7, undefined]]);
   });
 });

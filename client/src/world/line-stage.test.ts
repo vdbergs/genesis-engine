@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { BoardData, BoardColumnId, StaffMember } from '../data';
 import type { Factory } from '@world/types';
-import { IDLE_LINE, lineStage, lineStates, stageForColumn } from './line-stage';
+import { IDLE_LINE, ROUND_WARN, lineStage, lineStates, stageForColumn } from './line-stage';
 import { lineSignState } from './sign-state';
 import { GE } from './palette';
 
@@ -45,7 +45,7 @@ describe('stage words', () => {
   });
 
   it('a busy line reads "#248 Building"', () => {
-    expect(lineSignState({ issue: 248, stage: 'Building' })).toMatchObject({ kind: 'working', text: '#248 Building' });
+    expect(lineSignState({ issue: 248, stage: 'Building', round: null, roundWarning: false })).toMatchObject({ kind: 'working', text: '#248 Building' });
   });
 });
 
@@ -88,5 +88,39 @@ describe('a line follows its ticket', () => {
     const states = lineStates([factory(248)], board('planning'), []);
     expect([...states.keys()]).toEqual(['acme/app', 'acme/app#worker-2']);
     expect(states.get('acme/app#worker-2')).toBe(IDLE_LINE);
+  });
+});
+
+describe('a line carries its round', () => {
+  const factory = (issue: number | null, round?: number): Factory =>
+    ({
+      id: 'acme/app',
+      zones: [{ id: 'main', agents: [{ id: 'worker-1', role: 'worker', currentIssue: issue, ...(round !== undefined ? { round } : {}) }] }],
+    }) as unknown as Factory;
+  const lineOf = (f: Factory) => lineStates([f], board('in-progress'), []).get('acme/app')!;
+
+  it('has the round of its worker', () => {
+    expect(lineOf(factory(248, 2))).toMatchObject({ issue: 248, round: 2, roundWarning: false });
+  });
+
+  it('warns from round 3 and not below', () => {
+    expect(ROUND_WARN).toBe(3);
+    for (const [round, warn] of [[1, false], [2, false], [3, true], [4, true]] as const) {
+      expect(lineOf(factory(248, round)).roundWarning).toBe(warn);
+    }
+  });
+
+  it('an idle line has no round and no warning', () => {
+    expect(lineOf(factory(null, 4))).toMatchObject({ round: null, roundWarning: false });
+  });
+
+  it('a busy line with no known round has none', () => {
+    expect(lineOf(factory(248))).toMatchObject({ round: null, roundWarning: false });
+  });
+
+  it('draws the badge on the line sign, warning-styled from round 3', () => {
+    expect(lineSignState(lineOf(factory(248, 2))).badge).toEqual({ text: 'R2', warn: false });
+    expect(lineSignState(lineOf(factory(248, 3))).badge).toEqual({ text: 'R3', warn: true });
+    expect(lineSignState(IDLE_LINE).badge).toBeUndefined();
   });
 });

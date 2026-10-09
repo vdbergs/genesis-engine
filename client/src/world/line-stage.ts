@@ -27,9 +27,16 @@ export function stageForColumn(column: string): LineStage | null {
 export interface LineState {
   issue: number | null;
   stage: LineStage | null;
+  /** The worker round the ticket is on (null: not known, or the line is idle). */
+  round: number | null;
+  /** The ticket is on round {@link ROUND_WARN} or later: a slow one. */
+  roundWarning: boolean;
 }
 
-export const IDLE_LINE: LineState = { issue: null, stage: null };
+/** From this round on a line's badge is highlighted. */
+export const ROUND_WARN = 3;
+
+export const IDLE_LINE: LineState = { issue: null, stage: null, round: null, roundWarning: false };
 
 /**
  * The stage of `ticket`: a test run (a `checks` session, or the worker saying it runs the full
@@ -56,7 +63,11 @@ export function lineStates(
     workers.forEach((w, i) => {
       const issue = w.currentIssue ?? null;
       const stage = issue === null ? null : lineStage(issue, board, working);
-      out.set(i === 0 ? f.id : workerSlotId(f.id, w.id), stage ? { issue, stage } : IDLE_LINE);
+      const round = stage ? (w.round ?? null) : null;
+      out.set(
+        i === 0 ? f.id : workerSlotId(f.id, w.id),
+        stage ? { issue, stage, round, roundWarning: round !== null && round >= ROUND_WARN } : IDLE_LINE,
+      );
     });
   }
   return out;

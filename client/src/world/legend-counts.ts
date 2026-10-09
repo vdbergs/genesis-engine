@@ -7,6 +7,7 @@ import { isVisitor, type VisitState } from './visits';
 import { atPress } from './review-press';
 import { HELD_LANE_CAP, type HeldTicket } from './held-lane';
 import { MAX_CRATES } from './visuals';
+import type { LineState } from './line-stage';
 import { CHECK_BAYS, CHECK_QUEUE_CAP, type CheckBaysView } from './check-bays';
 
 export interface LegendInput {
@@ -18,6 +19,8 @@ export interface LegendInput {
   checks: Pick<CheckBaysView, 'queue'>;
   /** HQ's drain gate is shut. */
   gateClosed?: boolean;
+  /** The production lines' states, for the round badges. */
+  lines: readonly Pick<LineState, 'round' | 'roundWarning'>[];
   /** Tickets the file-overlap scheduler holds at the gate. */
   held?: readonly HeldTicket[];
   /** A Headroom outage is open. */
@@ -27,7 +30,7 @@ export interface LegendInput {
 const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
 
 export function legendCounts(input: LegendInput): Record<EntityType, number> {
-  const { factories, flight } = input;
+  const { factories, flight, lines } = input;
   return {
     hq: 1,
     factory: factories.length,
@@ -53,6 +56,9 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'marker.needs-you.approval': 0,
     'marker.needs-you.conflict': 0,
     'marker.needs-you.drift': 0,
+    // The badge is drawn on the line signs' canvas, not a tagged piece.
+    'marker.round-badge': lines.filter((l) => l.round !== null).length,
+    'marker.round-warning': lines.filter((l) => l.roundWarning).length,
     'marker.fuel-limit': input.usage ? 1 : 0,
     'marker.warehouse-overflow': flight.overflow > 0 ? 1 : 0,
     'marker.plane-grounded': flight.grounded ? 1 : 0,

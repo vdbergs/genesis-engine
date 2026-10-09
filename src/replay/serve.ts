@@ -37,7 +37,7 @@ export class PlayedLog extends EventLog {
 
 /** Derives what GitHub and the board would report (issues in flight, waiting for the owner, the warehouse) from played events. */
 export class ReplayLive {
-  private readonly stages = new Map<string, { factory: string; issue: number; stage: Stage }>();
+  private readonly stages = new Map<string, { factory: string; issue: number; stage: Stage; round?: number }>();
   private readonly needsYou = new Map<string, Set<number>>();
   private readonly pulls = new Map<string, Map<number, number>>();
   private readonly rescue: Record<string, number> = {};
@@ -72,8 +72,12 @@ export class ReplayLive {
     const key = `${event.factory}#${event.issue}`;
     switch (event.stage) {
       case 'picked':
+        this.stages.delete(key); // a new ticket starts again
+        this.setStage(event.factory, event.issue, 'working');
+        break;
       case 'worker_round':
         this.setStage(event.factory, event.issue, 'working');
+        this.stages.set(key, { ...this.stages.get(key)!, round: event.round ?? 1 });
         break;
       case 'pr_opened':
         this.setStage(event.factory, event.issue, 'review');
@@ -128,7 +132,8 @@ export class ReplayLive {
   }
 
   private setStage(factory: string, issue: number, stage: Stage): void {
-    this.stages.set(`${factory}#${issue}`, { factory, issue, stage });
+    const round = this.stages.get(`${factory}#${issue}`)?.round;
+    this.stages.set(`${factory}#${issue}`, { factory, issue, stage, ...(round !== undefined ? { round } : {}) });
     this.needsYou.get(factory)?.delete(issue);
   }
 

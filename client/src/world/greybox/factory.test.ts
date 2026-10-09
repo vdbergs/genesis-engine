@@ -265,11 +265,23 @@ describe('greybox factory', () => {
   it('redraws the line sign as its ticket moves, on the room signs board', () => {
     const shell = createFactoryShell(busy);
     expect(shell.lineSign()).toMatchObject({ kind: 'idle', text: 'Idle' });
-    shell.setLine({ issue: 248, stage: 'Building' });
+    shell.setLine({ issue: 248, stage: 'Building', round: null, roundWarning: false });
     expect(shell.lineSign()).toMatchObject({ kind: 'working', text: '#248 Building' });
-    shell.setLine({ issue: 248, stage: 'Tests' });
+    shell.setLine({ issue: 248, stage: 'Tests', round: null, roundWarning: false });
     expect(shell.lineSign()?.text).toBe('#248 Tests');
+    expect(shell.lineSign()?.badge).toBeUndefined();
     expect(shell.lineSignObject.name).toBe('factory.signs');
+    shell.dispose();
+  });
+
+  it('badges a busy line with its round, warning-styled from round 3', () => {
+    const shell = createFactoryShell(busy);
+    shell.setLine({ issue: 248, stage: 'Building', round: 2, roundWarning: false });
+    expect(shell.lineSign()?.badge).toEqual({ text: 'R2', warn: false });
+    shell.setLine({ issue: 248, stage: 'Building', round: 3, roundWarning: true });
+    expect(shell.lineSign()?.badge).toEqual({ text: 'R3', warn: true });
+    shell.setLine(null);
+    expect(shell.lineSign()?.badge).toBeUndefined();
     shell.dispose();
   });
 
