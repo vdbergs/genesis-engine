@@ -146,6 +146,8 @@ export class RunLoop {
   private picking = false;
   private pollingInterval: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  /** True once `drain_started` has been recorded. */
+  private drainAnnounced = false;
 
   constructor(options: RunLoopOptions) {
     this.options = options;
@@ -173,11 +175,17 @@ export class RunLoop {
       this.pollingInterval = setInterval(async () => {
         try {
           await this.tickOnce();
+          this.announceDrain();
           if (this.state.isShuttingDown && this.state.activeCount === 0) {
             this.stopPolling();
             resolve('stopped');
           } else if (this.isDraining() && this.state.activeCount === 0 && !this.picking) {
             this.stopPolling();
+            this.options.eventLog?.record({
+              kind: 'drain_finished',
+              factory: this.options.factoryId,
+              timestamp: (this.options.now ?? Date.now)(),
+            });
             resolve('drained');
           }
         } catch (error) {
@@ -191,6 +199,18 @@ export class RunLoop {
   /** Draining now, and how many issues are still finishing. */
   drainStatus(): { draining: boolean; tickets: number } {
     return { draining: this.isDraining(), tickets: this.state.activeCount };
+  }
+
+  /** Records `drain_started` once, the first time a drain is seen. */
+  private announceDrain(): void {
+    if (this.drainAnnounced || !this.isDraining()) return;
+    this.drainAnnounced = true;
+    this.options.eventLog?.record({
+      kind: 'drain_started',
+      factory: this.options.factoryId,
+      tickets: this.state.activeCount,
+      timestamp: (this.options.now ?? Date.now)(),
+    });
   }
 
   private isDraining(): boolean {

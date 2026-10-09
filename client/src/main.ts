@@ -231,7 +231,12 @@ function frameTown(): void {
 }
 // Frame once, when the first factories arrive; after that the owner's camera is theirs.
 let framed = false;
+const syncGate = (): void => {
+  const { gateClosed, runningAtDrain } = worldData.store.getState();
+  worldManager.setGate(gateClosed, runningAtDrain);
+};
 const syncFactories = (): void => {
+  syncGate();
   worldManager.sync(withDemoFactories(worldData.store.getState().factories, demoCount));
   if (!framed && worldManager.factoryIds.length > 0) {
     framed = true;
@@ -242,6 +247,7 @@ const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().u
 const syncProxy = (): void => {
   const { proxyHealthy, warehouse, nextDeparture, pendingCrates } = worldData.store.getState();
   worldManager.setProxyHealthy(proxyHealthy);
+  syncGate();
   // Until the board has loaded, the snapshot's count stands in; after that the board's crates rule.
   if (!boardLoaded) worldManager.setWarehouse(warehouse);
   worldManager.setNextFlight(nextDeparture, pendingCrates);

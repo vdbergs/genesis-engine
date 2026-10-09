@@ -217,6 +217,12 @@ export function mapEventToWorldEvent(
     case 'check_slot':
       return { kind: 'check_slot', phase: event.phase, id: event.id, ...(event.ticket !== undefined ? { ticket: event.ticket } : {}), timestamp: event.timestamp };
 
+    case 'drain_started':
+      return { kind: 'drain_started', factory: event.factory, tickets: event.tickets, timestamp: event.timestamp };
+
+    case 'drain_finished':
+      return { kind: 'drain_finished', factory: event.factory, timestamp: event.timestamp };
+
     case 'run_progress':
       switch (event.stage) {
         case 'picked':

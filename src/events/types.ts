@@ -324,6 +324,22 @@ export interface CeoAutoApprovedEvent {
   timestamp: number;
 }
 
+/** Genesis started draining for a restart: nothing new is picked, running tickets finish. */
+export interface DrainStartedEvent {
+  kind: 'drain_started';
+  factory: string;
+  /** Tickets still running when the drain began. */
+  tickets?: number;
+  timestamp: number;
+}
+
+/** The last running ticket is done; the drain is over and the process exits for its restart. */
+export interface DrainFinishedEvent {
+  kind: 'drain_finished';
+  factory: string;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -350,4 +366,6 @@ export type Event =
   | DriftRequeueEvent
   | RebasedBeforeCheckEvent
   | CeoAutoApprovedEvent
-  | RoundFailedEvent;
+  | RoundFailedEvent
+  | DrainStartedEvent
+  | DrainFinishedEvent;

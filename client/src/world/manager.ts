@@ -12,7 +12,7 @@ import type { BoardData } from '../data/board-api';
 import type { StaffMember } from '../data/staff-api';
 import { lineStates, type LineState } from './line-stage';
 import type { VisitState } from './visits';
-import { commuterWants, CommuterTracker, roadGraph, type CommuterState } from './commuters';
+import { commuterWants, CommuterTracker, roadGraph, type CommuterState, type DrainGate } from './commuters';
 import { CommutersMesh } from './greybox/commuter';
 import { CarsMesh } from './greybox/cars';
 import { TripTracker } from './trips';
@@ -78,6 +78,7 @@ export class WorldManager extends EventTarget {
   private latest = new Map<string, Factory>();
   private slots = new Map<string, number>();
   private placements: FactoryPlacement[] = [];
+  private gate: DrainGate = { closed: false, running: new Set() };
   private board: BoardData | null = null;
   /** Staff sessions at work, for the line signs' Tests stage. */
   private staffWorking: StaffMember[] = [];
@@ -314,9 +315,19 @@ export class WorldManager extends EventTarget {
     return this.checks.view();
   }
 
+  /** HQ's drain gate: closed while a drain runs, so no new worker leaves; `running` keep walking. */
+  setGate(closed: boolean, running: readonly string[] = []): void {
+    const same = closed === this.gate.closed && running.length === this.gate.running.size && running.every((k) => this.gate.running.has(k));
+    if (same) return;
+    this.gate = { closed, running: new Set(running) };
+    this.hq.setGateClosed?.(closed);
+    this.syncCommuters();
+  }
+
   /** What the legend counts: the same state the town is drawn from. */
   legendInput(): LegendInput {
     return {
+      gateClosed: this.gate.closed,
       factories: [...this.latest.values()],
       commuters: this.commuterStates,
       visits: this.visits,
@@ -541,7 +552,7 @@ export class WorldManager extends EventTarget {
       this.commuters.graph = roadGraph(plan);
       this.trips.graph = roadGraph(plan);
     }
-    const wants = commuterWants([...this.latest.values()], this.board, this.placements, this.commuters.graph);
+    const wants = commuterWants([...this.latest.values()], this.board, this.placements, this.commuters.graph, this.gate);
     this.commuters.sync(wants);
     this.commutersMesh.update(this.commuters.states());
   }

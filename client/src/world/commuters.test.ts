@@ -177,3 +177,45 @@ describe('CommuterTracker', () => {
     expect(tracker.states()).toEqual([]);
   });
 });
+
+describe('drain gate', () => {
+  const closed = (running: string[]) => ({ closed: true, running: new Set(running) });
+
+  it('sends no worker out for a ticket claimed after the gate closed', () => {
+    const { factories, tickets, placements, graph } = town(2);
+    const tracker = new CommuterTracker(graph);
+    // f0 was running when the drain began; f1's worker was just claimed.
+    const gate = closed(['o/f0:worker-0']);
+    tracker.sync(commuterWants(factories, board(tickets), placements, graph, gate));
+    tracker.step(16);
+    expect(tracker.states().map((s) => s.key)).toEqual(['o/f0:worker-0']);
+  });
+
+  it('lets a worker that was already out finish its trip while the gate is closed', () => {
+    const { factories, tickets, placements, graph } = town(1);
+    const tracker = new CommuterTracker(graph);
+    tracker.sync(commuterWants(factories, board(tickets), placements, graph));
+    tracker.step(500);
+    const gate = closed(['o/f0:worker-0']);
+    for (let i = 0; i < 200; i++) {
+      tracker.sync(commuterWants(factories, board(tickets), placements, graph, gate));
+      tracker.step(100);
+    }
+    const yard = graph.nodes.get('yard:o/f0')!;
+    expect(tracker.states()[0]).toMatchObject({ key: 'o/f0:worker-0', walking: false });
+    expect(tracker.states()[0]!.x).toBeCloseTo(yard.x);
+    // Heading home is allowed through the gate too.
+    tracker.sync(commuterWants(factories, board({ 100: 'review' }), placements, graph, gate));
+    tracker.step(100);
+    expect(tracker.states()[0]).toMatchObject({ target: 'hq', walking: true });
+  });
+
+  it('sends the held worker out once the gate reopens', () => {
+    const { factories, tickets, placements, graph } = town(1);
+    const tracker = new CommuterTracker(graph);
+    tracker.sync(commuterWants(factories, board(tickets), placements, graph, closed([])));
+    expect(tracker.states()).toEqual([]);
+    tracker.sync(commuterWants(factories, board(tickets), placements, graph, { closed: false, running: new Set() }));
+    expect(tracker.states().map((s) => s.key)).toEqual(['o/f0:worker-0']);
+  });
+});

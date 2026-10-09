@@ -5,7 +5,7 @@ import { ServerApi, parseEventMessage, type SocketLike } from './api';
 import { BACKOFF_MAX_MS, Connection, POLL_MS, REFRESH_MS, backoffDelay } from './connection';
 import { FixturePlayer } from './fixture';
 import { resolveServer, startWorldData } from './index';
-import { WorldStore } from './store';
+import { WorldStore, busyWorkerKeys } from './store';
 import { FlightDirector } from '../world/flights';
 
 const BUSY = 'owner/busy-repo';
@@ -216,6 +216,32 @@ describe('WorldStore', () => {
     });
     store.applySnapshot(busySnapshot);
     expect(seen).toEqual([false, true]);
+  });
+
+  it('closes the gate on drain_started, remembering the workers already out, and reopens it on drain_finished', () => {
+    const store = busyStore();
+    const out = busyWorkerKeys(store.getState().factories);
+    expect(out.length).toBeGreaterThan(0);
+    expect(store.getState().gateClosed).toBe(false);
+    const seen: boolean[] = [];
+    store.subscribe('hq', (s) => seen.push(s.gateClosed));
+    store.applyEvent({ kind: 'drain_started', factory: BUSY, tickets: out.length, timestamp: T });
+    expect(store.getState().gateClosed).toBe(true);
+    expect(store.getState().runningAtDrain).toEqual(out);
+    store.applyEvent({ kind: 'drain_finished', factory: BUSY, timestamp: T + 1 });
+    expect(store.getState().gateClosed).toBe(false);
+    expect(store.getState().runningAtDrain).toEqual([]);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('closes the gate from a snapshot taken mid-drain, and opens it when the drain is gone', () => {
+    const store = new WorldStore();
+    store.applySnapshot({ ...busySnapshot, hq: { ...busySnapshot.hq, draining: { tickets: 2 } } });
+    expect(store.getState().gateClosed).toBe(true);
+    expect(store.getState().runningAtDrain).toEqual(busyWorkerKeys(busySnapshot.factories));
+    store.applySnapshot(busySnapshot);
+    expect(store.getState().gateClosed).toBe(false);
+    expect(store.getState().runningAtDrain).toEqual([]);
   });
 
   it('escalation and verdict only feed the log', () => {

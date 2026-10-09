@@ -92,6 +92,10 @@ export function eventIcon(event: WorldEvent): string {
       return '✔';
     case 'check_slot':
       return '▣';
+    case 'drain_started':
+      return '🚧';
+    case 'drain_finished':
+      return '🏁';
     case 'escalation':
       return '⬆';
     case 'verdict':
@@ -142,6 +146,10 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
       return `Started issue ${ref(event.issue)}`;
     case 'issue_finished':
       return `Finished issue ${ref(event.issue)}`;
+    case 'drain_started':
+      return 'Drain started: no new work, running tickets finish';
+    case 'drain_finished':
+      return 'Drain finished: the gate is open again';
     case 'escalation':
       return `Issue ${ref(event.issue)} moved up to rung ${event.rung}: ${event.reason}`;
     case 'verdict':

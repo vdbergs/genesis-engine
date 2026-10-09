@@ -38,7 +38,16 @@ describe('legendCounts', () => {
       'marker.countdown': 0,
       'check-bay': 3,
       'check-queue': 2,
+      'marker.drain-gate': 0,
     });
+  });
+
+  it('counts the drain gate only while it is closed', () => {
+    const { world } = seededTown();
+    world.setGate(true, []);
+    expect(legendCounts(world.legendInput())['marker.drain-gate']).toBe(1);
+    world.setGate(false);
+    expect(legendCounts(world.legendInput())['marker.drain-gate']).toBe(0);
   });
 
   it('counts the queued checks, up to the cars drawn', () => {

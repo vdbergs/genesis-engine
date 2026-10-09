@@ -572,6 +572,20 @@ describe('World snapshot', () => {
       expect(typeof usage.fiveHourFraction).toBe('number');
     });
 
+    it('maps the drain events', () => {
+      expect(mapEventToWorldEvent({ kind: 'drain_started', factory: 'f', tickets: 2, timestamp: 5 })).toEqual({
+        kind: 'drain_started',
+        factory: 'f',
+        tickets: 2,
+        timestamp: 5,
+      });
+      expect(mapEventToWorldEvent({ kind: 'drain_finished', factory: 'f', timestamp: 6 })).toEqual({
+        kind: 'drain_finished',
+        factory: 'f',
+        timestamp: 6,
+      });
+    });
+
     it('world event union covers all event types', () => {
       const events: WorldEvent[] = [
         { kind: 'issue_started', factory: 'f', issue: 1, timestamp: Date.now() },

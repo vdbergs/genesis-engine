@@ -151,6 +151,8 @@ export interface Usage {
 export type WorldEvent =
   | { kind: 'issue_started'; factory: string; issue: number; timestamp: number }
   | { kind: 'issue_finished'; factory: string; issue: number; timestamp: number }
+  | { kind: 'drain_started'; factory: string; tickets?: number; timestamp: number }
+  | { kind: 'drain_finished'; factory: string; timestamp: number }
   | {
       kind: 'escalation';
       factory: string;

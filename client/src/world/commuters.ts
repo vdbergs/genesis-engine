@@ -110,6 +110,12 @@ function columnOf(board: BoardData | null, issue: number): string | null {
   return null;
 }
 
+/** HQ's gate while a drain runs: no new worker leaves; those in `running` (`factory:agent`) finish. */
+export interface DrainGate {
+  closed: boolean;
+  running: ReadonlySet<string>;
+}
+
 /**
  * One worker per build session: a worker agent on a ticket, in a placed factory.
  * It heads for its factory while the ticket is in progress (or not on the board yet)
@@ -121,6 +127,7 @@ export function commuterWants(
   board: BoardData | null,
   placements: readonly FactoryPlacement[],
   graph: RoadGraph,
+  gate?: DrainGate,
 ): CommuterWant[] {
   const slots = new Map(placements.map((p) => [p.factoryId, p.slot]));
   const wants: CommuterWant[] = [];
@@ -135,8 +142,11 @@ export function commuterWants(
         const yard = `yard:${factory.id}`;
         const path = target === 'factory' ? pathBetween(graph, HQ_NODE, yard) : pathBetween(graph, yard, HQ_NODE);
         if (!path) continue;
+        const key = `${factory.id}:${agent.id}`;
+        // The gate is shut: a worker for a ticket claimed after the drain began stays inside.
+        if (gate?.closed && target === 'factory' && !gate.running.has(key)) continue;
         wants.push({
-          key: `${factory.id}:${agent.id}`,
+          key,
           agentId: agent.id,
           issue: agent.currentIssue,
           factoryId: factory.id,

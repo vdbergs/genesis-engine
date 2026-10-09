@@ -21,6 +21,10 @@ export interface WorldState {
   nextDeparture: number | null;
   /** Set while Genesis drains for a restart: tickets still finishing, no new work. */
   draining: { tickets: number } | null;
+  /** HQ's gate is closed: a drain began and has not finished. No new workers leave for a factory. */
+  gateClosed: boolean;
+  /** Workers (`factory:agent`) that were already out when the gate closed; they finish their trip. */
+  runningAtDrain: string[];
   /** Set when the server is replaying a recording: the playback speed. Null when live. */
   replay: { speed: number } | null;
   usage: Usage | null;
@@ -53,6 +57,8 @@ export function initialState(): WorldState {
     pendingCrates: 0,
     nextDeparture: null,
     draining: null,
+    gateClosed: false,
+    runningAtDrain: [],
     replay: null,
     usage: null,
     factories: [],
@@ -83,6 +89,13 @@ function mapAgents(
   };
 }
 
+/** Keys (`factory:agent`) of the workers on a ticket, the same keys the commuters use. */
+export function busyWorkerKeys(factories: readonly Factory[]): string[] {
+  return factories.flatMap((f) =>
+    f.zones.flatMap((z) => z.agents.filter((a) => a.role === 'worker' && a.currentIssue !== null).map((a) => `${f.id}:${a.id}`)),
+  );
+}
+
 /** Pure reducer: the state after one event. The feed gets every event. */
 export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
   const next: WorldState = { ...state, events: [event, ...state.events].slice(0, MAX_EVENTS) };
@@ -101,6 +114,14 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
           (a) => ({ ...a, currentIssue: event.issue, activity: 'working' }),
         );
       });
+      break;
+    case 'drain_started':
+      next.gateClosed = true;
+      next.runningAtDrain = busyWorkerKeys(state.factories);
+      break;
+    case 'drain_finished':
+      next.gateClosed = false;
+      next.runningAtDrain = [];
       break;
     case 'issue_finished':
       next.factories = mapFactory(state.factories, event.factory, (f) => ({
@@ -211,8 +232,14 @@ export class WorldStore {
   }
 
   applySnapshot(snapshot: WorldSnapshot): void {
+    const draining = snapshot.hq.draining ?? null;
+    // A reload mid-drain: the gate is closed, and the busy workers are the ones already out.
+    const closing = draining !== null && !this.state.gateClosed;
     this.commit({
       ...this.state,
+      gateClosed: draining !== null,
+      runningAtDrain:
+        draining === null ? [] : closing ? busyWorkerKeys(snapshot.factories) : this.state.runningAtDrain,
       ready: true,
       generatedAt: snapshot.generatedAt,
       proxyHealthy: snapshot.hq.proxyHealthy,
@@ -308,6 +335,7 @@ export class WorldStore {
             prev.pendingCrates !== next.pendingCrates ||
             prev.nextDeparture !== next.nextDeparture ||
             prev.draining !== next.draining ||
+            prev.gateClosed !== next.gateClosed ||
             prev.replay?.speed !== next.replay?.speed
           );
       }

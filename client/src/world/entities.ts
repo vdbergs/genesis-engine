@@ -34,6 +34,10 @@ export const ENTITY_REGISTRY = {
     name: 'Next-flight countdown',
     meaning: 'Time until the next plane leaves, and how many crates it will carry.',
   },
+  'marker.drain-gate': {
+    name: 'Drain gate',
+    meaning: 'A striped barrier across HQ\'s gate: a drain is on, no new work starts and running tickets finish.',
+  },
   'marker.plane-grounded': {
     name: 'Grounded sign',
     meaning: 'The last flight was grounded; it stays until the next one.',

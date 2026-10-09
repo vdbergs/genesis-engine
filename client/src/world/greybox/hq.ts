@@ -94,6 +94,8 @@ export interface HqControl {
   setUsage(usage: Usage | null): void;
   setFactories(factories: readonly Factory[]): void;
   setProxyHealthy(healthy: boolean): void;
+  /** Drain mode: show the gate shut. Optional: a style without a gate ignores it. */
+  setGateClosed?(closed: boolean): void;
   ringPhone(): void;
   readonly ceoState: CeoState;
   readonly balerRunning: boolean;
@@ -118,6 +120,8 @@ export class GreyboxHq implements HqControl {
   private readonly signs = createSignBoard('sign.hq', [
     new THREE.Vector3(3, 1.8, -DEPTH / 2 + WALL / 2 + 0.02),
   ]);
+  /** The closed-gate boom barrier across the road out of HQ; shown only during a drain. */
+  readonly gateBarrier = new THREE.Group();
   private usage: Usage | null = null;
   private factories: readonly Factory[] = [];
   private proxyHealthy = true;
@@ -214,6 +218,28 @@ export class GreyboxHq implements HqControl {
       'marker.fuel-limit',
     );
     this.marker.visible = false;
+    // The drain gate's boom barrier, across the road out of HQ.
+    this.gateBarrier.name = 'hq.drain-gate';
+    tagEntity(this.gateBarrier, 'marker.drain-gate');
+    const STRIPES = 6;
+    const span = 5;
+    for (let i = 0; i < STRIPES; i++) {
+      this.gateBarrier.add(
+        piece(
+          `hq.drain-gate.stripe-${i}`,
+          geo.box,
+          i % 2 === 0 ? M.gaugeRed : M.gaugeAmber,
+          [span / STRIPES, 0.4, 0.2],
+          [-span / 2 + (i + 0.5) * (span / STRIPES), 1.1, 0],
+        ),
+      );
+    }
+    for (const side of [-1, 1]) {
+      this.gateBarrier.add(piece(`hq.drain-gate.post-${side}`, geo.box, M.wallTop, [0.3, 1.6, 0.3], [side * (span / 2 + 0.15), 0.8, 0]));
+    }
+    this.gateBarrier.position.set(0, 0, DEPTH / 2 + 1);
+    this.gateBarrier.visible = false;
+    this.group.add(this.gateBarrier);
     // The status sign, on the far wall beside the board.
     this.signs.set(0, hqSignState([]));
     this.group.add(this.signs.object);
@@ -238,6 +264,10 @@ export class GreyboxHq implements HqControl {
 
   setProxyHealthy(healthy: boolean): void {
     this.proxyHealthy = healthy;
+  }
+
+  setGateClosed(closed: boolean): void {
+    this.gateBarrier.visible = closed;
   }
 
   ringPhone(): void {

@@ -8,6 +8,7 @@ import {
   type IsClaudePausedFn,
 } from './loop.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
+import type { Event } from '../events/types.js';
 
 describe('RunLoop', () => {
   let mockGitHub: GitHubClient;
@@ -764,9 +765,10 @@ describe('RunLoop', () => {
 
     afterEach(() => vi.useRealTimers());
 
-    function setup(run: IssueRunner['run'], draining: { value: boolean }) {
+    function setup(run: IssueRunner['run'], draining: { value: boolean }, record?: (event: Event) => void) {
       mockGitHub.listOpenIssues = vi.fn(async () => [issue(1), issue(2)]);
       return new RunLoop({
+        ...(record ? { eventLog: { record } } : {}),
         factoryId: 'f',
         github: mockGitHub,
         runner: { run },
@@ -817,6 +819,32 @@ describe('RunLoop', () => {
       await vi.advanceTimersByTimeAsync(1000);
       expect(end).toBe('drained');
       expect(loop.drainStatus()).toEqual({ draining: true, tickets: 0 });
+    });
+
+    it('records drain_started once and drain_finished when the last issue is done', async () => {
+      vi.useFakeTimers();
+      let finish: () => void = () => undefined;
+      const run = vi.fn(
+        () => new Promise<'success'>((resolve) => (finish = () => resolve('success'))),
+      );
+      const draining = { value: false };
+      const record = vi.fn();
+      const loop = setup(run, draining, record);
+
+      void loop.start(1000);
+      await vi.advanceTimersByTimeAsync(1000);
+      const drainKinds = (): string[] =>
+        record.mock.calls.map(([e]) => e.kind).filter((k) => k.startsWith('drain_'));
+      expect(drainKinds()).toEqual([]);
+
+      draining.value = true;
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(drainKinds()).toEqual(['drain_started']);
+      expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: 'drain_started', factory: 'f', tickets: 1 }));
+
+      finish();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(drainKinds()).toEqual(['drain_started', 'drain_finished']);
     });
 
     it('keeps running when the drain is cancelled before the issues finish', async () => {

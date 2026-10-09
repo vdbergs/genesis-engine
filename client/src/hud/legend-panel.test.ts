@@ -16,6 +16,7 @@ function fakeWorld(): LegendWorld & { highlighted: (EntityType | null)[] } {
       flight: { crates: 4, planeCrates: 0, overflow: 0, grounded: false, planeVisible: true, countdown: null },
       usage: null,
       checks: { queue: [{ id: 4, ticket: 4 }, { id: 5, ticket: 5 }] },
+      gateClosed: true,
     }),
   };
 }
@@ -37,6 +38,8 @@ describe('legend panel', () => {
     expect(count('crate')).toBe('4');
     expect(count('plane')).toBe('1');
     expect(count('factory')).toBe('0');
+    expect(count('marker.drain-gate')).toBe('1');
+    expect(root.querySelector('[data-testid="legend-marker.drain-gate"]')!.textContent).toContain('Drain gate');
     panel.destroy();
     expect(root.children).toHaveLength(0);
   });

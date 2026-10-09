@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
+import { quietSnapshot } from '@world/fixtures';
 import type { WorldEvent } from '@world/types';
+import { WorldStore as Store } from '../data/store';
+import { commuterWants, roadGraph } from '../world/commuters';
+import { placeFactories } from '../world/layout';
+import { planTown } from '../world/town';
 import type { EventHandlers } from '../data/api';
 import type { BoardData } from '../data/board-api';
 import type { WorldStore } from '../data/store';
@@ -195,5 +200,64 @@ describe('town source switch', () => {
     expect(resolveSource('', 'live')).toBe('live');
     expect(resolveSource('', 'bogus')).toBeNull();
     expect(resolveSource('')).toBeNull();
+  });
+});
+
+describe('drain gate, live and replayed', () => {
+  const factoryId = quietSnapshot.factories[0]!.id;
+  const sequence: WorldEvent[] = [
+    { kind: 'drain_started', factory: factoryId, tickets: 0, timestamp: 1 },
+    { kind: 'issue_started', factory: factoryId, issue: 7, timestamp: 2 },
+    { kind: 'issue_finished', factory: factoryId, issue: 7, timestamp: 3 },
+    { kind: 'drain_finished', factory: factoryId, timestamp: 4 },
+    { kind: 'issue_started', factory: factoryId, issue: 8, timestamp: 5 },
+  ];
+  const placements = placeFactories([factoryId]);
+  const graph = roadGraph(planTown(placements));
+
+  // The store after one snapshot, and a probe for the gate and the workers it lets out.
+  function fresh() {
+    const store = new Store();
+    store.applySnapshot(quietSnapshot);
+    const probe = () => {
+      const s = store.getState();
+      const gate = { closed: s.gateClosed, running: new Set(s.runningAtDrain) };
+      return {
+        gateClosed: s.gateClosed,
+        commuters: commuterWants(s.factories, null, placements, graph, gate).map((w) => w.key),
+      };
+    };
+    return { store, probe };
+  }
+
+  it('gives the same gate states and commuters as the live run', async () => {
+    const replay = fresh();
+    const replayed: unknown[] = [];
+    new ReplayTownReader(sequence, (commands) => {
+      runCommands(commands, replay.store);
+      replayed.push(replay.probe());
+    }).start();
+
+    const h = harness();
+    const live = fresh();
+    const liveSeen: unknown[] = [];
+    h.live.start();
+    h.sockets[0]!.onOpen?.();
+    await h.flush();
+    h.emitted.length = 0;
+    for (const e of sequence) {
+      h.sockets[0]!.onEvent(e);
+      for (const commands of h.emitted.splice(0)) runCommands(commands, live.store);
+      liveSeen.push(live.probe());
+    }
+
+    expect(liveSeen).toEqual(replayed);
+    expect(replayed).toEqual([
+      { gateClosed: true, commuters: [] },
+      { gateClosed: true, commuters: [] },
+      { gateClosed: true, commuters: [] },
+      { gateClosed: false, commuters: [] },
+      { gateClosed: false, commuters: [`${factoryId}:worker-1`] },
+    ]);
   });
 });

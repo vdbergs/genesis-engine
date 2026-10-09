@@ -65,6 +65,17 @@ describe('greybox HQ', () => {
     expect(marker.position.y).toBeCloseTo(limitReachedSnapshot.hq.usage.currentLimit * 4);
   });
 
+  it('shows the striped barrier only while the gate is closed', () => {
+    const hq = new GreyboxHq();
+    const barrier = named(hq, 'hq.drain-gate');
+    expect(barrier.userData.entityType).toBe('marker.drain-gate');
+    expect(barrier.visible).toBe(false);
+    hq.setGateClosed(true);
+    expect(barrier.visible).toBe(true);
+    hq.setGateClosed(false);
+    expect(barrier.visible).toBe(false);
+  });
+
   it('moves the baler plate only while compression is active', () => {
     const asset = buildHq('greybox');
     const plate = asset.object.getObjectByName('hq.baler.plate')!;

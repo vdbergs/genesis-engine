@@ -15,6 +15,8 @@ export interface LegendInput {
   flight: Pick<FlightView, 'crates' | 'planeCrates' | 'overflow' | 'grounded' | 'planeVisible' | 'countdown'>;
   usage: Usage | null;
   checks: Pick<CheckBaysView, 'queue'>;
+  /** HQ's drain gate is shut. */
+  gateClosed?: boolean;
 }
 
 const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
@@ -40,5 +42,6 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'marker.warehouse-overflow': flight.overflow > 0 ? 1 : 0,
     'marker.plane-grounded': flight.grounded ? 1 : 0,
     'marker.countdown': flight.countdown ? 1 : 0,
+    'marker.drain-gate': input.gateClosed ? 1 : 0,
   };
 }
