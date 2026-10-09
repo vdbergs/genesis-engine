@@ -22,6 +22,7 @@ import { EventLog } from '../events/index.js';
 import { collectFactoryStats } from '../ceo/factory-stats.js';
 import { topNeedsYouReasons } from '../needs-you/reasons.js';
 import { checkOutages } from './outages.js';
+import { checkFlights } from './flights.js';
 import { checkDriftRequeue } from './drift-requeue.js';
 import { checkRounds } from './rounds.js';
 import { checkRoundsByGroup } from './rounds-by-group.js';
@@ -59,6 +60,8 @@ export interface CheckReport {
   roundsByGroup: CheckResult;
   /** Age of the latest automatic board snapshot; old ones warn, it never fails the check. */
   snapshots: CheckResult;
+  /** Last flight, flights flown and skipped, crates shipped over 7 days; old last flight warns, never fails check. */
+  flights: CheckResult;
   all_ok: boolean;
   config_obj?: GenesisConfig;
   savings_obj?: LedgerSavings;
@@ -334,6 +337,7 @@ export async function runChecks(
     needsYou: checkNeedsYou(eventsDir),
     roundsByGroup: checkRoundsByGroup(stateDir, eventsDir),
     snapshots: checkSnapshots(stateDir, config?.flight?.minutes),
+    flights: checkFlights(eventsDir, config?.flight?.minutes),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
     savings_obj: savings.savings,
@@ -388,6 +392,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('needs-you', report.needsYou) + '\n');
   process.stdout.write(formatResult('rounds', report.roundsByGroup) + '\n');
   process.stdout.write(formatResult('board snapshots', report.snapshots) + '\n');
+  process.stdout.write(formatResult('flights', report.flights) + '\n');
 
   if (options.savings) {
     process.stdout.write(formatSavingsTable(report.savings_obj));

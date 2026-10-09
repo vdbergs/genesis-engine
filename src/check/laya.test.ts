@@ -192,6 +192,7 @@ describe('Laya line', () => {
       needsYou: { ok: true, message: 'none in the last 7 days' },
       roundsByGroup: { ok: true, message: 'no data' },
       snapshots: { ok: true, message: 'none yet' },
+      flights: { ok: true, message: 'no flights yet' },
       all_ok: true,
     };
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
