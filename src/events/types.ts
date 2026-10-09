@@ -424,6 +424,16 @@ export interface TicketReleasedEvent {
   timestamp: number;
 }
 
+/** The Foreman fixed an operational problem itself (or opened an incident for one); `ticket` is absent for an incident. */
+export interface ForemanFixEvent {
+  kind: 'foreman_fix';
+  factory: string;
+  fix: 'holder_stopped' | 'stageless_requeued' | 'incident_opened';
+  ticket?: number;
+  detail: string;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -460,4 +470,5 @@ export type Event =
   | LunchStartedEvent
   | DrainFinishedEvent
   | TicketHeldEvent
-  | TicketReleasedEvent;
+  | TicketReleasedEvent
+  | ForemanFixEvent;

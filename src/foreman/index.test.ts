@@ -4,6 +4,7 @@ import { testConfig } from '../config/test-config.js';
 import { FakeNotifier } from '../notify/fake.js';
 import { StaffLog, type StaffMember } from '../staff/index.js';
 import { coolingText } from '../board/owner.js';
+import type { Event } from '../events/types.js';
 import { FOREMAN_DEFAULTS, createForeman, foremanCheck, foremanConfig, summaryText, ticketLine } from './index.js';
 
 const MIN = 60_000;
@@ -126,5 +127,105 @@ describe('createForeman', () => {
 
   it('uses the shipped config', () => {
     expect(foremanConfig(testConfig())).toMatchObject({ interval_minutes: 10, round_limit_minutes: 60 });
+  });
+});
+
+describe('createForeman fixes', () => {
+  const PROCESSES = [
+    { pid: 11, command: 'node vite --port 5173', cwd: 'E:\\SoftwareFactory\\.genesis\\worktrees\\issue-465' },
+    { pid: 12, command: 'node vitest run', cwd: 'E:\\SoftwareFactory\\.genesis\\worktrees\\issue-4650' },
+    { pid: 13, command: 'node playwright test E:/SoftwareFactory/.genesis/worktrees/issue-465/e2e' },
+    { pid: 14, command: 'node vite --port 5174', cwd: 'E:\\SoftwareFactory\\.genesis\\worktrees\\issue-466' },
+    { pid: 15, command: 'chrome.exe' },
+  ];
+  const setup = (over: Partial<Parameters<typeof createForeman>[0]> = {}) => {
+    const db = new DatabaseSync(':memory:');
+    const staff = new StaffLog({ db, now: () => NOW });
+    const events: Event[] = [];
+    const requeued: number[] = [];
+    const cleared: number[] = [];
+    const incidents: { title: string; body: string }[] = [];
+    const killed: number[] = [];
+    const foreman = createForeman({
+      staff,
+      activeTickets: async () => [],
+      config: FOREMAN_DEFAULTS,
+      now: () => NOW,
+      factory: 'f',
+      events: { record: (e) => events.push(e) },
+      requeue: async (n) => void requeued.push(n),
+      clearStageLabels: async (n) => void cleared.push(n),
+      openIncident: async (title, body) => void incidents.push({ title, body }),
+      holders: { list: async () => PROCESSES, kill: (pid) => void killed.push(pid) },
+      ...over,
+    });
+    const lines = () => staff.detail(staff.view().recent.find((m) => m.role === 'foreman')!.id)!.lines.map((l) => l.text);
+    return { foreman, events, requeued, cleared, incidents, killed, lines };
+  };
+
+  it('stops the processes holding a folder on EPERM, then requeues the ticket and logs it', async () => {
+    const t = setup({ setupFailures: async () => [{ issue: 465, error: "EPERM: operation not permitted, rmdir 'issue-465'", holders: [15] }] });
+    await t.foreman.check();
+    expect(t.killed.sort()).toEqual([11, 13, 15]);
+    expect(t.requeued).toEqual([465]);
+    expect(t.lines().join('\n')).toMatch(/Fix: #465 worktree setup hit EPERM: stopped 11/);
+    expect(t.events).toEqual([expect.objectContaining({ kind: 'foreman_fix', fix: 'holder_stopped', ticket: 465 })]);
+  });
+
+  it('leaves other setup failures alone', async () => {
+    const t = setup({ setupFailures: async () => [{ issue: 465, error: 'fatal: not a git repository' }] });
+    await t.foreman.check();
+    expect(t.killed).toEqual([]);
+    expect(t.requeued).toEqual([]);
+  });
+
+  it('clears the stage labels of a stageless ticket and requeues it', async () => {
+    const t = setup({ activeTickets: async () => [{ number: 410, title: 'Lunch' }] });
+    await t.foreman.check();
+    expect(t.cleared).toEqual([410]);
+    expect(t.requeued).toEqual([410]);
+    expect(t.events).toEqual([expect.objectContaining({ fix: 'stageless_requeued', ticket: 410 })]);
+    expect(t.lines().join('\n')).toMatch(/Fix: #410 had no agent/);
+  });
+
+  it('leaves a stageless ticket alone while it is younger than idle_minutes', async () => {
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:'), now: () => NOW });
+    const young = Object.assign(Object.create(staff), { lastEndedAt: () => NOW - 60_000 });
+    const t = setup({ staff: young, activeTickets: async () => [{ number: 410, title: 'Lunch' }] });
+    await t.foreman.check();
+    expect(t.cleared).toEqual([]);
+    expect(t.requeued).toEqual([]);
+  });
+
+  it('keeps the stage labels when the requeue is refused', async () => {
+    const t = setup({
+      activeTickets: async () => [{ number: 410, title: 'Lunch' }],
+      requeue: async () => {
+        throw new Error('#410 is being worked');
+      },
+    });
+    await t.foreman.check();
+    expect(t.cleared).toEqual([]);
+    expect(t.events).toEqual([]);
+  });
+
+  it('opens one incident when three tickets fail on the same untouched file, and none on a repeat', async () => {
+    const fail = (issue: number, changed: string[] = []) => ({ issue, check: 'tsc', files: ['src/a.ts'], changed });
+    const t = setup({ checkFailures: async () => [fail(1), fail(2), fail(3)] });
+    await t.foreman.check();
+    await t.foreman.check();
+    expect(t.incidents).toHaveLength(1);
+    expect(t.incidents[0]!.body).toMatch(/#1, #2, #3/);
+    expect(t.events).toEqual([expect.objectContaining({ fix: 'incident_opened' })]);
+  });
+
+  it('opens no incident for two tickets, or when one of them changed the file', async () => {
+    const fail = (issue: number, changed: string[] = []) => ({ issue, check: 'tsc', files: ['src/a.ts'], changed });
+    const two = setup({ checkFailures: async () => [fail(1), fail(2)] });
+    await two.foreman.check();
+    const touched = setup({ checkFailures: async () => [fail(1), fail(2), fail(3, ['src/a.ts'])] });
+    await touched.foreman.check();
+    expect(two.incidents).toEqual([]);
+    expect(touched.incidents).toEqual([]);
   });
 });

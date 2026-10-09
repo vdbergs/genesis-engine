@@ -10,7 +10,7 @@ import type { ModelProvider } from '../providers/types.js';
 import type { RoleAssignment } from '../config/types.js';
 import type { WorkerFn, IssueWorkspace } from '../runner/issueRunner.js';
 import { conflictNote, STATE_LABELS } from '../runner/issueRunner.js';
-import { MAX_FIX_FILES, type ChiefEngineerActions, type PrState } from './index.js';
+import { MAX_FIX_FILES, type ChiefEngineerActions, type KnownFix, type PrState } from './index.js';
 import { issueOfPr, NEEDS_YOU_LABEL, QA_LABELS } from './snapshot.js';
 
 export interface ChiefEngineerActionsOptions {
@@ -72,6 +72,39 @@ export function filesChangedByFix(before: string, after: string): number {
   let changed = 0;
   for (const header of new Set([...old.keys(), ...now.keys()])) if (old.get(header) !== now.get(header)) changed++;
   return changed;
+}
+
+/**
+ * The playbook's known fixes for an operational problem on a ticket, in the order to try them.
+ * The Foreman does the same two steps on its own (stops a process holding the worktree folder,
+ * clears stale stage labels); these are for when the Chief Engineer meets the problem first.
+ * `stopHolders` returns how many processes it stopped: stopping none is not a fix, so the plain
+ * requeue is tried next; stopping some is followed by the requeue, since a freed folder alone moves nothing.
+ */
+export function knownFixes(
+  issue: number,
+  steps: { stopHolders?: (issue: number) => Promise<number>; requeue: (issue: number) => Promise<void> },
+): KnownFix[] {
+  const fixes: KnownFix[] = [];
+  if (steps.stopHolders) {
+    const stop = steps.stopHolders;
+    fixes.push({
+      name: `stop the process holding the folder of #${issue} and requeue it`,
+      run: async () => {
+        if ((await stop(issue)) === 0) return false;
+        await steps.requeue(issue);
+        return true;
+      },
+    });
+  }
+  fixes.push({
+    name: `clear the stage labels of #${issue} and requeue it`,
+    run: async () => {
+      await steps.requeue(issue);
+      return true;
+    },
+  });
+  return fixes;
 }
 
 export function createChiefEngineerActions(options: ChiefEngineerActionsOptions): ChiefEngineerActions {

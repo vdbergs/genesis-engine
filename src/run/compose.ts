@@ -39,7 +39,7 @@ import { createClaudeBackends } from '../providers/registry.js';
 import { factoryHealthLines } from '../ceo/factory-stats.js';
 import { PendingTracker, pendingChangeLines } from '../pending/index.js';
 import { ChiefEngineer, chiefEngineerConfig } from '../chief-engineer/index.js';
-import { createChiefEngineerActions } from '../chief-engineer/actions.js';
+import { createChiefEngineerActions, knownFixes } from '../chief-engineer/actions.js';
 import { createChiefEngineerSchedule, type ChiefEngineerSchedule } from '../chief-engineer/schedule.js';
 import { buildSnapshot } from '../chief-engineer/snapshot.js';
 import type { GitHubIssue } from '../github/types.js';
@@ -48,7 +48,9 @@ import { ProposalStore } from '../ceo/index.js';
 import { createCeoSchedule, type CeoSchedule } from '../ceo/schedule.js';
 import { auditConfig, runAudit } from '../audit/index.js';
 import { createAuditSchedule, type AuditSchedule } from '../audit/schedule.js';
-import { createForeman, foremanConfig } from '../foreman/index.js';
+import { createForeman, foremanConfig, INCIDENT_LABEL } from '../foreman/index.js';
+import { FailureLog } from '../foreman/failures.js';
+import { findWorktreeHolders, listProcesses, stopHolders } from '../foreman/holders.js';
 import { STATE_LABELS } from '../runner/issueRunner.js';
 import { GreyboxSignoffStore, greyboxIssueFilter } from '../greybox/index.js';
 import { NEEDS_YOU_LABEL } from './loop.js';
@@ -282,6 +284,15 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   const fixing = new Set<number>();
   // Last progress per running issue, written by the runner and read by the Chief Engineer.
   const activity = new Map<number, number>();
+  // Setup and check failures the runner reports and the Foreman acts on.
+  const failures = new FailureLog();
+  const workingStages = new Set<string>(Object.values(STATE_LABELS).filter((label) => label !== STATE_LABELS.merged));
+  // Put a ticket back on the line: its stage labels are cleared and a failure cooldown ends.
+  const requeueTicket = async (issue: number): Promise<void> => {
+    if (runLoop.inFlight().some((run) => run.issue === issue)) throw new Error(`issue #${issue} is being worked by the run loop; not requeueing it`);
+    for (const label of workingStages) await github.removeLabel(issue, label);
+    board?.clearCooldown(issue);
+  };
   // Painterly and final-art work waits for the greybox sign-off, then runs one at a time.
   const greybox = new GreyboxSignoffStore({ stateDir });
   const splits = new SplitStore(stateDir);
@@ -297,6 +308,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
       injectedRunner ??
       (useRealGitHub
         ? createRealIssueRunner({
+            failures,
             config,
             github,
             notifier,
@@ -393,6 +405,15 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
       }),
       provider,
       role,
+      knownFixes: (issue) =>
+        knownFixes(issue, {
+          // A ticket the run loop has in flight may have a live worker: its processes are not leftovers.
+          stopHolders: async (number) => {
+            if (runLoop.inFlight().some((run) => run.issue === number)) throw new Error(`issue #${number} is being worked by the run loop; not stopping its processes`);
+            return stopHolders(await findWorktreeHolders(number, listProcesses)).length;
+          },
+          requeue: requeueTicket,
+        }),
       ledger: new TokenLedger(),
       config: chiefEngineerConfig(config),
       onDriftRequeue: (pr) =>
@@ -521,7 +542,6 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
   }
 
   // The Foreman: every foreman.interval_minutes, what each ticket in progress is doing and whether it is stuck.
-  const workingStages = new Set<string>(Object.values(STATE_LABELS).filter((label) => label !== STATE_LABELS.merged));
   const foremanSettings = foremanConfig(config);
   const foreman = staff
     ? (() => {
@@ -536,6 +556,19 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             const open = new Map((await github.listOpenIssues()).map((issue) => [issue.number, issue.title]));
             return board.cooldowns().flatMap((c) => (open.has(c.number) ? [{ number: c.number, title: open.get(c.number)!, until: c.until }] : []));
           },
+          // Stage labels are what puts a ticket on the line, so clearing them requeues it.
+          clearStageLabels: async (issue) => {
+            for (const label of workingStages) await github.removeLabel(issue, label);
+          },
+          setupFailures: async () => failures.takeSetups(),
+          checkFailures: async () => failures.checkFailures(),
+          requeue: requeueTicket,
+          openIncident: async (title, body) => {
+            await github.createIssue({ title, body, labels: [INCIDENT_LABEL], incident: true });
+          },
+          holders: { list: listProcesses },
+          events: eventLog,
+          factory: factoryId,
           notifier,
           config: foremanSettings,
         });

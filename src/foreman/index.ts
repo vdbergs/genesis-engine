@@ -13,6 +13,8 @@ import type { ForemanConfig, GenesisConfig } from '../config/types.js';
 import type { Notifier } from '../notify/index.js';
 import type { StaffLog, StaffMember, StaffStarter } from '../staff/index.js';
 import { coolingText } from '../board/owner.js';
+import type { Event } from '../events/types.js';
+import { findWorktreeHolders, stopHolders, type ProcessLister } from './holders.js';
 
 export const FOREMAN_DEFAULTS: Required<ForemanConfig> = {
   interval_minutes: 10,
@@ -188,7 +190,45 @@ export function summaryText(tickets: ForemanTicket[]): string {
   return `${tickets.length} ticket${tickets.length === 1 ? '' : 's'}: ${parts.join(', ')}`;
 }
 
+/** A worktree setup that failed for a ticket; `holders` are processes the earlier run recorded. */
+export interface SetupFailure {
+  issue: number;
+  error: string;
+  holders?: number[];
+}
+
+/** A full-check failure on a ticket: which check, in which files, and which files the ticket changed. */
+export interface CheckFailure {
+  issue: number;
+  check: string;
+  files: string[];
+  changed: string[];
+}
+
+/** How many tickets must fail the same check in the same untouched file before an incident is opened. */
+export const INCIDENT_TICKETS = 3;
+
+/** The incident ticket's label. */
+export const INCIDENT_LABEL = 'factory-health';
+
+/** Worktree setup failed because a process holds the folder (Windows: EPERM or EBUSY). */
+const LOCKED = /\b(EPERM|EBUSY)\b/;
+
 export interface ForemanOptions {
+  /** Worktree setups that failed since the last check. */
+  setupFailures?: () => Promise<SetupFailure[]>;
+  /** Full-check failures of the tickets in progress. */
+  checkFailures?: () => Promise<CheckFailure[]>;
+  /** Finds and stops the process holding a worktree folder. */
+  holders?: { list: ProcessLister; kill?: (pid: number) => void };
+  /** Put a ticket back on the line. */
+  requeue?: (issue: number) => Promise<void>;
+  /** Remove a ticket's stage labels. */
+  clearStageLabels?: (issue: number) => Promise<void>;
+  /** Open an incident ticket (label `factory-health`). */
+  openIncident?: (title: string, body: string) => Promise<void>;
+  events?: { record(event: Event): void };
+  factory?: string;
   staff: StaffStarter & Pick<StaffLog, 'view' | 'failedChecks' | 'lastEndedAt'>;
   /** Tickets the board shows in a working stage. */
   activeTickets: () => Promise<ActiveTicket[]>;
@@ -208,6 +248,73 @@ export function createForeman(options: ForemanOptions): Foreman {
   const now = options.now ?? Date.now;
   // Stuck tickets already reported, by ticket and step, so a notice is sent once per stuck step.
   let reported = new Set<string>();
+  // Incidents already opened, by check and file, so a repeat check opens none.
+  const incidents = new Set<string>();
+
+  /** The three fixes. Each one is logged on the Staff report and the event feed; a failed fix is logged and left. */
+  async function fix(tickets: ForemanTicket[], session: { line(kind: 'status', text: string): void }): Promise<void> {
+    const done = (kind: 'holder_stopped' | 'stageless_requeued' | 'incident_opened', detail: string, ticket?: number): void => {
+      session.line('status', `Fix: ${detail}`);
+      options.events?.record({ kind: 'foreman_fix', factory: options.factory ?? '', fix: kind, ...(ticket !== undefined && { ticket }), detail, timestamp: now() });
+    };
+    const failed = (what: string, error: unknown): void => session.line('status', `Could not ${what}: ${error instanceof Error ? error.message : String(error)}`);
+
+    for (const failure of await (options.setupFailures?.() ?? Promise.resolve([])).catch(() => [])) {
+      if (!LOCKED.test(failure.error) || !options.holders || !options.requeue) continue;
+      try {
+        const holders = await findWorktreeHolders(failure.issue, options.holders.list, failure.holders);
+        const stopped = stopHolders(holders, options.holders.kill);
+        await options.requeue(failure.issue);
+        const what = holders.length === 0 ? 'found no process holding its folder' : `stopped ${holders.map((h) => `${h.pid} (${h.command.slice(0, 60)})`).join(', ')}`;
+        done('holder_stopped', `#${failure.issue} worktree setup hit ${failure.error.match(LOCKED)![1]}: ${what}; requeued it${stopped.length < holders.length ? ' (some could not be stopped)' : ''}`, failure.issue);
+      } catch (error) {
+        failed(`free the worktree of #${failure.issue}`, error);
+      }
+    }
+
+    for (const ticket of tickets.filter((t) => t.role === 'none' && t.status === 'stuck' && t.idleMinutes >= options.config.idle_minutes)) {
+      if (!options.clearStageLabels) break;
+      try {
+        // Requeue first: it refuses a ticket the run loop is working, and then its labels must stay.
+        await options.requeue?.(ticket.issue);
+        await options.clearStageLabels(ticket.issue);
+        done('stageless_requeued', `#${ticket.issue} had no agent for ${ticket.idleMinutes} min in a working stage; cleared its stage labels and requeued it`, ticket.issue);
+      } catch (error) {
+        failed(`requeue #${ticket.issue}`, error);
+      }
+    }
+
+    if (options.openIncident) {
+      const byKey = new Map<string, { check: string; file: string; issues: Set<number> }>();
+      const failures = await (options.checkFailures?.() ?? Promise.resolve([])).catch(() => []);
+      for (const failure of failures) {
+        for (const file of failure.files) {
+          // A file any failing ticket changed is that ticket's own to fix.
+          if (failures.some((other) => other.changed.includes(file))) continue;
+          const key = `${failure.check}:${file}`;
+          const entry = byKey.get(key) ?? { check: failure.check, file, issues: new Set<number>() };
+          entry.issues.add(failure.issue);
+          byKey.set(key, entry);
+        }
+      }
+      for (const [key, entry] of byKey) {
+        if (entry.issues.size < INCIDENT_TICKETS || incidents.has(key)) continue;
+        const list = [...entry.issues].sort((a, b) => a - b).map((n) => `#${n}`).join(', ');
+        try {
+          await options.openIncident(
+            `Check "${entry.check}" fails in ${entry.file}, which no ticket changed`,
+            `Tickets ${list} all fail the check "${entry.check}" in \`${entry.file}\`, and none of them changed that file. ` +
+              `The Foreman opened this one ticket so each worker does not chase it. Label: ${INCIDENT_LABEL}.`,
+          );
+          incidents.add(key);
+          done('incident_opened', `opened an incident: "${entry.check}" fails in ${entry.file} on ${list}, which none of them changed`);
+        } catch (error) {
+          failed(`open an incident for ${entry.file}`, error);
+        }
+      }
+    }
+  }
+
   return {
     async check() {
       const at = now();
@@ -225,6 +332,7 @@ export function createForeman(options: ForemanOptions): Foreman {
       for (const ticket of tickets) session.line(ticket.status === 'ok' ? 'status' : 'verdict', ticketLine(ticket));
       if (tickets.length === 0) session.line('status', 'No tickets in progress');
       const stuck = tickets.filter((t) => t.status === 'stuck');
+      await fix(tickets, session);
       session.end('done', summary);
 
       const keys = new Set(stuck.map((t) => `${t.issue}:${t.role}:${t.round}`));

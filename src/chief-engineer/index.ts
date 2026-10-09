@@ -137,6 +137,16 @@ export interface ChiefEngineerActions {
   needsYou(message: string, target: number | undefined, reason: NeedsYouReason): Promise<void>;
 }
 
+/**
+ * One known fix for an operational problem: what it is called and how to run it. `run` resolves
+ * true only when it changed something (a process stopped, a ticket requeued); false or a throw
+ * means it did not work.
+ */
+export interface KnownFix {
+  name: string;
+  run(): Promise<boolean>;
+}
+
 /** The slice of the approvals service the Chief Engineer needs. */
 export interface ApprovalGate {
   request(action: ApprovalAction, ctx: RequestContext, options?: { signal?: AbortSignal }): Promise<GateOutcome>;
@@ -156,6 +166,8 @@ export interface ChiefEngineerOptions {
   onDecision?: (record: DecisionRecord) => void;
   /** Called once for each drift revert requeued on a fresh branch. */
   onDriftRequeue?: (pr: PrState) => void;
+  /** The playbook's known fixes for an operational problem on a ticket; tried before the owner is asked. */
+  knownFixes?: (issue: number) => KnownFix[];
   now?: () => number;
 }
 
@@ -396,6 +408,8 @@ export class ChiefEngineer {
   private readonly done = new Map<string, number>();
   /** Item + action pairs refused by policy or the owner: never retried. */
   private readonly refused = new Set<string>();
+  /** Operational problems already given to the owner as a Needs-you item, by key. */
+  private readonly asked = new Set<string>();
   private readonly log: DecisionRecord[] = [];
   private merged: number[] = [];
   private lastWakeAt: number | null = null;
@@ -405,6 +419,28 @@ export class ChiefEngineer {
     this.o = options;
     this.config = options.config ?? DEFAULT_CHIEF_ENGINEER_CONFIG;
     this.now = options.now ?? Date.now;
+  }
+
+  /**
+   * Fix an operational problem from the playbook: try each known fix in turn and stop at the first
+   * that works (changed something). If none does, the owner gets one Needs-you item listing what was tried, and never
+   * a second one for the same problem (`key`). Returns true when a fix worked.
+   */
+  async fixOrAsk(key: string, problem: string, target: number | undefined, fixes: KnownFix[]): Promise<boolean> {
+    if (this.asked.has(key)) return false;
+    const tried: string[] = [];
+    for (const fix of fixes) {
+      try {
+        if (await fix.run()) return true;
+        tried.push(`${fix.name} (changed nothing)`);
+      } catch (error) {
+        tried.push(`${fix.name} (failed: ${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
+    this.asked.add(key);
+    const attempts = tried.length === 0 ? 'no known fix applies' : `tried ${tried.join('; ')}`;
+    await this.o.actions.needsYou(`Chief Engineer: ${problem}. I could not fix it myself: ${attempts}.`, target, 'chief-engineer');
+    return false;
   }
 
   get decisions(): readonly DecisionRecord[] {
@@ -605,6 +641,11 @@ export class ChiefEngineer {
       case 'prioritise':
         return actions.prioritise(item.kind === 'no_merge' ? item.criticalPath : []);
       case 'escalate':
+        // A stuck or locked ticket: try the playbook first, and ask the owner only if none of it works.
+        if (agent?.issue !== undefined && this.o.knownFixes) {
+          await this.fixOrAsk(`agent:${agent.issue}`, `${describeItem(item)}. ${decision.reason}`, agent.issue, this.o.knownFixes(agent.issue));
+          return;
+        }
         return actions.needsYou(`Chief Engineer: ${describeItem(item)}. ${decision.reason}`, pr?.number ?? agent?.issue, 'chief-engineer');
     }
   }

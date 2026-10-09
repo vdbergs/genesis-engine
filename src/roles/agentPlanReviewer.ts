@@ -23,7 +23,7 @@ import {
 import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
 import type { StaffRecorder } from '../staff/index.js';
 import { guardToolUse, PLANNER_TOOLS } from './agentWorker.js';
-import { PLAN_REVIEWER_MAX_TURNS } from './plan.js';
+import { PLAN_REVIEWER_MAX_TURNS, parsePlanVerdict } from './plan.js';
 
 export interface RunAgentPlanReviewerParams {
   worktree: string;
@@ -43,17 +43,54 @@ export interface RunAgentPlanReviewerParams {
   env?: NodeJS.ProcessEnv;
 }
 
-/** Review a plan in a read-only session in the worktree; returns the reply text. */
+/**
+ * A rejection with no notes, or after 0 turns (nothing read), is an error and not a verdict: on
+ * 2026-10-09 the reviewer rejected #465's plan that way twice. Returns why, or undefined when the
+ * reply is a usable verdict.
+ */
+function replyError(reply: string, turns: number): string | undefined {
+  const json = reply.match(/\{[\s\S]*\}/);
+  let fields: { verdict?: unknown; notes?: unknown } = {};
+  try {
+    if (json) fields = JSON.parse(json[0]) as typeof fields;
+  } catch {
+    // Not JSON: judged below.
+  }
+  const notes = Array.isArray(fields.notes) ? fields.notes.filter((n) => typeof n === 'string' && n.trim()) : [];
+  const rejects = fields.verdict === 'reject' || parsePlanVerdict(reply) === undefined;
+  if (!rejects) return undefined;
+  if (turns === 0) return 'the plan reviewer rejected the plan after 0 turns (it read nothing)';
+  if (fields.verdict === 'reject' && notes.length === 0) return 'the plan reviewer rejected the plan with no notes';
+  return undefined;
+}
+
+/**
+ * Review a plan in a read-only session in the worktree; returns the reply text. A rejection with
+ * no notes, or after 0 turns, is retried once; if that fails too the plan goes ahead: the reply
+ * is an approval with a warning, and the error is recorded on the staff board for the Foreman.
+ */
 export async function runAgentPlanReviewer(params: RunAgentPlanReviewerParams): Promise<string> {
   try {
-    return await runSession(params);
+    let run = await runSession(params);
+    let error = replyError(run.reply, run.turns);
+    if (!error) return run.reply;
+    params.staff?.line('status', `Error: ${error}; reviewing again`);
+    run = await runSession(params);
+    error = replyError(run.reply, run.turns);
+    if (!error) return run.reply;
+    params.staff?.line('status', `Error: ${error} twice; going ahead with the plan`);
+    return JSON.stringify({
+      verdict: 'approve',
+      notes: [],
+      followups: [`Warning: the plan review failed (${error}) twice, so this plan was not reviewed.`],
+    });
   } catch (error) {
     params.staff?.line('status', `Error: ${error instanceof Error ? error.message : String(error)}`);
     throw error;
   }
 }
 
-async function runSession(params: RunAgentPlanReviewerParams): Promise<string> {
+async function runSession(params: RunAgentPlanReviewerParams): Promise<{ reply: string; turns: number }> {
   const { worktree, config, roleConfig } = params;
   const runQuery = params.query ?? defaultAgentQuery;
   const modelId = resolveModelId(config, roleConfig.model);
@@ -94,5 +131,5 @@ async function runSession(params: RunAgentPlanReviewerParams): Promise<string> {
     const detail = finished && finished.subtype === 'success' ? finished.result : sessionError ?? finished?.subtype ?? 'no result';
     throw mapAgentError(sessionError ?? detail);
   }
-  return finished.result.trim();
+  return { reply: finished.result.trim(), turns: turnIds.size };
 }

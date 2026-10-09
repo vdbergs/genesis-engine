@@ -24,8 +24,10 @@ import {
   chiefEngineerConfig,
   type ChiefEngineerActions,
   type PrState,
+  type KnownFix,
   type Snapshot,
 } from './index.js';
+import { knownFixes } from './actions.js';
 
 const NOW = Date.UTC(2026, 9, 5, 12, 0, 0);
 const MIN = 60_000;
@@ -55,6 +57,7 @@ function build(
     cap?: number;
     config?: ChiefEngineerConfig;
     onDriftRequeue?: (pr: PrState) => void;
+    knownFixes?: (issue: number) => KnownFix[];
   } = {},
 ) {
   approvals = new Approvals({
@@ -76,6 +79,7 @@ function build(
     }),
     config: opts.config,
     onDriftRequeue: opts.onDriftRequeue,
+    knownFixes: opts.knownFixes,
     now: () => clock,
   });
 }
@@ -522,6 +526,85 @@ describe('reporting', () => {
     const summary = ce.dailySummary();
     expect(summary).toContain('Merged: #4');
     expect(summary).toContain('requeue_qa [done]');
+  });
+});
+
+describe('operational problems', () => {
+  const failing = (name: string): KnownFix => ({
+    name,
+    run: async () => {
+      throw new Error(`${name} did not work`);
+    },
+  });
+
+  it('gives the owner exactly one Needs-you item listing what was tried when no fix works', async () => {
+    const ce = build();
+    const fixes = [failing('stop the holder'), failing('requeue it')];
+    expect(await ce.fixOrAsk('locked:465', 'the folder of #465 is locked', 465, fixes)).toBe(false);
+    expect(await ce.fixOrAsk('locked:465', 'the folder of #465 is locked', 465, fixes)).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^needsYou:/);
+    expect(calls[0]).toContain('stop the holder (failed: stop the holder did not work)');
+    expect(calls[0]).toContain('requeue it (failed: requeue it did not work)');
+  });
+
+  it('says nothing to the owner when a known fix works, and stops at the first that does', async () => {
+    const ce = build();
+    const ran: string[] = [];
+    const ok = (name: string): KnownFix => ({ name, run: async () => ran.push(name) > 0 });
+    expect(await ce.fixOrAsk('k', 'stuck', 7, [failing('a'), ok('b'), ok('c')])).toBe(true);
+    expect(ran).toEqual(['b']);
+    expect(calls).toEqual([]);
+  });
+
+  // An agent error the playbook cannot name takes the escalate path, here with the real known fixes.
+  const stuck = snap({ agents: [{ id: 'worker-465', issue: 465, state: 'error', lastActivityAt: NOW }] });
+
+  it('requeues a stuck ticket when no process holds its folder, without asking the owner', async () => {
+    const steps: string[] = [];
+    const ce = build({
+      knownFixes: (issue) =>
+        knownFixes(issue, {
+          stopHolders: async (n) => (steps.push(`stop:${n}`), 0),
+          requeue: async (n) => void steps.push(`requeue:${n}`),
+        }),
+    });
+    await ce.tick(stuck);
+    expect(steps).toEqual(['stop:465', 'requeue:465']);
+    expect(calls).toEqual([]);
+  });
+
+  it('requeues once after stopping a holder', async () => {
+    const steps: string[] = [];
+    const ce = build({
+      knownFixes: (issue) =>
+        knownFixes(issue, {
+          stopHolders: async (n) => (steps.push(`stop:${n}`), 1),
+          requeue: async (n) => void steps.push(`requeue:${n}`),
+        }),
+    });
+    await ce.tick(stuck);
+    expect(steps).toEqual(['stop:465', 'requeue:465']);
+    expect(calls).toEqual([]);
+  });
+
+  it('gives the owner one Needs-you item when nothing was stopped and the requeue is refused', async () => {
+    const ce = build({
+      knownFixes: (issue) =>
+        knownFixes(issue, {
+          stopHolders: async () => 0,
+          requeue: async (n) => {
+            throw new Error(`issue #${n} is being worked by the run loop`);
+          },
+        }),
+    });
+    await ce.tick(stuck);
+    clock += 60 * MIN;
+    await ce.tick(stuck);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^needsYou:/);
+    expect(calls[0]).toContain('stop the process holding the folder of #465 and requeue it (changed nothing)');
+    expect(calls[0]).toContain('clear the stage labels of #465 and requeue it (failed: issue #465 is being worked by the run loop)');
   });
 });
 

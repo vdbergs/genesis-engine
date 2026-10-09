@@ -127,6 +127,39 @@ describe('runAgentPlanReviewer', () => {
     expect(staff.ended).toEqual([]);
   });
 
+  it('retries a rejection with no notes once, then goes ahead with a warning and records the error', async () => {
+    const staff = fakeStaff();
+    const { query, calls } = scripted([talking('m1', []), result('{"verdict":"reject","notes":[],"followups":[]}')]);
+    const reply = await runAgentPlanReviewer({ worktree: tempDir(), config, roleConfig, system: 'S', prompt: 'P', query, staff });
+    expect(calls).toHaveLength(2);
+    const verdict = JSON.parse(reply) as { verdict: string; followups: string[] };
+    expect(verdict.verdict).toBe('approve');
+    expect(verdict.followups[0]).toMatch(/^Warning: the plan review failed/);
+    expect(staff.lines.filter(([, text]) => text.startsWith('Error: ')).length).toBe(2);
+  });
+
+  it('retries a rejection after 0 turns once, then goes ahead with a warning', async () => {
+    const staff = fakeStaff();
+    const { query, calls } = scripted([result('{"verdict":"reject","notes":["Missing tests"],"followups":[]}')]);
+    const reply = await runAgentPlanReviewer({ worktree: tempDir(), config, roleConfig, system: 'S', prompt: 'P', query, staff });
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(reply).verdict).toBe('approve');
+    expect(staff.lines.at(-1)![1]).toMatch(/^Error: .*0 turns/);
+  });
+
+  it('uses the retry when it gives a real verdict', async () => {
+    const replies = ['{"verdict":"reject","notes":[]}', '{"verdict":"reject","notes":["Missing tests"]}'];
+    let n = 0;
+    const query: AgentQuery = () =>
+      (async function* () {
+        yield talking(`m${n}`, []);
+        yield result(replies[n++]!);
+      })();
+    const reply = await runAgentPlanReviewer({ worktree: tempDir(), config, roleConfig, system: 'S', prompt: 'P', query });
+    expect(reply).toContain('Missing tests');
+    expect(n).toBe(2);
+  });
+
   it('throws on a turn-limited session', async () => {
     const { query } = scripted([
       { type: 'result', subtype: 'error_max_turns', is_error: true, errors: [], usage: {} } as unknown as SDKMessage,

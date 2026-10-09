@@ -23,7 +23,9 @@ import { defaultShadowDbPath, ShadowStore, type ShadowKind, type ShadowRow } fro
 import { createSampledSpotCheck, LiveModeGuard, type LiveDecisions } from '../dispatcher/spot-check.js';
 import type { GitHubClient, GitHubIssue } from '../github/types.js';
 import type { Notifier } from '../notify/index.js';
-import { WorktreeManager } from '../git/worktrees.js';
+import { WorktreeManager, branchChangedFiles } from '../git/worktrees.js';
+import { FailureLog, filesIn } from '../foreman/failures.js';
+import type { Event } from '../events/types.js';
 import type { SavingsRecorder } from '../savings/index.js';
 import { createClaudeBackends, createProvider, type ProviderBackends } from '../providers/registry.js';
 import { createTriage } from '../dispatcher/triage.js';
@@ -267,6 +269,8 @@ export function chooseArtist(config: GenesisConfig, stateDir: string): RunIssueP
 }
 
 export interface RealIssueRunnerOptions {
+  /** Where worktree setup failures and failed full checks go, for the Foreman. */
+  failures?: FailureLog;
   /** Local-first: worktrees start from local main and never push (see WorktreeManager). */
   localWorktrees?: boolean;
   config: GenesisConfig;
@@ -371,6 +375,19 @@ function openLiveDecisions(
 }
 
 /** The loop's {@link IssueRunner}, backed by {@link runIssue}. */
+/** Passes events on and tells `failures` about each failed full check, with the files the ticket changed. */
+function teeEvents(inner: { record(event: Event): void } | undefined, failures: FailureLog, repoRoot: string): { record(event: Event): void } {
+  return {
+    record(event) {
+      inner?.record(event);
+      if (event.kind === 'full_check_result' && event.pass) failures.clearCheck(event.issue);
+      if (event.kind === 'round_failed' && (event.reason === 'unit_tests' || event.reason === 'full_check') && event.excerpt) {
+        failures.recordCheck({ issue: event.issue, check: event.reason, files: filesIn(event.excerpt), changed: branchChangedFiles(repoRoot, event.issue) });
+      }
+    },
+  };
+}
+
 export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRunner {
   const { config, github, notifier, factoryId, repoRoot, shouldPause, tier = 'silver' } = options;
   const workspace =
@@ -453,7 +470,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         artist: chooseArtist(config, join(repoRoot, '.state')),
         worker: activity ? (params) => worker({ ...params, onActivity: touch }) : worker,
         factory: factoryId,
-        eventLog: options.eventLog,
+        eventLog: options.failures ? teeEvents(options.eventLog, options.failures, repoRoot) : options.eventLog,
         staff: options.staff,
         reviews: options.reviews,
         savePlannedFiles: options.savePlannedFiles,
@@ -464,6 +481,10 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         passFail,
       }).finally(() => activity?.delete(issue.number));
       console.log(`Issue #${issue.number}: ${result.outcome} (${result.message})`);
+      if (options.failures) {
+        if (result.outcome === 'error' && /worktree setup failed/.test(result.message)) options.failures.recordSetup(issue.number, result.message);
+        else if (result.outcome === 'merged') options.failures.clearCheck(issue.number);
+      }
       // Workers run in their own worktree; if the main checkout moved anyway, say so loudly.
       const branch = await (options.mainBranch ?? (() => currentBranch(repoRoot)))();
       if (branch !== '' && branch !== MAIN_BRANCH) {
