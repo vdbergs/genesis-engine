@@ -201,6 +201,15 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
   }
 }
 
+/**
+ * The events the feed lists. Check-bay events drive the test bays in the town and come three per
+ * test run, so they would bury the feed; an event this page cannot word (a newer server) is left
+ * out rather than shown as an empty row.
+ */
+export function feedEvents(events: readonly WorldEvent[], titles?: Readonly<Record<string, string>>): WorldEvent[] {
+  return events.filter((e) => e.kind !== 'check_slot' && (formatEventText(e, titles) ?? '').trim() !== '');
+}
+
 /** Newest first, capped. Does not mutate the input. */
 export function latestEvents(events: readonly WorldEvent[], cap = 200): WorldEvent[] {
   return [...events].sort((a, b) => b.timestamp - a.timestamp).slice(0, cap);

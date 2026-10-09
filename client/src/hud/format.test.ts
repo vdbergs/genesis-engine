@@ -6,6 +6,7 @@ import {
   eventIcon,
   factoryName,
   formatCountdown,
+  feedEvents,
   formatEventText,
   formatPercent,
   formatRelativeTime,
@@ -181,5 +182,16 @@ describe('events', () => {
     const out = latestEvents(many);
     expect(out).toHaveLength(200);
     expect(out[0]!.timestamp).toBe(249);
+  });
+});
+
+describe('feedEvents', () => {
+  it('leaves check-bay events and events it cannot word out of the feed', () => {
+    const events = [
+      { kind: 'issue_started', factory: 'f', issue: 7, timestamp: 1 },
+      { kind: 'check_slot', phase: 'started', id: 3, ticket: 7, timestamp: 2 },
+      { kind: 'something_new_from_a_newer_server', timestamp: 3 },
+    ] as unknown as WorldEvent[];
+    expect(feedEvents(events).map((e) => e.kind)).toEqual(['issue_started']);
   });
 });

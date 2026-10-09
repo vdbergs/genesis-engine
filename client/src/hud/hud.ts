@@ -7,6 +7,7 @@ import {
   eventFactory,
   eventIcon,
   formatCountdown,
+  feedEvents,
   formatEventText,
   formatPercent,
   formatRelativeTime,
@@ -215,7 +216,7 @@ export function mountHud(
 
   function renderFeed(): void {
     const names = new Map(snapshot.factories.map((f) => [f.id, f.name]));
-    const events = latestEvents(snapshot.events, FEED_CAP);
+    const events = latestEvents(feedEvents(snapshot.events, snapshot.issueTitles), FEED_CAP);
     toggleCount.textContent = String(events.length);
     stamps.length = 0;
     list.replaceChildren();
