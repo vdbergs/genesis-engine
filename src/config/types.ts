@@ -400,6 +400,8 @@ export interface FlightConfig {
   branch: string;
   /** npm script run on the flight's commit before it is pushed. */
   verify_command: string;
+  /** Board snapshots kept (one is taken before every flight); default 48. */
+  snapshot_keep?: number;
 }
 
 /**

@@ -7,7 +7,7 @@ import { LocalBoard, boardDbPath } from '../board/index.js';
 import { StaffLog } from '../staff/index.js';
 import { ticketLine } from '../board/owner.js';
 import { setParallelChecks } from '../tools/check-slots.js';
-import { createFlightSchedule, type FlightSchedule } from '../board/flight.js';
+import { createFlightSchedule, snapshotFailedAlert, type FlightSchedule } from '../board/flight.js';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -419,6 +419,8 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             eventLog.record({ kind: 'flight', factory: factoryId, flight: 0, status: 'skipped', items: [], message: 'Nothing to ship', timestamp: Date.now() });
           },
           snapshotDir: join(stateDir, 'snapshots'),
+          snapshotKeep: config.flight.snapshot_keep,
+          onSnapshotFailed: snapshotFailedAlert(notifier, factoryId),
           onFlight: (flight) => {
             eventLog.record({
               kind: 'flight',

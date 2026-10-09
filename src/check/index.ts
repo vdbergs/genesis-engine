@@ -18,6 +18,8 @@ import { checkSavings, formatSavingsTable, type LedgerSavings } from './savings.
 import { boardStateDir, findActiveRun } from '../run/lock.js';
 import { defaultShadowDbPath } from '../dispatcher/shadow.js';
 import { checkLaya } from './laya.js';
+import { join } from 'node:path';
+import { latestSnapshotAge } from '../board/snapshot.js';
 
 export interface CheckResult {
   ok: boolean;
@@ -38,6 +40,8 @@ export interface CheckReport {
   laya: CheckResult;
   /** Whether a factory loop holds the run lock; information only, it never fails the check. */
   loop: CheckResult;
+  /** Age of the latest automatic board snapshot; old ones warn, it never fails the check. */
+  snapshots: CheckResult;
   all_ok: boolean;
   config_obj?: GenesisConfig;
   savings_obj?: LedgerSavings;
@@ -221,6 +225,30 @@ export function checkLoop(stateDir: string, isAlive?: (pid: number) => boolean):
   return { ok: true, message: holder ? `loop: running (pid ${holder.pid})` : 'loop: not running' };
 }
 
+function formatAge(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d`;
+}
+
+/**
+ * Report the age of the newest automatic board snapshot; warns when it is older than two flight
+ * intervals (no warning without a flight schedule). Information only: it never fails the check.
+ * @param stateDir folder holding `snapshots/` (next to board.db)
+ * @param flightMinutes minutes between flights, when flights are configured
+ * @param now clock in epoch ms (injected for tests)
+ */
+export function checkSnapshots(stateDir: string, flightMinutes?: number, now: number = Date.now()): CheckResult {
+  const age = latestSnapshotAge(join(stateDir, 'snapshots'), now);
+  if (age === null) return { ok: true, message: 'none yet' };
+  const message = `latest ${formatAge(age)} ago`;
+  if (flightMinutes !== undefined && age > 2 * flightMinutes * 60_000) {
+    return { ok: true, warn: true, message: `${message} (older than 2 flight intervals of ${flightMinutes}m)` };
+  }
+  return { ok: true, message };
+}
+
 /**
  * Run all checks and return a report.
  * @param configPath optional config file path
@@ -280,6 +308,7 @@ export async function runChecks(
       ? checkLaya(config, { dbPath: layaDbPath, eventsDir })
       : { ok: true, message: 'skipped: config failed to load' },
     loop: checkLoop(stateDir),
+    snapshots: checkSnapshots(stateDir, config?.flight?.minutes),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
     savings_obj: savings.savings,
@@ -316,6 +345,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('headroom savings', report.savings) + '\n');
   process.stdout.write(formatResult('laya', report.laya) + '\n');
   process.stdout.write(formatResult('loop', report.loop) + '\n');
+  process.stdout.write(formatResult('board snapshot', report.snapshots) + '\n');
 
   if (options.savings) {
     process.stdout.write(formatSavingsTable(report.savings_obj));

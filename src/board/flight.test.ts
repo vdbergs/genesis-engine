@@ -4,7 +4,9 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { boardColumn, LocalBoard } from './index.js';
-import { createFlightSchedule, describeNextFlight, runFlight } from './flight.js';
+import { createFlightSchedule, describeNextFlight, runFlight, snapshotFailedAlert } from './flight.js';
+import { listSnapshots, restoreBoard } from './snapshot.js';
+import { FakeNotifier } from '../notify/fake.js';
 
 const dirs: string[] = [];
 const boards: LocalBoard[] = [];
@@ -63,6 +65,87 @@ describe('runFlight', () => {
     mergeLocally(repo, board, 'snap-b.txt');
     await runFlight({ board, repoRoot: repo, verifyCommand: null, snapshotDir, ...quiet });
     expect(snapshots()).toHaveLength(1);
+  });
+
+  it('snapshots before the flight changes the board', async () => {
+    const { repo, board } = setup();
+    const snapshotDir = path.join(path.dirname(repo), 'snapshots');
+    const cargo = mergeLocally(repo, board, 'order.txt');
+    const start = board.startFlight.bind(board);
+    let seen: string[] = [];
+    board.startFlight = () => {
+      seen = listSnapshots(snapshotDir);
+      return start();
+    };
+    await runFlight({ board, repoRoot: repo, verifyCommand: null, snapshotDir, ...quiet });
+    expect(seen).toHaveLength(1);
+    const snap = new LocalBoard({ dbPath: path.join(snapshotDir, seen[0]), repoRoot: repo });
+    boards.push(snap);
+    expect(snap.awaitingSync().map((i) => i.number)).toEqual([cargo]);
+    expect(snap.flights()).toEqual([]);
+  });
+
+  it('keeps only the newest snapshotKeep snapshots over several flights', async () => {
+    const { repo, board } = setup();
+    const snapshotDir = path.join(path.dirname(repo), 'snapshots');
+    const names: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      mergeLocally(repo, board, `keep-${i}.txt`);
+      const at = new Date(Date.UTC(2026, 0, 1, 0, i, 0));
+      names.push(`board-${at.toISOString().replace(/[-:]/g, '').replace('.', '')}.db`);
+      await runFlight({ board, repoRoot: repo, verifyCommand: null, snapshotDir, snapshotKeep: 3, snapshotNow: () => at, ...quiet });
+    }
+    expect(listSnapshots(snapshotDir)).toEqual(names.slice(2));
+  });
+
+  it('goes ahead and reports the reason when the snapshot fails', async () => {
+    const { repo, board } = setup();
+    const blocker = path.join(path.dirname(repo), 'not-a-folder');
+    writeFileSync(blocker, 'a file where the snapshot folder should be');
+    mergeLocally(repo, board, 'fail.txt');
+    const lines: string[] = [];
+    const reasons: string[] = [];
+    const flight = await runFlight({
+      board,
+      repoRoot: repo,
+      verifyCommand: null,
+      snapshotDir: blocker,
+      log: (line) => lines.push(line),
+      onSnapshotFailed: (reason) => reasons.push(reason),
+    });
+    expect(flight!.status).toBe('shipped');
+    expect(lines.some((l) => l.startsWith('Snapshot failed: '))).toBe(true);
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0].length).toBeGreaterThan(0);
+  });
+
+  it('snapshotFailedAlert raises a needs-you with the reason and survives a failing notifier', async () => {
+    const notifier = new FakeNotifier();
+    snapshotFailedAlert(notifier, 'f1')('disk full');
+    await Promise.resolve();
+    expect(notifier.messages).toHaveLength(1);
+    expect(notifier.messages[0]).toMatchObject({ type: 'needs_you', factory: 'f1' });
+    expect(JSON.stringify(notifier.messages[0])).toContain('disk full');
+    expect(() => snapshotFailedAlert({ send: () => Promise.reject(new Error('down')) }, 'f1')('x')).not.toThrow();
+  });
+
+  it('restoring the newest automatic snapshot gives the board as it was before that flight', async () => {
+    const { repo } = setup();
+    const root = path.dirname(repo);
+    const dbPath = path.join(root, 'board.db');
+    const board = new LocalBoard({ dbPath, repoRoot: repo });
+    const cargo = mergeLocally(repo, board, 'restore.txt');
+    await runFlight({ board, repoRoot: repo, verifyCommand: null, snapshotDir: path.join(root, 'snapshots'), ...quiet });
+    expect(board.awaitingSync()).toEqual([]);
+    expect(board.flights()).toHaveLength(1);
+    board.close();
+
+    const newest = listSnapshots(path.join(root, 'snapshots')).at(-1)!;
+    await restoreBoard({ stateDir: root, snapshot: path.join(root, 'snapshots', newest) });
+    const restored = new LocalBoard({ dbPath, repoRoot: repo });
+    boards.push(restored);
+    expect(restored.awaitingSync().map((i) => i.number)).toEqual([cargo]);
+    expect(restored.flights()).toEqual([]);
   });
 
   it('verifies main in its own checkout, pushes it, and ships the warehouse', async () => {

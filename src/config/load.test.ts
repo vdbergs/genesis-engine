@@ -452,6 +452,27 @@ describe('chief_engineer config', () => {
   });
 });
 
+describe('flight.snapshot_keep config', () => {
+  const withKeep = (keep: number) =>
+    writeVariant((cfg) => {
+      (cfg as unknown as Record<string, unknown>).flight = {
+        minutes: 30,
+        remote: 'origin',
+        branch: 'main',
+        verify_command: 'verify',
+        snapshot_keep: keep,
+      };
+    });
+
+  it('accepts a positive snapshot_keep', () => {
+    expect(loadConfig(withKeep(12)).flight?.snapshot_keep).toBe(12);
+  });
+
+  it('rejects 0', () => {
+    expect(() => loadConfig(withKeep(0))).toThrowError('snapshot_keep');
+  });
+});
+
 describe('planner config', () => {
   const withPlanner = (planner: Record<string, number>) =>
     writeVariant((cfg) => {

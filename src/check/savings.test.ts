@@ -97,6 +97,7 @@ describe('headroom savings', () => {
       savings: { ok: true, message: 'no data' },
       laya: { ok: true, message: 'not set up' },
       loop: { ok: true, message: 'loop: not running' },
+      snapshots: { ok: true, message: 'none yet' },
       all_ok: true,
     };
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);

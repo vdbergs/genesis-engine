@@ -27,6 +27,15 @@ export function listSnapshots(dir: string): string[] {
     .sort();
 }
 
+/** Milliseconds since the newest snapshot in `dir` was taken (from its name), or null when there is none. */
+export function latestSnapshotAge(dir: string, now: number = Date.now()): number | null {
+  const name = listSnapshots(dir).at(-1);
+  const m = name && /^board-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z\.db$/.exec(name);
+  if (!m) return null;
+  const at = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]);
+  return Math.max(0, now - at);
+}
+
 /** Deletes all but the newest `keep` snapshots in `dir`; returns the names removed. */
 export function pruneSnapshots(dir: string, keep: number = DEFAULT_SNAPSHOT_KEEP): string[] {
   const names = listSnapshots(dir);

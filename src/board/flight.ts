@@ -13,6 +13,7 @@
 import { join } from 'node:path';
 import { npmRunAsync } from '../tools/index.js';
 import { snapshotBoard } from './snapshot.js';
+import type { Notifier } from '../notify/index.js';
 import { withCheckSlot } from '../tools/check-slots.js';
 import { defaultGit, type Flight, type GitRun, type LocalBoard } from './index.js';
 
@@ -33,6 +34,10 @@ export interface FlightOptions {
   snapshotDir?: string;
   /** Snapshots kept in `snapshotDir` (default 48). */
   snapshotKeep?: number;
+  /** Called with the reason when the pre-flight snapshot fails (the flight goes ahead). */
+  onSnapshotFailed?: (reason: string) => void;
+  /** Clock for snapshot names; injectable for tests. */
+  snapshotNow?: () => Date;
 }
 
 /**
@@ -45,6 +50,15 @@ export function npmVerify(dir: string, script: string, timeoutMs: number): Promi
 
 function tail(text: string, max = 4000): string {
   return text.length > max ? `...${text.slice(-max)}` : text;
+}
+
+/** The `onSnapshotFailed` handler: raises a needs-you with the reason; a notifier error is swallowed. */
+export function snapshotFailedAlert(notifier: Notifier, factory: string): (reason: string) => void {
+  return (reason) => {
+    void notifier
+      .send({ type: 'needs_you', factory, summary: `Board snapshot failed before a flight (the flight went ahead): ${reason}` })
+      .catch(() => undefined);
+  };
 }
 
 /** Fly once: verify the current `main` and push it to GitHub, or ground the flight. Null when there is no cargo: the slot is skipped. */
@@ -60,10 +74,16 @@ export async function runFlight(options: FlightOptions): Promise<Flight | null> 
 
   if (options.snapshotDir) {
     try {
-      await snapshotBoard(board, options.snapshotDir, { keep: options.snapshotKeep });
+      await snapshotBoard(board, options.snapshotDir, { keep: options.snapshotKeep, now: options.snapshotNow });
     } catch (error) {
       // GitHub is the backup; a failed snapshot does not hold the flight.
-      log(`Snapshot failed: ${error instanceof Error ? error.message : String(error)}`);
+      const reason = error instanceof Error ? error.message : String(error);
+      log(`Snapshot failed: ${reason}`);
+      try {
+        options.onSnapshotFailed?.(reason);
+      } catch {
+        // A broken alert must not hold the flight either.
+      }
     }
   }
 

@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkClaudeAuth, checkConfig, checkGitHub, checkHeadroom, checkLoop, checkLocalModels, printChecks, runChecks } from './index.js';
+import { checkClaudeAuth, checkConfig, checkGitHub, checkHeadroom, checkLoop, checkLocalModels, checkSnapshots, printChecks, runChecks } from './index.js';
 import { RUN_LOCK_FILE } from '../run/lock.js';
 import { loadConfig } from '../config/index.js';
 import { testConfig } from '../config/test-config.js';
@@ -415,6 +415,53 @@ describe('check', () => {
     });
   });
 
+  describe('board snapshot line', () => {
+    let stateDir: string;
+    beforeEach(() => {
+      stateDir = mkdtempSync(join(tmpdir(), 'genesis-check-snap-'));
+      mkdirSync(join(stateDir, 'snapshots'));
+    });
+    afterEach(() => rmSync(stateDir, { recursive: true, force: true }));
+    const at = Date.UTC(2026, 9, 9, 12, 0, 0);
+    const snapshotAt = (ms: number) => {
+      const stamp = new Date(ms).toISOString().replace(/[-:]/g, '').replace('.', '');
+      writeFileSync(join(stateDir, 'snapshots', `board-${stamp}.db`), '');
+    };
+
+    it('shows the age of the latest snapshot without a warning when fresh', () => {
+      snapshotAt(at - 5 * 60_000);
+      snapshotAt(at - 12 * 60_000);
+      const result = checkSnapshots(stateDir, 30, at);
+      expect(result).toEqual({ ok: true, message: 'latest 5m ago' });
+    });
+
+    it('warns when the latest is older than 2 flight intervals', () => {
+      snapshotAt(at - 61 * 60_000);
+      const result = checkSnapshots(stateDir, 30, at);
+      expect(result.ok).toBe(true);
+      expect(result.warn).toBe(true);
+      expect(result.message).toContain('latest 1h 1m ago');
+    });
+
+    it('does not warn at exactly 2 intervals', () => {
+      snapshotAt(at - 60 * 60_000);
+      expect(checkSnapshots(stateDir, 30, at).warn).toBeUndefined();
+    });
+
+    it('says none yet for an empty or missing folder', () => {
+      expect(checkSnapshots(stateDir, 30, at)).toEqual({ ok: true, message: 'none yet' });
+      expect(checkSnapshots(join(stateDir, 'nope'), 30, at)).toEqual({ ok: true, message: 'none yet' });
+    });
+
+    it('is carried by runChecks and printed', async () => {
+      const report = await runChecks(DEFAULT_CONFIG_PATH, undefined, undefined, okClaude, ollamaAllPresent, undefined, stateDir);
+      expect(report.snapshots.message).toBe('none yet');
+      const { output } = captureStdout(() => printChecks(report));
+      expect(output).toContain('board snapshot');
+      expect(output).toContain('none yet');
+    });
+  });
+
   describe('headroom savings output', () => {
     const totals = (tokensBefore: number, tokensAfter: number, calls: number) => {
       const saved = tokensBefore - tokensAfter;
@@ -429,6 +476,7 @@ describe('check', () => {
       savings: { ok: true, message: '24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)' },
       laya: { ok: true, message: 'not set up' },
       loop: { ok: true, message: 'loop: not running' },
+      snapshots: { ok: true, message: 'none yet' },
       all_ok: true,
       savings_obj: {
         day: {
@@ -456,6 +504,7 @@ describe('check', () => {
         headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
         laya                 ok    not set up
         loop                 ok    loop: not running
+        board snapshot       ok    none yet
         "
       `);
     });
@@ -472,6 +521,7 @@ describe('check', () => {
         headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
         laya                 ok    not set up
         loop                 ok    loop: not running
+        board snapshot       ok    none yet
 
         Headroom savings:
           Last 24 hours:

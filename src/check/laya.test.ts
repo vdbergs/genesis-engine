@@ -141,6 +141,7 @@ describe('Laya line', () => {
       savings: { ok: true, message: 'no data' },
       laya: checkLaya(configWith({}), { dbPath, eventsDir }, NOW),
       loop: { ok: true, message: 'loop: not running' },
+      snapshots: { ok: true, message: 'none yet' },
       all_ok: true,
     };
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);

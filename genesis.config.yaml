@@ -203,6 +203,7 @@ flight:
   remote: origin
   branch: main
   verify_command: verify # the full check (typecheck, lint, tests, build) before anything flies
+  snapshot_keep: 48 # board snapshots kept (one is taken before every flight)
 
 plan_review:
   enabled: true
