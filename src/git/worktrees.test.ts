@@ -85,7 +85,7 @@ async function expectWorktreeError(
 // own fixture, so they run concurrently.
 const GIT_TIMEOUT = { timeout: 60_000 };
 
-describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_TIMEOUT, () => {
+describe('worktree lifecycle (integration, local bare remote)', GIT_TIMEOUT, () => {
   it('local-first: starts from local main even when it is ahead of the remote, and pushes nothing', { timeout: 120_000 }, async () => {
     const fx = makeFixture();
     writeFileSync(path.join(fx.seedDir, 'local-only.txt'), 'merged locally, not flown yet\n');
@@ -264,7 +264,7 @@ describe.concurrent('worktree lifecycle (integration, local bare remote)', GIT_T
   });
 });
 
-describe.concurrent('safe cleanup refusals', GIT_TIMEOUT, () => {
+describe('safe cleanup refusals', GIT_TIMEOUT, () => {
   it('refuses to remove a dirty worktree, then allows it after commit+push', async () => {
     const { manager } = makeFixture();
     const created = await manager.create(2);
@@ -408,7 +408,7 @@ describe('helpers', () => {
   });
 });
 
-describe.concurrent('mergeBase: merging local main into an approved branch (integration)', GIT_TIMEOUT, () => {
+describe('mergeBase: merging local main into an approved branch (integration)', GIT_TIMEOUT, () => {
   /** A local-mode manager whose issue branch and local main both changed since the branch left main. */
   async function diverged(
     issue: number,
@@ -541,7 +541,7 @@ describe.concurrent('mergeBase: merging local main into an approved branch (inte
   });
 });
 
-describe.concurrent('rebaseOnBase: rebasing a ticket branch onto local main (integration)', GIT_TIMEOUT, () => {
+describe('rebaseOnBase: rebasing a ticket branch onto local main (integration)', GIT_TIMEOUT, () => {
   async function diverged(
     issue: number,
     files: { branch: Record<string, string>; main: Record<string, string> },
@@ -604,7 +604,7 @@ describe.concurrent('rebaseOnBase: rebasing a ticket branch onto local main (int
   });
 });
 
-describe.concurrent('resetBranchToBase: a fresh branch from local main (integration)', GIT_TIMEOUT, () => {
+describe('resetBranchToBase: a fresh branch from local main (integration)', GIT_TIMEOUT, () => {
   it('points the ticket branch at the current local main HEAD, dropping its work', { timeout: 60_000 }, async () => {
     const fx = makeFixture();
     writeFileSync(path.join(fx.seedDir, 'code.txt'), 'line 1' + String.fromCharCode(10));
