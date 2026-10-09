@@ -9,6 +9,7 @@ import type { Agent, Factory, WorldSnapshot } from '@world/types';
 import { WorldStore, type WorldState } from '../data/store';
 import { ENTITY_REGISTRY, type EntityType } from '../world/entities';
 import { AWAY_MS, CRATE_CAP, TAKEOFF_MS, TAXI_MS } from '../world/flights';
+import { ROUND_WARN } from '../world/line-stage';
 
 export const MECHANICS = [
   'work',
@@ -21,6 +22,10 @@ export const MECHANICS = [
   'flight',
   'checks',
   'drain',
+  'gate-hold',
+  'round-3',
+  'headroom',
+  'laya',
 ] as const;
 export type Mechanic = (typeof MECHANICS)[number];
 
@@ -129,7 +134,9 @@ function checkSlotEvents(store: WorldStore, now: number, events: ['queued' | 'st
   events.forEach(([phase, id], i) => store.applyEvent({ kind: 'check_slot', phase, id, ticket: id, timestamp: now + i }));
 }
 
-const MERGE_START = 42_000;
+export const HEADROOM_DOWN_AT = 47_000;
+export const HEADROOM_UP_AT = 51_000;
+const MERGE_START = 56_000;
 const MERGE_GAP = 1000;
 const FLIGHT_AT = MERGE_START + SCRIPTED_MERGES * MERGE_GAP + 3000;
 
@@ -283,6 +290,73 @@ export const TOUR_STEPS: TourStep[] = [
     apply: (store, now) => store.applyEvent({ kind: 'factory_opened', factory: TOUR_FACTORY, timestamp: now }),
     check: () => true,
   },
+  {
+    // A fresh ticket for the idle worker; its round counter starts clean.
+    at: 39_000,
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'issue_started', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now }),
+    check: () => true,
+  },
+  {
+    at: 40_500,
+    tag: 'round-3',
+    apply: (store, now) =>
+      store.applyEvent({
+        kind: 'summary',
+        factory: TOUR_FACTORY,
+        agentId: 'worker-1',
+        issue: ISSUE,
+        text: `Worker round ${ROUND_WARN} on issue #${ISSUE}`,
+        round: ROUND_WARN,
+        timestamp: now,
+      }),
+    check: (after) => worker(after)?.round === ROUND_WARN,
+  },
+  {
+    // A second ticket on the same files as #51 waits at the HQ gate.
+    at: 42_000,
+    tag: 'gate-hold',
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'ticket_held', factory: TOUR_FACTORY, ticket: 52, blocker: 51, timestamp: now }),
+    check: (after) => after.held.some((h) => h.ticket === 52),
+  },
+  {
+    at: 46_000,
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'ticket_released', factory: TOUR_FACTORY, ticket: 52, timestamp: now }),
+    check: () => true,
+  },
+  {
+    at: HEADROOM_DOWN_AT,
+    tag: 'headroom',
+    apply: (store, now) => store.applyEvent({ kind: 'headroom_outage_start', factory: TOUR_FACTORY, timestamp: now }),
+    check: (after) => after.headroomDownSince !== null,
+  },
+  {
+    at: HEADROOM_UP_AT,
+    tag: 'headroom',
+    apply: (store, now) =>
+      store.applyEvent({
+        kind: 'headroom_outage_end',
+        factory: TOUR_FACTORY,
+        durationMs: HEADROOM_UP_AT - HEADROOM_DOWN_AT,
+        timestamp: now,
+      }),
+    check: (after, before) => before.headroomDownSince !== null && after.headroomDownSince === null,
+  },
+  {
+    // One local decision and one cloud fallback, a millisecond apart so they are two events.
+    at: 53_000,
+    tag: 'laya',
+    apply: (store, now) => {
+      store.applyEvent({ kind: 'laya_decision', factory: TOUR_FACTORY, issue: ISSUE, role: 'routing', fallback: false, timestamp: now });
+      store.applyEvent({ kind: 'laya_decision', factory: TOUR_FACTORY, issue: ISSUE, role: 'triage', fallback: true, timestamp: now + 1 });
+    },
+    check: (after) => {
+      const fallbacks = after.events.flatMap((e) => (e.kind === 'laya_decision' ? [e.fallback] : []));
+      return fallbacks.includes(false) && fallbacks.includes(true);
+    },
+  },
   ...merges,
   {
     at: FLIGHT_AT - 2000,
@@ -383,7 +457,7 @@ export function runTour(store: WorldStore, clock: SimClock, steps: readonly Tour
 
 /** Which mechanic shows each kind of piece in the legend. */
 export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
-  work: ['worker', 'agent', 'road', 'marker.round-badge', 'marker.round-warning'],
+  work: ['worker', 'agent', 'road'],
   review: ['review-crate', 'review-office'],
   rescue: ['car'],
   // The cleaning crew is not a legend entry.
@@ -401,10 +475,14 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   flight: ['airstrip', 'plane', 'marker.plane-grounded', 'marker.flight-skipped', 'marker.countdown'],
   checks: ['check-bay', 'check-queue'],
   drain: ['marker.drain-gate'],
+  'gate-hold': ['marker.held'],
+  'round-3': ['marker.round-badge', 'marker.round-warning'],
+  headroom: ['marker.headroom-down'],
+  laya: ['laya-desk', 'laya-desk.local', 'laya-desk.fallback'],
 };
 
 /** Legend entries that are the town itself rather than a mechanic. The waiting lane and the beacon are part of HQ. */
-export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory', 'marker.held', 'marker.headroom-down', 'laya-desk', 'laya-desk.local', 'laya-desk.fallback'];
+export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory'];
 
 /**
  * The legend entries the tour does not show: ones no mechanic claims (and that are not on the

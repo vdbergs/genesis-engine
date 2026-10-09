@@ -2,15 +2,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorldStore } from '../data/store';
 import { CheckBays } from '../world/check-bays';
 import { ENTITY_REGISTRY, ENTITY_TYPES } from '../world/entities';
-import { lineStates } from '../world/line-stage';
+import type { BoardColumnId, BoardData } from '../data/board-api';
+import { roadGraph } from '../world/commuters';
+import { placeFactories } from '../world/layout';
+import { ROUND_WARN, lineStates } from '../world/line-stage';
+import { planTown } from '../world/town';
+import { TripTracker } from '../world/trips';
 import { NEEDS_YOU_REASONS } from '../world/markers';
 import { FlightDirector } from '../world/flights';
 import {
+  HEADROOM_DOWN_AT,
   MECHANICS,
   MECHANIC_ENTITIES,
   NON_MECHANIC_ENTITIES,
   SCRIPTED_MERGES,
   SimClock,
+  TOUR_LENGTH_MS,
   TOUR_LIMIT_MS,
   TOUR_STEPS,
   headlessReport,
@@ -123,6 +130,88 @@ describe('tour scenario events', () => {
     });
     runTour(store, new SimClock());
     expect(active).toBeGreaterThan(0);
+  });
+});
+
+describe('tour gate hold, round 3, Headroom outage and Laya desk', () => {
+  const play = () => {
+    const store = new WorldStore();
+    const result = runTour(store, new SimClock());
+    return { store, events: store.getState().events, ...result };
+  };
+
+  it('emits the gate hold, round 3, outage start and end, and both Laya decision kinds', () => {
+    const { store, events, errors } = play();
+    expect(errors).toEqual([]);
+    expect(store.getState().mechanics).toEqual(expect.arrayContaining(['gate-hold', 'round-3', 'headroom', 'laya']));
+    expect(events.some((e) => e.kind === 'ticket_held')).toBe(true);
+    expect(events.some((e) => e.kind === 'summary' && e.round === ROUND_WARN)).toBe(true);
+    expect(events.some((e) => e.kind === 'headroom_outage_start')).toBe(true);
+    expect(events.some((e) => e.kind === 'headroom_outage_end')).toBe(true);
+    expect(events.some((e) => e.kind === 'laya_decision' && !e.fallback)).toBe(true);
+    expect(events.some((e) => e.kind === 'laya_decision' && e.fallback)).toBe(true);
+    const stamps = events.flatMap((e) => (e.kind === 'laya_decision' ? [e.timestamp] : []));
+    expect(new Set(stamps).size).toBe(stamps.length);
+  });
+
+  it('leaves the gate clear and Headroom up once the tour is over', () => {
+    const { store } = play();
+    expect(store.getState().held).toEqual([]);
+    expect(store.getState().headroomDownSince).toBeNull();
+  });
+
+  it('stops a cloud-bound car during the outage and moves it again after recovery', () => {
+    const factories = ['o/f0', 'o/f1'];
+    const trips = new TripTracker(roadGraph(planTown(placeFactories(factories))), () => factories[0]!);
+    const pos = () => JSON.stringify(trips.states().map((s) => [s.x, s.z]));
+    const column = (id: BoardColumnId): BoardData => ({
+      columns: [{ id, title: id, items: [{ number: 52, title: '#52', labels: [], column: id, updatedAt: 0, source: 'owner' }] }],
+      warehouse: 0,
+      nextDeparture: null,
+      flightMinutes: null,
+      flights: [],
+    });
+    const seen: string[] = [];
+    let frozen = '';
+    const store = new WorldStore();
+    store.subscribe('events', (s) => {
+      const kind = s.events[0]?.kind;
+      if (kind === 'ticket_released') {
+        // The held ticket is let go and its car leaves HQ for the factory.
+        trips.diff(column('backlog'), column('in-progress'));
+        trips.step(500);
+      } else if (kind === 'headroom_outage_start') {
+        trips.setHalted(s.headroomDownSince !== null);
+        frozen = pos();
+        trips.step(1000);
+        expect(trips.states()[0]?.halted).toBe(true);
+        expect(pos()).toBe(frozen);
+        seen.push('stopped');
+      } else if (kind === 'headroom_outage_end') {
+        trips.setHalted(s.headroomDownSince !== null);
+        trips.step(500);
+        expect(trips.states()[0]?.halted).toBe(false);
+        expect(pos()).not.toBe(frozen);
+        seen.push('moving');
+      }
+    });
+    runTour(store, new SimClock());
+    expect(seen).toEqual(['stopped', 'moving']);
+  });
+
+  it('finishes inside the time limit with room to spare', () => {
+    expect(TOUR_LENGTH_MS).toBeLessThan(TOUR_LIMIT_MS);
+    expect(TOUR_STEPS.every((s) => s.at < TOUR_LENGTH_MS)).toBe(true);
+  });
+
+  it('has a step for every mechanic, and does not record the outage when it never starts', () => {
+    const tagged = new Set(TOUR_STEPS.flatMap((s) => (s.tag ? [s.tag] : [])));
+    for (const m of MECHANICS) expect(tagged.has(m)).toBe(true);
+    const steps: TourStep[] = TOUR_STEPS.map((s) => (s.at === HEADROOM_DOWN_AT ? { ...s, apply: () => undefined } : s));
+    const store = new WorldStore();
+    const { errors } = runTour(store, new SimClock(), steps);
+    expect(store.getState().mechanics).not.toContain('headroom');
+    expect(errors.length).toBeGreaterThan(0);
   });
 });
 
