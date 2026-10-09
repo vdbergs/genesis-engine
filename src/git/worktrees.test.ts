@@ -600,3 +600,25 @@ describe.concurrent('rebaseOnBase: rebasing a ticket branch onto local main (int
     expect(existsSync(path.join(gitDir, 'rebase-apply'))).toBe(false);
   });
 });
+
+describe.concurrent('resetBranchToBase: a fresh branch from local main (integration)', GIT_TIMEOUT, () => {
+  it('points the ticket branch at the current local main HEAD, dropping its work', { timeout: 60_000 }, async () => {
+    const fx = makeFixture();
+    writeFileSync(path.join(fx.seedDir, 'code.txt'), 'line 1' + String.fromCharCode(10));
+    git(['add', '-A'], fx.seedDir);
+    git(['commit', '-m', 'base'], fx.seedDir);
+    const manager = new WorktreeManager({ repoRoot: fx.seedDir, worktreesDir: fx.worktreesDir, local: true });
+    const wt = (await manager.create(71)).path;
+    writeFileSync(path.join(wt, 'work.txt'), 'w');
+    await manager.commitAll(71, 'branch work');
+    writeFileSync(path.join(fx.seedDir, 'other.txt'), 'o');
+    git(['add', '-A'], fx.seedDir);
+    git(['commit', '-m', 'main moved on'], fx.seedDir);
+    await manager.remove(71, { force: true });
+
+    await manager.resetBranchToBase(71);
+
+    const mainTip = git(['rev-parse', 'main'], fx.seedDir).trim();
+    expect(git(['rev-parse', branchForIssue(71)], fx.seedDir).trim()).toBe(mainTip);
+  });
+});

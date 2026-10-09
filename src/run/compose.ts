@@ -338,11 +338,14 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
         testCommand: config.tools.verify_command ?? 'test',
         isActive: (issue) => runLoop.inFlight().some((run) => run.issue === issue),
         reserved: fixing,
+        driftRequeues: board,
       }),
       provider,
       role,
       ledger: new TokenLedger(),
       config: chiefEngineerConfig(config),
+      onDriftRequeue: (pr) =>
+        eventLog.record({ kind: 'drift_requeue', factory: factoryId, pr: pr.number, issue: pr.issue, timestamp: Date.now() }),
       onDecision: (record) => {
         if (record.item.kind !== 'ci_red' || record.outcome === 'skipped') return;
         eventLog.record({
@@ -357,7 +360,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     });
     chiefEngineer = createChiefEngineerSchedule({
       engineer,
-      snapshot: () => buildSnapshot({ github, inFlight: () => runLoop.inFlight(), activity, local }),
+      snapshot: () => buildSnapshot({ github, inFlight: () => runLoop.inFlight(), activity, local, driftRequeues: board }),
       isDraining: draining,
     });
 

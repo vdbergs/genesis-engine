@@ -172,6 +172,7 @@ CREATE TABLE IF NOT EXISTS claims (
   previous_labels TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS claim_releases (number INTEGER PRIMARY KEY, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS drift_requeues (number INTEGER PRIMARY KEY, count INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS board_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at INTEGER NOT NULL,
@@ -372,6 +373,19 @@ export class LocalBoard implements GitHubClient {
   releaseCount(number: number): number {
     const row = this.db.prepare('SELECT count FROM claim_releases WHERE number = ?').get(number) as { count: number } | undefined;
     return row?.count ?? 0;
+  }
+
+  /** How many times this ticket was requeued after a drift revert. */
+  driftRequeueCount(number: number): number {
+    const row = this.db.prepare('SELECT count FROM drift_requeues WHERE number = ?').get(number) as { count: number } | undefined;
+    return row?.count ?? 0;
+  }
+
+  /** The ticket was requeued after a drift revert; kept for good, so a second revert is not retried. */
+  recordDriftRequeue(number: number): void {
+    this.db
+      .prepare('INSERT INTO drift_requeues (number, count) VALUES (?, 1) ON CONFLICT(number) DO UPDATE SET count = count + 1')
+      .run(number);
   }
 
   /**

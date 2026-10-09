@@ -621,6 +621,24 @@ export class WorktreeManager {
   }
 
   /**
+   * Point an issue's branch at the base again, dropping what it held: a drift revert
+   * is retried on a fresh branch. Local mode uses the local default branch (ahead of
+   * GitHub between flights); GitHub mode the freshly fetched remote tracking ref.
+   * The worktree must be removed first: git refuses to move a checked-out branch.
+   */
+  async resetBranchToBase(issueNumber: number): Promise<void> {
+    assertValidIssueNumber(issueNumber);
+    const branch = branchForIssue(issueNumber);
+    let start = this.defaultBranch;
+    if (!this.local) {
+      await this.tryExec(['fetch', this.remote, this.defaultBranch], this.repoRoot);
+      if (await this.refExists(`refs/remotes/${this.remote}/${this.defaultBranch}`)) start = `${this.remote}/${this.defaultBranch}`;
+    }
+    await this.exec(['rev-parse', '--verify', start], this.repoRoot);
+    await this.exec(['branch', '-f', branch, start], this.repoRoot);
+  }
+
+  /**
    * Remove an issue's worktree. Refuses when the worktree has uncommitted
    * changes (`DirtyWorktree`) or commits the remote does not have yet
    * (`UnpushedChanges`), unless `force` is passed. `force` never bypasses

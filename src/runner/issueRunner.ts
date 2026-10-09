@@ -87,6 +87,11 @@ export interface IssueWorkspace {
    * Absent: the check runs on the branch as it is.
    */
   rebaseOnBase?(issueNumber: number): Promise<BaseRebaseResult>;
+  /**
+   * Point the issue's branch at the base again, dropping its work (see WorktreeManager.resetBranchToBase).
+   * Absent: a drift revert cannot be requeued on a fresh branch.
+   */
+  resetBranchToBase?(issueNumber: number): Promise<void>;
 }
 
 /**

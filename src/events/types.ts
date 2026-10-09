@@ -265,6 +265,15 @@ export interface CiRedEvent {
   timestamp: number;
 }
 
+/** A drift revert was requeued once on a fresh branch from local main instead of raised as needs-you. */
+export interface DriftRequeueEvent {
+  kind: 'drift_requeue';
+  factory: string;
+  pr: number;
+  issue?: number;
+  timestamp: number;
+}
+
 /** A ticket branch was rebased onto local main just before its full check. */
 export interface RebasedBeforeCheckEvent {
   kind: 'rebased_before_check';
@@ -308,6 +317,7 @@ export type Event =
   | LayaDecisionEvent
   | LayaFallbackEvent
   | CiRedEvent
+  | DriftRequeueEvent
   | RebasedBeforeCheckEvent
   | CeoAutoApprovedEvent
   | RoundFailedEvent;

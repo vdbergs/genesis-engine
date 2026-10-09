@@ -159,6 +159,12 @@ export class FakeGitHub implements GitHubClient {
   }
 
   async closeIssue(issueNumber: number): Promise<void> {
+    // Like GitHub, a pull request closes through its number too.
+    const pull = this.pulls.get(issueNumber);
+    if (pull) {
+      pull.state = 'closed';
+      return;
+    }
     const issue = this.issues.get(issueNumber);
     if (!issue) {
       throw new GitHubNotFoundError(`Issue #${issueNumber} does not exist.`);

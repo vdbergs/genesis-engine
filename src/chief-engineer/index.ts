@@ -38,6 +38,9 @@ const MINUTE_MS = 60_000;
 /** The most files a fix of its own may touch; anything bigger goes back to the author. */
 export const MAX_FIX_FILES = 3;
 
+/** Drift reverts retried on a fresh branch before the owner is asked. */
+export const MAX_DRIFT_REQUEUES = 1;
+
 /** The Chief Engineer settings from config, or the built-in defaults. */
 export function chiefEngineerConfig(config: GenesisConfig): ChiefEngineerConfig {
   return config.chief_engineer ?? DEFAULT_CHIEF_ENGINEER_CONFIG;
@@ -60,6 +63,8 @@ export interface PrState {
   fixFiles?: string[];
   /** Findings are small and mechanical enough for the Chief Engineer to fix. */
   small?: boolean;
+  /** Drift requeues already made for this ticket; absent when the board does not count them. */
+  driftRequeues?: number;
 }
 
 export interface AgentState {
@@ -92,6 +97,7 @@ export type BlockedItem =
 export type ActionName =
   | 'requeue_qa'
   | 'update_branch'
+  | 'requeue_fresh'
   | 'fix'
   | 'send_back'
   | 'reset_reassign'
@@ -119,6 +125,8 @@ export interface DecisionRecord extends Decision {
 export interface ChiefEngineerActions {
   requeueQa(pr: number): Promise<void>;
   updateBranch(pr: number, branch: string): Promise<void>;
+  /** Close the PR and requeue its ticket on a fresh branch from main; counts one drift requeue. */
+  requeueFresh(pr: PrState): Promise<void>;
   fix(pr: PrState, instructions: string): Promise<void>;
   sendBack(pr: number, instructions: string): Promise<void>;
   resetAgent(agentId: string): Promise<void>;
@@ -145,6 +153,8 @@ export interface ChiefEngineerOptions {
   ledger: TokenLedger;
   config?: ChiefEngineerConfig;
   onDecision?: (record: DecisionRecord) => void;
+  /** Called once for each drift revert requeued on a fresh branch. */
+  onDriftRequeue?: (pr: PrState) => void;
   now?: () => number;
 }
 
@@ -260,7 +270,13 @@ export function defaultDecision(item: BlockedItem): Decision {
           };
     case 'ci_red':
       if (item.pr.ciCause === 'drift') {
-        return { item, action: 'update_branch', reason: 'CI broke from drift: update the branch from main' };
+        const requeues = item.pr.driftRequeues;
+        if (requeues === undefined) {
+          return { item, action: 'update_branch', reason: 'CI broke from drift: update the branch from main' };
+        }
+        return requeues < MAX_DRIFT_REQUEUES
+          ? { item, action: 'requeue_fresh', reason: 'CI broke from drift: retry once on a fresh branch from main' }
+          : { item, action: 'escalate', reason: 'CI broke from drift again after a fresh requeue: the owner should look' };
       }
       if (item.pr.ciCause === 'stale_lockfile' && !fixOutOfScope(item.pr)) {
         return {
@@ -270,12 +286,7 @@ export function defaultDecision(item: BlockedItem): Decision {
           instructions: 'Regenerate package-lock.json.',
         };
       }
-      return {
-        item,
-        action: 'send_back',
-        reason: 'CI failure is not drift: the author looks at it',
-        instructions: 'CI is red. Read the failing check and fix it.',
-      };
+      return { item, action: 'escalate', reason: 'CI failure is not drift: the owner should look' };
     case 'agent_error':
       if (item.agent.cause === 'branch_checked_out' || item.agent.cause === 'locked_folder') {
         return { item, action: 'reset_reassign', reason: `${item.agent.cause}: reset and reassign` };
@@ -303,7 +314,7 @@ export function defaultDecision(item: BlockedItem): Decision {
 const VALID_ACTIONS: Record<BlockedItem['kind'], ActionName[]> = {
   qa_interrupted: ['requeue_qa', 'send_back', 'escalate'],
   qa_failed: ['fix', 'send_back', 'escalate'],
-  ci_red: ['update_branch', 'fix', 'send_back', 'escalate'],
+  ci_red: ['update_branch', 'requeue_fresh', 'fix', 'send_back', 'escalate'],
   agent_error: ['reset_reassign', 'reassign', 'escalate'],
   agent_silent: ['reset_reassign', 'reassign', 'escalate'],
   no_merge: ['prioritise', 'escalate'],
@@ -317,6 +328,7 @@ export function gatesFor(decision: Decision, repoRoot: string): ApprovalAction[]
     case 'requeue_qa':
       return [{ kind: 'pr', op: 'requeue-qa' }];
     case 'update_branch':
+    case 'requeue_fresh':
       return [{ kind: 'git', op: 'update-from-main', ref: pr?.branch }];
     case 'fix': {
       const files = pr ? fixFiles(pr) : [];
@@ -569,6 +581,15 @@ export class ChiefEngineer {
         return actions.requeueQa(pr!.number);
       case 'update_branch':
         return actions.updateBranch(pr!.number, pr!.branch);
+      case 'requeue_fresh': {
+        // A model may pick this for any ci_red; only a first drift revert gets the retry.
+        if (item.kind !== 'ci_red' || item.pr.ciCause !== 'drift' || (item.pr.driftRequeues ?? 0) >= MAX_DRIFT_REQUEUES) {
+          throw new Error('requeue_fresh is only for a first drift revert');
+        }
+        await actions.requeueFresh(pr!);
+        this.o.onDriftRequeue?.(pr!);
+        return;
+      }
       case 'fix':
         return actions.fix(pr!, decision.instructions ?? '');
       case 'send_back':

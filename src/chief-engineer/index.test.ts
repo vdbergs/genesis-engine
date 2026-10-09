@@ -23,6 +23,7 @@ import {
   DEFAULT_CHIEF_ENGINEER_CONFIG,
   chiefEngineerConfig,
   type ChiefEngineerActions,
+  type PrState,
   type Snapshot,
 } from './index.js';
 
@@ -38,6 +39,7 @@ let clock: number;
 const actions: ChiefEngineerActions = {
   requeueQa: async (pr) => void calls.push(`requeueQa:${pr}`),
   updateBranch: async (pr, branch) => void calls.push(`updateBranch:${pr}:${branch}`),
+  requeueFresh: async (pr) => void calls.push(`requeueFresh:${pr.number}`),
   fix: async (pr) => void calls.push(`fix:${pr.number}`),
   sendBack: async (pr, text) => void calls.push(`sendBack:${pr}:${text}`),
   resetAgent: async (id) => void calls.push(`reset:${id}`),
@@ -47,7 +49,13 @@ const actions: ChiefEngineerActions = {
 };
 
 function build(
-  opts: { approvals?: ApprovalsConfig; provider?: FakeProvider; cap?: number; config?: ChiefEngineerConfig } = {},
+  opts: {
+    approvals?: ApprovalsConfig;
+    provider?: FakeProvider;
+    cap?: number;
+    config?: ChiefEngineerConfig;
+    onDriftRequeue?: (pr: PrState) => void;
+  } = {},
 ) {
   approvals = new Approvals({
     policy: new ApprovalPolicy(opts.approvals ?? DEFAULT_APPROVALS, ['test', 'lint', 'typecheck', 'build']),
@@ -67,6 +75,7 @@ function build(
       clock: () => clock,
     }),
     config: opts.config,
+    onDriftRequeue: opts.onDriftRequeue,
     now: () => clock,
   });
 }
@@ -102,6 +111,70 @@ describe('scenarios', () => {
     const ce = build();
     await ce.tick(snap({ prs: [{ number: 6, branch: 'swarm/issue-6-a', ci: 'failure', ciCause: 'drift' }] }));
     expect(calls).toEqual(['updateBranch:6:swarm/issue-6-a']);
+  });
+
+  describe('drift revert', () => {
+    const drift = (driftRequeues?: number): Snapshot =>
+      snap({ prs: [{ number: 6, branch: 'genesis/issue-6', issue: 6, ci: 'failure', ciCause: 'drift', driftRequeues }] });
+
+    it('requeues a first drift revert on a fresh branch, with no needs-you', async () => {
+      const requeued: number[] = [];
+      const ce = build({ onDriftRequeue: (pr) => requeued.push(pr.number) });
+      const [record] = await ce.tick(drift(0));
+      expect(record).toMatchObject({ action: 'requeue_fresh', outcome: 'done' });
+      expect(calls).toEqual(['requeueFresh:6']);
+      expect(requeued).toEqual([6]);
+    });
+
+    it('raises needs-you on a second drift revert, without requeueing', async () => {
+      const requeued: number[] = [];
+      const ce = build({ onDriftRequeue: (pr) => requeued.push(pr.number) });
+      const [record] = await ce.tick(drift(1));
+      expect(record).toMatchObject({ action: 'escalate', outcome: 'done' });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatch(/^needsYou:/);
+      expect(requeued).toEqual([]);
+    });
+
+    it('emits the event once for one requeue, not again on a later tick', async () => {
+      const requeued: number[] = [];
+      const ce = build({ onDriftRequeue: (pr) => requeued.push(pr.number) });
+      await ce.tick(drift(0));
+      clock += MIN;
+      await ce.tick(drift(0));
+      expect(requeued).toEqual([6]);
+    });
+
+    it('emits no event when the requeue fails', async () => {
+      const requeued: number[] = [];
+      const ce = build({ onDriftRequeue: (pr) => requeued.push(pr.number) });
+      vi.spyOn(actions, 'requeueFresh').mockRejectedValueOnce(new Error('boom'));
+      const [record] = await ce.tick(drift(0));
+      expect(record).toMatchObject({ action: 'requeue_fresh', outcome: 'failed' });
+      expect(requeued).toEqual([]);
+    });
+
+    it('raises needs-you straight away for a non-drift revert, without requeueing', async () => {
+      const requeued: number[] = [];
+      const ce = build({ onDriftRequeue: (pr) => requeued.push(pr.number) });
+      const [record] = await ce.tick(
+        snap({ prs: [{ number: 8, branch: 'genesis/issue-8', issue: 8, ci: 'failure', ciCause: 'other', driftRequeues: 0 }] }),
+      );
+      expect(record).toMatchObject({ action: 'escalate', outcome: 'done' });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatch(/^needsYou:/);
+      expect(requeued).toEqual([]);
+    });
+
+    it('does not let the model requeue a second drift revert', async () => {
+      const provider = new FakeProvider([
+        createFakeResponse({ text: '[{"index":0,"action":"requeue_fresh","reason":"try again"}]' }),
+      ]);
+      const ce = build({ provider });
+      const [record] = await ce.tick(drift(1));
+      expect(record).toMatchObject({ action: 'requeue_fresh', outcome: 'failed' });
+      expect(calls).toEqual([]);
+    });
   });
 
   it('asks before touching a stale lockfile, and fixes it once approved', async () => {
@@ -289,13 +362,13 @@ describe('approval gate on fixes and branches', () => {
     expect(approvals.list()).toEqual([]);
   });
 
-  it('sends a stale lockfile on a non-swarm branch back instead of fixing it', async () => {
+  it('raises needs-you for a stale lockfile on a non-swarm branch instead of fixing it', async () => {
     const ce = build();
     const [record] = await ce.tick(
       snap({ prs: [{ number: 7, branch: 'feature/x', ci: 'failure', ciCause: 'stale_lockfile' }] }),
     );
-    expect(record.action).toBe('send_back');
-    expect(calls[0]).toMatch(/^sendBack:7:/);
+    expect(record.action).toBe('escalate');
+    expect(calls[0]).toMatch(/^needsYou:/);
   });
 
   it('refuses a model-chosen fix out of scope and keeps the rule default', async () => {

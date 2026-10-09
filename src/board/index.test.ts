@@ -376,6 +376,18 @@ describe('LocalBoard claims', () => {
     expect(boardColumn(board.get(n)!)).toBe('needs-you');
   });
 
+  it('keeps the drift requeue count per ticket and adds one each time', () => {
+    const { board } = clocked();
+    const n = board.addTicket({ title: 'T' }).number;
+    const other = board.addTicket({ title: 'U' }).number;
+    expect(board.driftRequeueCount(n)).toBe(0);
+    board.recordDriftRequeue(n);
+    expect(board.driftRequeueCount(n)).toBe(1);
+    board.recordDriftRequeue(n);
+    expect(board.driftRequeueCount(n)).toBe(2);
+    expect(board.driftRequeueCount(other)).toBe(0);
+  });
+
   it('starts the release count over after a success, and keeps no claim once the run dropped it', () => {
     const { board, clock } = clocked();
     const n = board.addTicket({ title: 'T' }).number;

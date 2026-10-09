@@ -78,11 +78,13 @@ export interface SnapshotSourceOptions {
   activity?: ReadonlyMap<number, number>;
   /** True on the local board, where a conflict means the base moved on, not that CI failed. */
   local?: boolean;
+  /** Drift requeues saved per ticket (the local board); absent: not tracked. */
+  driftRequeues?: { driftRequeueCount(issue: number): number };
 }
 
 /** Build the snapshot for one wake-up. */
 export async function buildSnapshot(options: SnapshotSourceOptions): Promise<Snapshot> {
-  const { github, inFlight, activity, local = false } = options;
+  const { github, inFlight, activity, local = false, driftRequeues } = options;
   const running = inFlight();
   const busy = new Set(running.map((run) => run.issue));
   const issues = await github.listOpenIssues();
@@ -105,6 +107,7 @@ export async function buildSnapshot(options: SnapshotSourceOptions): Promise<Sna
     } else if (checks.state === 'failure') {
       state.ciCause = classifyCiFailure(await github.getFailedCheckLog(pr.number));
     }
+    if (driftRequeues && issue !== undefined) state.driftRequeues = driftRequeues.driftRequeueCount(issue);
     prs.push(state);
   }
 

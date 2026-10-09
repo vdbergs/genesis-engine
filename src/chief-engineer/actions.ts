@@ -37,6 +37,8 @@ export interface ChiefEngineerActionsOptions {
   log?: (line: string) => void;
   /** True on the local board: the branch is brought up to date by the worker merging the local main. */
   local?: boolean;
+  /** Where the one drift requeue per ticket is counted and saved (the local board). */
+  driftRequeues?: { recordDriftRequeue(issue: number): void };
 }
 
 /** Labels that mean Genesis is working an issue; clearing them requeues it. */
@@ -85,15 +87,18 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
     reserved,
     log = console.log,
     local = false,
+    driftRequeues,
   } = options;
 
-  /**
-   * Refuse a requeue that would start duplicate work: a live worker or fix on
-   * the issue (nothing here can stop it), or an open PR for it.
-   */
-  const assertRequeueable = async (issue: number): Promise<void> => {
+  /** Refuse a requeue while a live worker or fix has the issue (nothing here can stop it). */
+  const assertIdle = (issue: number): void => {
     if (isActive(issue)) throw new Error(`issue #${issue} is still being worked by the run loop; not requeueing it`);
     if (reserved.has(issue)) throw new Error(`issue #${issue} is being fixed; not requeueing it`);
+  };
+
+  /** Refuse a requeue that would start duplicate work: {@link assertIdle}, or an open PR for the issue. */
+  const assertRequeueable = async (issue: number): Promise<void> => {
+    assertIdle(issue);
     const open = (await github.listOpenPullRequests()).find((pr) => issueOfPr(pr) === issue);
     if (open) throw new Error(`issue #${issue} has open PR #${open.number}; not requeueing it`);
   };
@@ -176,6 +181,24 @@ export function createChiefEngineerActions(options: ChiefEngineerActionsOptions)
         return;
       }
       await github.updatePullRequestBranch(pr);
+    },
+
+    // The open PR is what a drift revert replaces, so this skips the open-PR check a plain
+    // requeue makes: close it, put the branch back on main, hand the issue to the run loop.
+    // The count is saved last, so a failed attempt does not use up the one retry.
+    async requeueFresh(pr) {
+      const issue = pr.issue;
+      if (issue === undefined) throw new Error(`PR #${pr.number} has no issue to requeue`);
+      if (pr.branch !== `genesis/issue-${issue}`) throw new Error(`PR #${pr.number} is on ${pr.branch}, not genesis/issue-${issue}; not requeueing it`);
+      if (!workspace.resetBranchToBase) throw new Error('the workspace cannot reset a branch to main');
+      if (!driftRequeues) throw new Error('no place to save the drift requeue count');
+      assertIdle(issue);
+      await github.comment(pr.number, '**Chief Engineer:** CI broke from drift. Closing this PR and retrying the ticket once on a fresh branch from main.');
+      await github.closeIssue(pr.number);
+      await workspace.remove(issue, { force: true }).catch(() => undefined);
+      await workspace.resetBranchToBase(issue);
+      await requeue(issue);
+      driftRequeues.recordDriftRequeue(issue);
     },
 
     async fix(pr, instructions) {

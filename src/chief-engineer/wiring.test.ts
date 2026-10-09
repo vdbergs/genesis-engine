@@ -211,7 +211,7 @@ describe('Chief Engineer wiring', () => {
     expect(await schedule.wake()).toEqual([]);
   });
 
-  it('does not send the same PR back again when its red CI comes back after a retry', async () => {
+  it('does not raise needs-you again for the same PR when its red CI comes back after a retry', async () => {
     const pr = await openPr();
     github.setPullRequestChecks(pr, redCi);
     github.setFailedCheckLog(pr, 'AssertionError: expected 1 to be 2');
@@ -224,10 +224,10 @@ describe('Chief Engineer wiring', () => {
     github.setPullRequestChecks(pr, redCi);
     await schedule.wake();
 
-    expect(github.getComments(pr).filter((c) => c.includes('sending this back'))).toHaveLength(1);
+    expect(github.getComments(pr).filter((c) => c.includes('owner should look'))).toHaveLength(1);
   });
 
-  it('sends a real CI failure back to the author with a comment', async () => {
+  it('raises needs-you for a real CI failure with a comment', async () => {
     const pr = await openPr();
     github.setPullRequestChecks(pr, redCi);
     github.setFailedCheckLog(pr, 'AssertionError: expected 1 to be 2');
@@ -235,7 +235,7 @@ describe('Chief Engineer wiring', () => {
 
     await schedule.wake();
 
-    expect(github.getComments(pr)[0]).toContain('sending this back to the author');
+    expect(github.getComments(pr)[0]).toContain('owner should look');
     expect(github.getUpdatedBranches()).toEqual([]);
   });
 
@@ -529,5 +529,79 @@ describe('fix guard and schedule', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('drift revert requeue', () => {
+  const driftLog = 'your branch is behind main';
+
+  function realActions(overrides: { resetBranchToBase?: (issue: number) => Promise<void> } = {}) {
+    const counts = new Map<number, number>();
+    const reset: number[] = [];
+    const actions = createChiefEngineerActions({
+      github,
+      notifier,
+      factoryId: 'o/r',
+      workspace: {
+        create: async () => {
+          throw new Error('not used');
+        },
+        commitAll: async () => ({ committed: false, commit: null }),
+        push: async () => undefined,
+        diff: async () => '',
+        remove: async () => undefined,
+        resetBranchToBase: overrides.resetBranchToBase ?? (async (issue) => void reset.push(issue)),
+      },
+      worker: async () => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 } }),
+      provider: new FakeProvider(),
+      role: { model: 'opus', effort: 'medium' },
+      isActive: () => false,
+      reserved: new Set(),
+      local: true,
+      driftRequeues: { recordDriftRequeue: (issue) => void counts.set(issue, (counts.get(issue) ?? 0) + 1) },
+    });
+    return { actions, counts, reset };
+  }
+
+  it('closes the open PR, resets the branch to main, clears the labels and counts the requeue', async () => {
+    const pr = await openPr();
+    await github.addLabels(prIssue, ['genesis:working']);
+    const { actions, counts, reset } = realActions();
+
+    await actions.requeueFresh({ number: pr, branch: `genesis/issue-${prIssue}`, issue: prIssue, ci: 'failure', ciCause: 'drift' });
+
+    expect(await github.listOpenPullRequests()).toEqual([]);
+    expect(reset).toEqual([prIssue]);
+    expect(await issueLabels()).toEqual([]);
+    expect(counts.get(prIssue)).toBe(1);
+    expect(notifier.messages).toEqual([]);
+  });
+
+  it('does not count the requeue when the branch reset fails', async () => {
+    const pr = await openPr();
+    const { actions, counts } = realActions({
+      resetBranchToBase: async () => {
+        throw new Error('git failed');
+      },
+    });
+
+    await expect(
+      actions.requeueFresh({ number: pr, branch: `genesis/issue-${prIssue}`, issue: prIssue, ci: 'failure', ciCause: 'drift' }),
+    ).rejects.toThrow('git failed');
+    expect(counts.size).toBe(0);
+  });
+
+  it('carries the saved count into the snapshot', async () => {
+    const pr = await openPr();
+    github.setPullRequestChecks(pr, redCi);
+    github.setFailedCheckLog(pr, driftLog);
+
+    const snapshot = await buildSnapshot({
+      github,
+      inFlight: () => [],
+      driftRequeues: { driftRequeueCount: (issue) => (issue === prIssue ? 1 : 0) },
+    });
+
+    expect(snapshot.prs).toMatchObject([{ number: pr, ciCause: 'drift', driftRequeues: 1 }]);
   });
 });
