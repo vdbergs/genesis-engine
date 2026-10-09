@@ -18,6 +18,7 @@ import { checkSavings, formatSavingsTable, type LedgerSavings } from './savings.
 import { boardStateDir, findActiveRun } from '../run/lock.js';
 import { defaultShadowDbPath } from '../dispatcher/shadow.js';
 import { checkLaya } from './laya.js';
+import { checkOutages } from './outages.js';
 import { checkRounds } from './rounds.js';
 import { join } from 'node:path';
 import { latestSnapshotAge } from '../board/snapshot.js';
@@ -41,6 +42,8 @@ export interface CheckReport {
   laya: CheckResult;
   /** Top round failure reasons over 7 days and tickets needing 3+ rounds; information only, it never fails the check. */
   rounds: CheckResult;
+  /** Headroom outages and downtime over 7 days, plus any open outage; information only. */
+  outages: CheckResult;
   /** Whether a factory loop holds the run lock; information only, it never fails the check. */
   loop: CheckResult;
   /** Age of the latest automatic board snapshot; old ones warn, it never fails the check. */
@@ -311,6 +314,7 @@ export async function runChecks(
       ? checkLaya(config, { dbPath: layaDbPath, eventsDir })
       : { ok: true, message: 'skipped: config failed to load' },
     rounds: checkRounds(eventsDir),
+    outages: checkOutages(eventsDir),
     loop: checkLoop(stateDir),
     snapshots: checkSnapshots(stateDir, config?.flight?.minutes),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
@@ -349,6 +353,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('headroom savings', report.savings) + '\n');
   process.stdout.write(formatResult('laya', report.laya) + '\n');
   process.stdout.write(formatResult('round failures', report.rounds) + '\n');
+  process.stdout.write(formatResult('headroom outages', report.outages) + '\n');
   process.stdout.write(formatResult('loop', report.loop) + '\n');
   process.stdout.write(formatResult('board snapshot', report.snapshots) + '\n');
 

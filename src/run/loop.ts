@@ -129,6 +129,8 @@ interface RunState {
   consecutiveHealthCheckFailures: number;
   /** GitHub issue number for 'Headroom down' needs-you prompt (if created). */
   headroomDownIssueNumber?: number;
+  /** When the open Headroom outage began (ms); unset while healthy. */
+  headroomOutageStartedAt?: number;
 }
 
 /**
@@ -480,6 +482,16 @@ export class RunLoop {
 
     if (healthy) {
       this.state.consecutiveHealthCheckFailures = 0;
+      if (this.state.headroomOutageStartedAt !== undefined) {
+        const now = (this.options.now ?? Date.now)();
+        this.options.eventLog?.record({
+          kind: 'headroom_outage_end',
+          factory: this.options.factoryId,
+          durationMs: now - this.state.headroomOutageStartedAt,
+          timestamp: now,
+        });
+        this.state.headroomOutageStartedAt = undefined;
+      }
       try {
         const issueNumber = this.state.headroomDownIssueNumber ?? (await this.findHeadroomDownIssue());
         if (issueNumber !== undefined) {
@@ -496,11 +508,16 @@ export class RunLoop {
     }
 
     this.state.consecutiveHealthCheckFailures += 1;
+    const downAt = (this.options.now ?? Date.now)();
+    if (this.state.headroomOutageStartedAt === undefined) {
+      this.state.headroomOutageStartedAt = downAt;
+      this.options.eventLog?.record({ kind: 'headroom_outage_start', factory: this.options.factoryId, timestamp: downAt });
+    }
     this.options.eventLog?.record({
       kind: 'headroom_down',
       factory: this.options.factoryId,
       consecutiveFailures: this.state.consecutiveHealthCheckFailures,
-      timestamp: (this.options.now ?? Date.now)(),
+      timestamp: downAt,
     });
 
     if (this.state.consecutiveHealthCheckFailures >= 3 && this.state.headroomDownIssueNumber === undefined) {

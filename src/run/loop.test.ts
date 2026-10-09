@@ -662,6 +662,43 @@ describe('RunLoop', () => {
       );
     });
 
+    it('healthy→unhealthy→unhealthy→healthy writes one outage start and one end with the duration', async () => {
+      const healthy = { value: true };
+      let clock = 1_000_000;
+      const run = vi.fn(async () => 'success' as const);
+      const eventLog = { record: vi.fn() };
+      mockGitHub.listOpenIssues = vi.fn(async () => []);
+      mockGitHub.createIssue = vi.fn(async () => ({ number: 999 }) as unknown as GitHubIssue);
+      mockGitHub.removeLabel = vi.fn(async () => {});
+      mockGitHub.closeIssue = vi.fn(async () => {});
+      const loop = new RunLoop({
+        factoryId: 'f',
+        github: mockGitHub,
+        runner: { run },
+        canStartNewIssue,
+        isClaudePaused,
+        maxConcurrent: 1,
+        healthCheck: async () => healthy.value,
+        eventLog,
+        now: () => clock,
+      });
+      await loop.tickOnce();
+      healthy.value = false;
+      clock += 1000;
+      await loop.tickOnce();
+      clock += 5000;
+      await loop.tickOnce();
+      healthy.value = true;
+      clock += 4000;
+      await loop.tickOnce();
+
+      const kinds = (kind: string) => eventLog.record.mock.calls.map((c) => c[0]).filter((e) => e.kind === kind);
+      expect(kinds('headroom_outage_start')).toEqual([{ kind: 'headroom_outage_start', factory: 'f', timestamp: 1_001_000 }]);
+      expect(kinds('headroom_outage_end')).toEqual([
+        { kind: 'headroom_outage_end', factory: 'f', durationMs: 9000, timestamp: 1_010_000 },
+      ]);
+    });
+
     it('works normally while healthy', async () => {
       const { loop, run, eventLog } = setup({ value: true });
       await loop.tickOnce();

@@ -130,6 +130,21 @@ export interface HeadroomDownEvent {
   timestamp: number;
 }
 
+/** Headroom health went from healthy to unhealthy; repeated unhealthy checks write no further start. */
+export interface HeadroomOutageStartEvent {
+  kind: 'headroom_outage_start';
+  factory: string;
+  timestamp: number;
+}
+
+/** Headroom recovered; `durationMs` is the time since the matching start. */
+export interface HeadroomOutageEndEvent {
+  kind: 'headroom_outage_end';
+  factory: string;
+  durationMs: number;
+  timestamp: number;
+}
+
 /** A model call waited on, or was refused by, an unhealthy Headroom proxy. */
 export interface HeadroomBlockedEvent {
   kind: 'headroom_blocked';
@@ -308,6 +323,8 @@ export type Event =
   | ApprovalDecisionEvent
   | PollerAlertEvent
   | HeadroomDownEvent
+  | HeadroomOutageStartEvent
+  | HeadroomOutageEndEvent
   | HeadroomBlockedEvent
   | RunProgressEvent
   | RunScheduledEvent

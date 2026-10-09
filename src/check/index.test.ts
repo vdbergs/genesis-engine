@@ -476,6 +476,7 @@ describe('check', () => {
       savings: { ok: true, message: '24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)' },
       laya: { ok: true, message: 'not set up' },
       rounds: { ok: true, message: 'no failed rounds in 7 days' },
+      outages: { ok: true, message: 'no headroom outages in 7 days' },
       loop: { ok: true, message: 'loop: not running' },
       snapshots: { ok: true, message: 'none yet' },
       all_ok: true,
@@ -505,6 +506,7 @@ describe('check', () => {
         headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
         laya                 ok    not set up
         round failures       ok    no failed rounds in 7 days
+        headroom outages     ok    no headroom outages in 7 days
         loop                 ok    loop: not running
         board snapshot       ok    none yet
         "
@@ -523,6 +525,7 @@ describe('check', () => {
         headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
         laya                 ok    not set up
         round failures       ok    no failed rounds in 7 days
+        headroom outages     ok    no headroom outages in 7 days
         loop                 ok    loop: not running
         board snapshot       ok    none yet
 
