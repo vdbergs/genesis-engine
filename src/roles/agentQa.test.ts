@@ -83,7 +83,9 @@ describe('runAgentQa', () => {
     expect(await behavior('Write', { file_path: path.join(worktree, 'src', 'a.ts') })).toBe('deny');
     expect(await behavior('Write', { file_path: path.join(screenshotDir, '..', 'a.ts') })).toBe('deny');
     expect(await behavior('Edit', { file_path: 'src/a.ts' })).toBe('deny');
-    expect(await behavior('Bash', { command: 'npm run dev' })).toBe('allow');
+    expect(await behavior('Bash', { command: 'npm run dev' })).toBe('deny');
+    expect(await behavior('Bash', { command: 'npm run dev -w client' })).toBe('deny');
+    expect(await behavior('Bash', { command: 'npx vite' })).toBe('deny');
     expect(await behavior('Bash', { command: 'npx playwright test qa.spec.ts' })).toBe('allow');
     expect(await behavior('Bash', { command: 'rm -rf src' })).toBe('deny');
     expect(await behavior('Bash', { command: 'npx playwright test && git push' })).toBe('deny');
@@ -91,6 +93,37 @@ describe('runAgentQa', () => {
     expect(await behavior('Bash', { command: 'npx playwright test\nrm -rf src' })).toBe('deny');
     expect(await behavior('Bash', { command: 'npx playwright test\r\nrm -rf src' })).toBe('deny');
     expect(await behavior('Bash', { command: 'npx tsx src/cli/../x.ts' })).toBe('deny');
+  });
+
+  describe('stops the app it started', () => {
+    const base = { config, roleConfig, system: 'S', prompt: 'P', screenshotDir: 'shots' };
+    const app = () => {
+      const stop = vi.fn();
+      return { stop, startApp: async () => ({ url: 'http://localhost:5400', stop }) };
+    };
+
+    it('when QA passes and when it fails, and tells the agent the URL', async () => {
+      for (const verdict of ['pass', 'fail']) {
+        const { stop, startApp } = app();
+        const { query, calls } = scripted([result(`{"verdict":"${verdict}","notes":[],"files":[]}`)]);
+        await runAgentQa({ ...base, worktree: tempDir(), query, startApp });
+        expect(stop).toHaveBeenCalledTimes(1);
+        expect(calls[0]!.prompt).toContain('http://localhost:5400');
+      }
+    });
+
+    it('when the reply is unparseable or the session throws', async () => {
+      const unparseable = app();
+      await expect(runAgentQa({ ...base, worktree: tempDir(), query: scripted([result('fine')]).query, startApp: unparseable.startApp })).rejects.toThrow();
+      expect(unparseable.stop).toHaveBeenCalledTimes(1);
+
+      const thrown = app();
+      const query: AgentQuery = () => {
+        throw new Error('boom');
+      };
+      await expect(runAgentQa({ ...base, worktree: tempDir(), query, startApp: thrown.startApp })).rejects.toThrow('boom');
+      expect(thrown.stop).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('throws when the reply is not a verdict', async () => {

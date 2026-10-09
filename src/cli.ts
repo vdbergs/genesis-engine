@@ -21,6 +21,7 @@ import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { createRunSchedule } from './run/scheduler.js';
 import { buildRunLoop } from './run/compose.js';
 import { clearDrain, DRAIN_RESTART_EXIT_CODE } from './run/drain.js';
+import { stopLeftoverQaApps } from './roles/qaApp.js';
 import { acquireRunLockOrReport, boardStateDir, installRunLock } from './run/lock.js';
 import { GenesisServer, installShutdownHandlers } from './serve/index.js';
 import { SavingsRecorder, SavingsStore } from './savings/index.js';
@@ -246,6 +247,8 @@ async function main(): Promise<void> {
     installRunLock(lock, { cleanup: () => cleanupRun?.() });
 
     try {
+      // Dev servers an earlier QA run left behind; QA records them under the repo's `.state`.
+      for (const dir of new Set([stateDir, join(process.cwd(), '.state')])) await stopLeftoverQaApps(dir);
       const config = loadConfig(configPath);
 
       const { runLoop, poller, chiefEngineer, ceo, audit, foreman, flights, cleanup } = await buildRunLoop({

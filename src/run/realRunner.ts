@@ -37,6 +37,7 @@ import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/ty
 import { runAgentPlanReviewer } from '../roles/agentPlanReviewer.js';
 import { artistPrompt, artistSystem, runAgentArtist } from '../roles/agentArtist.js';
 import { qaPrompt, qaSystem, runAgentQa } from '../roles/agentQa.js';
+import { startQaApp } from '../roles/qaApp.js';
 import { runAgentPlanner, runAgentWorker } from '../roles/agentWorker.js';
 import { plannerMaxTurns } from '../roles/plan.js';
 import { runWorker } from '../roles/worker.js';
@@ -226,6 +227,7 @@ export function chooseQa(config: GenesisConfig, stateDir: string): RunIssueParam
       worktree,
       system: qaSystem(),
       prompt: qaPrompt({ title: issue.title, body: issue.body, diff, ui, screenshotDir }),
+      startApp: ui ? () => startQaApp({ worktree, stateDir, ticket: issue.number }) : undefined,
       roleConfig: role,
       screenshotDir,
       staff,

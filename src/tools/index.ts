@@ -523,7 +523,7 @@ export function npmRunAsync(dir: string, script: string, timeoutMs: number): Pro
 }
 
 /** Kill a process and its children (npm spawns node, which spawns test workers). */
-function killTree(pid: number | undefined): void {
+export function killTree(pid: number | undefined): void {
   if (pid === undefined) return;
   try {
     if (process.platform === 'win32') {

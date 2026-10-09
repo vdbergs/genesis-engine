@@ -1,12 +1,12 @@
 /**
  * The QA agent on the Claude Agent SDK: after the critic approves, a short session in the
  * ticket's worktree checks the change in the running app before it merges. A UI change is
- * checked in the browser: the app runs in fixture mode (`npm run dev`, no backend) and the
- * agent drives it with Playwright, saving screenshots to the ticket's QA folder
+ * checked in the browser: the QA step starts the app in fixture mode (no backend), stops it
+ * when QA ends, and the agent drives it with Playwright, saving screenshots to the ticket's QA folder
  * (`.state/qa/<ticket>/`). Any other change is exercised through the CLI or an endpoint.
  *
  * The session is read-only: Read, Glob, Grep, Write inside the screenshot folder only, and
- * Bash for a short list of commands (start the app, Playwright, the CLI). Same Headroom env as
+ * Bash for a short list of commands (Playwright, the CLI). Same Headroom env as
  * every other agent session. Returns the verdict; throws on failure or an unreadable reply, and
  * the runner then goes ahead without QA.
  */
@@ -28,6 +28,7 @@ import {
 import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
 import type { StaffRecorder } from '../staff/index.js';
 import { guardToolUse } from './agentWorker.js';
+import type { QaApp } from './qaApp.js';
 
 /** Most turns a QA session may take. */
 export const QA_MAX_TURNS = 40;
@@ -40,7 +41,10 @@ export const QA_TOOLS = ['Read', 'Glob', 'Grep', 'Write', 'Bash'];
  * Genesis CLI. No pipes, chaining, redirects or substitution, so nothing else can ride along.
  */
 // eslint-disable-next-line no-control-regex -- control characters (newlines) are exactly what must be excluded
-const QA_COMMAND =/^ *(npm run dev( -w client)?|npx playwright [^;&|<>`$\x00-\x1f\x7f]*|npx tsx src\/cli\.ts( [^;&|<>`$\x00-\x1f\x7f]*)?|node dist\/cli[^;&|<>`$\x00-\x1f\x7f]*) *$/;
+const QA_COMMAND =/^ *(npx playwright [^;&|<>`$\x00-\x1f\x7f]*|npx tsx src\/cli\.ts( [^;&|<>`$\x00-\x1f\x7f]*)?|node dist\/cli[^;&|<>`$\x00-\x1f\x7f]*) *$/;
+
+/** Starting a dev server is the QA step's job; one the agent starts would be left running. */
+const START_APP = /(^|[ /\\])(npm run dev|vite)( |$)/;
 
 export interface QaResult {
   verdict: 'pass' | 'fail';
@@ -71,6 +75,8 @@ export interface RunAgentQaParams {
   maxTurns?: number;
   /** QA's staff board session: what it does and says. Ended by the caller with the verdict. */
   staff?: StaffRecorder;
+  /** Starts the app for a UI check; QA stops it when the check ends. */
+  startApp?: () => Promise<QaApp | undefined>;
   query?: AgentQuery;
   env?: NodeJS.ProcessEnv;
 }
@@ -90,7 +96,7 @@ export function qaSystem(): string {
 export function qaPrompt(input: QaPromptInput): string {
   const how = input.ui
     ? [
-        'This change touches the UI. Start the app in fixture mode with `npm run dev` (no backend is needed) and drive it with Playwright (`npx playwright ...`).',
+        'This change touches the UI. The app is already running in fixture mode (no backend is needed); do not start it, `npm run dev` and `vite` are refused. Drive it with Playwright (`npx playwright ...`) at the URL given below, or say in "notes" that the app could not be started.',
         `Save screenshots of what you check into ${input.screenshotDir} and list their paths in "files".`,
       ]
     : [
@@ -125,18 +131,22 @@ export function insideDir(base: string, dir: string, target: string): boolean {
 
 /** Check the change in a QA session in the worktree; throws on failure or an unreadable reply. */
 export async function runAgentQa(params: RunAgentQaParams): Promise<QaResult> {
+  let app: QaApp | undefined;
   try {
-    const reply = await runSession(params);
+    app = await params.startApp?.();
+    const reply = await runSession(params, app?.url);
     const parsed = parseQaResult(reply);
     if (!parsed) throw new Error('QA did not reply with a verdict');
     return parsed;
   } catch (error) {
     params.staff?.line('status', `Error: ${error instanceof Error ? error.message : String(error)}`);
     throw error;
+  } finally {
+    app?.stop();
   }
 }
 
-async function runSession(params: RunAgentQaParams): Promise<string> {
+async function runSession(params: RunAgentQaParams, appUrl?: string): Promise<string> {
   const { worktree, config, roleConfig, screenshotDir } = params;
   const runQuery = params.query ?? defaultAgentQuery;
   const modelId = resolveModelId(config, roleConfig.model);
@@ -157,8 +167,11 @@ async function runSession(params: RunAgentQaParams): Promise<string> {
       }
       if (toolName === 'Bash') {
         const command = typeof toolInput.command === 'string' ? toolInput.command : '';
+        if (START_APP.test(command)) {
+          return { behavior: 'deny', message: 'The app is already running; do not start it (no npm run dev or vite)' };
+        }
         if (!QA_COMMAND.test(command)) {
-          return { behavior: 'deny', message: 'QA may only start the app (npm run dev), run Playwright or the Genesis CLI' };
+          return { behavior: 'deny', message: 'QA may only run Playwright or the Genesis CLI' };
         }
         return { behavior: 'allow', updatedInput: toolInput };
       }
@@ -175,7 +188,7 @@ async function runSession(params: RunAgentQaParams): Promise<string> {
   let finished: Extract<SDKMessage, { type: 'result' }> | undefined;
   let sessionError: string | undefined;
   const turnIds = new Set<string>();
-  for await (const message of runQuery({ prompt: params.prompt, options })) {
+  for await (const message of runQuery({ prompt: appUrl ? `The app is already running at ${appUrl}.\n\n${params.prompt}` : params.prompt, options })) {
     sessionError ??= agentMessageError(message);
     for (const line of staffLinesFromAgentMessage(message, worktree)) params.staff?.line(line.kind, line.text);
     if (message.type === 'assistant' && !turnIds.has(message.message.id)) {
