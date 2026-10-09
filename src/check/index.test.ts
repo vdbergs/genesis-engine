@@ -456,6 +456,7 @@ describe('check', () => {
     it('is carried by runChecks and printed', async () => {
       const report = await runChecks(DEFAULT_CONFIG_PATH, undefined, undefined, okClaude, ollamaAllPresent, undefined, stateDir);
       expect(report.snapshots.message).toBe('none yet');
+    expect(report.driftRequeue).toEqual({ ok: true, message: 'none in the last 7 days' });
       const { output } = captureStdout(() => printChecks(report));
       expect(output).toContain('board snapshot');
       expect(output).toContain('none yet');
@@ -476,6 +477,7 @@ describe('check', () => {
       savings: { ok: true, message: '24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)' },
       laya: { ok: true, message: 'not set up' },
       rounds: { ok: true, message: 'no failed rounds in 7 days' },
+    driftRequeue: { ok: true, message: 'requeued 3, passed after requeue 2, failed again 1' },
       outages: { ok: true, message: 'no headroom outages in 7 days' },
       loop: { ok: true, message: 'loop: not running' },
       needsYou: { ok: true, message: 'none in the last 7 days' },
@@ -507,6 +509,7 @@ describe('check', () => {
         headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
         laya                 ok    not set up
         round failures       ok    no failed rounds in 7 days
+        Drift requeue        ok    requeued 3, passed after requeue 2, failed again 1
         headroom outages     ok    no headroom outages in 7 days
         loop                 ok    loop: not running
         needs-you            ok    none in the last 7 days
@@ -527,6 +530,7 @@ describe('check', () => {
         headroom savings     ok    24h 30.0% saved (1800 of 6000 tokens), all time 18.0% saved (1800 of 10000 tokens)
         laya                 ok    not set up
         round failures       ok    no failed rounds in 7 days
+        Drift requeue        ok    requeued 3, passed after requeue 2, failed again 1
         headroom outages     ok    no headroom outages in 7 days
         loop                 ok    loop: not running
         needs-you            ok    none in the last 7 days

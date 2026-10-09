@@ -22,6 +22,7 @@ import { EventLog } from '../events/index.js';
 import { collectFactoryStats } from '../ceo/factory-stats.js';
 import { topNeedsYouReasons } from '../needs-you/reasons.js';
 import { checkOutages } from './outages.js';
+import { checkDriftRequeue } from './drift-requeue.js';
 import { checkRounds } from './rounds.js';
 import { join } from 'node:path';
 import { latestSnapshotAge } from '../board/snapshot.js';
@@ -45,6 +46,8 @@ export interface CheckReport {
   laya: CheckResult;
   /** Top round failure reasons over 7 days and tickets needing 3+ rounds; information only, it never fails the check. */
   rounds: CheckResult;
+  /** Drift requeues over 7 days: requeued, passed after requeue, failed again; information only. */
+  driftRequeue: CheckResult;
   /** Headroom outages and downtime over 7 days, plus any open outage; information only. */
   outages: CheckResult;
   /** Whether a factory loop holds the run lock; information only, it never fails the check. */
@@ -319,6 +322,7 @@ export async function runChecks(
       ? checkLaya(config, { dbPath: layaDbPath, eventsDir })
       : { ok: true, message: 'skipped: config failed to load' },
     rounds: checkRounds(eventsDir),
+    driftRequeue: checkDriftRequeue(eventsDir),
     outages: checkOutages(eventsDir),
     loop: checkLoop(stateDir),
     needsYou: checkNeedsYou(eventsDir),
@@ -371,6 +375,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('headroom savings', report.savings) + '\n');
   process.stdout.write(formatResult('laya', report.laya) + '\n');
   process.stdout.write(formatResult('round failures', report.rounds) + '\n');
+  process.stdout.write(formatResult('Drift requeue', report.driftRequeue) + '\n');
   process.stdout.write(formatResult('headroom outages', report.outages) + '\n');
   process.stdout.write(formatResult('loop', report.loop) + '\n');
   process.stdout.write(formatResult('needs-you', report.needsYou) + '\n');

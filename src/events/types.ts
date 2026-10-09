@@ -314,6 +314,15 @@ export interface DriftRequeueEvent {
   timestamp: number;
 }
 
+/** A worker round's full check ended; `pass` says whether the tests passed. */
+export interface FullCheckResultEvent {
+  kind: 'full_check_result';
+  factory: string;
+  issue: number;
+  pass: boolean;
+  timestamp: number;
+}
+
 /** A ticket branch was rebased onto local main just before its full check. */
 export interface RebasedBeforeCheckEvent {
   kind: 'rebased_before_check';
@@ -376,6 +385,7 @@ export type Event =
   | LayaFallbackEvent
   | CiRedEvent
   | DriftRequeueEvent
+  | FullCheckResultEvent
   | RebasedBeforeCheckEvent
   | CeoAutoApprovedEvent
   | RoundFailedEvent

@@ -185,6 +185,7 @@ describe('Laya line', () => {
       github: { ok: true, message: 'g' },
       savings: { ok: true, message: 'no data' },
       rounds: { ok: true, message: 'no failed rounds in 7 days' },
+      driftRequeue: { ok: true, message: 'none in the last 7 days' },
       outages: { ok: true, message: 'no headroom outages in 7 days' },
       laya: checkLaya(configWith({}), { dbPath, eventsDir }, NOW),
       loop: { ok: true, message: 'loop: not running' },

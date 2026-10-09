@@ -372,10 +372,13 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   // The round being run, and whether its check saw drift (a failure then counts as drift).
   let currentRound = 0;
   let driftThisRound = false;
+  // Whether the current round's worker started a full check (a turn_limit may come before any).
+  let fullCheckRan = false;
   // Why the last round failed, for the next round's worker brief.
   let lastFailure: { reason: string; excerpt: string } | undefined;
   /** Rebase onto local main as the full check starts; a failure never blocks the check. */
   const beforeCheck = async (): Promise<void> => {
+    fullCheckRan = true;
     if (!worktreeManager.rebaseOnBase) return;
     try {
       const rebase = await worktreeManager.rebaseOnBase(issue.number);
@@ -660,6 +663,7 @@ ${tail(output, 1500)}`);
         prior_reason_included: Boolean(priorFailure),
         timestamp: Date.now(),
       });
+      fullCheckRan = false;
       const workerResult = await worker({
         staff: workerSession,
         issue,
@@ -692,6 +696,10 @@ ${tail(output, 1500)}`);
           prNumber,
           message: `Issue #${issue.number} worker error: ${workerResult.errorCode ?? 'unknown'}${workerResult.errorDetail ? ` (${workerResult.errorDetail})` : ''}`,
         };
+      }
+      // `done` means the full check passed; `turn_limit` after a check ran means it never passed.
+      if ((workerResult.outcome === 'done' || workerResult.outcome === 'turn_limit') && (workerResult.outcome === 'done' || fullCheckRan)) {
+        eventLog?.record({ kind: 'full_check_result', factory, issue: issue.number, pass: workerResult.outcome === 'done', timestamp: Date.now() });
       }
       if (workerResult.outcome === 'turn_limit') {
         rejectRound(

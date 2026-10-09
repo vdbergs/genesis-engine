@@ -924,6 +924,46 @@ describe('runIssue', () => {
     });
   });
 
+  it('records full_check_result: pass for a done round, fail for a turn_limit round whose check ran', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const events: Event[] = [];
+    let call = 0;
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      call++;
+      if (call === 1) {
+        await params.beforeCheck?.();
+        return { outcome: 'turn_limit', turns: 40, usage: { input: 0, output: 0 } };
+      }
+      await params.beforeCheck?.();
+      return { outcome: 'done', turns: 3, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    expect((await fixture.run({ worker, eventLog: { record: (e) => void events.push(e) }, factory: 'f1' })).outcome).toBe('merged');
+
+    expect(events.filter((e) => e.kind === 'full_check_result')).toMatchObject([
+      { issue: 1, pass: false },
+      { issue: 1, pass: true },
+    ]);
+  });
+
+  it('records no full_check_result for a turn_limit round that never ran the check', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const events: Event[] = [];
+    let call = 0;
+    const worker = vi.fn(async (): Promise<WorkerResult> => {
+      call++;
+      return call === 1
+        ? { outcome: 'turn_limit', turns: 40, usage: { input: 0, output: 0 } }
+        : { outcome: 'done', turns: 3, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    await fixture.run({ worker, eventLog: { record: (e) => void events.push(e) }, factory: 'f1' });
+
+    expect(events.filter((e) => e.kind === 'full_check_result')).toMatchObject([{ pass: true }]);
+  });
+
   it('sends process reasons to the next worker round only, never to the judges', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
