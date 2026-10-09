@@ -108,6 +108,44 @@ describe('LocalBoard tickets', () => {
     clock = 62 * day;
     expect(board.doneTitles().sort()).toEqual(['Closed without merging', 'Merged']);
   });
+
+  it('leaves incident tickets out of the done titles', async () => {
+    const board = new LocalBoard({ dbPath: ':memory:', repoRoot: tmpdir() });
+    boards.push(board);
+    board.addTicket({ title: 'Headroom down', labels: ['genesis:merged'], state: 'closed', ticketKind: 'incident' });
+    board.addTicket({ title: 'Real work', labels: ['genesis:merged'], state: 'closed' });
+    const created = await board.createIssue({ title: 'Headroom down', incident: true });
+    board.setState(created.number, 'closed');
+    expect(board.get(created.number)?.ticketKind).toBe('incident');
+    expect(board.doneTitles()).toEqual(['Real work']);
+  });
+
+  it('collapses done titles that differ only in case or spacing', () => {
+    const board = new LocalBoard({ dbPath: ':memory:', repoRoot: tmpdir() });
+    boards.push(board);
+    board.addTicket({ title: 'Headroom  Down', labels: ['genesis:merged'], state: 'closed' });
+    board.addTicket({ title: 'headroom down ', labels: ['genesis:merged'], state: 'closed' });
+    board.addTicket({ title: 'Other', labels: ['genesis:merged'], state: 'closed' });
+    const titles = board.doneTitles();
+    expect(titles).toHaveLength(2);
+    expect(titles.filter((t) => t.trim().replace(/\s+/g, ' ').toLowerCase() === 'headroom down')).toHaveLength(1);
+  });
+
+  it('adds the ticket_kind column to a board database from before it existed', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'board-old-'));
+    dirs.push(dir);
+    const dbPath = path.join(dir, 'board.db');
+    const old = new DatabaseSync(dbPath);
+    old.exec(
+      "CREATE TABLE items (number INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('issue', 'pull')), title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'open', labels TEXT NOT NULL DEFAULT '[]', head TEXT, base TEXT, merged INTEGER NOT NULL DEFAULT 0, merged_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'genesis', shipped_flight INTEGER, loaded_flight INTEGER);" +
+        "INSERT INTO items (number, kind, title, created_at, updated_at) VALUES (1, 'issue', 'Old', 0, 0);",
+    );
+    old.close();
+    const board = new LocalBoard({ dbPath, repoRoot: tmpdir() });
+    boards.push(board);
+    expect(board.get(1)?.ticketKind).toBe('normal');
+    expect(board.addTicket({ title: 'New', ticketKind: 'incident' }).ticketKind).toBe('incident');
+  });
 });
 
 describe('LocalBoard pull requests', () => {

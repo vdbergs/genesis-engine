@@ -71,6 +71,8 @@ export interface BoardItem {
   shippedFlight: number | null;
   /** The flight carrying it right now (verifying and pushing); null on the ground. */
   loadedFlight: number | null;
+  /** 'incident' for tickets raised by an alert (e.g. Headroom down); they are not finished work. */
+  ticketKind: 'normal' | 'incident';
 }
 
 export interface BoardComment {
@@ -122,6 +124,7 @@ interface ItemRow {
   source: string;
   shipped_flight: number | null;
   loaded_flight: number | null;
+  ticket_kind: 'normal' | 'incident';
 }
 
 const SCHEMA = `
@@ -140,7 +143,8 @@ CREATE TABLE IF NOT EXISTS items (
   updated_at INTEGER NOT NULL,
   source TEXT NOT NULL DEFAULT 'genesis',
   shipped_flight INTEGER,
-  loaded_flight INTEGER
+  loaded_flight INTEGER,
+  ticket_kind TEXT NOT NULL DEFAULT 'normal'
 );
 CREATE TABLE IF NOT EXISTS comments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -211,6 +215,7 @@ function toItem(row: ItemRow): BoardItem {
     source: row.source,
     shippedFlight: row.shipped_flight,
     loadedFlight: row.loaded_flight ?? null,
+    ticketKind: row.ticket_kind === 'incident' ? 'incident' : 'normal',
   };
 }
 
@@ -251,6 +256,7 @@ export class LocalBoard implements GitHubClient {
     this.db.exec(SCHEMA);
     const columns = this.db.prepare('PRAGMA table_info(items)').all() as Array<{ name: string }>;
     if (!columns.some((c) => c.name === 'loaded_flight')) this.db.exec('ALTER TABLE items ADD COLUMN loaded_flight INTEGER');
+    if (!columns.some((c) => c.name === 'ticket_kind')) this.db.exec("ALTER TABLE items ADD COLUMN ticket_kind TEXT NOT NULL DEFAULT 'normal'");
     this.repoRoot = options.repoRoot;
     this.baseBranch = options.baseBranch ?? 'main';
     this.git = options.git ?? defaultGit;
@@ -417,7 +423,7 @@ export class LocalBoard implements GitHubClient {
   // ---- writing (board-level) ----
 
   /** Add a ticket; `number` keeps an imported GitHub number. */
-  addTicket(options: { title: string; body?: string; labels?: string[]; source?: string; number?: number; state?: 'open' | 'closed' }): BoardItem {
+  addTicket(options: { title: string; body?: string; labels?: string[]; source?: string; number?: number; state?: 'open' | 'closed'; ticketKind?: 'normal' | 'incident' }): BoardItem {
     if (options.title.trim() === '') throw new GitHubValidationError('A ticket needs a title.');
     const number = options.number ?? this.nextNumber();
     if (options.number !== undefined) {
@@ -426,8 +432,8 @@ export class LocalBoard implements GitHubClient {
     }
     const now = this.now();
     this.db
-      .prepare('INSERT INTO items (number, kind, title, body, state, labels, created_at, updated_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(number, 'issue', options.title, options.body ?? '', options.state ?? 'open', JSON.stringify(options.labels ?? []), now, now, options.source ?? 'genesis');
+      .prepare('INSERT INTO items (number, kind, title, body, state, labels, created_at, updated_at, source, ticket_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(number, 'issue', options.title, options.body ?? '', options.state ?? 'open', JSON.stringify(options.labels ?? []), now, now, options.source ?? 'genesis', options.ticketKind ?? 'normal');
     return this.require(number);
   }
 
@@ -494,13 +500,18 @@ export class LocalBoard implements GitHubClient {
 
   /**
    * Titles of tickets closed (shipped, warehouse, GitHub sync or closed) in the last `days` days, for
-   * the planner. The board keeps no close time; closing sets `updated_at`, which stands in.
+   * the planner. Incident tickets are left out and titles that differ only in case or spacing collapse to one. The board keeps no close time; closing sets `updated_at`, which stands in.
    */
   doneTitles(days = 60): string[] {
     const since = this.now() - days * 86_400_000;
-    return this.list('issue')
-      .filter((i) => ['shipped', 'warehouse', 'github-sync', 'closed'].includes(boardColumn(i)) && (i.mergedAt ?? i.updatedAt) >= since)
-      .map((i) => i.title);
+    const titles = new Map<string, string>();
+    for (const i of this.list('issue')) {
+      if (i.ticketKind === 'incident') continue;
+      if (!['shipped', 'warehouse', 'github-sync', 'closed'].includes(boardColumn(i)) || (i.mergedAt ?? i.updatedAt) < since) continue;
+      const key = i.title.trim().replace(/\s+/g, ' ').toLowerCase();
+      if (!titles.has(key)) titles.set(key, i.title);
+    }
+    return [...titles.values()];
   }
 
   startFlight(): Flight {
@@ -559,7 +570,7 @@ export class LocalBoard implements GitHubClient {
   }
 
   async createIssue(options: CreateIssueOptions): Promise<GitHubIssue> {
-    const item = this.addTicket({ title: options.title, body: options.body, labels: options.labels, source: 'ceo' });
+    const item = this.addTicket({ title: options.title, body: options.body, labels: options.labels, source: 'ceo', ticketKind: options.incident ? 'incident' : 'normal' });
     return { number: item.number, title: item.title, body: item.body, labels: item.labels, state: item.state };
   }
 

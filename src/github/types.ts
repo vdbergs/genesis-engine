@@ -59,6 +59,8 @@ export interface CreateIssueOptions {
   title: string;
   body?: string;
   labels?: string[];
+  /** The ticket comes from an alert, not planned work; the board keeps it out of the done list. */
+  incident?: boolean;
 }
 
 /** Options for merging a pull request. */

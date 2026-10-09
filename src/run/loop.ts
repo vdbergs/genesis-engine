@@ -484,6 +484,7 @@ export class RunLoop {
           title: HEADROOM_DOWN_TITLE,
           body: 'The Headroom proxy failed 3 health checks in a row. Check the Headroom service; the factory resumes when it is healthy.',
           labels: [NEEDS_YOU_LABEL],
+          incident: true,
         });
         this.state.headroomDownIssueNumber = created.number;
       } catch (error) {
