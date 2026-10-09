@@ -344,6 +344,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
           kind: 'ci_red',
           factory: factoryId,
           pr: record.item.pr.number,
+          issue: record.item.pr.issue,
           cause: record.item.pr.ciCause ?? 'other',
           timestamp: record.at,
         });

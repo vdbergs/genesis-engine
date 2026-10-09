@@ -29,7 +29,8 @@ describe('collectFactoryStats', () => {
       ciRedByCause: { drift: 1, other: 1 },
       needsYou: 1,
       layaFallbacks: 1,
-      driftReverts: 1,
+      driftReverts: 0,
+      tickets: { ciRed: ['PR #9', 'PR #10'], drift: ['PR #9'], needsYou: ['#3'], driftReverts: [] },
     });
   });
 
@@ -39,6 +40,49 @@ describe('collectFactoryStats', () => {
       { kind: 'escalation', factory: f, issue: 2, fromRung: 0, toRung: 1, reason: 'x', timestamp: now - 6 * DAY },
     ];
     expect(collectFactoryStats(log(old), now).rescues).toBe(1);
+  });
+});
+
+describe('per-ticket counting', () => {
+  it('counts one drift event as drift and red CI only', () => {
+    const s = collectFactoryStats(log([{ kind: 'ci_red', factory: f, pr: 9, issue: 5, cause: 'drift', timestamp: now - DAY }]), now);
+    expect(s.ciRedByCause).toEqual({ drift: 1 });
+    expect(s.tickets.drift).toEqual(['#5']);
+    expect(s.needsYou).toBe(0);
+    expect(s.driftReverts).toBe(0);
+  });
+
+  it('counts the same red CI event once per ticket and round, again after a new round', () => {
+    const red = (t: number): Event => ({ kind: 'ci_red', factory: f, pr: 9, issue: 5, cause: 'other', timestamp: now - t });
+    const round = (n: number, t: number): Event => ({ kind: 'run_progress', factory: f, issue: 5, stage: 'worker_round', round: n, timestamp: now - t });
+    expect(collectFactoryStats(log([round(1, 5000), red(4000), red(3000)]), now).ciRedByCause).toEqual({ other: 1 });
+    expect(collectFactoryStats(log([round(1, 5000), red(4000), round(2, 3000), red(2000)]), now).ciRedByCause).toEqual({ other: 2 });
+  });
+
+  it('counts a PR-keyed red CI once per PR', () => {
+    const red: Event = { kind: 'ci_red', factory: f, pr: 9, cause: 'other', timestamp: now - DAY };
+    expect(collectFactoryStats(log([red, { ...red, timestamp: now - 1000 }]), now).ciRedByCause).toEqual({ other: 1 });
+  });
+
+  it('adds nothing to red CI for a needs-you event', () => {
+    const s = collectFactoryStats(log([{ kind: 'run_progress', factory: f, issue: 7, stage: 'needs_you', timestamp: now - DAY }]), now);
+    expect(s.ciRedByCause).toEqual({});
+    expect(s.needsYou).toBe(1);
+  });
+
+  it('lists the ticket numbers behind each counter', () => {
+    const events: Event[] = [
+      { kind: 'ci_red', factory: f, pr: 20, issue: 12, cause: 'drift', timestamp: now - DAY },
+      { kind: 'ci_red', factory: f, pr: 21, issue: 15, cause: 'other', timestamp: now - DAY },
+      { kind: 'ci_red', factory: f, pr: 22, cause: 'other', timestamp: now - DAY },
+      { kind: 'run_progress', factory: f, issue: 8, stage: 'needs_you', timestamp: now - DAY },
+    ];
+    const s = collectFactoryStats(log(events), now);
+    expect(s.tickets).toEqual({ ciRed: ['#12', '#15', 'PR #22'], drift: ['#12'], needsYou: ['#8'], driftReverts: [] });
+    const text = factoryHealthLines(log(events), now).join('\n');
+    expect(text).toContain('#12, #15, PR #22');
+    expect(text).toContain('Needs-you: 1 — #8');
+    expect(text).toContain('Drift: 1 — #12');
   });
 });
 
