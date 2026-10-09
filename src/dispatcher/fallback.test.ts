@@ -243,3 +243,44 @@ describe('Laya fallback', () => {
     expect(fallbackCause('Ollama unreachable at http://x (fetch failed)')).toBe('unreachable');
   });
 });
+
+describe('Laya fallback reasons', () => {
+  it('records unreachable on the fallback event and the live row when the connection is refused', async () => {
+    const config = liveConfig();
+    const dbPath = seededDb();
+    stubFetch({ ollamaUp: false });
+    const events = new FakeEventLog();
+    const fallback = createLayaFallbackFor(config, { eventLog: events, factory: 'f1' });
+
+    await createTriage(config, { shadowDbPath: dbPath, fallback })(issue);
+
+    const started = events.getEvents().find((e) => e.kind === 'laya_fallback');
+    expect(started).toMatchObject({ phase: 'started', fallbackReason: 'unreachable' });
+    expect(readLive(dbPath)[0]).toMatchObject({ fallback: true, fallbackReason: 'unreachable' });
+  });
+
+  it('records invalid_output, still returns the cloud decision, and keeps the reason while the failure is cached', async () => {
+    const config = liveConfig();
+    const dbPath = seededDb();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        const target = String(url);
+        if (target.endsWith('/api/tags')) return json({ models: [] });
+        if (target.endsWith('/api/chat')) return json({ message: { content: 'not json at all' } });
+        return json({ content: [{ type: 'text', text: '{"score": 0.1, "risky": false}' }] });
+      }),
+    );
+    const events = new FakeEventLog();
+    const fallback = createLayaFallbackFor(config, { eventLog: events, factory: 'f1' });
+    const triage = createTriage(config, { shadowDbPath: dbPath, fallback });
+
+    const first = await triage(issue);
+    const second = await triage(issue);
+
+    expect(first).toMatchObject({ decidedBy: 'cloud', size: 'small' });
+    expect(second).toMatchObject({ decidedBy: 'cloud' });
+    expect(readLive(dbPath).map((row) => row.fallbackReason)).toEqual(['invalid_output', 'invalid_output']);
+    expect(events.getEvents().find((e) => e.kind === 'laya_fallback')).toMatchObject({ fallbackReason: 'invalid_output' });
+  });
+});

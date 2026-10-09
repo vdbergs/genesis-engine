@@ -47,6 +47,30 @@ describe('checkPassFail, live', () => {
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ fallback: true, mode: 'live' }));
   });
 
+  it('records invalid_output and falls back to the cloud verdict when Laya answers the wrong kind', async () => {
+    const log = vi.fn<(r: LayaDecisionRecord) => void>();
+    const live: LiveDecisions = {
+      cloud: async () => 'fail',
+      spotCheck: { sample: async () => ({ sampled: false, drifted: false }) },
+      guard: new LiveModeGuard(),
+    };
+    const wrong: LayaDecider = { decide: async () => ({ kind: 'score', score: 0.5, probability: 0.5 }) };
+    const result = await checkPassFail(input, { decider: wrong, settings, log, live });
+    expect(result).toMatchObject({ verdict: 'fail', decidedBy: 'claude', fallback: true });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ fallback: true, fallbackReason: 'invalid_output' }));
+  });
+
+  it('records spot_check_drift when a spot check drops pass/fail back to shadow', async () => {
+    const log = vi.fn<(r: LayaDecisionRecord) => void>();
+    const live: LiveDecisions = {
+      cloud: async () => 'fail',
+      spotCheck: { sample: async () => ({ sampled: true, drifted: true }) },
+      guard: new LiveModeGuard(),
+    };
+    await checkPassFail(input, { decider: passing, settings, log, live });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ fallback: false, fallbackReason: 'spot_check_drift' }));
+  });
+
   it('puts pass/fail back in shadow on drift and leaves routing live', async () => {
     const configPath = join(mkdtempSync(join(tmpdir(), 'passfail-drift-')), 'genesis.config.yaml');
     writeFileSync(configPath, readFileSync(join(process.cwd(), 'genesis.config.yaml'), 'utf8'));

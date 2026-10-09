@@ -65,6 +65,7 @@ describe('triageIssue', () => {
     expect(result.laya).toEqual({
       status: 'unavailable',
       reason: 'Laya is unreachable at http://127.0.0.1:8790/v1/systemone',
+      fallbackReason: 'other',
     });
   });
 

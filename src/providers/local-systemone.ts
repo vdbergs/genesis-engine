@@ -46,8 +46,22 @@ function instructions(question: LayaQuestion): string {
   return 'Answer with only JSON and no other text: {"probability": <number from 0 (certainly no) to 1 (certainly yes) that the answer is yes>}';
 }
 
+/** Laya answered, but the answer is unparseable, schema-invalid or not what was asked. */
+export class LayaInvalidOutputError extends ProviderError {
+  constructor(message: string) {
+    super('ProviderError', message);
+  }
+}
+
+/** Ollama could not be reached. */
+export class LayaUnreachableError extends ProviderError {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super('ProviderError', message, options);
+  }
+}
+
 function malformed(detail: string): ProviderError {
-  return new ProviderError('ProviderError', `Laya returned a malformed answer: ${detail}`);
+  return new LayaInvalidOutputError(`Laya returned a malformed answer: ${detail}`);
 }
 
 function isProbability(value: unknown): value is number {
@@ -105,7 +119,10 @@ export class LocalSystemOneProvider implements ModelProvider, LayaDecider {
       });
     } catch (error) {
       const reason = error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : 'unreachable';
-      throw new ProviderError('ProviderError', `Laya is ${reason} at ${this.endpoint}`, { cause: error });
+      const message = `Laya is ${reason} at ${this.endpoint}`;
+      throw reason === 'unreachable'
+        ? new LayaUnreachableError(message, { cause: error })
+        : new ProviderError('ProviderError', message, { cause: error });
     }
 
     if (!response.ok) {

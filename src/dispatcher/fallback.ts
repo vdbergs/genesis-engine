@@ -6,9 +6,15 @@
  */
 
 import type { GenesisConfig, LayaConfig } from '../config/types.js';
-import type { Event } from '../events/types.js';
+import type { Event, FallbackReason } from '../events/types.js';
 import { createLocalModelClient } from '../providers/client-factory.js';
-import type { LayaAnswer, LayaDecider, LayaQuestion } from '../providers/local-systemone.js';
+import {
+  LayaInvalidOutputError,
+  LayaUnreachableError,
+  type LayaAnswer,
+  type LayaDecider,
+  type LayaQuestion,
+} from '../providers/local-systemone.js';
 import { ProviderError } from '../providers/types.js';
 
 export const PROBE_TTL_MS = 30_000;
@@ -38,17 +44,30 @@ export function fallbackCause(reason: string): 'timeout' | 'unreachable' {
   return reason.startsWith(TIMEOUT_PREFIX) ? 'timeout' : 'unreachable';
 }
 
+export type { FallbackReason };
+
+export const FALLBACK_REASONS: readonly FallbackReason[] = ['unreachable', 'invalid_output', 'spot_check_drift', 'other'];
+
+/** Why a failed Laya call was replaced, by the type of its error; timeouts and anything unknown are `other`. */
+export function classifyFallback(error: unknown): FallbackReason {
+  if (error instanceof LayaInvalidOutputError) return 'invalid_output';
+  if (error instanceof LayaUnreachableError) return 'unreachable';
+  return 'other';
+}
+
 export type DecisionSource = 'laya' | 'cloud-fallback';
 
 export interface ProbeResult {
   ok: boolean;
   reason: string;
+  /** Why the probe failed; a probe that could not reach Ollama leaves it out. */
+  fallbackReason?: FallbackReason;
 }
 
 export interface OllamaProbe {
   check(): Promise<ProbeResult>;
   /** Cache a failure (a Laya call failed although the endpoint answered) until the TTL passes. */
-  markFailed(reason: string): void;
+  markFailed(reason: string, fallbackReason?: FallbackReason): void;
 }
 
 export interface OllamaProbeOptions {
@@ -91,8 +110,8 @@ export function createOllamaProbe(options: OllamaProbeOptions): OllamaProbe {
       });
       return inFlight;
     },
-    markFailed(reason) {
-      cached = { result: { ok: false, reason }, at: now() };
+    markFailed(reason, fallbackReason) {
+      cached = { result: { ok: false, reason, ...(fallbackReason && { fallbackReason }) }, at: now() };
     },
   };
 }
@@ -133,13 +152,13 @@ export function createLayaFallback(options: LayaFallbackOptions): LayaFallbackGu
   const enabled = options.settings.fallback?.enabled !== false;
   let inFallback = false;
 
-  const emit = (phase: 'started' | 'recovered', reason?: string, cause?: 'timeout' | 'unreachable'): void => {
-    eventLog?.record({ kind: 'laya_fallback', factory, phase, reason, cause, timestamp: Date.now() });
+  const emit = (phase: 'started' | 'recovered', reason?: string, cause?: 'timeout' | 'unreachable', fallbackReason?: FallbackReason): void => {
+    eventLog?.record({ kind: 'laya_fallback', factory, phase, reason, cause, fallbackReason, timestamp: Date.now() });
   };
-  const failed = (reason: string, cause: 'timeout' | 'unreachable'): void => {
+  const failed = (reason: string, cause: 'timeout' | 'unreachable', fallbackReason: FallbackReason): void => {
     if (!enabled || inFallback) return;
     inFallback = true;
-    emit('started', reason, cause);
+    emit('started', reason, cause, fallbackReason);
   };
   const succeeded = (): void => {
     if (!inFallback) return;
@@ -154,11 +173,15 @@ export function createLayaFallback(options: LayaFallbackOptions): LayaFallbackGu
         async decide(question: LayaQuestion): Promise<LayaAnswer> {
           const health = await probe.check();
           if (!health.ok) {
-            failed(health.reason, 'unreachable');
-            throw new ProviderError(
-              'ProviderError',
-              enabled ? health.reason : `${health.reason} and local.laya.fallback.enabled is false`,
-            );
+            const message = enabled ? health.reason : `${health.reason} and local.laya.fallback.enabled is false`;
+            const fallbackReason = health.fallbackReason ?? 'unreachable';
+            failed(health.reason, 'unreachable', fallbackReason);
+            // A cached failure keeps the reason it was cached with, so one invalid answer is not counted as unreachable.
+            throw fallbackReason === 'invalid_output'
+              ? new LayaInvalidOutputError(message)
+              : fallbackReason === 'unreachable'
+                ? new LayaUnreachableError(message)
+                : new ProviderError('ProviderError', message);
           }
           try {
             const answer = await decideWithin(inner, question, decisionTimeoutMs(options.settings, question.decision));
@@ -167,10 +190,11 @@ export function createLayaFallback(options: LayaFallbackOptions): LayaFallbackGu
           } catch (error) {
             if (error instanceof LayaTimeoutError) {
               // Ollama is up, only slow: do not short-circuit the next decision.
-              failed(error.message, 'timeout');
+              failed(error.message, 'timeout', 'other');
             } else if (error instanceof ProviderError) {
-              probe.markFailed(error.message);
-              failed(error.message, 'unreachable');
+              const fallbackReason = classifyFallback(error);
+              probe.markFailed(error.message, fallbackReason);
+              failed(error.message, 'unreachable', fallbackReason);
             }
             throw error;
           }

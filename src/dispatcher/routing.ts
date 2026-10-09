@@ -5,8 +5,9 @@
 
 import type { LayaConfig, RoleName, TierName } from '../config/types.js';
 import type { GitHubIssue } from '../github/types.js';
-import { modelFor, type LayaDecider } from '../providers/local-systemone.js';
+import { LayaInvalidOutputError, modelFor, type LayaDecider } from '../providers/local-systemone.js';
 import { ProviderError } from '../providers/types.js';
+import { classifyFallback, type FallbackReason } from './fallback.js';
 import type { LayaDecisionLog } from './laya-log.js';
 import type { LiveDecisions } from './spot-check.js';
 
@@ -45,18 +46,19 @@ export async function routeIssue(issue: GitHubIssue, options: RouteOptions): Pro
   let result: RouteResult;
   let detail: string;
   let spotChecked = false;
+  let fallbackReason: FallbackReason | undefined;
   try {
     const [role, level] = await Promise.all([
       decider.decide({ kind: 'choice', decision: 'routing', question: `Which role should handle this ticket? ${text}`, options: roles }),
       decider.decide({ kind: 'choice', decision: 'routing', question: `Which model tier should handle this ticket? ${text}`, options: TIERS }),
     ]);
     if (role.kind !== 'choice' || level.kind !== 'choice') {
-      throw new ProviderError('ProviderError', 'Laya answered the wrong question kind');
+      throw new LayaInvalidOutputError('Laya answered the wrong question kind');
     }
     const chosenRole = roles.find((name) => name === role.choice);
     const chosenTier = TIERS.find((name) => name === level.choice);
     if (!chosenRole || !chosenTier) {
-      throw new ProviderError('ProviderError', 'Laya chose a role or tier outside the options');
+      throw new LayaInvalidOutputError('Laya chose a role or tier outside the options');
     }
     detail = `role ${chosenRole} (${role.probability.toFixed(2)}), tier ${chosenTier} (${level.probability.toFixed(2)})`;
     if (live || settings.authoritative) {
@@ -69,6 +71,7 @@ export async function routeIssue(issue: GitHubIssue, options: RouteOptions): Pro
         spotChecked = checked.sampled;
         if (checked.drifted) {
           live.guard.flipToShadow('routing');
+          fallbackReason = 'spot_check_drift';
           detail = `${detail}; spot-check drifted, routing is back in shadow`;
         }
       }
@@ -80,6 +83,7 @@ export async function routeIssue(issue: GitHubIssue, options: RouteOptions): Pro
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error;
     result = { tier, decidedBy: 'claude', fallback: true };
+    fallbackReason = classifyFallback(error);
     detail = `unavailable (${error.message}), keeping tier ${tier}`;
     if (live) {
       try {
@@ -98,6 +102,7 @@ export async function routeIssue(issue: GitHubIssue, options: RouteOptions): Pro
     detail,
     model: modelFor(settings, 'routing'),
     ...(live && { spotChecked, mode: 'live' as const }),
+    ...(fallbackReason && { fallbackReason }),
   });
   return result;
 }

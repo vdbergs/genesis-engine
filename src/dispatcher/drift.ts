@@ -34,6 +34,8 @@ export interface LayaDriftWatchOptions {
   /** Switches triage back to shadow; a thrown error counts as a failed revert. */
   revert: () => { ok: true } | { ok: false; message: string } | Promise<{ ok: true } | { ok: false; message: string }>;
   notify: (summary: string) => Promise<void> | void;
+  /** Called once when the watch trips, so the drop back to shadow is recorded as `spot_check_drift`. */
+  onDrift?: () => void;
   /** Live samples saved by earlier runs, so the window carries over between processes. */
   seed?: DriftEntry[];
   /** Cloud calls running at once; a decision sampled while this many are running is skipped. */
@@ -103,6 +105,11 @@ export class LayaDriftWatch {
     if (rate === null || rate >= this.options.minAgreement) return;
     // Set before any await, so concurrent samples cannot revert or notify twice.
     this.trippedFlag = true;
+    try {
+      this.options.onDrift?.();
+    } catch (error) {
+      console.warn(`Laya drift: could not record the drift (${error instanceof Error ? error.message : String(error)})`);
+    }
     const measured = `agreement ${percent(rate)} over the last ${this.options.window} live samples is below the ${percent(this.options.minAgreement)} threshold`;
     let failure: string | undefined;
     try {

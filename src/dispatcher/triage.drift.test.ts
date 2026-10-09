@@ -14,6 +14,7 @@ import { buildLayaReport, runLayaReport } from '../commands/laya.js';
 import { loadConfig } from '../config/load.js';
 import { testConfig } from '../config/test-config.js';
 import type { GenesisConfig } from '../config/types.js';
+import { FakeEventLog } from '../events/fake.js';
 import type { GitHubIssue } from '../github/types.js';
 import { ShadowStore, type CloudAnswer, type CloudDecider, type ShadowRow } from './shadow.js';
 import { createTriage, type Triage } from './triage.js';
@@ -352,5 +353,22 @@ describe('agreement report', () => {
     const lines: string[] = [];
     runLayaReport(dbPath, {}, (line) => lines.push(line));
     expect(lines).toContain('Triage agreement: 92.9% (13 of 14 samples)');
+  });
+});
+
+describe('drift reason', () => {
+  it('records spot_check_drift in the event log when the watch trips', async () => {
+    stubLaya();
+    const { dbPath, configPath, config } = setup({ rate: 1, window: 4, minAgreement: 0.75 });
+    const cloud = fakeCloud([DISAGREE, DISAGREE, DISAGREE, DISAGREE]);
+    const events = new FakeEventLog();
+    const triage = createTriage(config, { shadowDbPath: dbPath, configPath, cloud, notify: vi.fn(), eventLog: events, factory: 'f1' });
+
+    await runTriages(triage, 1, 4);
+
+    expect(triage.drift!.tripped).toBe(true);
+    const drift = events.getEvents().filter((e) => e.kind === 'laya_decision');
+    expect(drift).toHaveLength(1);
+    expect(drift[0]).toMatchObject({ role: 'triage', fallback: false, fallbackReason: 'spot_check_drift' });
   });
 });

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { testConfig } from '../config/test-config.js';
 import type { GenesisConfig } from '../config/index.js';
+import type { FallbackReason } from '../dispatcher/fallback.js';
 import { ShadowStore, type ShadowKind, type ShadowRow } from '../dispatcher/shadow.js';
 import { printChecks, type CheckReport } from './index.js';
 import { buildLayaLine, checkLaya, readLayaLogs } from './laya.js';
@@ -43,9 +44,11 @@ function seedRows(store: ShadowStore, kind: ShadowKind, agreed: number, disagree
   for (let i = 0; i < disagreed; i++) store.save(shadowRow(kind, false, 2 + i * 0.1));
 }
 
-function event(role: string, fallback: boolean, detail: string, hours: number): string {
-  return JSON.stringify({ kind: 'laya_decision', factory: 'f', issue: 1, role, fallback, detail, timestamp: NOW - hours * 3600_000 });
+function event(role: string, fallback: boolean, detail: string, hours: number, fallbackReason?: FallbackReason): string {
+  return JSON.stringify({ kind: 'laya_decision', factory: 'f', issue: 1, role, fallback, detail, fallbackReason, timestamp: NOW - hours * 3600_000 });
 }
+
+const NO_REASONS: Record<FallbackReason, number> = { unreachable: 0, invalid_output: 0, spot_check_drift: 0, other: 0 };
 
 /** Fixture: triage 3/4 agreed, routing 9/10, pass/fail 1/1; fallbacks 2 triage, 3 routing, 1 pass/fail. */
 function fixture(): { dbPath: string; eventsDir: string } {
@@ -84,10 +87,50 @@ describe('Laya line', () => {
     const config = configWith({ triage_mode: 'live', routing_mode: 'live', passfail_mode: 'shadow' });
     const status = buildLayaLine(config, readLayaLogs(dbPath, eventsDir, NOW), NOW);
     expect(status).toEqual({
-      triage: { mode: 'live', agreement: 0.75, samples: 4, fallbacks: 2, timeouts: 0, unreachable: 2 },
-      routing: { mode: 'live', agreement: 0.9, samples: 10, fallbacks: 3, timeouts: 0, unreachable: 3 },
-      pass_fail: { mode: 'shadow', agreement: 1, samples: 1, fallbacks: 1, timeouts: 0, unreachable: 1 },
+      triage: { mode: 'live', agreement: 0.75, samples: 4, fallbacks: 2, timeouts: 0, unreachable: 2, reasons: { ...NO_REASONS, unreachable: 2, other: 1 } },
+      routing: { mode: 'live', agreement: 0.9, samples: 10, fallbacks: 3, timeouts: 0, unreachable: 3, reasons: { ...NO_REASONS, unreachable: 3, other: 1 } },
+      pass_fail: { mode: 'shadow', agreement: 1, samples: 1, fallbacks: 1, timeouts: 0, unreachable: 1, reasons: { ...NO_REASONS, unreachable: 1 } },
     });
+  });
+
+  it('counts stored reasons per decision type, spot-check drift included, and shows them even without samples', () => {
+    const dir = tempDir();
+    const dbPath = join(dir, 'laya-shadow.db');
+    const store = new ShadowStore(dbPath);
+    const live = (fallbackReason: FallbackReason) =>
+      store.saveLive({ ticketId: 1, decidedBy: 'cloud', fallback: true, reason: 'x', fallbackReason, size: 'small', risky: false, createdAt: hoursAgo(2) });
+    live('invalid_output');
+    live('invalid_output');
+    live('unreachable');
+    store.close();
+    const lines = [
+      event('routing', true, 'a', 1, 'unreachable'),
+      event('routing', false, 'drifted', 1, 'spot_check_drift'),
+      event('pass_fail', true, 'b', 1, 'other'),
+      event('pass_fail', true, 'c', 1, 'invalid_output'),
+      event('triage', false, 'drifted', 1, 'spot_check_drift'),
+    ];
+    writeFileSync(join(dir, 'events.2026-10-08.jsonl'), lines.join('\n') + '\n');
+
+    const status = buildLayaLine(configWith({}), readLayaLogs(dbPath, dir, NOW), NOW);
+    expect(status.triage.reasons).toEqual({ unreachable: 1, invalid_output: 2, spot_check_drift: 1, other: 0 });
+    expect(status.routing.reasons).toEqual({ unreachable: 1, invalid_output: 0, spot_check_drift: 1, other: 0 });
+    expect(status.pass_fail.reasons).toEqual({ unreachable: 0, invalid_output: 1, spot_check_drift: 0, other: 1 });
+    const message = checkLaya(configWith({}), { dbPath, eventsDir: dir }, NOW).message;
+    expect(message).toContain('triage shadow, no data; fallbacks: 1 unreachable, 2 invalid_output, 1 spot_check_drift, 0 other');
+    expect(message).toContain('routing shadow, no data; fallbacks: 1 unreachable, 0 invalid_output, 1 spot_check_drift, 0 other');
+    expect(message).toContain('pass/fail shadow, no data; fallbacks: 0 unreachable, 1 invalid_output, 0 spot_check_drift, 1 other');
+  });
+
+  it('shows the breakdown inside the line when there are samples', () => {
+    const dir = tempDir();
+    const dbPath = join(dir, 'laya-shadow.db');
+    const store = new ShadowStore(dbPath);
+    seedRows(store, 'routing', 1, 0);
+    store.close();
+    writeFileSync(join(dir, 'events.2026-10-08.jsonl'), event('routing', true, 'a', 1, 'invalid_output') + '\n');
+    const message = checkLaya(configWith({}), { dbPath, eventsDir: dir }, NOW).message;
+    expect(message).toContain('routing shadow 100% (1 samples, 0 unreachable, 0 timeouts; fallbacks: 0 unreachable, 1 invalid_output, 0 spot_check_drift, 0 other)');
   });
 
   it('counts timeouts separately from unreachable fallbacks', () => {
@@ -107,7 +150,7 @@ describe('Laya line', () => {
     expect(status.triage).toMatchObject({ fallbacks: 3, timeouts: 2, unreachable: 1 });
     expect(status.routing).toMatchObject({ fallbacks: 2, timeouts: 1, unreachable: 1 });
     const line = checkLaya(configWith({}), { dbPath, eventsDir: dir }, NOW).message;
-    expect(line).toContain('triage shadow 100% (1 samples, 1 unreachable, 2 timeouts)');
+    expect(line).toContain('triage shadow 100% (1 samples, 1 unreachable, 2 timeouts; fallbacks: 1 unreachable, 0 invalid_output, 0 spot_check_drift, 2 other)');
   });
 
   it('defaults routing and pass/fail to shadow when their modes are not set', () => {
@@ -123,7 +166,9 @@ describe('Laya line', () => {
     expect(result.ok).toBe(false);
     expect(result.warn).toBe(true);
     expect(result.message).toBe(
-      '⚠ triage live 75% (4 samples, 2 unreachable, 0 timeouts) | routing shadow 90% (10 samples, 3 unreachable, 0 timeouts) | pass/fail shadow 100% (1 samples, 1 unreachable, 0 timeouts)',
+      '⚠ triage live 75% (4 samples, 2 unreachable, 0 timeouts; fallbacks: 2 unreachable, 0 invalid_output, 0 spot_check_drift, 1 other) | ' +
+        'routing shadow 90% (10 samples, 3 unreachable, 0 timeouts; fallbacks: 3 unreachable, 0 invalid_output, 0 spot_check_drift, 1 other) | ' +
+        'pass/fail shadow 100% (1 samples, 1 unreachable, 0 timeouts; fallbacks: 1 unreachable, 0 invalid_output, 0 spot_check_drift, 0 other)',
     );
   });
 

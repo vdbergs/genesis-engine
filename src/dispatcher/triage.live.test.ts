@@ -135,7 +135,7 @@ describe('live triage', () => {
     expect(result.decidedBy).toBe('cloud');
     expect(cloudUrls).toHaveLength(1);
     const live = readLive(dbPath);
-    expect(live[0]).toMatchObject({ decidedBy: 'cloud', fallback: true });
+    expect(live[0]).toMatchObject({ decidedBy: 'cloud', fallback: true, fallbackReason: 'invalid_output' });
     expect(live[0]!.reason).toMatch(/malformed/);
   });
 

@@ -251,18 +251,23 @@ export interface RoundFailedEvent {
   timestamp: number;
 }
 
+/** Why Laya was replaced by the cloud model, or dropped back to shadow after a spot check. */
+export type FallbackReason = 'unreachable' | 'invalid_output' | 'spot_check_drift' | 'other';
+
 /** A Laya routing or pass/fail decision; `fallback` is true when Claude's path decided instead. */
 export interface LayaDecisionEvent {
   kind: 'laya_decision';
   factory: string;
   issue: number;
-  role: 'routing' | 'pass_fail';
+  role: 'routing' | 'pass_fail' | 'triage';
   fallback: boolean;
   detail: string;
   /** Set on live decisions. */
   model?: string;
   spotChecked?: boolean;
   mode?: 'shadow' | 'live';
+  /** Set on fallbacks, and on a drop back to shadow after a spot check. */
+  fallbackReason?: FallbackReason;
   timestamp: number;
 }
 
@@ -274,6 +279,7 @@ export interface LayaFallbackEvent {
   reason?: string;
   /** Why Laya was replaced: it ran past its time limit, or Ollama could not be reached. */
   cause?: 'timeout' | 'unreachable';
+  fallbackReason?: FallbackReason;
   timestamp: number;
 }
 

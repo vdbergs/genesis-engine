@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { LayaAnswer, LayaDecider, LayaQuestion } from '../providers/local-systemone.js';
+import { LayaUnreachableError, type LayaAnswer, type LayaDecider, type LayaQuestion } from '../providers/local-systemone.js';
 import { ProviderError } from '../providers/types.js';
 import type { GitHubIssue } from '../github/types.js';
 import type { LayaConfig } from '../config/types.js';
@@ -182,6 +182,38 @@ describe('routeIssue, live', () => {
     });
     expect(result).toEqual({ role: 'worker', tier: 'bronze', decidedBy: 'claude', fallback: true });
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ role: 'routing', fallback: true, mode: 'live' }));
+  });
+
+  it('records invalid_output and still returns the cloud decision when Laya answers outside the options', async () => {
+    const log = vi.fn<(r: LayaDecisionRecord) => void>();
+    const cloud = vi.fn(async (_question: string, options: string[]) => (options.includes('gold') ? 'bronze' : 'worker'));
+    const result = await routeIssue(issue, {
+      decider: decider((q) => ({ kind: 'choice', choice: q.kind === 'choice' && q.options.includes('gold') ? 'platinum' : 'worker', probability: 0.9 })),
+      settings,
+      tier: 'silver',
+      roles: [...roles],
+      log,
+      live: live(cloud),
+    });
+    expect(result).toEqual({ role: 'worker', tier: 'bronze', decidedBy: 'claude', fallback: true });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ fallback: true, fallbackReason: 'invalid_output' }));
+  });
+
+  it('records unreachable and other for the matching failures', async () => {
+    const log = vi.fn<(r: LayaDecisionRecord) => void>();
+    const cloud = vi.fn(async () => 'worker');
+    const run = (error: Error) =>
+      routeIssue(issue, { decider: decider(() => error), settings, tier: 'silver', roles: [...roles], log, live: live(cloud) });
+    await run(new LayaUnreachableError('Laya is unreachable at x'));
+    await run(new ProviderError('ProviderError', 'Laya returned 500'));
+    expect(log.mock.calls.map(([record]) => record.fallbackReason)).toEqual(['unreachable', 'other']);
+  });
+
+  it('records spot_check_drift when a spot check drops routing back to shadow', async () => {
+    const log = vi.fn<(r: LayaDecisionRecord) => void>();
+    const drifted = { sample: async () => ({ sampled: true, drifted: true }) };
+    await routeIssue(issue, { decider: decider(pick), settings, tier: 'silver', roles: [...roles], log, live: live(async () => 'worker', drifted) });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ fallback: false, fallbackReason: 'spot_check_drift' }));
   });
 
   it('records a sampled decision as spot-checked', async () => {

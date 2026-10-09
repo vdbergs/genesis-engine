@@ -5,13 +5,14 @@
  */
 
 import type { GenesisConfig, LayaConfig, LayaThresholds } from '../config/types.js';
+import type { Event } from '../events/types.js';
 import type { GitHubIssue } from '../github/types.js';
-import { LocalSystemOneProvider, modelFor, type LayaDecider } from '../providers/local-systemone.js';
+import { LayaInvalidOutputError, LocalSystemOneProvider, modelFor, type LayaDecider } from '../providers/local-systemone.js';
 import { createModelClient } from '../providers/client-factory.js';
 import { ProviderError } from '../providers/types.js';
 import { buildLayaReport, saveLayaMode } from '../commands/laya.js';
 import { LayaDriftWatch } from './drift.js';
-import { createLayaFallbackFor, type LayaFallbackGuard } from './fallback.js';
+import { classifyFallback, createLayaFallbackFor, type FallbackReason, type LayaFallbackGuard } from './fallback.js';
 import { checkLiveGate, DEFAULT_LIVE_MIN_AGREEMENT, DEFAULT_LIVE_MIN_SAMPLES, gateRows } from './live-gate.js';
 import { RuleClassifier, type IssueClassification, type IssueClassifier } from './classify.js';
 import {
@@ -31,7 +32,7 @@ export type LayaReading =
       difficulty: { score: number; probability: number };
       risk: { probability: number };
     }
-  | { status: 'unavailable'; reason: string }
+  | { status: 'unavailable'; reason: string; fallbackReason?: FallbackReason }
   | { status: 'not_configured' };
 
 export interface TriageResult {
@@ -93,7 +94,7 @@ export async function triageIssue(issue: GitHubIssue, options: TriageOptions): P
       }),
     ]);
     if (difficulty.kind !== 'score' || risk.kind !== 'noul') {
-      throw new ProviderError('ProviderError', 'Laya answered the wrong question kind');
+      throw new LayaInvalidOutputError('Laya answered the wrong question kind');
     }
     laya = {
       status: 'answered',
@@ -102,7 +103,7 @@ export async function triageIssue(issue: GitHubIssue, options: TriageOptions): P
     };
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error;
-    laya = { status: 'unavailable', reason: error.message };
+    laya = { status: 'unavailable', reason: error.message, fallbackReason: classifyFallback(error) };
   }
   const layaLatencyMs = performance.now() - layaStart;
 
@@ -139,9 +140,11 @@ async function liveOutcome(
   settings: LayaConfig,
   live: NonNullable<TriageOptions['live']>,
 ): Promise<TriageResult> {
+  const fallbackReason: FallbackReason = laya.status === 'unavailable' ? (laya.fallbackReason ?? 'other') : 'other';
   const record = (result: TriageResult, reason: string | null): TriageResult => {
     try {
       live.log.saveLive({
+        ...(reason !== null && { fallbackReason }),
         ticketId: issue.number,
         model: modelFor(settings, 'triage'),
         decidedBy: result.decidedBy,
@@ -259,6 +262,9 @@ export interface CreateTriageOptions {
   notify?: (summary: string) => Promise<void> | void;
   /** Test override for the cloud model used for fallback, shadow rows and drift samples. */
   cloud?: CloudDecider;
+  /** Where the drift watch records `spot_check_drift` for `genesis check`. */
+  eventLog?: { record(event: Event): void };
+  factory?: string;
 }
 
 /** Triage plus, in live mode with a config path, the drift watch that can switch it back to shadow. */
@@ -295,6 +301,18 @@ export function createTriage(config: GenesisConfig, options: CreateTriageOptions
     // The same write `genesis laya mode shadow` makes; the gate only guards going live, so going back needs no check.
     revert: () => saveLayaMode(configPath, 'shadow'),
     notify: (summary) => options.notify?.(summary),
+    onDrift: () =>
+      options.eventLog?.record({
+        kind: 'laya_decision',
+        factory: options.factory ?? 'genesis',
+        issue: 0,
+        role: 'triage',
+        fallback: false,
+        detail: 'spot-check drifted, triage is back in shadow',
+        mode: 'live',
+        fallbackReason: 'spot_check_drift',
+        timestamp: Date.now(),
+      }),
     seed: live.log.liveSamples(layaSettings.live_drift_window ?? DEFAULT_LIVE_DRIFT_WINDOW),
   });
   // After the watch trips, triage runs as shadow mode would after a restart.

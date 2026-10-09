@@ -4,7 +4,7 @@
  */
 
 import type { GitHubClient } from '../github/types.js';
-import type { Event } from '../events/types.js';
+import type { Event, FallbackReason } from '../events/types.js';
 
 export interface LayaDecisionRecord {
   role: 'routing' | 'pass_fail';
@@ -15,6 +15,8 @@ export interface LayaDecisionRecord {
   model?: string;
   spotChecked?: boolean;
   mode?: 'shadow' | 'live';
+  /** Why the cloud replaced Laya, or why live dropped back to shadow after a spot check. */
+  fallbackReason?: FallbackReason;
 }
 
 export type LayaDecisionLog = (record: LayaDecisionRecord) => void | Promise<void>;
@@ -34,6 +36,7 @@ export async function recordLayaDecision(
     ...(record.model !== undefined && { model: record.model }),
     ...(record.spotChecked !== undefined && { spotChecked: record.spotChecked }),
     ...(record.mode !== undefined && { mode: record.mode }),
+    ...(record.fallbackReason !== undefined && { fallbackReason: record.fallbackReason }),
     timestamp: Date.now(),
   });
   const live =

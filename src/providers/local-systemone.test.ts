@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testConfig } from '../config/test-config.js';
 import { createLayaFallback } from '../dispatcher/fallback.js';
 import type { LayaConfig, LocalConfig } from '../config/types.js';
-import { LocalSystemOneProvider, modelFor, type LayaQuestion } from './local-systemone.js';
+import { LayaInvalidOutputError, LayaUnreachableError, LocalSystemOneProvider, modelFor, type LayaQuestion } from './local-systemone.js';
 import { ProviderError } from './types.js';
 
 type Reply = (body: unknown, res: ServerResponse) => void;
@@ -180,6 +180,17 @@ describe('LocalSystemOneProvider.decide', () => {
     const provider = new LocalSystemOneProvider(local({}, closed));
 
     await expect(provider.decide({ kind: 'noul', decision: 'triage', question: 'q' })).rejects.toThrowError(/unreachable/);
+    await expect(provider.decide({ kind: 'noul', decision: 'triage', question: 'q' })).rejects.toBeInstanceOf(LayaUnreachableError);
+  });
+
+  it('throws LayaInvalidOutputError for unparseable and schema-invalid output', async () => {
+    const provider = new LocalSystemOneProvider(local());
+    const question: LayaQuestion = { kind: 'noul', decision: 'triage', question: 'q' };
+
+    reply = json(200, { message: { role: 'assistant', content: 'sure, probably yes' } });
+    await expect(provider.decide(question)).rejects.toBeInstanceOf(LayaInvalidOutputError);
+    reply = json(200, chat({ kind: 'noul', probability: 1.2 }));
+    await expect(provider.decide(question)).rejects.toBeInstanceOf(LayaInvalidOutputError);
   });
 
   it('sends each decision type its own Ollama model', async () => {

@@ -316,6 +316,8 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
     fallback,
     configPath: options.configPath,
     shadowDbPath: options.shadowDbPath,
+    eventLog: options.eventLog,
+    factory: factoryId,
     notify: (summary) =>
       notifier.send({ type: 'needs_you', factory: factoryId, summary, reason: 'drift' }).catch((error: unknown) => {
         console.warn(`Laya drift: could not send the needs-you event (${error instanceof Error ? error.message : String(error)}): ${summary}`);

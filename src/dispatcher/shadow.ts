@@ -8,6 +8,7 @@ import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { FallbackReason } from '../events/types.js';
 import type { ModelClientSettings } from '../providers/client-factory.js';
 import { ProviderError } from '../providers/types.js';
 import type { IssueClassification } from './classify.js';
@@ -63,6 +64,8 @@ export interface LiveRecord {
   reason: string | null;
   /** `laya` when Laya decided, `cloud-fallback` when anything else did. */
   source?: 'laya' | 'cloud-fallback';
+  /** Why the cloud replaced Laya; unset when Laya decided and on rows saved before reasons were recorded. */
+  fallbackReason?: FallbackReason;
   size: Size;
   risky: boolean;
   createdAt?: string;
@@ -190,6 +193,9 @@ export class ShadowStore implements ShadowSink, LiveSink {
     if (!liveColumns.some((column) => column.name === 'model')) {
       this.db.exec('ALTER TABLE laya_live ADD COLUMN model TEXT');
     }
+    if (!liveColumns.some((column) => column.name === 'fallback_reason')) {
+      this.db.exec('ALTER TABLE laya_live ADD COLUMN fallback_reason TEXT');
+    }
   }
 
   save(row: ShadowRow): void {
@@ -219,8 +225,8 @@ export class ShadowStore implements ShadowSink, LiveSink {
   saveLive(record: LiveRecord): void {
     this.db
       .prepare(
-        `INSERT INTO laya_live (ticket_id, decided_by, fallback, reason, size, risky, created_at, source, model)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO laya_live (ticket_id, decided_by, fallback, reason, size, risky, created_at, source, model, fallback_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         record.ticketId,
@@ -232,13 +238,14 @@ export class ShadowStore implements ShadowSink, LiveSink {
         record.createdAt ?? new Date().toISOString(),
         record.source ?? (record.fallback ? 'cloud-fallback' : 'laya'),
         record.model ?? null,
+        record.fallbackReason ?? null,
       );
   }
 
   /** Live decisions in the order saved, fallbacks included. */
   liveDecisions(): LiveRecord[] {
     const found = this.db
-      .prepare('SELECT ticket_id, decided_by, fallback, reason, source, model, size, risky, created_at FROM laya_live ORDER BY id')
+      .prepare('SELECT ticket_id, decided_by, fallback, reason, source, model, fallback_reason, size, risky, created_at FROM laya_live ORDER BY id')
       .all() as unknown as {
       ticket_id: number;
       decided_by: LiveRecord['decidedBy'];
@@ -246,6 +253,7 @@ export class ShadowStore implements ShadowSink, LiveSink {
       reason: string | null;
       source: NonNullable<LiveRecord['source']>;
       model: string | null;
+      fallback_reason: FallbackReason | null;
       size: Size;
       risky: number;
       created_at: string;
@@ -257,6 +265,7 @@ export class ShadowStore implements ShadowSink, LiveSink {
       reason: row.reason,
       source: row.source,
       ...(row.model !== null && { model: row.model }),
+      ...(row.fallback_reason !== null && { fallbackReason: row.fallback_reason }),
       size: row.size,
       risky: row.risky === 1,
       createdAt: row.created_at,

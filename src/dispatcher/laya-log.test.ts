@@ -32,4 +32,10 @@ describe('recordLayaDecision', () => {
     expect(t.events[0]).toMatchObject({ role: 'pass_fail', model: 'gemma', spotChecked: true, mode: 'live' });
     expect(t.comment).toHaveBeenCalledWith(5, 'Laya pass_fail: pass: ok (fallback: no, model gemma, spot-checked: yes)');
   });
+
+  it('writes the fallback reason on the event', async () => {
+    const t = target();
+    await recordLayaDecision({ role: 'routing', fallback: true, detail: 'unavailable', fallbackReason: 'invalid_output' }, t.target);
+    expect(t.events[0]).toMatchObject({ kind: 'laya_decision', fallback: true, fallbackReason: 'invalid_output' });
+  });
 });

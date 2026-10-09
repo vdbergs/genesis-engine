@@ -7,6 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { GenesisConfig } from '../config/index.js';
+import { FALLBACK_REASONS, type FallbackReason } from '../dispatcher/fallback.js';
 import { ShadowStore, type LiveRecord, type ShadowKind, type ShadowRow } from '../dispatcher/shadow.js';
 import { MODE_KEYS } from '../dispatcher/spot-check.js';
 import type { CheckResult } from './index.js';
@@ -25,6 +26,7 @@ export interface LayaDecisionEvent {
   role: string;
   fallback: boolean;
   detail: string;
+  fallbackReason?: FallbackReason;
   timestamp: number;
 }
 
@@ -43,6 +45,8 @@ export interface LayaKindStatus {
   fallbacks: number;
   timeouts: number;
   unreachable: number;
+  /** Fallbacks (and drops back to shadow after a spot check) by their recorded reason. */
+  reasons: Record<FallbackReason, number>;
 }
 
 export type LayaStatus = Record<ShadowKind, LayaKindStatus>;
@@ -63,6 +67,9 @@ function readDecisionEvents(eventsDir: string, nowMs: number): LayaDecisionEvent
             role: event.role,
             fallback: event.fallback === true,
             detail: String(event.detail ?? ''),
+            ...(FALLBACK_REASONS.includes(event.fallbackReason as FallbackReason) && {
+              fallbackReason: event.fallbackReason,
+            }),
             timestamp: event.timestamp,
           });
         }
@@ -116,6 +123,26 @@ export function buildLayaLine(config: GenesisConfig, logs: LayaLogs | null, nowM
             .map((event) => event.detail);
     const timeouts = reasons.filter((reason) => LAYA_TIMEOUT.test(reason)).length;
     const unreachable = reasons.filter((reason) => OLLAMA_DOWN.test(reason)).length;
+    // Without a recorded reason (older data) the text of the fallback decides.
+    const legacy = (reason: string): FallbackReason => (OLLAMA_DOWN.test(reason) ? 'unreachable' : 'other');
+    const counted: { stored?: FallbackReason; text: string }[] =
+      kind === 'triage'
+        ? [
+            ...(logs?.live ?? [])
+              .filter((live) => live.fallback && recent(live.createdAt))
+              .map((live) => ({ stored: live.fallbackReason, text: live.reason ?? '' })),
+            ...(logs?.decisions ?? [])
+              .filter((event) => event.role === kind && event.fallbackReason === 'spot_check_drift' && event.timestamp >= since)
+              .map((event) => ({ stored: event.fallbackReason, text: event.detail })),
+          ]
+        : (logs?.decisions ?? [])
+            .filter(
+              (event) =>
+                event.role === kind && (event.fallback || event.fallbackReason === 'spot_check_drift') && event.timestamp >= since,
+            )
+            .map((event) => ({ stored: event.fallbackReason, text: event.detail }));
+    const byReason = Object.fromEntries(FALLBACK_REASONS.map((reason) => [reason, 0])) as Record<FallbackReason, number>;
+    for (const entry of counted) byReason[entry.stored ?? legacy(entry.text)] += 1;
     status[kind] = {
       mode: modeOf(config, kind),
       agreement: compared.length > 0 ? agreed / compared.length : null,
@@ -123,6 +150,7 @@ export function buildLayaLine(config: GenesisConfig, logs: LayaLogs | null, nowM
       fallbacks: timeouts + unreachable,
       timeouts,
       unreachable,
+      reasons: byReason,
     };
   }
   return status;
@@ -130,10 +158,13 @@ export function buildLayaLine(config: GenesisConfig, logs: LayaLogs | null, nowM
 
 function describe(kind: ShadowKind, status: LayaKindStatus, low: boolean): string {
   const label = `${low ? '⚠ ' : ''}${LABELS[kind]} ${status.mode}`;
+  const total = FALLBACK_REASONS.reduce((sum, reason) => sum + status.reasons[reason], 0);
+  const breakdown =
+    total > 0 ? `; fallbacks: ${FALLBACK_REASONS.map((reason) => `${status.reasons[reason]} ${reason}`).join(', ')}` : '';
   if (status.agreement === null) {
-    return `${label}, no data`;
+    return `${label}, no data${breakdown}`;
   }
-  return `${label} ${Math.round(status.agreement * 100)}% (${status.samples} samples, ${status.unreachable} unreachable, ${status.timeouts} timeouts)`;
+  return `${label} ${Math.round(status.agreement * 100)}% (${status.samples} samples, ${status.unreachable} unreachable, ${status.timeouts} timeouts${breakdown})`;
 }
 
 /** The message and whether any decision type's agreement is below the threshold. */

@@ -6,8 +6,9 @@
 
 import type { LayaConfig } from '../config/types.js';
 import type { GitHubIssue } from '../github/types.js';
-import { modelFor, type LayaDecider } from '../providers/local-systemone.js';
+import { LayaInvalidOutputError, modelFor, type LayaDecider } from '../providers/local-systemone.js';
 import { ProviderError } from '../providers/types.js';
+import { classifyFallback, type FallbackReason } from './fallback.js';
 import type { LayaDecisionLog } from './laya-log.js';
 import type { LiveDecisions } from './spot-check.js';
 
@@ -40,6 +41,7 @@ export async function checkPassFail(
     );
   let result: PassFailResult;
   let spotChecked = false;
+  let fallbackReason: FallbackReason | undefined;
   try {
     // No test output means nothing to judge, so the green check is skipped rather than failed.
     const hasTests = testOutput.trim() !== '';
@@ -54,7 +56,7 @@ export async function checkPassFail(
       }),
     ]);
     if (green.kind !== 'noul' || scope.kind !== 'noul') {
-      throw new ProviderError('ProviderError', 'Laya answered the wrong question kind');
+      throw new LayaInvalidOutputError('Laya answered the wrong question kind');
     }
     const verdict = green.probability >= 0.5 && scope.probability >= 0.5 ? 'pass' : 'fail';
     const reason = `tests green: ${hasTests ? green.probability.toFixed(2) : 'no test output'}; in scope: ${scope.probability.toFixed(2)}`;
@@ -68,11 +70,13 @@ export async function checkPassFail(
       spotChecked = checked.sampled;
       if (checked.drifted) {
         live.guard.flipToShadow('pass_fail');
+        fallbackReason = 'spot_check_drift';
         result = { ...result, reason: `${reason}; spot-check drifted, pass/fail is back in shadow` };
       }
     }
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error;
+    fallbackReason = classifyFallback(error);
     result = {
       verdict: 'pass',
       reason: `Laya unavailable, Claude review decides (${error.message})`,
@@ -94,6 +98,7 @@ export async function checkPassFail(
     detail: `${result.verdict}: ${result.reason}`,
     model: modelFor(options.settings, 'pass_fail'),
     ...(live && { spotChecked, mode: 'live' as const }),
+    ...(fallbackReason && { fallbackReason }),
   });
   return result;
 }
