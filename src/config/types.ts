@@ -279,6 +279,16 @@ export interface ChiefEngineerConfig {
   daily_token_cap: number;
 }
 
+/** Lunch break: when the CEO restarts Genesis for the changes merged to itself. */
+export interface LunchConfig {
+  /** A routine pending change waits at most this long (minutes) before a break. */
+  max_wait_minutes: number;
+  /** No break within this long (minutes) of the last one. */
+  min_gap_minutes: number;
+  /** Tickets still running this long (minutes) into a drain are stopped, work committed. */
+  max_drain_minutes: number;
+}
+
 /**
  * How Claude models authenticate: the owner's Claude Code login on the Max
  * subscription (Agent SDK, no API key) or a pay-per-token ANTHROPIC_API_KEY.
@@ -371,6 +381,8 @@ export interface GenesisConfig {
   approvals?: ApprovalsConfig;
   /** Chief Engineer wake-up and usage settings; built-in defaults apply when absent. */
   chief_engineer?: ChiefEngineerConfig;
+  /** Lunch break timing; built-in defaults apply absent. */
+  lunch?: Partial<LunchConfig>;
   /** CEO planner settings; built-in defaults apply when absent. */
   ceo?: CeoConfig;
   /** Auditor and performance review; built-in defaults apply when absent. */

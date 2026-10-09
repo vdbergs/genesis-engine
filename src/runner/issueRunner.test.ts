@@ -1382,6 +1382,27 @@ describe('QA before the merge', () => {
     expect(qa).toHaveBeenCalledTimes(2);
   });
 
+  it('a stop after the worker round commits the work on the ticket branch before returning stopped', async () => {
+    const fixture = setupFixture();
+    const stop = new AbortController();
+    const worker = vi.fn(async (): Promise<WorkerResult> => {
+      stop.abort();
+      return done();
+    });
+    const commits: string[] = [];
+    const commitAll = fixture.workspace.commitAll.bind(fixture.workspace);
+    fixture.workspace.commitAll = async (n, message) => {
+      commits.push(message);
+      return commitAll(n, message);
+    };
+
+    const result = await fixture.run({ worker, stop: stop.signal });
+
+    expect(result.outcome).toBe('stopped');
+    expect(commits).toHaveLength(1);
+    expect(commits[0]).toContain('stopped');
+  });
+
   it('a fail never merges, even with rounds left', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);

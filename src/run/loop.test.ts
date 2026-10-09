@@ -847,6 +847,99 @@ describe('RunLoop', () => {
       expect(drainKinds()).toEqual(['drain_started', 'drain_finished']);
     });
 
+    describe('time limit', () => {
+      const MAX_DRAIN = 45 * 60 * 1000;
+
+      // A runner that waits for its abort signal and then returns failure, like a stopped IssueRunner.
+      function stoppable() {
+        const stopped: number[] = [];
+        const run = vi.fn(
+          (i: GitHubIssue, signal: AbortSignal) =>
+            new Promise<'failure'>((resolve) =>
+              signal.addEventListener('abort', () => {
+                stopped.push(i.number);
+                resolve('failure');
+              }),
+            ),
+        );
+        return { run, stopped };
+      }
+
+      function withLimit(run: IssueRunner['run'], draining: { value: boolean }) {
+        mockGitHub.listOpenIssues = vi.fn(async () => [issue(1), issue(2)]);
+        return new RunLoop({
+          factoryId: 'f',
+          github: mockGitHub,
+          runner: { run },
+          canStartNewIssue,
+          isClaudePaused,
+          maxConcurrent: 2,
+          isDraining: () => draining.value,
+          maxDrainMs: MAX_DRAIN,
+        });
+      }
+
+      it('keeps waiting before the limit, then stops the remaining tickets and resolves drained', async () => {
+        vi.useFakeTimers();
+        const { run, stopped } = stoppable();
+        const draining = { value: false };
+        const loop = withLimit(run, draining);
+
+        let end: string | undefined;
+        void loop.start(1000).then((result) => (end = result));
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(run).toHaveBeenCalledTimes(2);
+
+        draining.value = true;
+        await vi.advanceTimersByTimeAsync(2000); // the first tick that sees the drain starts the clock
+        await vi.advanceTimersByTimeAsync(MAX_DRAIN - 5000);
+        expect(end).toBeUndefined();
+        expect(stopped).toEqual([]);
+
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(stopped.sort()).toEqual([1, 2]);
+        expect(end).toBe('drained');
+        expect(loop.drainStatus()).toEqual({ draining: true, tickets: 0 });
+      });
+
+      it('does not cool the stopped tickets down', async () => {
+        const { run } = stoppable();
+        const draining = { value: false };
+        const loop = withLimit(run, draining);
+
+        await loop.tickOnce();
+        await loop.tickOnce();
+        expect(run).toHaveBeenCalledTimes(2);
+        loop.stopRemaining();
+        await loop.waitForIdle(1);
+
+        await loop.tickOnce();
+        await loop.tickOnce();
+        expect(run).toHaveBeenCalledTimes(4);
+        loop.stopRemaining();
+        await loop.waitForIdle(1);
+      });
+
+      it('stopRemaining on its own leaves the loop running and picking', async () => {
+        vi.useFakeTimers();
+        const { run, stopped } = stoppable();
+        const loop = withLimit(run, { value: false });
+
+        let end: string | undefined;
+        void loop.start(1000).then((result) => (end = result));
+        await vi.advanceTimersByTimeAsync(3000);
+        loop.stopRemaining();
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(stopped).toContain(1);
+        expect(end).toBeUndefined();
+        expect(run.mock.calls.length).toBeGreaterThan(2);
+        const stopping = loop.stop();
+        await vi.advanceTimersByTimeAsync(1000);
+        await stopping;
+      });
+    });
+
     it('keeps running when the drain is cancelled before the issues finish', async () => {
       vi.useFakeTimers();
       const run = vi.fn(async () => 'success' as const);

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { clampEffort, loadConfig } from './load.js';
 import { testConfig } from './test-config.js';
+import { lunchSettings } from '../lunch/index.js';
 
 const DEFAULT_PATH = join(process.cwd(), 'genesis.config.yaml');
 
@@ -609,5 +610,36 @@ describe('audit config', () => {
     );
     expect(without.audit).toBeUndefined();
     warn.mockRestore();
+  });
+});
+
+describe('lunch config', () => {
+  const lunchOf = (lunch: Record<string, unknown>): string =>
+    writeVariant((cfg) => {
+      (cfg as unknown as { lunch: Record<string, unknown> }).lunch = lunch;
+    });
+
+  it('loads the shipped values, and an omitted block gives the defaults', () => {
+    expect(loadConfig(DEFAULT_PATH).lunch).toEqual({ max_wait_minutes: 120, min_gap_minutes: 60, max_drain_minutes: 45 });
+    const without = writeVariant((cfg) => {
+      delete (cfg as unknown as { lunch?: unknown }).lunch;
+    });
+    const config = loadConfig(without);
+    expect(config.lunch).toBeUndefined();
+    expect(lunchSettings(config)).toEqual({ max_wait_minutes: 120, min_gap_minutes: 60, max_drain_minutes: 45 });
+    expect(lunchSettings(loadConfig(lunchOf({ min_gap_minutes: 5 })))).toEqual({
+      max_wait_minutes: 120,
+      min_gap_minutes: 5,
+      max_drain_minutes: 45,
+    });
+  });
+
+  it('rejects an unknown key and values that are not positive integers', () => {
+    expect(() => loadConfig(lunchOf({ max_wiat_minutes: 5 }))).toThrowError(/lunch/);
+    for (const key of ['max_wait_minutes', 'min_gap_minutes', 'max_drain_minutes']) {
+      for (const bad of [0, -1, 1.5, '30']) {
+        expect(() => loadConfig(lunchOf({ [key]: bad }))).toThrowError(new RegExp(`lunch\\.${key}`));
+      }
+    }
   });
 });

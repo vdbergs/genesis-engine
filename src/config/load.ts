@@ -194,6 +194,12 @@ const chiefEngineerSchema = z.object({
   daily_token_cap: positiveInt('chief_engineer.daily_token_cap'),
 }).strict();
 
+const lunchSchema = z.object({
+  max_wait_minutes: positiveInt('lunch.max_wait_minutes').optional(),
+  min_gap_minutes: positiveInt('lunch.min_gap_minutes').optional(),
+  max_drain_minutes: positiveInt('lunch.max_drain_minutes').optional(),
+}).strict();
+
 const layaSchema = z.object({
   url: z
     .string({ error: 'local.laya.url must be a string' })
@@ -404,6 +410,7 @@ const configSchema = z.object({
   }),
   approvals: approvalsSchema.optional(),
   chief_engineer: chiefEngineerSchema.optional(),
+  lunch: lunchSchema.optional(),
   ceo: ceoSchema.optional(),
   audit: auditSchema.optional(),
   tracker: z.enum(['local', 'github'], { error: 'tracker must be "local" or "github"' }).optional(),

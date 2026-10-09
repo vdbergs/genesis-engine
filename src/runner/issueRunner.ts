@@ -744,6 +744,7 @@ ${tail(output, 1500)}`);
       workerSession?.end(...(workerEnd ?? workerStaffEnd(workerResult)));
 
       if (workerResult.outcome === 'stopped') {
+        await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (stopped in round ${round})`).catch(() => undefined);
         return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} worker stopped` };
       }
       if (workerResult.outcome === 'error') {
@@ -775,6 +776,7 @@ ${tail(output, 1500)}`);
       }
 
       if (await shouldStop()) {
+        await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (stopped in round ${round})`).catch(() => undefined);
         return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} stopped after worker round ${round}` };
       }
 

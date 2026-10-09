@@ -194,6 +194,12 @@ chief_engineer:
   no_merge_minutes: 120 # M: nothing merged for this long is a stall
   daily_token_cap: 400000 # the Chief Engineer's own Claude tokens per day
 
+# Lunch break: the CEO restarts Genesis to pick up changes merged to itself.
+lunch:
+  max_wait_minutes: 120 # a routine change waits at most this long
+  min_gap_minutes: 60 # never two breaks closer than this
+  max_drain_minutes: 45 # tickets still running this long into a drain are stopped, work committed
+
 # Before coding, the worker's model writes a plan (files, approach, a test per
 # acceptance criterion, what is out of scope) and the plan reviewer approves it.
 # A plan still rejected after max_rounds goes ahead with the reviewer's notes.

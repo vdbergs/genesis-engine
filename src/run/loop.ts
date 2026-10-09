@@ -106,6 +106,8 @@ export interface RunLoopOptions {
   healthCheck?: () => Promise<boolean>;
   /** True while a drain is requested: nothing new is picked, running issues finish, then start() resolves 'drained'. */
   isDraining?: () => boolean;
+  /** Once a drain has lasted this long (ms), the issues still running are stopped (work committed) and the drain ends. Unset: wait however long they take. */
+  maxDrainMs?: number;
 }
 
 /** Why start() resolved: shutdown, or a finished drain (the caller exits for a restart). */
@@ -129,6 +131,8 @@ interface RunState {
   issueControllers: Map<number, AbortController>;
   /** In-flight issues whose claim the sweeper released; their run must not touch the board again. */
   released: Set<number>;
+  /** In-flight issues stopped by stopRemaining(); a stopped run is not a failure and is not cooled down. */
+  stoppedRemaining: Set<number>;
   /** Tickets the overlap scheduler is holding -> the ticket blocking them. */
   held: Map<number, number>;
   /** Consecutive health check failures. */
@@ -154,6 +158,10 @@ export class RunLoop {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   /** True once `drain_started` has been recorded. */
   private drainAnnounced = false;
+  /** Epoch ms the drain was first seen; null before. */
+  private drainStartedAt: number | null = null;
+  /** True once the drain deadline stopped the remaining issues. */
+  private drainStopped = false;
 
   constructor(options: RunLoopOptions) {
     this.options = options;
@@ -167,6 +175,7 @@ export class RunLoop {
       finished: new Set(),
       issueControllers: new Map(),
       released: new Set(),
+      stoppedRemaining: new Set(),
       held: new Map(),
       consecutiveHealthCheckFailures: 0,
     };
@@ -183,6 +192,7 @@ export class RunLoop {
         try {
           await this.tickOnce();
           this.announceDrain();
+          this.enforceDrainDeadline();
           if (this.state.isShuttingDown && this.state.activeCount === 0) {
             this.stopPolling();
             resolve('stopped');
@@ -212,12 +222,34 @@ export class RunLoop {
   private announceDrain(): void {
     if (this.drainAnnounced || !this.isDraining()) return;
     this.drainAnnounced = true;
+    this.drainStartedAt = (this.options.now ?? Date.now)();
     this.options.eventLog?.record({
       kind: 'drain_started',
       factory: this.options.factoryId,
       tickets: this.state.activeCount,
       timestamp: (this.options.now ?? Date.now)(),
     });
+  }
+
+  // Past the drain time limit, stop what is still running, once; the loop then sees nothing active and resolves 'drained'.
+  private enforceDrainDeadline(): void {
+    const limit = this.options.maxDrainMs;
+    if (limit === undefined || this.drainStopped || this.drainStartedAt === null || !this.isDraining()) return;
+    if ((this.options.now ?? Date.now)() - this.drainStartedAt < limit) return;
+    this.drainStopped = true;
+    this.stopRemaining();
+  }
+
+  /**
+   * Stop every running issue without shutting the loop down: each runner gets its abort signal and
+   * commits its work on the ticket's branch before it returns. A stopped issue is not cooled down,
+   * and its claim is released when its run ends.
+   */
+  stopRemaining(): void {
+    for (const [number, controller] of this.state.issueControllers) {
+      this.state.stoppedRemaining.add(number);
+      controller.abort();
+    }
   }
 
   private isDraining(): boolean {
@@ -424,7 +456,7 @@ export class RunLoop {
     try {
       const outcome = await this.options.runner.run(issue, this.state.issueControllers.get(issue.number)!.signal);
       console.log(`Issue #${issue.number} completed with outcome: ${outcome}`);
-      if (outcome === 'failure' && !this.state.released.has(issue.number)) this.coolDown(issue.number);
+      if (outcome === 'failure' && !this.state.released.has(issue.number) && !this.state.stoppedRemaining.has(issue.number)) this.coolDown(issue.number);
       // Merged: GitHub can still list the issue as open for a moment after the merge
       // closes it, so never pick it again in this run.
       if (outcome === 'success') {
@@ -436,6 +468,8 @@ export class RunLoop {
         console.log(`Issue #${issue.number} was aborted during shutdown`);
       } else if (this.state.released.has(issue.number)) {
         console.log(`Issue #${issue.number} was aborted: its claim was released`);
+      } else if (this.state.stoppedRemaining.has(issue.number)) {
+        console.log(`Issue #${issue.number} was stopped`);
       } else {
         console.error(`Issue #${issue.number} failed:`, error);
         this.coolDown(issue.number);
@@ -444,6 +478,7 @@ export class RunLoop {
       this.finishClaim(issue.number, succeeded);
       this.state.issueControllers.delete(issue.number);
       this.state.released.delete(issue.number);
+      this.state.stoppedRemaining.delete(issue.number);
       this.state.activeCount -= 1;
       this.state.activeIssueNumbers.delete(issue.number);
       this.state.activeStartedAt.delete(issue.number);
