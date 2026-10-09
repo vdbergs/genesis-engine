@@ -16,6 +16,14 @@ import { createToolDefinitions, executeToolAsync, ToolError, verifyToolsConfig }
 import type { ToolsConfig } from '../config/types.js';
 import type { StaffRecorder } from '../staff/index.js';
 
+/** The previous round's recorded failure reason and the start of its failing output. */
+export interface PriorFailure {
+  reason: string;
+  excerpt: string;
+  /** Characters of the excerpt to keep (default 800). */
+  cap?: number;
+}
+
 /** Parameters for running a worker. */
 export interface RunWorkerParams {
   issue: GitHubIssue;
@@ -27,6 +35,8 @@ export interface RunWorkerParams {
   handoffNote?: string;
   /** Non-blocking follow-ups from the reviewers: optional, only if trivial. */
   followups?: string[];
+  /** Why the previous round failed (rounds 2 and later), with the cap on the excerpt. */
+  priorFailure?: PriorFailure;
   stop?: AbortSignal;
   toolsConfig?: ToolsConfig;
   turnLimit?: number;
@@ -96,7 +106,7 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
   const messages: ProviderMessage[] = [];
 
   // Build system prompt
-  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote, followups);
+  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote, followups, params.priorFailure);
   messages.push({ role: 'system', content: systemPrompt });
 
   // Build initial user prompt
@@ -220,8 +230,14 @@ export function workerNotesSections(
   rejectionNotes: string[],
   handoffNote?: string,
   followups: string[] = [],
+  priorFailure?: PriorFailure,
 ): string[] {
   const parts: string[] = [];
+  if (priorFailure) {
+    parts.push('', `Previous round failed because: ${priorFailure.reason}`);
+    const excerpt = priorFailure.excerpt.slice(0, priorFailure.cap ?? 800);
+    if (excerpt) parts.push(excerpt);
+  }
   if (handoffNote) {
     parts.push('', 'Plan for this ticket:', handoffNote);
   }
@@ -241,6 +257,7 @@ function buildSystemPrompt(
   rejectionNotes: string[],
   handoffNote?: string,
   followups: string[] = [],
+  priorFailure?: PriorFailure,
 ): string {
   const parts: string[] = [
     'You are a software factory worker. Your job is to solve tickets from the local board by writing code.',
@@ -257,7 +274,7 @@ function buildSystemPrompt(
     AMBIGUITY_RULE,
     'When you are done making changes, say "DONE" and the tests will be run to verify your work.',
   ];
-  parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups));
+  parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups, priorFailure));
   return parts.join('\n');
 }
 

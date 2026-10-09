@@ -370,6 +370,11 @@ const configSchema = z.object({
       .int('tools.verify_timeout_ms must be an integer')
       .positive('tools.verify_timeout_ms must be > 0')
       .optional(),
+    prior_failure_excerpt_chars: z
+      .number({ error: 'tools.prior_failure_excerpt_chars must be a number' })
+      .int('tools.prior_failure_excerpt_chars must be an integer')
+      .positive('tools.prior_failure_excerpt_chars must be > 0')
+      .optional(),
   }),
   dispatcher: z.object({
     classifier: z.literal('rules', { error: 'dispatcher.classifier must be "rules"' }),

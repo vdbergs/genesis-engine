@@ -78,6 +78,17 @@ describe('loadConfig', () => {
     expect(() => loadConfig(schedulerOf({ trigger: 'internal', serialise_overlaps: 'no' }))).toThrow(/serialise_overlaps/);
   });
 
+  it('reads tools.prior_failure_excerpt_chars (absent by default) and rejects non-positive values', () => {
+    const withChars = (value: number) =>
+      writeVariant((cfg) => {
+        const tools = (cfg as unknown as { tools: Record<string, unknown> }).tools;
+        tools.prior_failure_excerpt_chars = value;
+      });
+    expect(loadConfig(DEFAULT_PATH).tools.prior_failure_excerpt_chars).toBeUndefined();
+    expect(loadConfig(withChars(300)).tools.prior_failure_excerpt_chars).toBe(300);
+    expect(() => loadConfig(withChars(0))).toThrow(/prior_failure_excerpt_chars/);
+  });
+
   it('reads board.claim_timeout_minutes (15 when the board block is empty) and rejects non-positive values', () => {
     const boardOf = (value: unknown) => writeVariant((cfg) => Object.assign(cfg, { board: value }));
     expect(loadConfig(DEFAULT_PATH).board).toBeUndefined();

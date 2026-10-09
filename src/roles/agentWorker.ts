@@ -35,7 +35,7 @@ import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
 import type { StaffRecorder } from '../staff/index.js';
 import { DEFAULT_PLANNER_MAX_TURNS } from './plan.js';
 import type { WorkerResult } from './worker.js';
-import { AMBIGUITY_RULE, buildUserPrompt, workerNotesSections } from './worker.js';
+import { AMBIGUITY_RULE, buildUserPrompt, type PriorFailure, workerNotesSections } from './worker.js';
 
 /** Claude Code's built-in tools a worker may use. */
 export const WORKER_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'];
@@ -52,6 +52,8 @@ export interface RunAgentWorkerParams {
   handoffNote?: string;
   /** Non-blocking follow-ups from the reviewers: optional, only if trivial. */
   followups?: string[];
+  /** Why the previous round failed (rounds 2 and later). */
+  priorFailure?: PriorFailure;
   /** Stop signal: honoured at the next turn boundary (finish the turn, then stop). */
   stop?: AbortSignal;
   toolsConfig?: ToolsConfig;
@@ -179,7 +181,12 @@ export function guardToolUse(
 }
 
 /** Build the system prompt appended for the worker session. */
-function buildSystemPrompt(rejectionNotes: string[], handoffNote?: string, followups: string[] = []): string {
+function buildSystemPrompt(
+  rejectionNotes: string[],
+  handoffNote?: string,
+  followups: string[] = [],
+  priorFailure?: PriorFailure,
+): string {
   const parts: string[] = [
     'You are a software factory worker. Your job is to solve a ticket from the local board by writing code.',
     'Your working directory is a git worktree of the repository. Stay inside it: use relative paths.',
@@ -193,7 +200,7 @@ function buildSystemPrompt(rejectionNotes: string[], handoffNote?: string, follo
     'Change only what the ticket needs: no reformatting or tidying of files you did not otherwise change.',
     AMBIGUITY_RULE,
   ];
-  parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups));
+  parts.push(...workerNotesSections(rejectionNotes, handoffNote, followups, priorFailure));
   return parts.join('\n');
 }
 
@@ -262,7 +269,7 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
   } = params;
   const runQuery = params.query ?? defaultAgentQuery;
   const modelId = resolveModelId(config, roleConfig.model);
-  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote, followups);
+  const systemPrompt = buildSystemPrompt(rejectionNotes, handoffNote, followups, params.priorFailure);
 
   let turns = 0;
   let sessionId: string | undefined;

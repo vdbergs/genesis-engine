@@ -284,6 +284,52 @@ describe('runWorker', () => {
     expect(system).not.toContain('GitHub issue');
   });
 
+  it('round 2 brief contains the previous reason code and excerpt', async () => {
+    const fixture = makeFixture();
+    const provider = new FakeProvider([createFakeResponse({ text: 'Done.', toolCalls: [], stopReason: 'stop' })]);
+    await runWorker({
+      issue: createTestIssue(),
+      worktree: fixture.worktreeRoot,
+      provider,
+      roleConfig: { model: 'muse', effort: 'medium' },
+      toolsConfig: fixture.config,
+      priorFailure: { reason: 'unit_tests', excerpt: 'FAIL pager.test.ts: expected 12' },
+    });
+    const system = provider.requests[0].messages?.find((m) => m.role === 'system')?.content ?? '';
+    expect(system).toContain('Previous round failed because: unit_tests');
+    expect(system).toContain('FAIL pager.test.ts: expected 12');
+  });
+
+  it('round 1 brief has no Previous round failed because section', async () => {
+    const fixture = makeFixture();
+    const provider = new FakeProvider([createFakeResponse({ text: 'Done.', toolCalls: [], stopReason: 'stop' })]);
+    await runWorker({
+      issue: createTestIssue(),
+      worktree: fixture.worktreeRoot,
+      provider,
+      roleConfig: { model: 'muse', effort: 'medium' },
+      toolsConfig: fixture.config,
+    });
+    const system = provider.requests[0].messages?.find((m) => m.role === 'system')?.content ?? '';
+    expect(system).not.toContain('Previous round failed because');
+  });
+
+  it('cuts a prior failure excerpt longer than the cap', async () => {
+    const fixture = makeFixture();
+    const provider = new FakeProvider([createFakeResponse({ text: 'Done.', toolCalls: [], stopReason: 'stop' })]);
+    await runWorker({
+      issue: createTestIssue(),
+      worktree: fixture.worktreeRoot,
+      provider,
+      roleConfig: { model: 'muse', effort: 'medium' },
+      toolsConfig: fixture.config,
+      priorFailure: { reason: 'unit_tests', excerpt: `${'a'.repeat(10)}${'Z'.repeat(10)}`, cap: 10 },
+    });
+    const system = provider.requests[0].messages?.find((m) => m.role === 'system')?.content ?? '';
+    expect(system).toContain('a'.repeat(10));
+    expect(system).not.toContain('Z');
+  });
+
   it('leaves the optional follow-ups section out when there are none', async () => {
     const fixture = makeFixture();
     const provider = new FakeProvider([createFakeResponse({ text: 'Done.', toolCalls: [], stopReason: 'stop' })]);

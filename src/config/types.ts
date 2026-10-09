@@ -185,6 +185,8 @@ export interface ToolsConfig {
   ui_verify_command?: string;
   /** Path prefixes that make a change a UI change (e.g. client/). */
   ui_paths?: string[];
+  /** Characters of the previous round's failing output shown to the next worker (default 800). */
+  prior_failure_excerpt_chars?: number;
 }
 
 export interface DispatcherConfig {

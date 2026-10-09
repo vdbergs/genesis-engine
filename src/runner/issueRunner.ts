@@ -372,6 +372,8 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   // The round being run, and whether its check saw drift (a failure then counts as drift).
   let currentRound = 0;
   let driftThisRound = false;
+  // Why the last round failed, for the next round's worker brief.
+  let lastFailure: { reason: string; excerpt: string } | undefined;
   /** Rebase onto local main as the full check starts; a failure never blocks the check. */
   const beforeCheck = async (): Promise<void> => {
     if (!worktreeManager.rebaseOnBase) return;
@@ -400,21 +402,24 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   };
 
   /** Save why the current round ended without a merge; an unknown reason is saved as 'other'. */
-  const recordRoundFailed = (reason: string, step: string): void => {
+  const recordRoundFailed = (reason: string, step: string, excerpt = step): void => {
+    const recorded = driftThisRound ? 'drift' : toRoundFailureReason(reason);
+    lastFailure = { reason: recorded, excerpt };
     eventLog?.record({
       kind: 'round_failed',
       factory,
       issue: issue.number,
       round: currentRound,
-      reason: driftThisRound ? 'drift' : toRoundFailureReason(reason),
+      reason: recorded,
       step,
+      excerpt,
       timestamp: Date.now(),
     });
   };
 
   /** Count a failed round on the ladder (the escalation summary keeps its notes). */
   const countRound = (model: string, reason: string, notes: string[], turns: number): void => {
-    recordRoundFailed(reason, reason);
+    recordRoundFailed(reason, reason, notes.length > 0 ? notes.join('\n') : reason);
     ladderState = onRoundResult(ladderState, { rejected: true, turnsWithoutPass: turns }, ladderConfig);
     recordAttempt(escalationHistory, model, reason, notes);
   };
@@ -643,6 +648,18 @@ ${tail(output, 1500)}`);
       const rejectionNotes = [...processNotes, ...prefixNotes('Reviewer', reviewerOpen), ...prefixNotes('Critic', criticOpen)];
       const followups = [...new Set([...reviewerFollowups, ...criticFollowups])];
       processNotes = [];
+      const priorFailure =
+        round >= 2 && lastFailure
+          ? { ...lastFailure, cap: config.tools.prior_failure_excerpt_chars ?? 800 }
+          : undefined;
+      eventLog?.record({
+        kind: 'round_started',
+        factory,
+        issue: issue.number,
+        round,
+        prior_reason_included: Boolean(priorFailure),
+        timestamp: Date.now(),
+      });
       const workerResult = await worker({
         staff: workerSession,
         issue,
@@ -651,6 +668,7 @@ ${tail(output, 1500)}`);
         roleConfig: { model: assignment.model, effort: assignment.effort },
         rejectionNotes,
         ...(followups.length > 0 && { followups }),
+        ...(priorFailure && { priorFailure }),
         handoffNote: planNote || undefined,
         stop,
         toolsConfig: config.tools,

@@ -248,6 +248,18 @@ export interface RoundFailedEvent {
   round: number;
   reason: RoundFailureReason;
   step: string;
+  /** The start of the failing output, for the next round's worker. */
+  excerpt?: string;
+  timestamp: number;
+}
+
+/** A worker round started; says whether the brief carried the previous round's failure. */
+export interface RoundStartedEvent {
+  kind: 'round_started';
+  factory: string;
+  issue: number;
+  round: number;
+  prior_reason_included: boolean;
   timestamp: number;
 }
 
@@ -367,5 +379,6 @@ export type Event =
   | RebasedBeforeCheckEvent
   | CeoAutoApprovedEvent
   | RoundFailedEvent
+  | RoundStartedEvent
   | DrainStartedEvent
   | DrainFinishedEvent;

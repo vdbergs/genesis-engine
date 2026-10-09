@@ -729,6 +729,32 @@ describe('runIssue', () => {
     expect(ROUND_FAILURE_REASONS).toContain((failures[0] as { reason: string }).reason);
   });
 
+  it('round_started says whether the worker brief carried the previous failure', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([
+      workerDone(),
+      verdict('approve'),
+      verdict('reject', ['Add a test']),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+    const events: Event[] = [];
+
+    expect((await fixture.run({ eventLog: { record: (e) => void events.push(e) }, factory: 'f1' })).outcome).toBe('merged');
+
+    const started = events.filter((e) => e.kind === 'round_started');
+    expect(started).toMatchObject([
+      { round: 1, prior_reason_included: false },
+      { round: 2, prior_reason_included: true },
+    ]);
+    const [first, second] = workerRequests(fixture.provider);
+    const systemOf = (r: ModelRequest) => r.messages?.find((m) => m.role === 'system')?.content ?? '';
+    expect(systemOf(first)).not.toContain('Previous round failed because');
+    expect(systemOf(second)).toContain('Previous round failed because: review_changes');
+    expect(systemOf(second)).toContain('Add a test');
+  });
+
   it('maps each failure path to its reason, and an unknown failure to other', () => {
     expect(toRoundFailureReason('reviewer rejected')).toBe('review_changes');
     expect(toRoundFailureReason('critic rejected')).toBe('review_changes');
