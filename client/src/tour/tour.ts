@@ -381,8 +381,8 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   checks: ['check-bay', 'check-queue'],
 };
 
-/** Legend entries that are the town itself rather than a mechanic. The drain gate is part of HQ. */
-export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory', 'marker.drain-gate', 'marker.headroom-down'];
+/** Legend entries that are the town itself rather than a mechanic. The drain gate, the waiting lane and the beacon are part of HQ. */
+export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory', 'marker.drain-gate', 'marker.held', 'marker.headroom-down'];
 
 /**
  * The legend entries the tour does not show: ones no mechanic claims (and that are not on the

@@ -11,6 +11,8 @@ import { downtimeMs, formatDowntime } from '../headroom-down';
 import { hqSignState, type SignState } from '../sign-state';
 import { greyboxMaterials as M } from './palette';
 import { createSignBoard } from './sign';
+import { HeldLaneMesh } from './held-lane';
+import type { HeldTicket } from '../held-lane';
 import { geo as shared, piece, type Vec3 } from './shapes';
 
 const LABEL_W = 320;
@@ -127,6 +129,8 @@ export interface HqControl {
   setProxyHealthy(healthy: boolean): void;
   /** Drain mode: show the gate shut. Optional: a style without a gate ignores it. */
   setGateClosed?(closed: boolean): void;
+  /** Tickets held at the gate by the file-overlap scheduler, as grey cars in a waiting lane. Optional. */
+  setHeld?(held: readonly HeldTicket[]): void;
   /** Headroom outage: show the beacon with the downtime so far at `nowMs`; `since` null hides it. Optional like the gate. */
   setHeadroomDown?(since: number | null, nowMs: number): void;
   ringPhone(): void;
@@ -139,6 +143,7 @@ export interface HqControl {
 
 export class GreyboxHq implements HqControl {
   readonly group = new THREE.Group();
+  readonly heldLane = new HeldLaneMesh();
   readonly floor0 = piece('hq.floor-0', geo.box, M.floor, [WIDTH, SLAB, DEPTH], [0, 0, 0]);
   readonly floor1 = piece(
     'hq.floor-1',
@@ -277,6 +282,9 @@ export class GreyboxHq implements HqControl {
     this.gateBarrier.position.set(0, 0, DEPTH / 2 + 1);
     this.gateBarrier.visible = false;
     this.group.add(this.gateBarrier);
+    // The waiting lane beside the gate, for tickets held back by the file-overlap scheduler.
+    this.heldLane.group.position.set(WIDTH / 2 - 3, 0, DEPTH / 2 + 3);
+    this.group.add(this.heldLane.group);
     // The Headroom-down beacon: a tall red tower with a wide cap, well above the roofline.
     this.headroomBeacon.name = 'hq.headroom-down';
     tagEntity(this.headroomBeacon, 'marker.headroom-down');
@@ -314,6 +322,10 @@ export class GreyboxHq implements HqControl {
 
   setGateClosed(closed: boolean): void {
     this.gateBarrier.visible = closed;
+  }
+
+  setHeld(held: readonly HeldTicket[]): void {
+    this.heldLane.setHeld(held);
   }
 
   /** The beacon's label text now, for QA; empty while Headroom is up. */
@@ -357,6 +369,7 @@ export class GreyboxHq implements HqControl {
   /** Move the baler plate (only while compressing) and run down the ring timer. */
   tick(dtSeconds: number): void {
     this.ringLeft = Math.max(0, this.ringLeft - dtSeconds);
+    this.heldLane.update(dtSeconds * 1000);
     if (!this.balerRunning) return;
     this.strokes = (this.strokes + dtSeconds * STROKES_PER_SECOND) % 1;
     // Down over the first half of a stroke, back up over the second.

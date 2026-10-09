@@ -39,6 +39,7 @@ describe('legend panel', () => {
     expect(count('plane')).toBe('1');
     expect(count('factory')).toBe('0');
     expect(count('marker.drain-gate')).toBe('1');
+    expect(root.querySelector('[data-testid="legend-marker.held"]')!.textContent).toContain('Waiting on files');
     expect(root.querySelector('[data-testid="legend-marker.drain-gate"]')!.textContent).toContain('Drain gate');
     panel.destroy();
     expect(root.children).toHaveLength(0);

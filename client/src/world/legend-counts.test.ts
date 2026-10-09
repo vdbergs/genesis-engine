@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { ENTITY_REGISTRY, ENTITY_TYPES, type EntityType } from './entities';
 import { CHECK_QUEUE_CAP } from './check-bays';
+import { HELD_LANE_CAP } from './held-lane';
 import { legendCounts } from './legend-counts';
 import { seededTown } from './legend-fixture';
 
@@ -44,6 +45,7 @@ describe('legendCounts', () => {
       'check-bay': 3,
       'check-queue': 2,
       'marker.drain-gate': 0,
+      'marker.held': 1,
       'marker.headroom-down': 0,
     });
   });
@@ -64,6 +66,14 @@ describe('legendCounts', () => {
     expect(legendCounts(world.legendInput())['marker.drain-gate']).toBe(1);
     world.setGate(false);
     expect(legendCounts(world.legendInput())['marker.drain-gate']).toBe(0);
+  });
+
+  it('counts the held tickets, up to the cars drawn', () => {
+    const { world } = seededTown();
+    world.setHeld([]);
+    expect(legendCounts(world.legendInput())['marker.held']).toBe(0);
+    world.setHeld(Array.from({ length: 9 }, (_, i) => ({ ticket: i + 1, blocker: 100 })));
+    expect(legendCounts(world.legendInput())['marker.held']).toBe(HELD_LANE_CAP);
   });
 
   it('counts the queued checks, up to the cars drawn', () => {

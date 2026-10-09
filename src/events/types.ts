@@ -370,6 +370,23 @@ export interface DrainFinishedEvent {
   timestamp: number;
 }
 
+/** The file-overlap scheduler holds a ticket back because `blocker` is running on the same files. */
+export interface TicketHeldEvent {
+  kind: 'ticket_held';
+  factory: string;
+  ticket: number;
+  blocker: number;
+  timestamp: number;
+}
+
+/** A held ticket is let go: the blocker is done, or the ticket was picked or closed. */
+export interface TicketReleasedEvent {
+  kind: 'ticket_released';
+  factory: string;
+  ticket: number;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
@@ -401,4 +418,6 @@ export type Event =
   | RoundFailedEvent
   | RoundStartedEvent
   | DrainStartedEvent
-  | DrainFinishedEvent;
+  | DrainFinishedEvent
+  | TicketHeldEvent
+  | TicketReleasedEvent;

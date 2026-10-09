@@ -125,6 +125,8 @@ interface RunState {
   issueControllers: Map<number, AbortController>;
   /** In-flight issues whose claim the sweeper released; their run must not touch the board again. */
   released: Set<number>;
+  /** Tickets the overlap scheduler is holding -> the ticket blocking them. */
+  held: Map<number, number>;
   /** Consecutive health check failures. */
   consecutiveHealthCheckFailures: number;
   /** GitHub issue number for 'Headroom down' needs-you prompt (if created). */
@@ -161,6 +163,7 @@ export class RunLoop {
       finished: new Set(),
       issueControllers: new Map(),
       released: new Set(),
+      held: new Map(),
       consecutiveHealthCheckFailures: 0,
     };
   }
@@ -363,8 +366,12 @@ export class RunLoop {
     if (!claims?.overlappingClaim || this.options.serialiseOverlaps === false) return undefined;
     try {
       const blocker = claims.overlappingClaim(issueNumber);
-      if (blocker === undefined) return undefined;
+      if (blocker === undefined) {
+        this.markReleased(issueNumber);
+        return undefined;
+      }
       claims.holdTicket?.(issueNumber, blocker.number);
+      this.markHeld(issueNumber, blocker.number);
       return blocker.number;
     } catch (error) {
       console.error(`Could not check issue #${issueNumber} for overlapping claims:`, error);
@@ -374,7 +381,37 @@ export class RunLoop {
 
   // Held tickets are dropped before the pick, so one that ranks first does not stall the queue.
   private withoutHeld(issues: GitHubIssue[]): GitHubIssue[] {
-    return issues.filter((issue) => this.overlapBlocker(issue.number) === undefined);
+    const kept = issues.filter((issue) => this.overlapBlocker(issue.number) === undefined);
+    // A held ticket that left the available list (picked, closed) is let go too.
+    const available = new Set(issues.map((issue) => issue.number));
+    for (const ticket of [...this.state.held.keys()]) {
+      if (!available.has(ticket)) this.markReleased(ticket);
+    }
+    return kept;
+  }
+
+  // Records ticket_held once per hold, however often the check repeats.
+  private markHeld(ticket: number, blocker: number): void {
+    const already = this.state.held.has(ticket);
+    this.state.held.set(ticket, blocker);
+    if (already) return;
+    this.options.eventLog?.record({
+      kind: 'ticket_held',
+      factory: this.options.factoryId,
+      ticket,
+      blocker,
+      timestamp: (this.options.now ?? Date.now)(),
+    });
+  }
+
+  private markReleased(ticket: number): void {
+    if (!this.state.held.delete(ticket)) return;
+    this.options.eventLog?.record({
+      kind: 'ticket_released',
+      factory: this.options.factoryId,
+      ticket,
+      timestamp: (this.options.now ?? Date.now)(),
+    });
   }
 
   private async runIssueInBackground(issue: GitHubIssue): Promise<void> {

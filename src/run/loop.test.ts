@@ -974,7 +974,7 @@ describe('RunLoop', () => {
     const setup = (
       claims: ReturnType<typeof overlapClaims>,
       issues: GitHubIssue[],
-      extra: { serialiseOverlaps?: boolean; maxConcurrent?: number } = {},
+      extra: { serialiseOverlaps?: boolean; maxConcurrent?: number; eventLog?: { record: ReturnType<typeof vi.fn> } } = {},
     ) => {
       mockGitHub.listOpenIssues = vi.fn(async () => issues);
       const resolvers = new Map<number, (outcome: 'success' | 'failure') => void>();
@@ -983,7 +983,7 @@ describe('RunLoop', () => {
       );
       const loop = new RunLoop({
         factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused,
-        maxConcurrent: extra.maxConcurrent ?? 3, serialiseOverlaps: extra.serialiseOverlaps, claims,
+        maxConcurrent: extra.maxConcurrent ?? 3, serialiseOverlaps: extra.serialiseOverlaps, claims, eventLog: extra.eventLog,
       });
       return { loop, run, resolvers };
     };
@@ -1053,6 +1053,53 @@ describe('RunLoop', () => {
       expect(started(run)).toEqual([1, 3]);
       expect(loop.inFlight().map((f) => f.issue)).toEqual([1, 3]);
       expect(claims.claim).not.toHaveBeenCalledWith(2, expect.anything());
+      await loop.stop(0);
+    });
+
+    const heldKinds = (eventLog: { record: ReturnType<typeof vi.fn> }) =>
+      eventLog.record.mock.calls
+        .map((c) => c[0] as { kind: string })
+        .filter((e) => e.kind === 'ticket_held' || e.kind === 'ticket_released');
+
+    it('writes ticket_held with the blocking ticket once, however many ticks hold it', async () => {
+      const claims = overlapClaims({ 1: ['src/a.ts'], 2: ['src/a.ts'] });
+      const eventLog = { record: vi.fn() };
+      const { loop } = setup(claims, [issue(1), issue(2)], { eventLog });
+
+      await loop.tickOnce();
+      await loop.tickOnce();
+      await loop.tickOnce();
+
+      expect(heldKinds(eventLog)).toEqual([expect.objectContaining({ kind: 'ticket_held', factory: 'f', ticket: 2, blocker: 1 })]);
+      await loop.stop(0);
+    });
+
+    it('writes no ticket_held when the switch is off', async () => {
+      const claims = overlapClaims({ 1: ['src/a.ts'], 2: ['src/a.ts'] });
+      const eventLog = { record: vi.fn() };
+      const { loop } = setup(claims, [issue(1), issue(2)], { serialiseOverlaps: false, eventLog });
+
+      await loop.tickOnce();
+      await loop.tickOnce();
+
+      expect(heldKinds(eventLog)).toEqual([]);
+      await loop.stop(0);
+    });
+
+    it('writes ticket_released once when the blocking ticket finishes', async () => {
+      const claims = overlapClaims({ 1: ['src/a.ts'], 2: ['src/a.ts'] });
+      const eventLog = { record: vi.fn() };
+      const { loop, resolvers } = setup(claims, [issue(1), issue(2)], { eventLog });
+      await loop.tickOnce();
+      await loop.tickOnce();
+
+      resolvers.get(1)!('success');
+      await vi.waitFor(() => expect(claims.releaseClaimRow).toHaveBeenCalledWith(1));
+      await loop.tickOnce();
+      await loop.tickOnce();
+
+      expect(heldKinds(eventLog).map((e) => e.kind)).toEqual(['ticket_held', 'ticket_released']);
+      expect(heldKinds(eventLog)[1]).toEqual(expect.objectContaining({ ticket: 2, factory: 'f' }));
       await loop.stop(0);
     });
 

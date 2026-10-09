@@ -600,6 +600,22 @@ describe('World snapshot', () => {
       });
     });
 
+    it('maps the held-ticket events', () => {
+      expect(mapEventToWorldEvent({ kind: 'ticket_held', factory: 'f', ticket: 2, blocker: 1, timestamp: 5 })).toEqual({
+        kind: 'ticket_held',
+        factory: 'f',
+        ticket: 2,
+        blocker: 1,
+        timestamp: 5,
+      });
+      expect(mapEventToWorldEvent({ kind: 'ticket_released', factory: 'f', ticket: 2, timestamp: 6 })).toEqual({
+        kind: 'ticket_released',
+        factory: 'f',
+        ticket: 2,
+        timestamp: 6,
+      });
+    });
+
     it('world event union covers all event types', () => {
       const events: WorldEvent[] = [
         { kind: 'issue_started', factory: 'f', issue: 1, timestamp: Date.now() },

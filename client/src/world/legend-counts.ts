@@ -5,6 +5,7 @@ import type { EntityType } from './entities';
 import type { CommuterState } from './commuters';
 import { isVisitor, type VisitState } from './visits';
 import { atPress } from './review-press';
+import { HELD_LANE_CAP, type HeldTicket } from './held-lane';
 import { MAX_CRATES } from './visuals';
 import { CHECK_BAYS, CHECK_QUEUE_CAP, type CheckBaysView } from './check-bays';
 
@@ -17,6 +18,8 @@ export interface LegendInput {
   checks: Pick<CheckBaysView, 'queue'>;
   /** HQ's drain gate is shut. */
   gateClosed?: boolean;
+  /** Tickets the file-overlap scheduler holds at the gate. */
+  held?: readonly HeldTicket[];
   /** A Headroom outage is open. */
   headroomDown?: boolean;
 }
@@ -50,6 +53,7 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'marker.warehouse-overflow': flight.overflow > 0 ? 1 : 0,
     'marker.plane-grounded': flight.grounded ? 1 : 0,
     'marker.countdown': flight.countdown ? 1 : 0,
+    'marker.held': Math.min(input.held?.length ?? 0, HELD_LANE_CAP),
     'marker.drain-gate': input.gateClosed ? 1 : 0,
     'marker.headroom-down': input.headroomDown ? 1 : 0,
   };

@@ -73,6 +73,7 @@ export function seededTown(warehouse = 15): { scene: THREE.Scene; world: WorldMa
   (['started', 'started', 'started', 'queued', 'queued'] as const).forEach((phase, i) =>
     world.handleEvent({ kind: 'check_slot', phase, id: i + 1, ticket: i + 1, timestamp: i }),
   );
+  world.setHeld([{ ticket: 9, blocker: 1 }]);
   world.update(1000);
   world.update(1100);
   return { scene, world };

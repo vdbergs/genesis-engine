@@ -96,6 +96,10 @@ export function eventIcon(event: WorldEvent): string {
       return '🚧';
     case 'drain_finished':
       return '🏁';
+    case 'ticket_held':
+      return '⏳';
+    case 'ticket_released':
+      return '🟢';
     case 'headroom_outage_start':
       return '🔌';
     case 'headroom_outage_end':
@@ -154,6 +158,10 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
       return 'Drain started: no new work, running tickets finish';
     case 'drain_finished':
       return 'Drain finished: the gate is open again';
+    case 'ticket_held':
+      return `Issue ${ref(event.ticket)} is waiting on files that ${ref(event.blocker)} is using`;
+    case 'ticket_released':
+      return `Issue ${ref(event.ticket)} is no longer waiting on files`;
     case 'headroom_outage_start':
       return 'Headroom is down: cloud-bound work halts';
     case 'headroom_outage_end':

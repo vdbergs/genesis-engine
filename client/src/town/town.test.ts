@@ -203,6 +203,48 @@ describe('town source switch', () => {
   });
 });
 
+describe('held tickets, live and replayed', () => {
+  const factoryId = quietSnapshot.factories[0]!.id;
+  const sequence: WorldEvent[] = [
+    { kind: 'ticket_held', factory: factoryId, ticket: 2, blocker: 1, timestamp: 1 },
+    { kind: 'ticket_held', factory: factoryId, ticket: 3, blocker: 1, timestamp: 2 },
+    { kind: 'ticket_released', factory: factoryId, ticket: 2, timestamp: 3 },
+  ];
+  const expected = [
+    [{ ticket: 2, blocker: 1 }],
+    [{ ticket: 2, blocker: 1 }, { ticket: 3, blocker: 1 }],
+    [{ ticket: 3, blocker: 1 }],
+  ];
+
+  it('holds and releases tickets in replay', () => {
+    const store = new Store();
+    store.applySnapshot(quietSnapshot);
+    const seen: unknown[] = [];
+    new ReplayTownReader(sequence, (commands) => {
+      runCommands(commands, store);
+      seen.push(store.getState().held);
+    }).start();
+    expect(seen).toEqual(expected);
+  });
+
+  it('holds and releases tickets live', async () => {
+    const store = new Store();
+    store.applySnapshot(quietSnapshot);
+    const h = harness();
+    const seen: unknown[] = [];
+    h.live.start();
+    h.sockets[0]!.onOpen?.();
+    await h.flush();
+    h.emitted.length = 0;
+    for (const e of sequence) {
+      h.sockets[0]!.onEvent(e);
+      for (const commands of h.emitted.splice(0)) runCommands(commands, store);
+      seen.push(store.getState().held);
+    }
+    expect(seen).toEqual(expected);
+  });
+});
+
 describe('drain gate, live and replayed', () => {
   const factoryId = quietSnapshot.factories[0]!.id;
   const sequence: WorldEvent[] = [

@@ -223,6 +223,12 @@ export function mapEventToWorldEvent(
     case 'drain_finished':
       return { kind: 'drain_finished', factory: event.factory, timestamp: event.timestamp };
 
+    case 'ticket_held':
+      return { kind: 'ticket_held', factory: event.factory, ticket: event.ticket, blocker: event.blocker, timestamp: event.timestamp };
+
+    case 'ticket_released':
+      return { kind: 'ticket_released', factory: event.factory, ticket: event.ticket, timestamp: event.timestamp };
+
     case 'headroom_outage_start':
       return { kind: 'headroom_outage_start', factory: event.factory, timestamp: event.timestamp };
 

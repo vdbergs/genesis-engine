@@ -34,7 +34,8 @@ describe('entity registry', () => {
       [
         'hq', 'factory', 'road', 'car', 'worker', 'agent', 'warehouse', 'crate', 'airstrip', 'plane',
         'review-crate', 'marker.needs-you', 'marker.fuel-limit', 'marker.warehouse-overflow',
-        'marker.plane-grounded', 'marker.countdown', 'check-bay', 'check-queue', 'marker.drain-gate', 'marker.headroom-down',
+        'marker.plane-grounded', 'marker.countdown', 'check-bay', 'check-queue', 'marker.drain-gate', 'marker.held',
+        'marker.headroom-down',
       ].sort(),
     );
     expect(missingEntries(found, ENTITY_REGISTRY)).toEqual([]);

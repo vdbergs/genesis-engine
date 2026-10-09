@@ -27,6 +27,8 @@ export interface WorldState {
   headroomDownSince: number | null;
   /** Workers (`factory:agent`) that were already out when the gate closed; they finish their trip. */
   runningAtDrain: string[];
+  /** Tickets the file-overlap scheduler holds back, each with the ticket blocking it, oldest first. */
+  held: Array<{ ticket: number; blocker: number }>;
   /** Set when the server is replaying a recording: the playback speed. Null when live. */
   replay: { speed: number } | null;
   usage: Usage | null;
@@ -62,6 +64,7 @@ export function initialState(): WorldState {
     gateClosed: false,
     headroomDownSince: null,
     runningAtDrain: [],
+    held: [],
     replay: null,
     usage: null,
     factories: [],
@@ -131,6 +134,16 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
     case 'drain_finished':
       next.gateClosed = false;
       next.runningAtDrain = [];
+      break;
+    case 'ticket_held': {
+      const entry = { ticket: event.ticket, blocker: event.blocker };
+      next.held = state.held.some((h) => h.ticket === event.ticket)
+        ? state.held.map((h) => (h.ticket === event.ticket ? entry : h))
+        : [...state.held, entry];
+      break;
+    }
+    case 'ticket_released':
+      next.held = state.held.filter((h) => h.ticket !== event.ticket);
       break;
     case 'issue_finished':
       next.factories = mapFactory(state.factories, event.factory, (f) => ({

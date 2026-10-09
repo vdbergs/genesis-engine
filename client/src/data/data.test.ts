@@ -234,6 +234,16 @@ describe('WorldStore', () => {
     expect(seen).toEqual([true, false]);
   });
 
+  it('holds a ticket on ticket_held, replacing its blocker, and drops it on ticket_released', () => {
+    const store = busyStore();
+    store.applyEvent({ kind: 'ticket_held', factory: BUSY, ticket: 7, blocker: 3, timestamp: T });
+    store.applyEvent({ kind: 'ticket_held', factory: BUSY, ticket: 8, blocker: 3, timestamp: T + 1 });
+    store.applyEvent({ kind: 'ticket_held', factory: BUSY, ticket: 7, blocker: 4, timestamp: T + 2 });
+    expect(store.getState().held).toEqual([{ ticket: 7, blocker: 4 }, { ticket: 8, blocker: 3 }]);
+    store.applyEvent({ kind: 'ticket_released', factory: BUSY, ticket: 7, timestamp: T + 3 });
+    expect(store.getState().held).toEqual([{ ticket: 8, blocker: 3 }]);
+  });
+
   it('sets headroomDownSince on headroom_outage_start and clears it on headroom_outage_end', () => {
     const store = busyStore();
     expect(store.getState().headroomDownSince).toBeNull();

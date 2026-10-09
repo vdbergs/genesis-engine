@@ -23,6 +23,7 @@ import { placementsKey, planTown, townRadius, type Airfield, type TownProp } fro
 import { townLayoutFor, workerSlotIds, type TownLayout } from '@world/town-layout';
 import { buildTownDecor, type TownDecor } from './greybox/town-decor';
 import { FlightDirector, type FlightView } from './flights';
+import type { HeldTicket } from './held-lane';
 import { CheckBays, type CheckBaysView } from './check-bays';
 import { CheckBaysMesh } from './greybox/check-bays';
 import { buildGreyboxCountdown, buildGreyboxStrip } from './greybox/airfield';
@@ -66,6 +67,7 @@ export class WorldManager extends EventTarget {
   private readonly planeAsset: BuiltAsset;
   /** The check slots: which checks hold a bay and which wait; drawn by the greybox town only. */
   private readonly checks = new CheckBays();
+  private held: readonly HeldTicket[] = [];
   private readonly checksMesh: CheckBaysMesh | null;
   private readonly strip = buildGreyboxStrip();
   private readonly countdownLabel = buildGreyboxCountdown();
@@ -326,6 +328,12 @@ export class WorldManager extends EventTarget {
     this.syncCommuters();
   }
 
+  /** Tickets held at HQ's gate by the file-overlap scheduler: grey cars in the waiting lane. */
+  setHeld(held: readonly HeldTicket[]): void {
+    this.held = held;
+    this.hq.setHeld?.(held);
+  }
+
   /** A Headroom outage (since this epoch ms; null when up): the HQ beacon shows, cloud-bound cars halt. `now` is the downtime clock. */
   setHeadroomDown(since: number | null, now: () => number = Date.now): void {
     this.headroomDownSince = since;
@@ -338,6 +346,7 @@ export class WorldManager extends EventTarget {
   legendInput(): LegendInput {
     return {
       gateClosed: this.gate.closed,
+      held: this.held,
       headroomDown: this.headroomDownSince !== null,
       factories: [...this.latest.values()],
       commuters: this.commuterStates,
