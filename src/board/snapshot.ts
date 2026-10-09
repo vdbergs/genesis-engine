@@ -3,7 +3,8 @@
  * writers may carry on), kept newest-N, and the restore that puts one back.
  */
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { findActiveRun } from '../run/lock.js';
@@ -62,6 +63,39 @@ export async function snapshotBoard(
   }
   pruneSnapshots(dir, options.keep ?? DEFAULT_SNAPSHOT_KEEP);
   return target;
+}
+
+/**
+ * Restore test: copies `snapshot` into a temporary SQLite file, runs `PRAGMA integrity_check` and
+ * counts the rows of `items`. Never touches `board.db` or takes the run lock, and never throws.
+ */
+export function verifySnapshot(
+  snapshot: string,
+  tmpDir: string = tmpdir(),
+): { ok: true; rows: number } | { ok: false; error: string } {
+  let dir: string | undefined;
+  let db: DatabaseSync | undefined;
+  try {
+    dir = mkdtempSync(join(tmpDir, 'genesis-restore-'));
+    const copy = join(dir, 'restore.db');
+    copyFileSync(snapshot, copy);
+    db = new DatabaseSync(copy);
+    const checks = db.prepare('PRAGMA integrity_check').all() as Array<{ integrity_check: string }>;
+    if (checks.length !== 1 || checks[0].integrity_check !== 'ok') {
+      return { ok: false, error: `integrity_check: ${checks.map((r) => r.integrity_check).join('; ')}` };
+    }
+    const row = db.prepare('SELECT COUNT(*) AS n FROM items').get() as { n: number | bigint };
+    return { ok: true, rows: Number(row.n) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // already unusable; the temp folder is removed below regardless
+    }
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export interface RestoreOptions {

@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkClaudeAuth, checkConfig, checkGitHub, checkHeadroom, checkLoop, checkLocalModels, checkSnapshots, printChecks, runChecks } from './index.js';
 import { RUN_LOCK_FILE } from '../run/lock.js';
@@ -425,14 +426,42 @@ describe('check', () => {
     const at = Date.UTC(2026, 9, 9, 12, 0, 0);
     const snapshotAt = (ms: number) => {
       const stamp = new Date(ms).toISOString().replace(/[-:]/g, '').replace('.', '');
-      writeFileSync(join(stateDir, 'snapshots', `board-${stamp}.db`), '');
+      const db = new DatabaseSync(join(stateDir, 'snapshots', `board-${stamp}.db`));
+      db.exec('CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items DEFAULT VALUES; INSERT INTO items DEFAULT VALUES;');
+      db.close();
+    };
+    const corruptSnapshotAt = (ms: number) => {
+      const stamp = new Date(ms).toISOString().replace(/[-:]/g, '').replace('.', '');
+      writeFileSync(join(stateDir, 'snapshots', `board-${stamp}.db`), 'this is not a sqlite database'.repeat(20));
     };
 
-    it('shows the age of the latest snapshot without a warning when fresh', () => {
+    it('shows the count and age of the latest snapshot without a warning when fresh', () => {
       snapshotAt(at - 5 * 60_000);
       snapshotAt(at - 12 * 60_000);
+      snapshotAt(at - 20 * 60_000);
       const result = checkSnapshots(stateDir, 30, at);
-      expect(result).toEqual({ ok: true, message: 'latest 5m ago' });
+      expect(result).toEqual({ ok: true, message: '3 snapshots, latest 5m ago, restore ok (2 items)' });
+    });
+
+    it('reports a corrupt newest snapshot as a failed restore', () => {
+      snapshotAt(at - 20 * 60_000);
+      corruptSnapshotAt(at - 5 * 60_000);
+      const result = checkSnapshots(stateDir, 30, at);
+      expect(result.ok).toBe(true);
+      expect(result.warn).toBe(true);
+      expect(result.message).toContain('2 snapshots, latest 5m ago');
+      expect(result.message).toContain('restore FAILED');
+    });
+
+    it('never touches the live board file', () => {
+      snapshotAt(at - 5 * 60_000);
+      const live = join(stateDir, 'board.db');
+      writeFileSync(live, 'live board bytes');
+      const before = { bytes: readFileSync(live), mtime: statSync(live).mtimeMs, files: readdirSync(stateDir).sort() };
+      checkSnapshots(stateDir, 30, at);
+      expect(readFileSync(live).equals(before.bytes)).toBe(true);
+      expect(statSync(live).mtimeMs).toBe(before.mtime);
+      expect(readdirSync(stateDir).sort()).toEqual(before.files);
     });
 
     it('warns when the latest is older than 2 flight intervals', () => {
@@ -441,6 +470,7 @@ describe('check', () => {
       expect(result.ok).toBe(true);
       expect(result.warn).toBe(true);
       expect(result.message).toContain('latest 1h 1m ago');
+      expect(result.message).toContain('older than 2 flight intervals');
     });
 
     it('does not warn at exactly 2 intervals', () => {
@@ -458,7 +488,7 @@ describe('check', () => {
       expect(report.snapshots.message).toBe('none yet');
     expect(report.driftRequeue).toEqual({ ok: true, message: 'none in the last 7 days' });
       const { output } = captureStdout(() => printChecks(report));
-      expect(output).toContain('board snapshot');
+      expect(output).toContain('board snapshots');
       expect(output).toContain('none yet');
     });
   });
@@ -513,7 +543,7 @@ describe('check', () => {
         headroom outages     ok    no headroom outages in 7 days
         loop                 ok    loop: not running
         needs-you            ok    none in the last 7 days
-        board snapshot       ok    none yet
+        board snapshots      ok    none yet
         "
       `);
     });
@@ -534,7 +564,7 @@ describe('check', () => {
         headroom outages     ok    no headroom outages in 7 days
         loop                 ok    loop: not running
         needs-you            ok    none in the last 7 days
-        board snapshot       ok    none yet
+        board snapshots      ok    none yet
 
         Headroom savings:
           Last 24 hours:

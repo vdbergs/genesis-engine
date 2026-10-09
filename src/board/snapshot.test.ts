@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { LocalBoard } from './index.js';
-import { DEFAULT_SNAPSHOT_KEEP, listSnapshots, snapshotBoard } from './snapshot.js';
+import { DEFAULT_SNAPSHOT_KEEP, listSnapshots, snapshotBoard, verifySnapshot } from './snapshot.js';
 
 const dirs: string[] = [];
 const boards: LocalBoard[] = [];
@@ -94,5 +94,26 @@ describe('snapshotBoard', () => {
     }
     expect(DEFAULT_SNAPSHOT_KEEP).toBe(48);
     expect(listSnapshots(snaps)).toHaveLength(48);
+  });
+});
+
+describe('verifySnapshot', () => {
+  it('restores a snapshot into a temp folder, counts items and cleans up', async () => {
+    const { dir, board } = setup();
+    const snap = await snapshotBoard(board, path.join(dir, 'snaps'));
+    const tmp = mkdtempSync(path.join(tmpdir(), 'genesis-verify-'));
+    dirs.push(tmp);
+    expect(verifySnapshot(snap, tmp)).toEqual({ ok: true, rows: count(snap) });
+    expect(readdirSync(tmp)).toEqual([]);
+  });
+
+  it('reports a corrupt snapshot as failed instead of throwing', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'genesis-verify-'));
+    dirs.push(dir);
+    const bad = path.join(dir, 'board-20261009T120000000Z.db');
+    writeFileSync(bad, 'not a database'.repeat(50));
+    const result = verifySnapshot(bad, dir);
+    expect(result.ok).toBe(false);
+    expect(readdirSync(dir)).toEqual(['board-20261009T120000000Z.db']);
   });
 });

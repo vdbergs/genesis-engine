@@ -25,7 +25,7 @@ import { checkOutages } from './outages.js';
 import { checkDriftRequeue } from './drift-requeue.js';
 import { checkRounds } from './rounds.js';
 import { join } from 'node:path';
-import { latestSnapshotAge } from '../board/snapshot.js';
+import { latestSnapshotAge, listSnapshots, verifySnapshot } from '../board/snapshot.js';
 
 export interface CheckResult {
   ok: boolean;
@@ -254,13 +254,16 @@ function formatAge(ms: number): string {
  * @param now clock in epoch ms (injected for tests)
  */
 export function checkSnapshots(stateDir: string, flightMinutes?: number, now: number = Date.now()): CheckResult {
-  const age = latestSnapshotAge(join(stateDir, 'snapshots'), now);
+  const dir = join(stateDir, 'snapshots');
+  const age = latestSnapshotAge(dir, now);
   if (age === null) return { ok: true, message: 'none yet' };
-  const message = `latest ${formatAge(age)} ago`;
-  if (flightMinutes !== undefined && age > 2 * flightMinutes * 60_000) {
-    return { ok: true, warn: true, message: `${message} (older than 2 flight intervals of ${flightMinutes}m)` };
-  }
-  return { ok: true, message };
+  const names = listSnapshots(dir);
+  const restore = verifySnapshot(join(dir, names[names.length - 1]));
+  let message = `${names.length} snapshot${names.length === 1 ? '' : 's'}, latest ${formatAge(age)} ago, `;
+  message += restore.ok ? `restore ok (${restore.rows} items)` : `restore FAILED: ${restore.error}`;
+  const tooOld = flightMinutes !== undefined && age > 2 * flightMinutes * 60_000;
+  if (tooOld) message += ` (older than 2 flight intervals of ${flightMinutes}m)`;
+  return tooOld || !restore.ok ? { ok: true, warn: true, message } : { ok: true, message };
 }
 
 /**
@@ -379,7 +382,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('headroom outages', report.outages) + '\n');
   process.stdout.write(formatResult('loop', report.loop) + '\n');
   process.stdout.write(formatResult('needs-you', report.needsYou) + '\n');
-  process.stdout.write(formatResult('board snapshot', report.snapshots) + '\n');
+  process.stdout.write(formatResult('board snapshots', report.snapshots) + '\n');
 
   if (options.savings) {
     process.stdout.write(formatSavingsTable(report.savings_obj));
