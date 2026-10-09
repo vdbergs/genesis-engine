@@ -55,6 +55,7 @@ import {
 } from '../escalation/ladder.js';
 import { runWorker, type RunWorkerParams, type WorkerResult } from '../roles/worker.js';
 import { reviewDiff, critique, getEffectiveRole } from '../roles/review.js';
+import type { QaResult } from '../roles/agentQa.js';
 import { verdictText, type StaffRecorder, type StaffRole, type StaffStarter } from '../staff/index.js';
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
 import type { NeedsYouReason } from '../needs-you/reasons.js';
@@ -139,6 +140,18 @@ export interface RunIssueParams {
     /** The plan reviewer's staff board session, to record what it reads and says. */
     staff?: StaffRecorder;
   }) => Promise<string>;
+  /**
+   * Checks the approved change in the running app before the merge; see runAgentQa. Absent
+   * (or no `roles.qa`): no QA step. `ui` says whether the diff touches a UI path.
+   */
+  qa?: (args: {
+    issue: GitHubIssue;
+    diff: string;
+    ui: boolean;
+    worktree: string;
+    /** QA's staff board session, to record what it does and says. */
+    staff?: StaffRecorder;
+  }) => Promise<QaResult>;
   /** Write and review a plan before the first worker round (config `plan_review`). */
   planReview?: { maxRounds: number };
   /** Saves the approved plan's file list on the ticket, so the scheduler can hold overlapping tickets. */
@@ -221,7 +234,7 @@ const MAX_ROUNDS = 100;
  */
 export function toRoundFailureReason(text: string): RoundFailureReason {
   if ((ROUND_FAILURE_REASONS as readonly string[]).includes(text)) return text as RoundFailureReason;
-  if (/^(reviewer|critic) rejected|^Laya mechanical check failed/.test(text)) return 'review_changes';
+  if (/^(reviewer|critic) rejected|^QA failed|^Laya mechanical check failed/.test(text)) return 'review_changes';
   if (/^worker hit \d+ turns/.test(text)) return 'unit_tests';
   if (/^browser tests failed/.test(text)) return 'browser_tests';
   if (/^verify failed after merging|^CI checks |conflicts with /.test(text)) return 'full_check';
@@ -468,9 +481,9 @@ ${tail(output, 1500)}`);
 
   /** Record a verdict event to the event log. */
   const recordVerdict = (
-    role: 'reviewer' | 'critic' | 'plan_reviewer',
+    role: 'reviewer' | 'critic' | 'plan_reviewer' | 'qa',
     model: string,
-    verdict: 'approve' | 'reject' | 'split',
+    verdict: 'approve' | 'reject' | 'split', // QA's pass is recorded as approve, its fail as reject
     notes: string[],
     rung: number,
     followups: string[] = [],
@@ -831,6 +844,38 @@ ${tail(output, 1500)}`);
       criticOpen = [];
       keepFollowups(criticVerdict);
 
+      // QA checks the approved change in the running app; a fail is a counted round, nothing merges.
+      const qaRole = config.roles.qa;
+      if (params.qa && qaRole) {
+        const qaSession = startStaff('qa', qaRole.model, round);
+        qaSession?.line('status', `Checking #${issue.number} in the running app (round ${round})`);
+        let qaResult: QaResult | undefined;
+        try {
+          qaResult = await params.qa({ issue, diff, ui: isUiChange(diff, config.tools), worktree: worktree.path, staff: qaSession });
+          qaSession?.line('verdict', verdictText(qaResult.verdict === 'pass' ? 'approve' : 'reject', qaResult.notes));
+          qaSession?.end(qaResult.verdict === 'pass' ? 'done' : 'failed', qaResult.verdict);
+        } catch (error) {
+          // QA could not run: go ahead without it, like a plan step that fails.
+          failStaff(qaSession, error);
+          console.warn(`Issue #${issue.number}: QA failed to run, merging without it: ${errorText(error)}`);
+        }
+        if (qaResult) {
+          recordVerdict('qa', qaRole.model, qaResult.verdict === 'pass' ? 'approve' : 'reject', qaResult.notes, ladderState.rungIndex);
+          await comment(
+            [
+              `QA ${qaResult.verdict === 'pass' ? 'passed' : 'failed'} (round ${round})`,
+              ...qaResult.notes.map((n) => `- ${n}`),
+              ...(qaResult.files.length > 0 ? ['', 'Files:', ...qaResult.files.map((f) => `- ${f}`)] : []),
+            ].join('\n'),
+          );
+          if (qaResult.verdict === 'fail') {
+            const qaNotes = [...qaResult.notes, ...qaResult.files.map((f) => `Screenshot or report: ${f}`)];
+            rejectRound(assignment.model, 'QA failed', prefixNotes('QA', qaNotes.length > 0 ? qaNotes : ['failed without a reason']), workerResult.turns);
+            continue;
+          }
+        }
+      }
+
       await setStateLabel(github, issue.number, STATE_LABELS.approved);
 
       // Both judges approved: from here a conflict with the base is Genesis's to merge,
@@ -1082,6 +1127,12 @@ function listFiles(cwd: string): string[] {
 /** Files a unified diff touches (the b/ side of each `diff --git` header). */
 export function changedFiles(diff: string): string[] {
   return [...diff.matchAll(/^diff --git a\/\S+ b\/(\S+)/gm)].map((m) => m[1]!);
+}
+
+/** Whether the diff touches a UI path (`tools.ui_paths`): QA then checks it in the browser. */
+export function isUiChange(diff: string, tools: ToolsConfig): boolean {
+  const paths = tools.ui_paths ?? [];
+  return changedFiles(diff).some((f) => paths.some((p) => f.startsWith(p)));
 }
 
 /** Run the browser tests when the change touches a UI path; null when they do not apply. */

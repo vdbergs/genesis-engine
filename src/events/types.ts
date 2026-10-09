@@ -42,7 +42,7 @@ export interface ReviewVerdictEvent {
   factory: string;
   issue: number;
   /** Who gave the verdict; plan_reviewer reviews the plan before coding. */
-  role: RoleName | 'plan_reviewer';
+  role: RoleName | 'plan_reviewer' | 'qa';
   rung: number;
   pass: boolean;
   /** Model that produced the verdict. */

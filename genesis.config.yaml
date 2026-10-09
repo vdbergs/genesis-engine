@@ -80,6 +80,7 @@ roles:
   summariser: { model: qwen } # terminal summaries for the right-click panel and event feed
   chief_engineer: { model: opus, effort: medium } # unblocks PRs, QA, CI and agents within the approval policy
   plan_reviewer: { model: opus, effort: medium } # approves the worker's plan before any code is written
+  qa: { model: sonnet, effort: medium } # checks the change in the running app after the critic approves, before the merge
   swarm: { model: haiku } # scouts the lead engineer runs in parallel: AST parsing, grep scans, API docs
 
 escalation:

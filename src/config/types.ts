@@ -115,6 +115,8 @@ export type RolesConfig = Record<RoleName, RoleAssignment> & {
   plan_reviewer?: RoleAssignment;
   /** The scout swarm the lead engineer runs in parallel (Haiku). */
   swarm?: RoleAssignment;
+  /** Checks the change in the running app before it merges (optional: absent, no QA step). */
+  qa?: RoleAssignment;
 };
 
 /** One rung of the escalation ladder: a model takes over with full rejection notes. */

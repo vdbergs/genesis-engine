@@ -307,6 +307,25 @@ describe('loadConfig', () => {
     expect(warn.mock.calls[0]?.[0]).toMatch(/medium/);
   });
 
+  it('loads the optional qa role (sonnet, medium), clamps its effort, and loads without it', () => {
+    expect(loadConfig(writeVariant(() => {})).roles.qa).toEqual({ model: 'sonnet', effort: 'medium' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const clamped = loadConfig(
+      writeVariant((cfg) => {
+        cfg.roles.qa.effort = 'high';
+      }),
+    );
+    expect(clamped.roles.qa?.effort).toBe('medium');
+    expect(warn.mock.calls[0]?.[0]).toMatch(/roles\.qa\.effort/);
+    expect(
+      loadConfig(
+        writeVariant((cfg) => {
+          delete cfg.roles.qa;
+        }),
+      ).roles.qa,
+    ).toBeUndefined();
+  });
+
   it('throws on a missing file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'genesis-config-test-'));
     expect(() => loadConfig(join(dir, 'does-not-exist.yaml'))).toThrowError(/not found/);

@@ -113,6 +113,7 @@ const ROLE_WORDS: Record<string, string> = {
   worker: 'worker',
   reviewer: 'reviewer',
   critic: 'critic',
+  qa: 'QA',
 };
 
 /** The agents working right now, from the staff board: all of them run in parallel. */

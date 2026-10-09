@@ -28,7 +28,8 @@ import type { GenesisConfig } from '../config/types.js';
 import { DatabaseSync } from 'node:sqlite';
 import { StaffLog } from '../staff/index.js';
 import { checkSlots } from '../tools/check-slots.js';
-import { changedFiles, runIssue, runUiCheck, toRoundFailureReason, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
+import type { QaResult } from '../roles/agentQa.js';
+import { changedFiles, isUiChange, runIssue, runUiCheck, toRoundFailureReason, waitForChecks, type IssueWorkspace, type RunIssueParams } from './issueRunner.js';
 import { layaChatReply } from '../providers/laya-chat-stub.js';
 
 // The real reviewer and critic (through the fake provider), wrapped so tests can see
@@ -1320,6 +1321,133 @@ describe('runIssue on the staff board', () => {
     const reviewer = staff.view().recent.find((m) => m.role === 'reviewer')!;
     expect(reviewer).toMatchObject({ status: 'failed', outcome: 'error' });
     expect(lines(staff, reviewer.id).at(-1)![1]).toMatch(/^Error: /);
+  });
+});
+
+describe('QA before the merge', () => {
+  const done = async (): Promise<WorkerResult> => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 }, testOutput: 'ok' });
+  const withQa = (): GenesisConfig => {
+    const config = createTestConfig();
+    config.roles.qa = { model: 'sonnet', effort: 'medium' };
+    config.tools = { ...config.tools, ui_paths: ['client/'] };
+    return config;
+  };
+  const passing = (): QaResult => ({ verdict: 'pass', notes: ['Checked the flow'], files: ['.state/qa/1/home.png'] });
+
+  it('runs after the critic approves and before the merge; a pass merges', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const order: string[] = [];
+    const qa = vi.fn(async () => {
+      order.push(`qa (merged: ${fixture.github.getPullRequest(2).merged})`);
+      return passing();
+    });
+    const events: Event[] = [];
+
+    const result = await fixture.run({ config: withQa(), qa, eventLog: { record: (e) => void events.push(e) } });
+
+    expect(result.outcome).toBe('merged');
+    expect(order).toEqual(['qa (merged: false)']);
+    expect(fixture.github.getPullRequest(2).merged).toBe(true);
+    expect(events.flatMap((e) => (e.kind === 'review_verdict' ? [`${e.role}:${e.verdict}`] : []))).toEqual([
+      'reviewer:approve',
+      'critic:approve',
+      'qa:approve',
+    ]);
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'review_verdict', role: 'qa', pass: true, model: 'sonnet' }));
+  });
+
+  it('a fail sends the round back with the notes and screenshot paths, counts, and does not merge', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve'), verdict('approve'), verdict('approve')]);
+    const qa = vi
+      .fn()
+      .mockResolvedValueOnce({ verdict: 'fail', notes: ['The button does nothing'], files: ['.state/qa/1/button.png'] })
+      .mockResolvedValueOnce(passing());
+    const worker = vi.fn(done);
+    const events: Event[] = [];
+
+    const result = await fixture.run({ config: withQa(), qa, worker, eventLog: { record: (e) => void events.push(e) } });
+
+    expect(result.outcome).toBe('merged');
+    expect(worker).toHaveBeenCalledTimes(2);
+    const notes = (worker.mock.calls[1] as unknown as [RunWorkerParams])[0].rejectionNotes ?? [];
+    expect(notes).toContain('QA: The button does nothing');
+    expect(notes.join('\n')).toContain('.state/qa/1/button.png');
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'round_failed', round: 1, reason: 'review_changes', step: 'QA failed' }));
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'review_verdict', role: 'qa', pass: false, verdict: 'reject' }));
+    // Round 1 was not merged: the PR merged only after round 2's pass.
+    expect(qa).toHaveBeenCalledTimes(2);
+  });
+
+  it('a fail never merges, even with rounds left', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const qa = vi.fn(async (): Promise<QaResult> => ({ verdict: 'fail', notes: ['broken'], files: [] }));
+    const stop = new AbortController();
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      if (params.rejectionNotes?.length) stop.abort();
+      return done();
+    });
+
+    const result = await fixture.run({ config: withQa(), qa, worker, stop: stop.signal });
+
+    expect(result.outcome).toBe('stopped');
+    expect(fixture.github.getPullRequest(2).merged).toBe(false);
+  });
+
+  it('gives a change outside the UI paths the non-UI path, and one under them the UI path', async () => {
+    const seen: boolean[] = [];
+    const qa = vi.fn(async (args: { ui: boolean }) => {
+      seen.push(args.ui);
+      return passing();
+    });
+    const plain = setupFixture();
+    plain.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    await plain.run({ config: withQa(), qa });
+    const visual = setupFixture();
+    visual.workspace.diffText = FAKE_DIFF.replaceAll('src/fix.ts', 'client/src/fix.ts');
+    visual.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    await visual.run({ config: withQa(), qa });
+
+    expect(seen).toEqual([false, true]);
+    expect(isUiChange(FAKE_DIFF, withQa().tools)).toBe(false);
+  });
+
+  it('shows a qa card on the staff board and lists the QA files in a ticket comment', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:') });
+
+    await fixture.run({ config: withQa(), qa: async () => passing(), staff });
+
+    const card = staff.view().recent.find((m) => m.role === 'qa')!;
+    expect(card).toMatchObject({ status: 'done', outcome: 'pass', model: 'sonnet', issue: 1 });
+    expect(staff.detail(card.id)!.lines.map((l) => l.kind)).toEqual(['status', 'verdict']);
+    const comment = fixture.github.getComments(1).find((c) => c.startsWith('QA passed'));
+    expect(comment).toContain('.state/qa/1/home.png');
+  });
+
+  it('merges without QA when the QA session throws', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:') });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const result = await fixture.run({ config: withQa(), qa: async () => Promise.reject(new Error('no browser')), staff });
+
+    warn.mockRestore();
+    expect(result.outcome).toBe('merged');
+    expect(staff.view().recent.find((m) => m.role === 'qa')).toMatchObject({ status: 'failed', outcome: 'error' });
+  });
+
+  it('skips QA without a qa role', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const qa = vi.fn(async () => passing());
+
+    expect((await fixture.run({ qa })).outcome).toBe('merged');
+    expect(qa).not.toHaveBeenCalled();
   });
 });
 

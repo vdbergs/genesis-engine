@@ -34,6 +34,7 @@ import { LocalSystemOneProvider } from '../providers/local-systemone.js';
 import type { HeadroomGate } from '../providers/headroom-gate.js';
 import type { ModelProvider, ModelRequest, ModelResponse } from '../providers/types.js';
 import { runAgentPlanReviewer } from '../roles/agentPlanReviewer.js';
+import { qaPrompt, qaSystem, runAgentQa } from '../roles/agentQa.js';
 import { runAgentPlanner, runAgentWorker } from '../roles/agentWorker.js';
 import { plannerMaxTurns } from '../roles/plan.js';
 import { runWorker } from '../roles/worker.js';
@@ -201,6 +202,30 @@ export function choosePlanReviewer(config: GenesisConfig): RunIssueParams['planR
       staff,
       config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
     });
+}
+
+/**
+ * QA (`roles.qa`, optional) on a Claude model with the subscription plan checks the approved
+ * change in a session in the worktree; screenshots go to `<stateDir>/qa/<ticket>/`. Without the
+ * role or on other setups there is no QA step (undefined here).
+ */
+export function chooseQa(config: GenesisConfig, stateDir: string): RunIssueParams['qa'] {
+  const role = config.roles.qa;
+  if (!role || config.claude_auth === 'api_key' || config.models[role.model]?.provider !== 'claude') return undefined;
+  const models = claudeModels(config);
+  return ({ issue, diff, ui, worktree, staff }) => {
+    const screenshotDir = join(stateDir, 'qa', String(issue.number));
+    mkdirSync(screenshotDir, { recursive: true });
+    return runAgentQa({
+      worktree,
+      system: qaSystem(),
+      prompt: qaPrompt({ title: issue.title, body: issue.body, diff, ui, screenshotDir }),
+      roleConfig: role,
+      screenshotDir,
+      staff,
+      config: { models, proxyUrl: config.compression.proxy, auth: 'subscription' },
+    });
+  };
 }
 
 export interface RealIssueRunnerOptions {
@@ -381,6 +406,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
         planReview: config.plan_review?.enabled ? { maxRounds: config.plan_review.max_rounds } : undefined,
         planWriter: choosePlanWriter(config),
         planReviewer: choosePlanReviewer(config),
+        qa: chooseQa(config, join(repoRoot, '.state')),
         worker: activity ? (params) => worker({ ...params, onActivity: touch }) : worker,
         factory: factoryId,
         eventLog: options.eventLog,

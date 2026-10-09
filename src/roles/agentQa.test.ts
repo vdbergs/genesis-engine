@@ -1,0 +1,131 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { AgentQuery, ClaudeAgentConfig } from '../providers/claude-agent.js';
+import { parseQaResult, qaPrompt, qaSystem, runAgentQa } from './agentQa.js';
+
+const dirs: string[] = [];
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'genesis-qa-'));
+  dirs.push(dir);
+  return dir;
+}
+
+const config: ClaudeAgentConfig = {
+  models: { sonnet: { id: 'claude-sonnet-5-5' } },
+  proxyUrl: 'http://127.0.0.1:8787',
+};
+const roleConfig = { model: 'sonnet' as const, effort: 'medium' as const };
+
+function result(text: string): SDKMessage {
+  return {
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    result: text,
+    session_id: 's1',
+    usage: { input_tokens: 100, output_tokens: 20 },
+  } as unknown as SDKMessage;
+}
+
+function scripted(messages: SDKMessage[]): { query: AgentQuery; calls: { prompt: string; options: Options }[] } {
+  const calls: { prompt: string; options: Options }[] = [];
+  const query: AgentQuery = ({ prompt, options }) => {
+    calls.push({ prompt, options: options ?? {} });
+    return (async function* () {
+      yield* messages;
+    })();
+  };
+  return { query, calls };
+}
+
+const VERDICT = '{"verdict":"fail","notes":["The button does nothing"],"files":[".state/qa/7/button.png"]}';
+
+describe('runAgentQa', () => {
+  beforeEach(() => {
+    vi.stubEnv('ANTHROPIC_BASE_URL', undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('runs through the proxy on the qa model and parses the verdict and files', async () => {
+    const worktree = tempDir();
+    const screenshotDir = path.join(worktree, 'shots');
+    const { query, calls } = scripted([result(`Done. ${VERDICT}`)]);
+
+    const qa = await runAgentQa({ worktree, config, roleConfig, system: 'SYS', prompt: 'CHECK', screenshotDir, query, env: { PATH: '/bin' } });
+
+    expect(qa).toEqual({ verdict: 'fail', notes: ['The button does nothing'], files: ['.state/qa/7/button.png'] });
+    const { prompt, options } = calls[0]!;
+    expect(prompt).toBe('CHECK');
+    expect(options.model).toBe('claude-sonnet-5-5');
+    expect(options.cwd).toBe(worktree);
+    expect(options.systemPrompt).toEqual({ type: 'preset', preset: 'claude_code', append: 'SYS' });
+    expect(options.env?.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:8787');
+  });
+
+  it('allows reads and the QA commands, denies writes outside the screenshot folder and other commands', async () => {
+    const worktree = tempDir();
+    const screenshotDir = path.join(worktree, 'shots');
+    const { query, calls } = scripted([result(VERDICT)]);
+    await runAgentQa({ worktree, config, roleConfig, system: 'S', prompt: 'P', screenshotDir, query });
+
+    const canUse = calls[0]!.options.canUseTool!;
+    const signal = new AbortController().signal;
+    const behavior = async (tool: string, input: Record<string, unknown>) => (await canUse(tool, input, { signal } as never))?.behavior;
+    expect(await behavior('Grep', { pattern: 'x', path: 'src' })).toBe('allow');
+    expect(await behavior('Read', { file_path: '../outside.txt' })).toBe('deny');
+    expect(await behavior('Write', { file_path: path.join(screenshotDir, 'a.png') })).toBe('allow');
+    expect(await behavior('Write', { file_path: path.join(worktree, 'src', 'a.ts') })).toBe('deny');
+    expect(await behavior('Write', { file_path: path.join(screenshotDir, '..', 'a.ts') })).toBe('deny');
+    expect(await behavior('Edit', { file_path: 'src/a.ts' })).toBe('deny');
+    expect(await behavior('Bash', { command: 'npm run dev' })).toBe('allow');
+    expect(await behavior('Bash', { command: 'npx playwright test qa.spec.ts' })).toBe('allow');
+    expect(await behavior('Bash', { command: 'rm -rf src' })).toBe('deny');
+    expect(await behavior('Bash', { command: 'npx playwright test && git push' })).toBe('deny');
+    expect(await behavior('Bash', { command: 'curl http://example.com' })).toBe('deny');
+    expect(await behavior('Bash', { command: 'npx playwright test\nrm -rf src' })).toBe('deny');
+    expect(await behavior('Bash', { command: 'npx playwright test\r\nrm -rf src' })).toBe('deny');
+    expect(await behavior('Bash', { command: 'npx tsx src/cli/../x.ts' })).toBe('deny');
+  });
+
+  it('throws when the reply is not a verdict', async () => {
+    const { query } = scripted([result('Looks fine to me')]);
+    await expect(runAgentQa({ worktree: tempDir(), config, roleConfig, system: 'S', prompt: 'P', screenshotDir: 'shots', query })).rejects.toThrow(/verdict/);
+  });
+
+  it('throws when the session fails', async () => {
+    const failed = { type: 'result', subtype: 'error_max_turns', is_error: true, session_id: 's1' } as unknown as SDKMessage;
+    const { query } = scripted([failed]);
+    await expect(runAgentQa({ worktree: tempDir(), config, roleConfig, system: 'S', prompt: 'P', screenshotDir: 'shots', query })).rejects.toThrow();
+  });
+});
+
+describe('qaPrompt', () => {
+  const input = { title: 'Add a button', body: 'It should save', diff: 'DIFF', screenshotDir: '.state/qa/7' };
+
+  it('sends a UI change to the browser in fixture mode with screenshots, and anything else to the CLI or an endpoint', () => {
+    const ui = qaPrompt({ ...input, ui: true });
+    const plain = qaPrompt({ ...input, ui: false });
+
+    expect(ui).toContain('Playwright');
+    expect(ui).toContain('fixture mode');
+    expect(ui).toContain('.state/qa/7');
+    expect(plain).not.toContain('Playwright');
+    expect(plain).toContain('CLI or an endpoint');
+    expect(ui).toContain('DIFF');
+    expect(qaSystem()).toContain('"verdict"');
+  });
+});
+
+describe('parseQaResult', () => {
+  it('reads pass and fail, and rejects anything else', () => {
+    expect(parseQaResult('{"verdict":"pass","notes":["ok"]}')).toEqual({ verdict: 'pass', notes: ['ok'], files: [] });
+    expect(parseQaResult('{"verdict":"approve"}')).toBeUndefined();
+    expect(parseQaResult('not json')).toBeUndefined();
+  });
+});

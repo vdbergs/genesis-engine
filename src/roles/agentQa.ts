@@ -1,0 +1,195 @@
+/**
+ * The QA agent on the Claude Agent SDK: after the critic approves, a short session in the
+ * ticket's worktree checks the change in the running app before it merges. A UI change is
+ * checked in the browser: the app runs in fixture mode (`npm run dev`, no backend) and the
+ * agent drives it with Playwright, saving screenshots to the ticket's QA folder
+ * (`.state/qa/<ticket>/`). Any other change is exercised through the CLI or an endpoint.
+ *
+ * The session is read-only: Read, Glob, Grep, Write inside the screenshot folder only, and
+ * Bash for a short list of commands (start the app, Playwright, the CLI). Same Headroom env as
+ * every other agent session. Returns the verdict; throws on failure or an unreadable reply, and
+ * the runner then goes ahead without QA.
+ */
+
+import path from 'node:path';
+import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { RoleAssignment } from '../config/types.js';
+import {
+  agentEffortOption,
+  agentMessageError,
+  buildAgentEnv,
+  defaultAgentQuery,
+  mapAgentError,
+  resolveModelId,
+  resultUsage,
+  type AgentQuery,
+  type ClaudeAgentConfig,
+} from '../providers/claude-agent.js';
+import { staffLinesFromAgentMessage } from '../staff/agentLines.js';
+import type { StaffRecorder } from '../staff/index.js';
+import { guardToolUse } from './agentWorker.js';
+
+/** Most turns a QA session may take. */
+export const QA_MAX_TURNS = 40;
+
+/** The QA agent's tools: read-only, plus Write for screenshots/scripts in its folder and Bash. */
+export const QA_TOOLS = ['Read', 'Glob', 'Grep', 'Write', 'Bash'];
+
+/**
+ * The only shell commands QA may run: start the app in fixture mode, Playwright, and the
+ * Genesis CLI. No pipes, chaining, redirects or substitution, so nothing else can ride along.
+ */
+// eslint-disable-next-line no-control-regex -- control characters (newlines) are exactly what must be excluded
+const QA_COMMAND =/^ *(npm run dev( -w client)?|npx playwright [^;&|<>`$\x00-\x1f\x7f]*|npx tsx src\/cli\.ts( [^;&|<>`$\x00-\x1f\x7f]*)?|node dist\/cli[^;&|<>`$\x00-\x1f\x7f]*) *$/;
+
+export interface QaResult {
+  verdict: 'pass' | 'fail';
+  notes: string[];
+  /** Screenshot paths and report files, for the ticket comment. */
+  files: string[];
+}
+
+export interface QaPromptInput {
+  title: string;
+  body: string;
+  /** The change under test, as a unified diff. */
+  diff: string;
+  /** Whether the change touches the UI: picks the browser path or the CLI/endpoint path. */
+  ui: boolean;
+  screenshotDir: string;
+}
+
+export interface RunAgentQaParams {
+  worktree: string;
+  config: ClaudeAgentConfig;
+  /** `roles.qa`. */
+  roleConfig: RoleAssignment;
+  system: string;
+  prompt: string;
+  /** Where screenshots go: the only place QA may write. */
+  screenshotDir: string;
+  maxTurns?: number;
+  /** QA's staff board session: what it does and says. Ended by the caller with the verdict. */
+  staff?: StaffRecorder;
+  query?: AgentQuery;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** The system prompt: what QA is, and what it may not do. */
+export function qaSystem(): string {
+  return [
+    'You are QA. The reviewer and critic approved a change; you check that it works in the running app before it merges.',
+    'You cannot change code. You can read files, run the few allowed commands, and write only into the screenshot folder.',
+    'Reply with a single JSON object and nothing else: {"verdict":"pass"|"fail","notes":["..."],"files":["..."]}.',
+    'notes: what you checked, and for a fail what is wrong and how to reproduce it. files: the screenshots or reports you saved.',
+    'Fail only for a real defect in what the ticket asks for. If you cannot run the app at all, say so in notes and pass.',
+  ].join('\n');
+}
+
+/** The task prompt: the UI path (Playwright in fixture mode) or the non-UI path (CLI or endpoint). */
+export function qaPrompt(input: QaPromptInput): string {
+  const how = input.ui
+    ? [
+        'This change touches the UI. Start the app in fixture mode with `npm run dev` (no backend is needed) and drive it with Playwright (`npx playwright ...`).',
+        `Save screenshots of what you check into ${input.screenshotDir} and list their paths in "files".`,
+      ]
+    : [
+        'This change does not touch the UI. Exercise it through the Genesis CLI or an endpoint instead of a browser, and say what you ran and saw in "notes".',
+        `If you save any output, write it into ${input.screenshotDir} and list the paths in "files".`,
+      ];
+  return [`Ticket: ${input.title}`, '', input.body, '', ...how, '', 'The change:', input.diff].join('\n');
+}
+
+/** Parse QA's reply; undefined when it is not a verdict. */
+export function parseQaResult(text: string): QaResult | undefined {
+  const json = text.match(/\{[\s\S]*\}/);
+  if (!json) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json[0]);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined;
+  const fields = parsed as Record<string, unknown>;
+  if (fields.verdict !== 'pass' && fields.verdict !== 'fail') return undefined;
+  const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
+  return { verdict: fields.verdict, notes: strings(fields.notes), files: strings(fields.files) };
+}
+
+/** Whether `target` is inside `dir` (resolved against `base`). */
+function insideDir(base: string, dir: string, target: string): boolean {
+  const relative = path.relative(path.resolve(base, dir), path.resolve(base, target));
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
+/** Check the change in a QA session in the worktree; throws on failure or an unreadable reply. */
+export async function runAgentQa(params: RunAgentQaParams): Promise<QaResult> {
+  try {
+    const reply = await runSession(params);
+    const parsed = parseQaResult(reply);
+    if (!parsed) throw new Error('QA did not reply with a verdict');
+    return parsed;
+  } catch (error) {
+    params.staff?.line('status', `Error: ${error instanceof Error ? error.message : String(error)}`);
+    throw error;
+  }
+}
+
+async function runSession(params: RunAgentQaParams): Promise<string> {
+  const { worktree, config, roleConfig, screenshotDir } = params;
+  const runQuery = params.query ?? defaultAgentQuery;
+  const modelId = resolveModelId(config, roleConfig.model);
+  const options: Options = {
+    model: modelId,
+    ...agentEffortOption(modelId, roleConfig.effort),
+    cwd: worktree,
+    tools: QA_TOOLS,
+    permissionMode: 'default',
+    canUseTool: async (toolName, toolInput) => {
+      if (!QA_TOOLS.includes(toolName)) return { behavior: 'deny', message: `${toolName} is not available to QA` };
+      if (toolName === 'Write') {
+        const target = toolInput.file_path;
+        if (typeof target !== 'string' || !insideDir(worktree, screenshotDir, target)) {
+          return { behavior: 'deny', message: `QA may only write inside ${screenshotDir}` };
+        }
+        return { behavior: 'allow', updatedInput: toolInput };
+      }
+      if (toolName === 'Bash') {
+        const command = typeof toolInput.command === 'string' ? toolInput.command : '';
+        if (!QA_COMMAND.test(command)) {
+          return { behavior: 'deny', message: 'QA may only start the app (npm run dev), run Playwright or the Genesis CLI' };
+        }
+        return { behavior: 'allow', updatedInput: toolInput };
+      }
+      const verdict = guardToolUse(worktree, toolName, toolInput);
+      return verdict.behavior === 'allow' ? { behavior: 'allow', updatedInput: toolInput } : verdict;
+    },
+    maxTurns: params.maxTurns ?? QA_MAX_TURNS,
+    settingSources: [],
+    // No auto-memory: a worktree's memory folder is the main project's, shared with the owner's sessions.
+    settings: { autoMemoryEnabled: false },
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: params.system },
+    env: buildAgentEnv(config.proxyUrl, config.auth, params.env, 'qa'),
+  };
+  let finished: Extract<SDKMessage, { type: 'result' }> | undefined;
+  let sessionError: string | undefined;
+  const turnIds = new Set<string>();
+  for await (const message of runQuery({ prompt: params.prompt, options })) {
+    sessionError ??= agentMessageError(message);
+    for (const line of staffLinesFromAgentMessage(message, worktree)) params.staff?.line(line.kind, line.text);
+    if (message.type === 'assistant' && !turnIds.has(message.message.id)) {
+      turnIds.add(message.message.id);
+      params.staff?.progress({ turns: turnIds.size });
+    }
+    if (message.type === 'result') {
+      finished = message;
+      params.staff?.progress({ tokens: resultUsage(message) });
+    }
+  }
+  if (!finished || finished.subtype !== 'success' || finished.is_error) {
+    const detail = finished && finished.subtype === 'success' ? finished.result : sessionError ?? finished?.subtype ?? 'no result';
+    throw mapAgentError(sessionError ?? detail);
+  }
+  return finished.result.trim();
+}
