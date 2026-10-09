@@ -103,6 +103,8 @@ export interface SnapshotDeps {
   summaries?: SummarySource;
   /** Count of tickets in the warehouse waiting for a flight. */
   warehouse?: number;
+  /** Shipped, unflown tickets the next flight will carry. */
+  pendingCrates?: number;
   /** Epoch ms of the next scheduled flight departure, or null if none is scheduled. */
   nextDeparture?: number | null;
   /** Set in replay mode: the playback speed. */
@@ -391,6 +393,7 @@ export function buildSnapshot(deps: SnapshotDeps): WorldSnapshot {
       usage,
       proxyHealthy: deps.proxyHealthy,
       ...(deps.warehouse !== undefined ? { warehouse: deps.warehouse } : {}),
+      ...(deps.pendingCrates !== undefined ? { pendingCrates: deps.pendingCrates } : {}),
       ...(deps.nextDeparture !== undefined ? { nextDeparture: deps.nextDeparture } : {}),
       ...(deps.replay ? { replay: deps.replay } : {}),
     },

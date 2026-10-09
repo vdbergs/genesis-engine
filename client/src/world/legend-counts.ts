@@ -11,7 +11,7 @@ export interface LegendInput {
   factories: readonly Factory[];
   commuters: readonly CommuterState[];
   visits: readonly Pick<VisitState, 'kind'>[];
-  flight: Pick<FlightView, 'crates' | 'planeCrates' | 'overflow' | 'grounded' | 'planeVisible'>;
+  flight: Pick<FlightView, 'crates' | 'planeCrates' | 'overflow' | 'grounded' | 'planeVisible' | 'countdown'>;
   usage: Usage | null;
 }
 
@@ -35,5 +35,6 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'marker.fuel-limit': input.usage ? 1 : 0,
     'marker.warehouse-overflow': flight.overflow > 0 ? 1 : 0,
     'marker.plane-grounded': flight.grounded ? 1 : 0,
+    'marker.countdown': flight.countdown ? 1 : 0,
   };
 }

@@ -10,6 +10,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { readFileSync, statSync } from 'node:fs';
 import nodePath from 'node:path';
 import { buildSnapshot, mapEventToWorldEvent } from '../world/snapshot.js';
+import type { LocalBoard } from '../board/index.js';
 import { handleCommand } from '../world/commands.js';
 import { buildTownLayout, parsePreviousSlots, workerSlotIds } from '../world/town-layout.js';
 import type { WorldEvent, WorldCommand } from '../world/index.js';
@@ -369,6 +370,12 @@ export class GenesisServer {
     }
   }
 
+  /** The warehouse count, the crates the next plane carries and its departure, for the snapshot. */
+  private boardSnapshotFields(board: LocalBoard): { warehouse: number; pendingCrates: number; nextDeparture: number | null } {
+    const view = boardView(board, { flightMinutes: this.deps.flightMinutes ?? null });
+    return { warehouse: view.warehouse, pendingCrates: view.pendingCrates, nextDeparture: view.nextDeparture };
+  }
+
   /** Snapshot of the world now; factory tiers come from the config's `factories` section. */
   private async currentSnapshot(): Promise<ReturnType<typeof buildSnapshot>> {
     const factoryTiers: Record<string, FactoryTier> = {};
@@ -397,7 +404,7 @@ export class GenesisServer {
       headroomTokensSavedToday: live?.headroomTokensSavedToday ?? 0,
       proxyHealthy: live?.proxyHealthy ?? true,
       ...(board
-        ? { warehouse: boardView(board, { flightMinutes: this.deps.flightMinutes ?? null }).warehouse, nextDeparture: board.nextDeparture() }
+        ? this.boardSnapshotFields(board)
         : live?.warehouse !== undefined
           ? { warehouse: live.warehouse }
           : {}),

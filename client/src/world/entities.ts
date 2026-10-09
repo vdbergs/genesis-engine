@@ -28,6 +28,10 @@ export const ENTITY_REGISTRY = {
     name: 'Overflow sign',
     meaning: 'More tickets are waiting than the warehouse can show.',
   },
+  'marker.countdown': {
+    name: 'Next-flight countdown',
+    meaning: 'Time until the next plane leaves, and how many crates it will carry.',
+  },
   'marker.plane-grounded': {
     name: 'Grounded sign',
     meaning: 'The last flight was grounded; it stays until the next one.',

@@ -34,7 +34,15 @@ describe('legendCounts', () => {
       'marker.fuel-limit': 1,
       'marker.warehouse-overflow': 1,
       'marker.plane-grounded': 0,
+      'marker.countdown': 0,
     });
+  });
+
+  it('counts the countdown label once a departure is known', () => {
+    const { world } = seededTown();
+    world.setNextFlight(Date.now() + 60_000, 2);
+    world.update(2000);
+    expect(legendCounts(world.legendInput())['marker.countdown']).toBe(1);
   });
 
   it('counts the warehouse crates and hides the overflow sign when everything fits', () => {

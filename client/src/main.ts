@@ -235,9 +235,10 @@ const syncFactories = (): void => {
 };
 const syncUsage = (): void => worldManager.setUsage(worldData.store.getState().usage);
 const syncProxy = (): void => {
-  const { proxyHealthy, warehouse } = worldData.store.getState();
+  const { proxyHealthy, warehouse, nextDeparture, pendingCrates } = worldData.store.getState();
   worldManager.setProxyHealthy(proxyHealthy);
   worldManager.setWarehouse(warehouse);
+  worldManager.setNextFlight(nextDeparture, pendingCrates);
 };
 // A usage_alert that arrives live rings the CEO's phone; alerts in a snapshot are history.
 let lastAlertAt = -Infinity;

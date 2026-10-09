@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { GitHubNotFoundError, GitHubValidationError } from '../github/types.js';
 import { boardColumn, IDEA_LABEL, LocalBoard } from './index.js';
+import { boardView } from './owner.js';
 
 const dirs: string[] = [];
 const boards: LocalBoard[] = [];
@@ -167,6 +168,21 @@ describe('LocalBoard flights', () => {
     expect(board.awaitingSync()).toEqual([]);
     expect(boardColumn(board.get(done.number)!)).toBe('github-sync');
     expect(board.flights()[0]).toMatchObject({ status: 'shipped', commit: 'abc', items: [done.number] });
+  });
+
+  it('counts only Shipped, unflown tickets as pending crates', () => {
+    const { board } = setup();
+    const merged = (title: string) => board.addTicket({ title, labels: ['genesis:merged'], state: 'closed' });
+    merged('A');
+    merged('B');
+    merged('C');
+    const loaded = merged('Loaded');
+    const flown = merged('Flown');
+    board.finishFlight(board.startFlight().id, { status: 'shipped', items: [flown.number] });
+    board.loadCargo(board.startFlight().id, [loaded.number]);
+    board.addTicket({ title: 'Still open' });
+    expect(boardView(board).pendingCrates).toBe(3);
+    expect(boardView(board).warehouse).toBe(4);
   });
 
   it('sends the cargo of a grounded flight back to Shipped', () => {

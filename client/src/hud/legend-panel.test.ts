@@ -13,7 +13,7 @@ function fakeWorld(): LegendWorld & { highlighted: (EntityType | null)[] } {
       factories: [],
       commuters: [],
       visits: [{ kind: 'chief' }, { kind: 'chief' }],
-      flight: { crates: 4, planeCrates: 0, overflow: 0, grounded: false, planeVisible: true },
+      flight: { crates: 4, planeCrates: 0, overflow: 0, grounded: false, planeVisible: true, countdown: null },
       usage: null,
     }),
   };

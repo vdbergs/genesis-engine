@@ -16,6 +16,8 @@ export interface WorldState {
   proxyHealthy: boolean;
   /** Tickets waiting in the warehouse, and when the next flight leaves (epoch ms). */
   warehouse: number;
+  /** Shipped, unflown tickets the next flight carries. */
+  pendingCrates: number;
   nextDeparture: number | null;
   /** Set when the server is replaying a recording: the playback speed. Null when live. */
   replay: { speed: number } | null;
@@ -44,6 +46,7 @@ export function initialState(): WorldState {
     generatedAt: 0,
     proxyHealthy: true,
     warehouse: 0,
+    pendingCrates: 0,
     nextDeparture: null,
     replay: null,
     usage: null,
@@ -208,6 +211,7 @@ export class WorldStore {
       generatedAt: snapshot.generatedAt,
       proxyHealthy: snapshot.hq.proxyHealthy,
       warehouse: snapshot.hq.warehouse ?? 0,
+      pendingCrates: snapshot.hq.pendingCrates ?? 0,
       nextDeparture: snapshot.hq.nextDeparture ?? null,
       replay: snapshot.hq.replay ?? null,
       usage: snapshot.hq.usage,
@@ -237,6 +241,7 @@ export class WorldStore {
       ...prev,
       proxyHealthy: snapshot.hq.proxyHealthy,
       warehouse: snapshot.hq.warehouse ?? 0,
+      pendingCrates: snapshot.hq.pendingCrates ?? 0,
       nextDeparture: snapshot.hq.nextDeparture ?? null,
       usage: keep(prev.usage, snapshot.hq.usage),
       factories: keep(prev.factories, snapshot.factories),
@@ -246,6 +251,7 @@ export class WorldStore {
     const unchanged =
       next.proxyHealthy === prev.proxyHealthy &&
       next.warehouse === prev.warehouse &&
+      next.pendingCrates === prev.pendingCrates &&
       next.nextDeparture === prev.nextDeparture &&
       next.usage === prev.usage &&
       next.factories === prev.factories &&
@@ -287,6 +293,7 @@ export class WorldStore {
           return (
             prev.proxyHealthy !== next.proxyHealthy ||
             prev.warehouse !== next.warehouse ||
+            prev.pendingCrates !== next.pendingCrates ||
             prev.nextDeparture !== next.nextDeparture ||
             prev.replay?.speed !== next.replay?.speed
           );

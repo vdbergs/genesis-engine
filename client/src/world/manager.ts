@@ -21,7 +21,7 @@ import { placementsKey, planTown, townRadius, type Airfield, type TownProp } fro
 import { townLayoutFor, workerSlotIds, type TownLayout } from '@world/town-layout';
 import { buildTownDecor, type TownDecor } from './greybox/town-decor';
 import { FlightDirector, type FlightView } from './flights';
-import { buildGreyboxStrip } from './greybox/airfield';
+import { buildGreyboxCountdown, buildGreyboxStrip } from './greybox/airfield';
 import { tagEntity, type EntityType } from './entities';
 import { EntityHighlighter } from './highlight';
 import type { LegendInput } from './legend-counts';
@@ -56,6 +56,7 @@ export class WorldManager extends EventTarget {
   private readonly warehouseAsset: BuiltAsset;
   private readonly planeAsset: BuiltAsset;
   private readonly strip = buildGreyboxStrip();
+  private readonly countdownLabel = buildGreyboxCountdown();
   private airfield: Airfield | null = null;
   private airfieldKey = '';
   private decor: TownDecor | null = null;
@@ -106,7 +107,7 @@ export class WorldManager extends EventTarget {
     this.planeAsset = getSlot('vehicle.plane', style)({});
     tagEntity(this.warehouseAsset.object, 'warehouse');
     tagEntity(this.planeAsset.object, 'plane');
-    scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object);
+    scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object, this.countdownLabel.object);
     this.commutersMesh = style === 'greybox' ? new CommutersMesh() : null;
     if (this.commutersMesh) scene.add(this.commutersMesh.group);
     this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
@@ -225,6 +226,12 @@ export class WorldManager extends EventTarget {
   /** The number of tickets waiting in the warehouse. */
   setWarehouse(count: number): void {
     this.flights.setWarehouse(count);
+  }
+
+  /** When the next flight leaves (epoch ms) and how many shipped tickets it carries. */
+  setNextFlight(nextDeparture: number | null, pendingCrates: number): void {
+    this.flights.setNextDeparture(nextDeparture);
+    this.flights.setPending(pendingCrates);
   }
 
   /** What the warehouse and plane show now, for QA. */
@@ -429,8 +436,10 @@ export class WorldManager extends EventTarget {
     this.planeAsset.update?.(view, timeMs);
     const plane = this.planeAsset.object;
     plane.visible = view.planeVisible;
+    this.countdownLabel.set(view.countdown);
     if (!this.airfield) return;
     const { park, heading, strip } = this.airfield;
+    this.countdownLabel.object.position.set(strip.centre.x, 6, strip.centre.z);
     plane.position.set(park.x + heading.x * view.along, view.altitude, park.z + heading.z * view.along);
     plane.rotation.set(-0.3 * Math.min(1, view.altitude / 10), strip.yaw, 0, 'YXZ');
   }
@@ -508,6 +517,7 @@ export class WorldManager extends EventTarget {
     this.scene.remove(this.hqAsset.object, this.strip);
     this.warehouseAsset.dispose();
     this.planeAsset.dispose();
+    this.countdownLabel.dispose();
     this.hqAsset.dispose();
   }
 

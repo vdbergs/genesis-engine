@@ -3,7 +3,9 @@
  * per asset. Crates are built once, up to the cap, and shown or hidden to follow the count.
  */
 import * as THREE from 'three';
-import { CRATE_CAP } from '../flights';
+import { CRATE_CAP, formatClock, type Countdown } from '../flights';
+import { GE } from '../palette';
+import { createSignBoard } from './sign';
 import { tagEntity } from '../entities';
 import { greyboxMaterials as M } from './palette';
 import { geo, piece } from './shapes';
@@ -117,5 +119,28 @@ export function buildGreyboxPlane(): AirfieldAsset {
       sign.visible = grounded;
     },
     dispose: () => object.removeFromParent(),
+  };
+}
+
+/** The plain grey plate at the airstrip: "mm:ss | n crates". Redrawn only when the text changes. */
+export interface CountdownLabel {
+  readonly object: THREE.Mesh;
+  /** Show the countdown, or hide the plate when no departure is known. */
+  set(countdown: Countdown | null): void;
+  dispose(): void;
+}
+
+export function buildGreyboxCountdown(): CountdownLabel {
+  const board = createSignBoard('airstrip.countdown', [new THREE.Vector3(0, 0, 0)], 6);
+  tagEntity(board.object, 'marker.countdown').visible = false;
+  return {
+    object: board.object,
+    set(countdown) {
+      board.object.visible = countdown !== null;
+      if (!countdown) return;
+      const crates = `${countdown.pending} ${countdown.pending === 1 ? 'crate' : 'crates'}`;
+      board.set(0, { kind: 'idle', text: `${formatClock(countdown.seconds)} | ${crates}`, stateColor: GE.inkSoft });
+    },
+    dispose: () => board.dispose(),
   };
 }

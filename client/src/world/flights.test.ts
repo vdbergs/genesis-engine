@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { busySnapshot } from '@world/fixtures';
 import { distanceToFootprint, footprintsOverlap, planTown } from './town';
 import { placeFactories } from './layout';
-import { AWAY_MS, CRATE_CAP, FlightDirector, TAKEOFF_MS, TAXI_MS, crateCount } from './flights';
+import { AWAY_MS, CRATE_CAP, FlightDirector, TAKEOFF_MS, TAXI_MS, countdownSeconds, crateCount, formatClock } from './flights';
 
 describe('crate count', () => {
   it('follows the warehouse count up to the cap, the rest goes on the sign', () => {
@@ -18,6 +18,39 @@ describe('crate count', () => {
     expect(d.view(0)).toMatchObject({ crates: 3, overflow: 0 });
     d.setWarehouse(20);
     expect(d.view(0)).toMatchObject({ crates: CRATE_CAP, overflow: 20 - CRATE_CAP });
+  });
+});
+
+describe('next-flight countdown', () => {
+  const T0 = 1_000_000;
+
+  it('is null without a departure, then counts down with the clock', () => {
+    const d = new FlightDirector();
+    expect(d.countdown(T0)).toBeNull();
+    d.setNextDeparture(T0 + 90_000);
+    d.setPending(4);
+    expect(d.countdown(T0)).toEqual({ seconds: 90, pending: 4 });
+    expect(d.countdown(T0 + 30_000)).toEqual({ seconds: 60, pending: 4 });
+    expect(d.countdown(T0 + 200_000)?.seconds).toBe(0);
+    expect(formatClock(90)).toBe('01:30');
+    expect(countdownSeconds(T0 + 1, T0)).toBe(1);
+  });
+
+  it.each(['shipped', 'skipped'] as const)('resets to 30 minutes after a %s event', (status) => {
+    const d = new FlightDirector();
+    d.setNextDeparture(T0 + 5_000);
+    d.handleFlight(status, 0, 0, T0 + 5_000);
+    expect(d.countdown(T0 + 5_000)?.seconds).toBe(1800);
+    expect(d.countdown(T0 + 65_000)?.seconds).toBe(1740);
+  });
+
+  it('ignores a snapshot departure that has already flown', () => {
+    const d = new FlightDirector();
+    d.handleFlight('shipped', 0, 0, T0);
+    d.setNextDeparture(T0 - 1_000);
+    expect(d.countdown(T0)?.seconds).toBe(1800);
+    d.setNextDeparture(T0 + 1_795_000);
+    expect(d.countdown(T0)?.seconds).toBe(1795);
   });
 });
 

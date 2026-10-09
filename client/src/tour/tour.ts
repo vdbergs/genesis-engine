@@ -339,7 +339,7 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   'needs-you': ['marker.needs-you'],
   limits: ['marker.fuel-limit'],
   shipped: ['warehouse', 'crate', 'marker.warehouse-overflow'],
-  flight: ['airstrip', 'plane', 'marker.plane-grounded'],
+  flight: ['airstrip', 'plane', 'marker.plane-grounded', 'marker.countdown'],
 };
 
 /** Legend entries that are the town itself rather than a mechanic. */

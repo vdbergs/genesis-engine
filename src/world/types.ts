@@ -205,6 +205,8 @@ export interface WorldSnapshot {
     proxyHealthy: boolean;
     /** Count of tickets waiting in the warehouse for the next flight. */
     warehouse?: number;
+    /** Shipped, unflown tickets the next flight will carry. */
+    pendingCrates?: number;
     /** Epoch ms of the next scheduled flight, or null if none is scheduled. */
     nextDeparture?: number | null;
     /** Set when the server is replaying a recording (`genesis serve --replay`) rather than running live. */

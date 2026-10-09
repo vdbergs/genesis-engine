@@ -123,6 +123,20 @@ describe('/api/board', () => {
     expect(view.flights).toEqual([expect.objectContaining({ id: flight.id, status: 'shipped', items: [shipped.number], message: 'Shipped 1 ticket(s)' })]);
   });
 
+  it('puts the persisted next departure and the pending crate count in the live snapshot', async () => {
+    const onPlane = board.addTicket({ title: 'On the plane', labels: ['genesis:merged'], state: 'closed' });
+    for (const title of ['A', 'B', 'C']) board.addTicket({ title, labels: ['genesis:merged'], state: 'closed' });
+    board.loadCargo(board.startFlight().id, [onPlane.number]);
+    board.setNextDeparture(1_700_000_000_000);
+    await start(true);
+    const snapshot = (await (await fetch(`http://127.0.0.1:${port}/api/snapshot`)).json()) as {
+      hq: { nextDeparture: number | null; pendingCrates: number; warehouse: number };
+    };
+    expect(snapshot.hq.nextDeparture).toBe(1_700_000_000_000);
+    expect(snapshot.hq.pendingCrates).toBe(3);
+    expect(snapshot.hq.warehouse).toBe(4);
+  });
+
   it('leaves pull requests off the board and keeps only the latest in GitHub sync', async () => {
     board.addTicket({ title: 'Old', labels: ['genesis:merged'], state: 'closed' });
     for (let i = 0; i < 25; i += 1) board.addTicket({ title: `Shipped ${i}`, labels: ['genesis:merged'], state: 'closed' });

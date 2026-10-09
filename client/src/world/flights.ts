@@ -16,6 +16,27 @@ export function crateCount(count: number): { crates: number; overflow: number } 
   return { crates: Math.min(n, CRATE_CAP), overflow: Math.max(0, n - CRATE_CAP) };
 }
 
+/** The 30-minute rhythm: a flight (or a skipped one) is followed by the next after this long. */
+export const FLIGHT_INTERVAL_MS = 30 * 60_000;
+
+/** Whole seconds until `nextAt` (epoch ms), rounded up and never negative; null when no flight is scheduled. */
+export function countdownSeconds(nextAt: number | null, nowMs: number): number | null {
+  if (nextAt === null) return null;
+  return Math.max(0, Math.ceil((nextAt - nowMs) / 1000));
+}
+
+/** Seconds as "mm:ss" (minutes keep counting past 59). */
+export function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** The airstrip countdown: seconds to the next departure and the crates it will carry. */
+export interface Countdown {
+  seconds: number;
+  pending: number;
+}
+
 export type PlanePhase = 'parked' | 'taxi' | 'takeoff' | 'away';
 
 export interface FlightView {
@@ -32,6 +53,8 @@ export interface FlightView {
   altitude: number;
   /** False while the plane is away. */
   planeVisible: boolean;
+  /** Time to the next departure, or null when none is known. */
+  countdown: Countdown | null;
 }
 
 /** How far down the strip the plane rolls before it lifts, and how far it flies before it is gone. */
@@ -44,6 +67,33 @@ export class FlightDirector {
   private planeCrates = 0;
   private grounded = false;
   private startedAt: number | null = null;
+  private nextAt: number | null = null;
+  private pending = 0;
+  /** Epoch ms of the last flight event; a snapshot departure at or before it is stale. */
+  private lastFlightAt = -Infinity;
+
+  /** The next departure (epoch ms) from the snapshot; one already flown is ignored. */
+  setNextDeparture(at: number | null): void {
+    if (at !== null && at <= this.lastFlightAt) return;
+    this.nextAt = at;
+  }
+
+  /** Shipped, unflown tickets the next plane will carry. */
+  setPending(count: number): void {
+    this.pending = Math.max(0, Math.floor(count));
+  }
+
+  /** Seconds to the next departure and the crate count, or null when no flight is scheduled. */
+  countdown(epochMs: number): Countdown | null {
+    const seconds = countdownSeconds(this.nextAt, epochMs);
+    return seconds === null ? null : { seconds, pending: this.pending };
+  }
+
+  /** A flight left, was grounded or was skipped: the next one is a full interval away. */
+  restartCountdown(epochMs: number, intervalMs: number = FLIGHT_INTERVAL_MS): void {
+    this.lastFlightAt = epochMs;
+    this.nextAt = epochMs + intervalMs;
+  }
 
   /** The warehouse count from the snapshot. */
   setWarehouse(count: number): void {
@@ -54,7 +104,8 @@ export class FlightDirector {
    * A flight event: shipped loads the plane with the flight's `items` and sends it off, grounded
    * keeps it on the strip. The warehouse count comes only from `setWarehouse` (the store's).
    */
-  handleFlight(status: 'shipped' | 'grounded' | 'skipped', nowMs: number, items: number): void {
+  handleFlight(status: 'shipped' | 'grounded' | 'skipped', nowMs: number, items: number, epochMs: number = Date.now()): void {
+    this.restartCountdown(epochMs);
     if (status === 'shipped') {
       this.planeCrates = crateCount(items).crates;
       this.grounded = false;
@@ -64,7 +115,7 @@ export class FlightDirector {
     }
   }
 
-  view(nowMs: number): FlightView {
+  view(nowMs: number, epochMs: number = Date.now()): FlightView {
     const { crates, overflow } = crateCount(this.warehouse);
     let phase: PlanePhase = 'parked';
     let t = 0;
@@ -96,6 +147,7 @@ export class FlightDirector {
       along,
       altitude,
       planeVisible: phase !== 'away',
+      countdown: this.countdown(epochMs),
     };
   }
 }

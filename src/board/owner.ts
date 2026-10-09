@@ -109,6 +109,8 @@ export interface BoardView {
   columns: Array<{ id: Exclude<BoardColumn, 'closed'>; title: string; items: BoardCard[] }>;
   /** Tickets merged locally and not on GitHub yet (Shipped plus Warehouse): the crates waiting for the plane. */
   warehouse: number;
+  /** Shipped tickets not yet loaded on a flight: the crates the next plane carries. */
+  pendingCrates: number;
   /** Epoch ms of the next flight, or null when none is scheduled. */
   nextDeparture: number | null;
   flightMinutes: number | null;
@@ -135,6 +137,7 @@ export function boardView(board: LocalBoard, options: { flightMinutes?: number |
   return {
     columns,
     warehouse: (byColumn.get('shipped')?.length ?? 0) + (byColumn.get('warehouse')?.length ?? 0),
+    pendingCrates: byColumn.get('shipped')?.length ?? 0,
     nextDeparture: board.nextDeparture(),
     flightMinutes: options.flightMinutes ?? null,
     flights: [
