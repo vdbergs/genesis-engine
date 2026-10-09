@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorldStore } from '../data/store';
+import { CheckBays } from '../world/check-bays';
 import { ENTITY_REGISTRY, ENTITY_TYPES } from '../world/entities';
+import { lineStates } from '../world/line-stage';
+import { NEEDS_YOU_REASONS } from '../world/markers';
 import { FlightDirector } from '../world/flights';
 import {
   MECHANICS,
@@ -64,6 +67,62 @@ describe('runTour', () => {
     expect(store.getState().mechanics).toContain('work');
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain('needs-you');
+  });
+});
+
+describe('tour scenario events', () => {
+  const play = () => {
+    const store = new WorldStore();
+    const result = runTour(store, new SimClock());
+    return { store, events: store.getState().events, ...result };
+  };
+
+  it('emits drain, bay-queue and needs-you-reason events', () => {
+    const { store, events, errors } = play();
+    expect(errors).toEqual([]);
+    expect(store.getState().mechanics).toContain('drain');
+    expect(events.some((e) => e.kind === 'drain_started')).toBe(true);
+    expect(events.some((e) => e.kind === 'check_slot' && e.phase === 'queued')).toBe(true);
+    expect(events.some((e) => e.kind === 'needs_you' && e.reason !== undefined)).toBe(true);
+  });
+
+  it('reaches a bay queue of at least 1', () => {
+    const { events } = play();
+    const bays = new CheckBays();
+    let longest = 0;
+    for (const e of [...events].reverse()) {
+      if (e.kind !== 'check_slot') continue;
+      bays.apply(e);
+      longest = Math.max(longest, bays.view().queue.length);
+    }
+    expect(longest).toBeGreaterThanOrEqual(1);
+  });
+
+  it('carries a real reason code on the needs-you event', () => {
+    const { events } = play();
+    const event = events.find((e) => e.kind === 'needs_you');
+    const reason = event?.kind === 'needs_you' ? event.reason : undefined;
+    expect(reason).toBeDefined();
+    expect(NEEDS_YOU_REASONS).toContain(reason);
+    expect(reason).not.toBe('unknown');
+    expect(reason).not.toBe('other');
+  });
+
+  it('gives every active line a ticket and a stage', () => {
+    const store = new WorldStore();
+    let active = 0;
+    store.subscribe('factories', (s) => {
+      const lines = lineStates(s.factories, null, []);
+      for (const f of s.factories) {
+        const working = f.zones.flatMap((z) => z.agents).filter((a) => a.role === 'worker' && a.activity === 'working');
+        if (working.length === 0) continue;
+        active++;
+        expect(lines.get(f.id)?.issue).not.toBeNull();
+        expect(lines.get(f.id)?.stage).not.toBeNull();
+      }
+    });
+    runTour(store, new SimClock());
+    expect(active).toBeGreaterThan(0);
   });
 });
 

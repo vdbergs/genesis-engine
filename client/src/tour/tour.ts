@@ -20,6 +20,7 @@ export const MECHANICS = [
   'shipped',
   'flight',
   'checks',
+  'drain',
 ] as const;
 export type Mechanic = (typeof MECHANICS)[number];
 
@@ -219,15 +220,21 @@ export const TOUR_STEPS: TourStep[] = [
     at: 26_000,
     tag: 'needs-you',
     apply: (store, now) =>
-      store.applyEvent({ kind: 'needs_you', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now }),
+      store.applyEvent({ kind: 'needs_you', factory: TOUR_FACTORY, issue: ISSUE, reason: 'approval', timestamp: now }),
     check: (after) => tourFactory(after)?.nameplate === 'needs-you',
   },
   {
-    // Five checks at once: three take the bays, two queue outside.
+    // All three bays full and a fourth check queued outside.
     at: 27_000,
     tag: 'checks',
-    apply: (store, now) => checkSlotEvents(store, now, [['started', 1], ['started', 2], ['started', 3], ['queued', 4], ['queued', 5]]),
-    check: (after, before) => checkSlotCount(after) === checkSlotCount(before) + 5,
+    apply: (store, now) => checkSlotEvents(store, now, [['started', 1], ['started', 2], ['started', 3], ['queued', 4]]),
+    check: (after, before) => checkSlotCount(after) === checkSlotCount(before) + 4,
+  },
+  {
+    // A fifth check joins the queue.
+    at: 27_800,
+    apply: (store, now) => checkSlotEvents(store, now, [['queued', 5]]),
+    check: () => true,
   },
   {
     // A bay frees up and the first queued car drives in.
@@ -246,9 +253,23 @@ export const TOUR_STEPS: TourStep[] = [
     check: (after, before) => checkSlotCount(after) === checkSlotCount(before) + 3,
   },
   {
+    // The gate closes while the ticket is still running.
+    at: 29_900,
+    tag: 'drain',
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'drain_started', factory: TOUR_FACTORY, tickets: 1, timestamp: now }),
+    check: (after) => after.gateClosed && after.runningAtDrain.length > 0,
+  },
+  {
     at: 30_000,
     apply: (store, now) =>
       store.applyEvent({ kind: 'issue_finished', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now }),
+    check: () => true,
+  },
+  {
+    // The running ticket is done: the gate reopens.
+    at: 32_000,
+    apply: (store, now) => store.applyEvent({ kind: 'drain_finished', factory: TOUR_FACTORY, timestamp: now }),
     check: () => true,
   },
   {
@@ -379,10 +400,11 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   shipped: ['warehouse', 'crate', 'marker.warehouse-overflow'],
   flight: ['airstrip', 'plane', 'marker.plane-grounded', 'marker.countdown'],
   checks: ['check-bay', 'check-queue'],
+  drain: ['marker.drain-gate'],
 };
 
-/** Legend entries that are the town itself rather than a mechanic. The drain gate, the waiting lane and the beacon are part of HQ. */
-export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory', 'marker.drain-gate', 'marker.held', 'marker.headroom-down', 'laya-desk', 'laya-desk.local', 'laya-desk.fallback'];
+/** Legend entries that are the town itself rather than a mechanic. The waiting lane and the beacon are part of HQ. */
+export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory', 'marker.held', 'marker.headroom-down', 'laya-desk', 'laya-desk.local', 'laya-desk.fallback'];
 
 /**
  * The legend entries the tour does not show: ones no mechanic claims (and that are not on the
