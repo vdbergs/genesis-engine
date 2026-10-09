@@ -69,8 +69,15 @@ function Start-All {
     }
 }
 
+# Runs a native command and returns its output as text. Windows PowerShell 5.1 turns redirected
+# stderr into an error, which 'Stop' would throw; the exit code ($LASTEXITCODE) decides instead.
+function Invoke-Native([scriptblock]$Command) {
+    $ErrorActionPreference = 'Continue'
+    return (& $Command 2>&1 | ForEach-Object { "$_" } | Out-String)
+}
+
 function Test-Check {
-    $out = node dist/cli.js check @common 2>&1 | Out-String
+    $out = Invoke-Native { node dist/cli.js check @common }
     if ($LASTEXITCODE -eq 0) { return @{ ok = $true } }
     return @{ ok = $false; detail = "genesis check failed: $($out.Trim())" }
 }
@@ -99,7 +106,7 @@ function Invoke-Startup([bool]$ViewRunning) {
     if (Test-Path dist) { Copy-Item dist dist.previous -Recurse }
 
     Write-Step 'Building (npm run build: orchestrator and web app)'
-    $buildOut = npm run build 2>&1 | Out-String
+    $buildOut = Invoke-Native { npm run build }
     if ($LASTEXITCODE -ne 0) {
         $failure = "build failed: $($buildOut.Trim())"
         Write-Step "Build failed: $failure. Restoring dist.previous"

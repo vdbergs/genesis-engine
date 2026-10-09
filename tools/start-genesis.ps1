@@ -11,7 +11,9 @@ param(
     [int[]]$Issue,
     [string]$Label,
     [string]$Config,
-    [switch]$Once
+    [switch]$Once,
+    # Kept so older commands still work: the supervisor always builds (it keeps dist.previous to roll back to).
+    [switch]$NoBuild
 )
 $forward = @{}
 if ($Issue) { $forward.Issue = $Issue }
