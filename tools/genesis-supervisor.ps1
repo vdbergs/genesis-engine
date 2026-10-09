@@ -170,30 +170,39 @@ catch {
 }
 
 $crashes = @()
-while ($true) {
-    $script:run.WaitForExit()
-    $code = $script:run.ExitCode
-    if ($code -eq 75) {
-        Write-Step 'Back from lunch (exit 75): building before anything is stopped'
-        Invoke-Startup $true
-        continue
+try {
+    while ($true) {
+        $script:run.WaitForExit()
+        $code = $script:run.ExitCode
+        if ($code -eq 75) {
+            Write-Step 'Back from lunch (exit 75): building before anything is stopped'
+            Invoke-Startup $true
+            continue
+        }
+        if ($Once -and $code -eq 0) {
+            Write-Step 'genesis run finished (--once): stopping everything'
+            Stop-All
+            exit 0
+        }
+        $plan = node $supervisor crash --history ($crashes -join ',') --now ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) | ConvertFrom-Json
+        $crashes = @($plan.history)
+        if ($plan.action -eq 'stop') {
+            $failure = "genesis run crashed (exit code $code) more than 3 times in 10 minutes"
+            Write-Step "$failure: stopping everything"
+            Send-Notice $failure 'crash'
+            Stop-All
+            exit $code
+        }
+        Write-Step "genesis run exited with code ${code}: restarting in 30 s (restart $($crashes.Count) of 3)"
+        Start-Sleep -Seconds 30
+        Clear-Lock
+        Start-Run
     }
-    if ($Once -and $code -eq 0) {
-        Write-Step 'genesis run finished (--once): stopping everything'
-        Stop-All
-        exit 0
-    }
-    $plan = node $supervisor crash --history ($crashes -join ',') --now ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) | ConvertFrom-Json
-    $crashes = @($plan.history)
-    if ($plan.action -eq 'stop') {
-        $failure = "genesis run crashed (exit code $code) more than 3 times in 10 minutes"
-        Write-Step "$failure: stopping everything"
-        Send-Notice $failure 'crash'
-        Stop-All
-        exit $code
-    }
-    Write-Step "genesis run exited with code ${code}: restarting in 30 s (restart $($crashes.Count) of 3)"
-    Start-Sleep -Seconds 30
-    Clear-Lock
-    Start-Run
+}
+catch {
+    $message = $_.Exception.Message
+    Write-Step "Supervisor failed: $message"
+    Stop-All
+    try { Send-Notice $message 'startup' } catch { Write-Step "Could not file the notice: $($_.Exception.Message)" }
+    exit 1
 }
