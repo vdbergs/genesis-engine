@@ -35,6 +35,8 @@ export interface RunWorkerParams {
   onActivity?: () => void;
   /** The staff board session for this round; the Agent SDK worker records into it. */
   staff?: StaffRecorder;
+  /** Runs right before the full tests (e.g. rebase onto main). */
+  beforeCheck?: () => Promise<void>;
 }
 
 /** Outcome of a worker run. */
@@ -169,6 +171,7 @@ export async function runWorker(params: RunWorkerParams): Promise<WorkerResult> 
       // Model stopped without making tool calls; this signals done.
       // Try to run tests to verify the fix.
       try {
+        await params.beforeCheck?.();
         const testResult = await executeToolAsync(
           { name: 'run_command', input: { command: testCommand } },
           worktree,

@@ -38,7 +38,7 @@ import { planBrief, planIssue, type SplitChild } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
 import type { ModelProvider } from '../providers/types.js';
-import type { BaseMergeResult, CreatedWorktree } from '../git/worktrees.js';
+import type { BaseMergeResult, BaseRebaseResult, CreatedWorktree } from '../git/worktrees.js';
 import { RuleClassifier } from '../dispatcher/classify.js';
 import { triageIssue, type TriageFn } from '../dispatcher/triage.js';
 import type { RouteResult } from '../dispatcher/routing.js';
@@ -82,6 +82,11 @@ export interface IssueWorkspace {
    * then merge the base (see WorktreeManager.updateFromBase). Absent: the branch is used as is.
    */
   updateFromBase?(issueNumber: number): Promise<BaseMergeResult>;
+  /**
+   * Rebase the branch onto local main right before the full check (see WorktreeManager.rebaseOnBase).
+   * Absent: the check runs on the branch as it is.
+   */
+  rebaseOnBase?(issueNumber: number): Promise<BaseRebaseResult>;
 }
 
 /**
@@ -339,6 +344,32 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   // The approved plan (or the draft and the reviewer's notes) goes to every worker round.
   let planNote: string | undefined;
 
+  // The main tip a drift was last reported for: a retried check does not report it twice.
+  let driftReportedFor: string | undefined;
+  /** Rebase onto local main as the full check starts; a failure never blocks the check. */
+  const beforeCheck = async (): Promise<void> => {
+    if (!worktreeManager.rebaseOnBase) return;
+    try {
+      const rebase = await worktreeManager.rebaseOnBase(issue.number);
+      if (rebase.status === 'rebased') {
+        eventLog?.record({
+          kind: 'rebased_before_check',
+          factory,
+          issue: issue.number,
+          mainBefore: rebase.baseBefore,
+          mainAfter: rebase.mainCommit,
+          timestamp: Date.now(),
+        });
+      } else if (rebase.status === 'drift' && driftReportedFor !== rebase.mainCommit) {
+        driftReportedFor = rebase.mainCommit;
+        const files = rebase.conflicted.length > 0 ? rebase.conflicted.join(', ') : 'unknown files';
+        await github.comment(issue.number, `Drift: ${baseBranch} conflicts in ${files}; checking the branch as it was.`).catch(() => undefined);
+      }
+    } catch {
+      // The check runs on the branch as it is.
+    }
+  };
+
   /** Count a failed round on the ladder (the escalation summary keeps its notes). */
   const countRound = (model: string, reason: string, notes: string[], turns: number): void => {
     ladderState = onRoundResult(ladderState, { rejected: true, turnsWithoutPass: turns }, ladderConfig);
@@ -566,6 +597,7 @@ ${tail(output, 1500)}`);
         toolsConfig: config.tools,
         turnLimit: STUCK_TURN_THRESHOLD,
         testCommand,
+        beforeCheck,
       }).catch((error: unknown) => {
         failStaff(workerSession, error);
         throw error;

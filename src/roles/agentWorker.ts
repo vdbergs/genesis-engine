@@ -69,6 +69,8 @@ export interface RunAgentWorkerParams {
    * how it ended. Ended here when the round returns.
    */
   staff?: StaffRecorder;
+  /** Runs inside the check slot, right before the full tests (e.g. rebase onto main). */
+  beforeCheck?: () => Promise<void>;
   /** Agent SDK `query`, injected for testing. */
   query?: AgentQuery;
   /** Base environment for the session; defaults to `process.env`. */
@@ -379,12 +381,14 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
     // Without blocking: the verify takes minutes, and every other ticket runs in this process.
     const verifyOnce = (): Promise<string> =>
       withCheckSlot(
-        () =>
-          executeToolAsync(
+        async () => {
+          await params.beforeCheck?.();
+          return executeToolAsync(
             { name: 'run_command', input: { command: testCommand } },
             worktree,
             verifyToolsConfig(toolsConfig, testCommand),
-          ),
+          );
+        },
         ({ running }) => params.staff?.line('status', `Waiting for a test slot (${running} checks running)`),
         () => params.staff?.line('status', `Running the full tests (${testCommand})`),
       );

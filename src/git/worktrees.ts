@@ -136,6 +136,27 @@ export interface BaseMergeResult {
   detail: string;
 }
 
+/** Result of {@link WorktreeManager.rebaseOnBase}. */
+export interface BaseRebaseResult {
+  /**
+   * `rebased`: the branch now sits on the current main; `unchanged`: nothing to do (already on
+   * main, or not local mode); `drift`: main conflicts, the rebase was aborted and the branch is as it was.
+   */
+  status: 'rebased' | 'unchanged' | 'drift';
+  /** Files that conflicted (only the commit that stopped the rebase; empty unless drift). */
+  conflicted: string[];
+  /** The branch HEAD before the rebase. */
+  branchBefore: string;
+  /** The branch HEAD after the rebase (equals `branchBefore` unless rebased). */
+  branchAfter: string;
+  /** The main commit the branch was based on before the rebase (the old merge-base). */
+  baseBefore: string;
+  /** The main tip the branch was rebased onto. */
+  mainCommit: string;
+  /** Short human-readable summary for logs and comments. */
+  detail: string;
+}
+
 /** Typed failure codes for worktree operations. */
 export type WorktreeErrorCode =
   | 'InvalidIssueNumber'
@@ -558,6 +579,45 @@ export class WorktreeManager {
     await this.tryExec(['merge', '--abort'], target);
     const what = conflicted.length > 0 ? `conflicts in ${conflicted.join(', ')}` : `failed: ${(merge.stderr || merge.stdout).trim()}`;
     return { status: 'conflict', conflicted, regenerated: [], detail: `merging ${base} ${what}` };
+  }
+
+  /**
+   * Rebase an issue's branch onto the local default branch, right before its full check, so
+   * the check runs on the code that will land (main moves on while a ticket is built). Local
+   * mode only; GitHub mode reports `unchanged`. Leftovers are committed first, as in
+   * {@link mergeBase}. A conflict aborts the rebase and puts the branch back as it was
+   * (`drift`, with the files of the commit that stopped it).
+   */
+  async rebaseOnBase(issueNumber: number): Promise<BaseRebaseResult> {
+    assertValidIssueNumber(issueNumber);
+    const target = this.worktreePath(issueNumber);
+    await this.requireRegistered(target);
+    await this.commitAll(issueNumber, `Genesis: work on #${issueNumber} (kept before rebasing on ${this.defaultBranch})`);
+    const branchBefore = (await this.exec(['rev-parse', 'HEAD'], target)).trim();
+    const mainCommit = (await this.exec(['rev-parse', this.defaultBranch], target)).trim();
+    const baseBefore = (await this.tryExec(['merge-base', 'HEAD', this.defaultBranch], target))?.stdout.trim() || mainCommit;
+    const result = (status: BaseRebaseResult['status'], detail: string, extra?: Partial<BaseRebaseResult>): BaseRebaseResult => ({
+      status, conflicted: [], branchBefore, branchAfter: branchBefore, baseBefore, mainCommit, detail, ...extra,
+    });
+    if (!this.local) return result('unchanged', 'not in local mode: no rebase');
+    if (baseBefore === mainCommit) return result('unchanged', `already on ${this.defaultBranch}`);
+
+    const rebase = await this.runner(['rebase', this.defaultBranch], { cwd: target }).catch(
+      (error: unknown): GitResult => ({ stdout: '', stderr: String(error), exitCode: 1 }),
+    );
+    if (rebase.exitCode === 0) {
+      const branchAfter = (await this.exec(['rev-parse', 'HEAD'], target)).trim();
+      return result('rebased', `rebased onto ${this.defaultBranch}`, { branchAfter });
+    }
+
+    // List the files before aborting: the abort clears the unmerged state.
+    const unmerged = (await this.tryExec(['diff', '--name-only', '--diff-filter=U'], target))?.stdout ?? '';
+    const conflicted = unmerged.split(/\r?\n/).map((f) => f.trim()).filter((f) => f !== '');
+    await this.tryExec(['rebase', '--abort'], target);
+    const head = (await this.tryExec(['rev-parse', 'HEAD'], target))?.stdout.trim();
+    if (head !== branchBefore) await this.tryExec(['reset', '--hard', branchBefore], target);
+    const what = conflicted.length > 0 ? `conflicts in ${conflicted.join(', ')}` : `failed: ${(rebase.stderr || rebase.stdout).trim().slice(0, 200)}`;
+    return result('drift', `rebasing onto ${this.defaultBranch} ${what}`, { conflicted });
   }
 
   /**

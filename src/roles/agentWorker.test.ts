@@ -3,7 +3,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -258,6 +258,20 @@ describe('runAgentWorker', () => {
     expect(result.testOutput).toContain('(retried: first run failed)');
     expect(staff.lines.some(([kind, text]) => kind === 'status' && text === 'Tests failed, retrying once')).toBe(true);
     expect(staff.lines.some(([kind, text]) => kind === 'test' && text.startsWith('Tests passed (retried)'))).toBe(true);
+  });
+
+  it('calls beforeCheck before every test run, the retry included', async () => {
+    const worktree = tempDir();
+    const script = "const fs=require('fs');fs.appendFileSync('order','test;');if(fs.existsSync('ran'))process.exit(0);fs.writeFileSync('ran','1');process.exit(1)";
+    writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ name: 'wt', scripts: { test: `node -e "${script}"` } }));
+    const { query } = scripted(() => [assistant('m'), success()]);
+    const beforeCheck = vi.fn(async () => {
+      appendFileSync(path.join(worktree, 'order'), 'hook;');
+    });
+    const result = await runAgentWorker({ issue, worktree, config, roleConfig, toolsConfig, query, beforeCheck });
+    expect(result.outcome).toBe('done');
+    expect(beforeCheck).toHaveBeenCalledTimes(2);
+    expect(readFileSync(path.join(worktree, 'order'), 'utf8')).toBe('hook;test;hook;test;');
   });
 
   it('treats a test run that fails twice as a failure and resumes the session', async () => {

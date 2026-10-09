@@ -228,6 +228,18 @@ export interface CiRedEvent {
   timestamp: number;
 }
 
+/** A ticket branch was rebased onto local main just before its full check. */
+export interface RebasedBeforeCheckEvent {
+  kind: 'rebased_before_check';
+  factory: string;
+  issue: number;
+  /** The main commit the branch was based on before the rebase. */
+  mainBefore: string;
+  /** The main commit it was rebased onto. */
+  mainAfter: string;
+  timestamp: number;
+}
+
 /** The CEO filed a proposal without the owner (`ceo.auto_approve`); the owner can still reject the ticket. */
 export interface CeoAutoApprovedEvent {
   kind: 'ceo_auto_approved';
@@ -258,4 +270,5 @@ export type Event =
   | LayaDecisionEvent
   | LayaFallbackEvent
   | CiRedEvent
+  | RebasedBeforeCheckEvent
   | CeoAutoApprovedEvent;

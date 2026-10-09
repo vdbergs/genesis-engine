@@ -537,3 +537,66 @@ describe.concurrent('mergeBase: merging local main into an approved branch (inte
     expect(git(['status', '--porcelain'], wt).trim()).toBe('');
   });
 });
+
+describe.concurrent('rebaseOnBase: rebasing a ticket branch onto local main (integration)', GIT_TIMEOUT, () => {
+  async function diverged(
+    issue: number,
+    files: { branch: Record<string, string>; main: Record<string, string> },
+  ): Promise<{ manager: WorktreeManager; wt: string; fx: Fixture }> {
+    const fx = makeFixture();
+    writeFileSync(path.join(fx.seedDir, 'code.txt'), 'line 1\n');
+    git(['add', '-A'], fx.seedDir);
+    git(['commit', '-m', 'base'], fx.seedDir);
+    const manager = new WorktreeManager({ repoRoot: fx.seedDir, worktreesDir: fx.worktreesDir, local: true });
+    const wt = (await manager.create(issue)).path;
+    for (const [file, text] of Object.entries(files.branch)) writeFileSync(path.join(wt, file), text);
+    await manager.commitAll(issue, 'branch work');
+    for (const [file, text] of Object.entries(files.main)) writeFileSync(path.join(fx.seedDir, file), text);
+    if (Object.keys(files.main).length > 0) {
+      git(['add', '-A'], fx.seedDir);
+      git(['commit', '-m', 'main moved on'], fx.seedDir);
+    }
+    return { manager, wt, fx };
+  }
+
+  it('rebases onto a main that moved on without conflicts, so the check sees the new main', { timeout: 60_000 }, async () => {
+    const { manager, wt, fx } = await diverged(61, { branch: { 'work.txt': 'w\n' }, main: { 'other.txt': 'o\n' } });
+    const mainTip = git(['rev-parse', 'main'], fx.seedDir).trim();
+
+    const result = await manager.rebaseOnBase(61);
+
+    expect(result.status).toBe('rebased');
+    expect(result.mainCommit).toBe(mainTip);
+    expect(result.baseBefore).not.toBe(mainTip);
+    expect(result.branchAfter).toBe(git(['rev-parse', 'HEAD'], wt).trim());
+    git(['merge-base', '--is-ancestor', 'main', 'HEAD'], wt);
+    expect(existsSync(path.join(wt, 'other.txt'))).toBe(true);
+    expect(existsSync(path.join(wt, 'work.txt'))).toBe(true);
+    expect(git(['status', '--porcelain'], wt).trim()).toBe('');
+  });
+
+  it('is unchanged when main has not moved', { timeout: 60_000 }, async () => {
+    const { manager, wt } = await diverged(62, { branch: { 'work.txt': 'w\n' }, main: {} });
+    const before = git(['rev-parse', 'HEAD'], wt).trim();
+
+    const result = await manager.rebaseOnBase(62);
+
+    expect(result.status).toBe('unchanged');
+    expect(git(['rev-parse', 'HEAD'], wt).trim()).toBe(before);
+  });
+
+  it('aborts on a conflict, leaves the branch at its commit and reports the files', { timeout: 60_000 }, async () => {
+    const { manager, wt } = await diverged(63, { branch: { 'code.txt': 'branch\n' }, main: { 'code.txt': 'main\n' } });
+    const before = git(['rev-parse', 'HEAD'], wt).trim();
+
+    const result = await manager.rebaseOnBase(63);
+
+    expect(result.status).toBe('drift');
+    expect(result.conflicted).toEqual(['code.txt']);
+    expect(git(['rev-parse', 'HEAD'], wt).trim()).toBe(before);
+    expect(git(['status', '--porcelain'], wt).trim()).toBe('');
+    const gitDir = path.resolve(wt, git(['rev-parse', '--git-dir'], wt).trim());
+    expect(existsSync(path.join(gitDir, 'rebase-merge'))).toBe(false);
+    expect(existsSync(path.join(gitDir, 'rebase-apply'))).toBe(false);
+  });
+});

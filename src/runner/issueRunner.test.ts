@@ -19,7 +19,8 @@ import { FakeGitHub,type FakeGitHubSeed } from '../github/fake.js';
 import type { CheckState, GitHubIssue, PullRequestChecksStatus } from '../github/types.js';
 import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import type { ModelRequest, ModelResponse } from '../providers/types.js';
-import { branchForIssue, type BaseMergeResult, type CreatedWorktree } from '../git/worktrees.js';
+import { branchForIssue, type BaseMergeResult, type BaseRebaseResult, type CreatedWorktree } from '../git/worktrees.js';
+import { collectFactoryStats } from '../ceo/factory-stats.js';
 import { critique, reviewDiff } from '../roles/review.js';
 import type { RunWorkerParams, WorkerResult } from '../roles/worker.js';
 import type { Event } from '../events/types.js';
@@ -174,6 +175,15 @@ class FakeWorkspace implements IssueWorkspace {
     this.mergeCalls++;
     this.onMerge?.(path.join(this.root, `issue-${issueNumber}`));
     return this.mergeResults.shift() ?? { status: 'clean', conflicted: [], regenerated: [], detail: 'merged main cleanly' };
+  }
+
+  /** Scripted results of rebasing onto main before the check; unchanged once the script runs out. */
+  readonly rebaseResults: BaseRebaseResult[] = [];
+
+  async rebaseOnBase(): Promise<BaseRebaseResult> {
+    return this.rebaseResults.shift() ?? {
+      status: 'unchanged', conflicted: [], branchBefore: 'b1', branchAfter: 'b1', baseBefore: 'm2', mainCommit: 'm2', detail: 'already on main',
+    };
   }
 
   async remove(issueNumber: number): Promise<void> {
@@ -794,6 +804,64 @@ describe('runIssue', () => {
     expect(vi.mocked(critique).mock.calls.at(-1)?.[2]).toContain('Browser tests:');
     expect(vi.mocked(critique).mock.calls.at(-1)?.[2]).toContain('unit ok');
     expect(checkSlots().running).toBe(0);
+  });
+
+  describe('rebase onto main before the full check', () => {
+    const rebased: BaseRebaseResult = {
+      status: 'rebased', conflicted: [], branchBefore: 'b1', branchAfter: 'b2', baseBefore: 'aaa111', mainCommit: 'bbb222', detail: 'rebased onto main',
+    };
+    /** A worker that, like the real ones, calls the hook once as its check starts. */
+    const checkingWorker = () => vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      await params.beforeCheck?.();
+      return { outcome: 'done', turns: 1, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    it('records a rebased_before_check event with both main commits and no red CI or drift', async () => {
+      const fixture = setupFixture();
+      fixture.workspace.rebaseResults.push(rebased);
+      fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+      const events: Event[] = [];
+
+      expect((await fixture.run({ worker: checkingWorker(), factory: 'f1', eventLog: { record: (e) => events.push(e) } })).outcome).toBe('merged');
+
+      expect(events.filter((e) => e.kind === 'rebased_before_check')).toEqual([
+        expect.objectContaining({ factory: 'f1', issue: 1, mainBefore: 'aaa111', mainAfter: 'bbb222' }),
+      ]);
+      expect(events.some((e) => e.kind === 'ci_red')).toBe(false);
+      const stats = collectFactoryStats({ readSince: () => events }, Date.now());
+      expect(stats.driftReverts).toBe(0);
+      expect(stats.ciRedByCause).toEqual({});
+    });
+
+    it('reports drift once with the conflicting files, records no event and no red CI', async () => {
+      const fixture = setupFixture();
+      const drift: BaseRebaseResult = { ...rebased, status: 'drift', conflicted: ['a.ts', 'b.ts'], branchAfter: 'b1' };
+      fixture.workspace.rebaseResults.push(drift, drift);
+      fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+      const events: Event[] = [];
+      const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+        await params.beforeCheck?.();
+        await params.beforeCheck?.(); // a retried check
+        return { outcome: 'done', turns: 1, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+      });
+
+      expect((await fixture.run({ worker, eventLog: { record: (e) => events.push(e) } })).outcome).toBe('merged');
+
+      const comments = fixture.github.getComments(1).filter((c) => c.startsWith('Drift:'));
+      expect(comments).toHaveLength(1);
+      expect(comments[0]).toContain('a.ts, b.ts');
+      expect(events.some((e) => e.kind === 'rebased_before_check' || e.kind === 'ci_red')).toBe(false);
+    });
+
+    it('never blocks the check when the rebase throws', async () => {
+      const fixture = setupFixture();
+      fixture.workspace.rebaseOnBase = async () => { throw new Error('boom'); };
+      fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+      const worker = checkingWorker();
+
+      expect((await fixture.run({ worker })).outcome).toBe('merged');
+      expect(worker).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('sends process reasons to the next worker round only, never to the judges', async () => {
