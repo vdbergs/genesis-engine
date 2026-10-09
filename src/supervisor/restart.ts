@@ -52,59 +52,107 @@ export interface RestartDeps {
 
 export type ExitOutcome = 'stopped' | 'restarted' | 'rolled-back';
 
-/** Handles the exit of `genesis run`: only a drain (code 75) restarts, anything else stops. */
-export async function onGenesisExit(code: number, deps: RestartDeps): Promise<ExitOutcome> {
+/**
+ * The one start sequence, for the first start and every lunch restart: keep dist.previous, build,
+ * check, start. A failed build or check restores dist.previous, starts on it and files the notice.
+ * `viewRunning` is true on a lunch restart, where only genesis run has exited.
+ */
+export async function startup(deps: RestartDeps, opts: { viewRunning: boolean }): Promise<'started' | 'rolled-back'> {
   const { log } = deps;
-  if (code !== DRAIN_RESTART_EXIT_CODE) {
-    log(`genesis run exited with code ${code}: stopping everything`);
-    await deps.stopAll();
-    return 'stopped';
-  }
-  log('Back from lunch (exit 75): building before anything is stopped');
   log('Keeping the current dist as dist.previous');
   await deps.keepPrevious();
-  log('Building (npm run build)');
-  let result = await deps.build();
-  if (!result.ok) {
-    // The view keeps running on the old build; only genesis run (already exited) starts again.
-    const buildFailure = result.detail ?? 'unknown failure';
-    log(`Build failed: ${buildFailure}. Restoring dist.previous, the view keeps running`);
+  log('Building (npm run build: orchestrator and web app)');
+  const built = await deps.build();
+  if (!built.ok) {
+    const failure = built.detail ?? 'unknown failure';
+    log(`Build failed: ${failure}. Restoring dist.previous`);
     const restored = await deps.restorePrevious();
-    log(restored ? 'dist.previous restored' : 'No dist.previous to restore');
+    log(restored ? 'dist.previous restored' : 'No dist.previous to restore: starting on the current dist');
     await deps.clearStaleLock();
-    await deps.startRun();
-    await deps.fileNotice({ failure: buildFailure });
+    // A running view keeps the old build; only genesis run starts again.
+    await (opts.viewRunning ? deps.startRun() : deps.startAll());
+    await deps.fileNotice({ failure });
     log('Needs-you notice filed');
     return 'rolled-back';
   }
-  log('Stopping the view and test Headroom');
-  await deps.stopAll();
-  log(`Waiting ${RESTART_WAIT_MS / 1000} s`);
-  await deps.sleep(RESTART_WAIT_MS);
+  if (opts.viewRunning) {
+    log('Stopping the view and test Headroom');
+    await deps.stopAll();
+    log(`Waiting ${RESTART_WAIT_MS / 1000} s`);
+    await deps.sleep(RESTART_WAIT_MS);
+  }
   await deps.clearStaleLock();
+  log('Running genesis check');
+  const checked = await deps.check();
+  if (!checked.ok) {
+    const failure = checked.detail ?? 'unknown failure';
+    log(`Check failed: ${failure}. Restoring dist.previous`);
+    const restored = await deps.restorePrevious();
+    log(restored ? 'dist.previous restored' : 'No dist.previous to restore: starting on the current dist');
+    await deps.clearStaleLock();
+    log('Starting everything on the previous build');
+    await deps.startAll();
+    await deps.fileNotice({ failure });
+    log('Needs-you notice filed');
+    return 'rolled-back';
+  }
   log('Starting everything');
   await deps.startAll();
-  log('Running genesis check');
-  result = await deps.check();
-  if (result.ok) {
-    log('Restart done');
-    return 'restarted';
-  }
-  log('Stopping everything for the roll back');
-  await deps.stopAll();
-  const failure = result.detail ?? 'unknown failure';
-  log(`Failed: ${failure}. Restoring dist.previous`);
-  const restored = await deps.restorePrevious();
-  log(restored ? 'dist.previous restored' : 'No dist.previous to restore: starting on the current dist');
-  await deps.clearStaleLock();
-  await deps.startAll();
-  if (restored) {
-    const again = await deps.check();
-    log(again.ok ? 'genesis check passes on dist.previous' : `genesis check FAILS on dist.previous: ${again.detail ?? ''}`);
-  }
+  return 'started';
+}
+
+/** Logs a failure before anything started (login, Headroom, config) and files the notice. */
+export async function reportStartupFailure(error: unknown, deps: Pick<RestartDeps, 'fileNotice' | 'log'>): Promise<void> {
+  const failure = error instanceof Error ? error.message : String(error);
+  deps.log(`Startup failed: ${failure}`);
   await deps.fileNotice({ failure });
-  log('Needs-you notice filed');
-  return 'rolled-back';
+  deps.log('Needs-you notice filed');
+}
+
+export const CRASH_RESTART_DELAY_MS = 30_000;
+export const CRASH_MAX_RESTARTS = 3;
+export const CRASH_WINDOW_MS = 10 * 60_000;
+
+/** Records a crash at `now`; restarts while fewer than CRASH_MAX_RESTARTS restarts are in the window. */
+export function planCrash(history: number[], now: number): { action: 'restart' | 'stop'; history: number[] } {
+  const recent = history.filter((t) => now - t < CRASH_WINDOW_MS);
+  if (recent.length >= CRASH_MAX_RESTARTS) return { action: 'stop', history: recent };
+  return { action: 'restart', history: [...recent, now] };
+}
+
+/** Handles a crash of `genesis run` (any exit code but 75): restart after 30 s, or stop after too many. */
+export async function onCrash(
+  code: number,
+  history: number[],
+  now: number,
+  deps: RestartDeps,
+): Promise<{ outcome: 'restarted' | 'stopped'; history: number[] }> {
+  const { log } = deps;
+  const plan = planCrash(history, now);
+  if (plan.action === 'stop') {
+    const failure = `genesis run crashed (exit code ${code}) more than ${CRASH_MAX_RESTARTS} times in ${CRASH_WINDOW_MS / 60_000} minutes`;
+    log(`${failure}: stopping everything`);
+    await deps.fileNotice({ failure });
+    log('Needs-you notice filed');
+    await deps.stopAll();
+    return { outcome: 'stopped', history: plan.history };
+  }
+  log(`genesis run exited with code ${code}: restarting in ${CRASH_RESTART_DELAY_MS / 1000} s (restart ${plan.history.length} of ${CRASH_MAX_RESTARTS})`);
+  await deps.sleep(CRASH_RESTART_DELAY_MS);
+  await deps.clearStaleLock();
+  await deps.startRun();
+  return { outcome: 'restarted', history: plan.history };
+}
+
+/** Handles the lunch exit of `genesis run` (code 75) with the same path as the first start. */
+export async function onGenesisExit(code: number, deps: RestartDeps): Promise<ExitOutcome> {
+  if (code !== DRAIN_RESTART_EXIT_CODE) {
+    deps.log(`genesis run exited with code ${code}: stopping everything`);
+    await deps.stopAll();
+    return 'stopped';
+  }
+  deps.log('Back from lunch (exit 75): building before anything is stopped');
+  return (await startup(deps, { viewRunning: true })) === 'started' ? 'restarted' : 'rolled-back';
 }
 
 /**

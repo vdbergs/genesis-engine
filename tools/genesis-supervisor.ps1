@@ -1,24 +1,24 @@
 # Starts and watches Genesis (genesis run), the web view (genesis serve) and, while
 # experiments.headroom_token_mode is enabled, the token-test Headroom. The normal Headroom stays
-# with its boot task.
+# with its boot task. tools/start-genesis.ps1 is a thin wrapper around this script.
 #
 #   tools/genesis-supervisor.ps1 -Label genesis
 #
-# When genesis run takes its lunch break (exit code 75) it keeps dist as dist.previous and runs
-# `npm run build` (orchestrator and web app) first. If the build fails it restores dist.previous,
-# starts genesis run again, leaves the view running and files a Needs-you notice naming the failed
-# commit. If it passes it stops the view and test Headroom, waits 10 seconds, starts everything
-# again and runs `genesis check`; a failing check restores dist.previous the same way. Any other exit code stops everything.
+# The first start and every lunch restart (genesis run exits with code 75) run the same steps: keep
+# dist as dist.previous, `npm run build` (orchestrator and web app), `genesis check`, start. A failed
+# build or check restores dist.previous, starts on it and files a Needs-you notice naming the failed
+# commit. Any other exit code of genesis run is a crash: it is restarted after 30 seconds, at most
+# 3 times in 10 minutes, then the notice is filed and everything stops. A failure before anything
+# starts (login, Headroom, config) is logged and filed as a notice as well.
 # The decisions live in src/supervisor/restart.ts; this script only handles the processes.
-# Every step is logged with local times to .state/supervisor.log.
+# Every step is logged with local times to .state/supervisor.log, from the first line on.
 param(
     [int[]]$Issue,
     [string]$Label,
-    [string]$Config
+    [string]$Config,
+    [switch]$Once
 )
 $ErrorActionPreference = 'Stop'
-# Genesis points every model call at Headroom itself, and its tests refuse any other base URL.
-Remove-Item Env:ANTHROPIC_BASE_URL -ErrorAction SilentlyContinue
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..')
 Set-Location $repo
 New-Item -ItemType Directory -Force .state | Out-Null
@@ -30,24 +30,6 @@ function Write-Step([string]$Message) {
     Write-Host $line
     Add-Content -Path $logFile -Value $line
 }
-
-$origin = git remote get-url origin
-if ($origin -notmatch 'github\.com[:/](?<owner>[^/]+)/(?<name>[^/.]+)') { throw "origin is not a GitHub repo: $origin" }
-$env:GITHUB_OWNER = $Matches.owner
-$env:GITHUB_REPO = $Matches.name
-$gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
-if (-not $gh) { $gh = 'C:\Program Files\GitHub CLI\gh.exe' }
-$env:GITHUB_TOKEN = (& $gh auth token)
-if (-not $env:GITHUB_TOKEN) { throw 'GitHub CLI is not logged in: run gh auth login' }
-
-try { Invoke-WebRequest http://127.0.0.1:8787/health -UseBasicParsing -TimeoutSec 3 | Out-Null }
-catch { throw 'Headroom is not running: start tools/start-headroom.ps1 first (principle 6)' }
-
-$common = @()
-if ($Config) { $common += @('--config', $Config) }
-$runArgs = @('dist/cli.js', 'run') + $common
-foreach ($n in $Issue) { $runArgs += @('--issue', "$n") }
-if ($Label) { $runArgs += @('--label', $Label) }
 
 $script:run = $null
 $script:side = @{}
@@ -65,6 +47,11 @@ function Stop-Side {
 function Stop-All {
     Stop-Side
     Stop-Tree $script:run
+}
+
+function Start-Run {
+    $script:run = Start-Process node -ArgumentList $runArgs -NoNewWindow -PassThru
+    Write-Step 'started genesis-run'
 }
 
 function Start-All {
@@ -88,73 +75,125 @@ function Test-Check {
     return @{ ok = $false; detail = "genesis check failed: $($out.Trim())" }
 }
 
-node $supervisor clear-lock | ForEach-Object { Write-Step $_ }
-$first = Test-Check
-if (-not $first.ok) { throw $first.detail }
-Start-All
+function Clear-Lock { node $supervisor clear-lock | ForEach-Object { Write-Step $_ } }
 
-while ($true) {
-    $script:run.WaitForExit()
-    $code = $script:run.ExitCode
-    if ($code -ne 75) {
-        Write-Step "genesis run exited with code $code: stopping everything"
-        Stop-All
-        exit $code
-    }
-    Write-Step 'Back from lunch (exit 75): building before anything is stopped'
-
-    Write-Step 'Keeping the current dist as dist.previous'
-    if (Test-Path dist.previous) { Remove-Item dist.previous -Recurse -Force }
-    if (Test-Path dist) { Copy-Item dist dist.previous -Recurse }
-
-    Write-Step 'Building (npm run build: orchestrator and web app)'
-    $buildOut = npm run build 2>&1 | Out-String
-    $result = @{ ok = ($LASTEXITCODE -eq 0); detail = "build failed: $($buildOut.Trim())" }
-    if (-not $result.ok) {
-        # A failed build keeps the old view running; only genesis run starts again, on dist.previous.
-        Write-Step "Build failed: $($result.detail). Restoring dist.previous, the view keeps running"
-        $commit = (git rev-parse --short HEAD)
-        if (Test-Path dist.previous) {
-            if (Test-Path dist) { Remove-Item dist -Recurse -Force }
-            Copy-Item dist.previous dist -Recurse
-            Write-Step 'dist.previous restored'
-        }
-        node $supervisor clear-lock | ForEach-Object { Write-Step $_ }
-        $script:run = Start-Process node -ArgumentList $runArgs -NoNewWindow -PassThru
-        Write-Step 'started genesis-run'
-        node $supervisor notice --failure $result.detail
-        Write-Step "Needs-you notice filed (failed commit $commit)"
-        continue
-    }
-    Write-Step 'Stopping the view and test Headroom'
-    Stop-All
-    Write-Step 'Waiting 10 s'
-    Start-Sleep -Seconds 10
-    if ($result.ok) {
-        node $supervisor clear-lock | ForEach-Object { Write-Step $_ }
-        Start-All
-        Write-Step 'Running genesis check'
-        $result = Test-Check
-        if ($result.ok) { Write-Step 'Restart done'; continue }
-        Write-Step 'Stopping everything for the roll back'
-        Stop-All
-    }
-
-    Write-Step "Failed: $($result.detail). Restoring dist.previous"
-    $failure = $result.detail
+function Send-Notice([string]$Failure, [string]$Kind) {
     $commit = (git rev-parse --short HEAD)
+    node $supervisor notice --failure $Failure --kind $Kind
+    Write-Step "Needs-you notice filed (commit $commit)"
+}
+
+function Restore-Previous {
     if (Test-Path dist.previous) {
         if (Test-Path dist) { Remove-Item dist -Recurse -Force }
         Copy-Item dist.previous dist -Recurse
         Write-Step 'dist.previous restored'
     }
     else { Write-Step 'No dist.previous to restore: starting on the current dist' }
-    node $supervisor clear-lock | ForEach-Object { Write-Step $_ }
-    Start-All
-    if (Test-Path dist.previous) {
-        $again = Test-Check
-        Write-Step $(if ($again.ok) { 'genesis check passes on dist.previous' } else { "genesis check FAILS on dist.previous: $($again.detail)" })
+}
+
+# The first start and every lunch restart. -ViewRunning is true when only genesis run has exited.
+function Invoke-Startup([bool]$ViewRunning) {
+    Write-Step 'Keeping the current dist as dist.previous'
+    if (Test-Path dist.previous) { Remove-Item dist.previous -Recurse -Force }
+    if (Test-Path dist) { Copy-Item dist dist.previous -Recurse }
+
+    Write-Step 'Building (npm run build: orchestrator and web app)'
+    $buildOut = npm run build 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        $failure = "build failed: $($buildOut.Trim())"
+        Write-Step "Build failed: $failure. Restoring dist.previous"
+        Restore-Previous
+        Clear-Lock
+        # A running view keeps the old build; only genesis run starts again.
+        if ($ViewRunning) { Start-Run } else { Start-All }
+        Send-Notice $failure 'rollback'
+        return
     }
-    node $supervisor notice --failure $failure
-    Write-Step "Needs-you notice filed (failed commit $commit)"
+    if ($ViewRunning) {
+        Write-Step 'Stopping the view and test Headroom'
+        Stop-All
+        Write-Step 'Waiting 10 s'
+        Start-Sleep -Seconds 10
+    }
+    Clear-Lock
+    Write-Step 'Running genesis check'
+    $checked = Test-Check
+    if (-not $checked.ok) {
+        Write-Step "Check failed: $($checked.detail). Restoring dist.previous"
+        Restore-Previous
+        Clear-Lock
+        Write-Step 'Starting everything on the previous build'
+        Start-All
+        Send-Notice $checked.detail 'rollback'
+        return
+    }
+    Write-Step 'Starting everything'
+    Start-All
+}
+
+Write-Step 'supervisor starting'
+try {
+    # Genesis points every model call at Headroom itself, and its tests refuse any other base URL.
+    Remove-Item Env:ANTHROPIC_BASE_URL -ErrorAction SilentlyContinue
+
+    $origin = git remote get-url origin
+    if ($origin -notmatch 'github\.com[:/](?<owner>[^/]+)/(?<name>[^/.]+)') { throw "origin is not a GitHub repo: $origin" }
+    $env:GITHUB_OWNER = $Matches.owner
+    $env:GITHUB_REPO = $Matches.name
+    $cli = (Get-Command gh -ErrorAction SilentlyContinue).Source
+    if (-not $cli) { $cli = 'C:\Program Files\GitHub CLI\gh.exe' }
+    $env:GITHUB_TOKEN = (& $cli auth token)
+    if (-not $env:GITHUB_TOKEN) { throw 'GitHub CLI is not logged in: run its login first' }
+
+    try { Invoke-WebRequest http://127.0.0.1:8787/health -UseBasicParsing -TimeoutSec 3 | Out-Null }
+    catch { throw 'Headroom is not running: start tools/start-headroom.ps1 first (principle 6)' }
+
+    $common = @()
+    if ($Config) { $common += @('--config', $Config) }
+    $runArgs = @('dist/cli.js', 'run') + $common
+    foreach ($n in $Issue) { $runArgs += @('--issue', "$n") }
+    if ($Label) { $runArgs += @('--label', $Label) }
+    if ($Once) { $runArgs += '--once' }
+
+    Invoke-Startup $false
+}
+catch {
+    $message = $_.Exception.Message
+    Write-Step "Startup failed: $message"
+    Stop-All
+    if (Test-Path $supervisor) {
+        try { Send-Notice $message 'startup' } catch { Write-Step "Could not file the notice: $($_.Exception.Message)" }
+    }
+    else { Write-Step 'No build to file the notice with: logged only' }
+    exit 1
+}
+
+$crashes = @()
+while ($true) {
+    $script:run.WaitForExit()
+    $code = $script:run.ExitCode
+    if ($code -eq 75) {
+        Write-Step 'Back from lunch (exit 75): building before anything is stopped'
+        Invoke-Startup $true
+        continue
+    }
+    if ($Once -and $code -eq 0) {
+        Write-Step 'genesis run finished (--once): stopping everything'
+        Stop-All
+        exit 0
+    }
+    $plan = node $supervisor crash --history ($crashes -join ',') --now ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) | ConvertFrom-Json
+    $crashes = @($plan.history)
+    if ($plan.action -eq 'stop') {
+        $failure = "genesis run crashed (exit code $code) more than 3 times in 10 minutes"
+        Write-Step "$failure: stopping everything"
+        Send-Notice $failure 'crash'
+        Stop-All
+        exit $code
+    }
+    Write-Step "genesis run exited with code ${code}: restarting in 30 s (restart $($crashes.Count) of 3)"
+    Start-Sleep -Seconds 30
+    Clear-Lock
+    Start-Run
 }

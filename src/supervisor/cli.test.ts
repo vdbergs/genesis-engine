@@ -13,6 +13,15 @@ describe('fileRestartNotice', () => {
     expect(JSON.stringify(sent[0])).toContain('build failed: TS2304');
   });
 
+  it('words a startup failure as "could not start" and leaves the lunch state alone', async () => {
+    const sent: Notification[] = [];
+    const markRolledBack = vi.fn();
+    const notifier: Notifier = { send: async (m) => void sent.push(m) };
+    await fileRestartNotice('Headroom is not running', { notifier, commit: () => 'abc1234', factory: 'acme/web', lunch: { markRolledBack }, kind: 'startup' });
+    expect(JSON.stringify(sent[0])).toContain('could not start on commit abc1234');
+    expect(markRolledBack).not.toHaveBeenCalled();
+  });
+
   it('marks the saved lunch state as rolled back with the failure', async () => {
     const markRolledBack = vi.fn();
     const notifier: Notifier = { send: async () => undefined };

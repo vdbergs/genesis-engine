@@ -2,7 +2,8 @@
  * Entry for tools/genesis-supervisor.ps1:
  *   node dist/supervisor/cli.js processes [--config file]   prints the process names to run
  *   node dist/supervisor/cli.js clear-lock                  removes a stale run lock
- *   node dist/supervisor/cli.js notice --failure <text>     files the Needs-you notice
+ *   node dist/supervisor/cli.js notice --failure <text> [--kind rollback|startup|crash]   files the Needs-you notice
+ *   node dist/supervisor/cli.js crash --history <ms,ms> --now <ms>   prints {action, history} for a crash
  *   node dist/supervisor/cli.js time                        prints the local time stamp
  */
 import { execFileSync } from 'node:child_process';
@@ -12,7 +13,7 @@ import { LunchStateStore } from '../lunch/state.js';
 import { FileNotifier } from '../notify/file.js';
 import type { Notifier } from '../notify/types.js';
 import { boardStateDir } from '../run/lock.js';
-import { clearStaleLock, formatLocalTime, planProcesses } from './restart.js';
+import { clearStaleLock, formatLocalTime, planCrash, planProcesses } from './restart.js';
 
 export interface NoticeDeps {
   notifier: Notifier;
@@ -21,15 +22,24 @@ export interface NoticeDeps {
   factory: string;
   /** Marks the saved lunch state as rolled back, so the old build says so when it is back. */
   lunch?: { markRolledBack(failure: string): void };
+  /** Why the notice is filed; a rollback by default. */
+  kind?: 'rollback' | 'startup' | 'crash';
 }
 
 /** Files the Needs-you notice for a failed restart, naming the failed commit. */
 export async function fileRestartNotice(failure: string, deps: NoticeDeps): Promise<void> {
-  deps.lunch?.markRolledBack(failure);
+  const kind = deps.kind ?? 'rollback';
+  if (kind === 'rollback') deps.lunch?.markRolledBack(failure);
+  const commit = deps.commit();
+  const summary = {
+    rollback: `Restart failed on commit ${commit}; rolled back to the previous build. ${failure}`,
+    startup: `Genesis could not start on commit ${commit}. ${failure}`,
+    crash: `Genesis run kept crashing on commit ${commit}; the supervisor stopped. ${failure}`,
+  }[kind];
   await deps.notifier.send({
     type: 'needs_you',
     factory: deps.factory,
-    summary: `Restart failed on commit ${deps.commit()}; rolled back to the previous build. ${failure}`,
+    summary,
     reason: 'other',
   });
 }
@@ -45,6 +55,10 @@ const gitCommit = (): string => {
 function option(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
+}
+
+function parseKind(value: string | undefined): NoticeDeps['kind'] {
+  return value === 'startup' || value === 'crash' ? value : 'rollback';
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -64,14 +78,20 @@ export async function main(argv: string[]): Promise<number> {
         commit: gitCommit,
         factory: owner && repo ? `${owner}/${repo}` : 'local',
         lunch: new LunchStateStore(boardStateDir()),
+        kind: parseKind(option(args, '--kind')),
       });
+      return 0;
+    }
+    case 'crash': {
+      const history = (option(args, '--history') ?? '').split(',').filter(Boolean).map(Number);
+      console.log(JSON.stringify(planCrash(history, Number(option(args, '--now') ?? Date.now()))));
       return 0;
     }
     case 'time':
       console.log(formatLocalTime(new Date()));
       return 0;
     default:
-      console.error('usage: supervisor <processes|clear-lock|notice|time>');
+      console.error('usage: supervisor <processes|clear-lock|notice|crash|time>');
       return 2;
   }
 }
