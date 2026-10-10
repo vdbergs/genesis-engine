@@ -10,6 +10,8 @@ import {
   plannedFiles,
   plannedTestCommands,
   planStepCount,
+  reviewPlan,
+  untestedAcceptance,
   validatePlanShape,
   planReviewerPrompt,
   planReviewerSystem,
@@ -25,7 +27,7 @@ const issue: GitHubIssue = {
   state: 'open',
 };
 const writer: RoleAssignment = { model: 'haiku' };
-const FILES = '\n1. Files: `src/x.ts`\n5. Acceptance:\n- it works';
+const FILES = '\n1. Files: `src/x.ts`\n3. Tests:\n- `src/x.test.ts`: GET /status returns 200\n5. Acceptance:\n- it works';
 const plan = (text: string) => createFakeResponse({ text: text + FILES });
 const verdict = (v: 'approve' | 'reject', notes: string[] = [], followups?: string[]) =>
   createFakeResponse({ text: JSON.stringify({ verdict: v, notes, ...(followups && { followups }) }) });
@@ -445,5 +447,49 @@ describe('validatePlanShape', () => {
     expect(review).not.toHaveBeenCalled();
     expect(stages).toEqual(['writing', 'writing']);
     expect(shapeRejected).toEqual([1, 2]);
+  });
+});
+
+describe('untested acceptance criteria', () => {
+  const body = '## Acceptance criteria\n- [ ] A unit test asserts the verdict is revise with reason untested-acceptance\n- [ ] Exports are sorted alphabetically\n\n## Owner checks\n- Look at the dashboard in a browser';
+  const files = '1. Files: `src/a.ts`\n';
+  const covered = `${files}3. Tests:\n- \`src/a.test.ts\`: verdict is revise with reason untested-acceptance\n- \`src/b.test.ts\`: sorts exports alphabetically\n4. Out of scope: none`;
+
+  it('flags a criterion whose Tests section names no test, with the verdict reject and the reason code', async () => {
+    const text = `${files}3. Tests:\n- \`src/a.test.ts\`: verdict is revise with reason untested-acceptance\n4. Out of scope: none`;
+    expect(untestedAcceptance(body, text)).toEqual(['Exports are sorted alphabetically']);
+    const provider = new FakeProvider([]);
+    const review = vi.fn();
+    const result = await reviewPlan({ ...issue, body }, text, provider, testConfig(), { review });
+    expect(result).toMatchObject({ verdict: 'reject', reason: 'untested-acceptance' });
+    expect(result.notes[0]).toContain('Exports are sorted alphabetically');
+    expect(provider.requests).toHaveLength(0);
+    expect(review).not.toHaveBeenCalled();
+  });
+
+  it('passes a plan whose criteria all name tests, including a paraphrase, and goes on to the reviewer', async () => {
+    expect(untestedAcceptance(body, covered)).toEqual([]);
+    const provider = new FakeProvider([verdict('approve')]);
+    const result = await reviewPlan({ ...issue, body }, covered, provider, testConfig());
+    expect(result.verdict).toBe('approve');
+    expect(provider.requests).toHaveLength(1);
+  });
+
+  it('does not count a test line that only shares one word with the criterion', () => {
+    const text = `${files}3. Tests:\n- \`src/b.test.ts\`: exports a function\n- \`src/a.test.ts\`: verdict is revise with reason untested-acceptance`;
+    expect(untestedAcceptance(body, text)).toEqual(['Exports are sorted alphabetically']);
+  });
+
+  it('does not flag Owner checks items', () => {
+    const only = '## Acceptance criteria\n- Exports are sorted alphabetically\n\n## Owner checks\n- Check the page looks right on a phone';
+    expect(untestedAcceptance(only, `${files}3. Tests:\n- \`src/b.test.ts\`: sorts exports alphabetically`)).toEqual([]);
+  });
+
+  it('leaves a ticket without an Acceptance criteria section to the shape check', () => {
+    expect(untestedAcceptance('Just do it', files)).toEqual([]);
+  });
+
+  it('does not offer untested-acceptance to the LLM reviewer', () => {
+    expect(planReviewerSystem(false)).not.toContain('untested-acceptance');
   });
 });

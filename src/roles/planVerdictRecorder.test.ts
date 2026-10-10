@@ -28,6 +28,12 @@ describe('createPlanVerdictRecorder', () => {
     expect(events).toEqual([]);
   });
 
+  it('stores the untested-acceptance reason with the verdict', () => {
+    const { events, recorder } = setup();
+    recorder.record({ issue: 7, revision: 1, session: 's1', verdict: 'reject', reason: 'untested-acceptance' });
+    expect(events).toEqual([expect.objectContaining({ kind: 'plan_verdict', verdict: 'reject', reason: 'untested-acceptance' })]);
+  });
+
   it('writes one event per session', () => {
     const { events, recorder } = setup();
     recorder.record({ issue: 7, revision: 1, session: 's1', verdict: 'reject', reason: 'too_big' });

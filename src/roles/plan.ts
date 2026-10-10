@@ -43,7 +43,7 @@ export const MAX_PLAN_BLOCKING_NOTES = 3;
 const MAX_PREVIOUS_PLAN_LENGTH = 6000;
 
 /** Why the plan reviewer may reject a plan: every reject carries one of these codes. */
-export const PLAN_REJECT_REASONS = ['missing_acceptance', 'too_big', 'unclear_scope', 'duplicate', 'other'] as const;
+export const PLAN_REJECT_REASONS = ['missing_acceptance', 'too_big', 'unclear_scope', 'duplicate', 'untested-acceptance', 'other'] as const;
 export type PlanRejectReason = (typeof PLAN_REJECT_REASONS)[number];
 /** The code a reject gets when the reviewer's reply has no valid one. */
 export const FALLBACK_REJECT_REASON: PlanRejectReason = 'other';
@@ -130,7 +130,7 @@ const WRITER_BASE = `You are the engineer about to work on a ticket (from the lo
 Before writing any code, write a short implementation plan (at most 40 lines, plain markdown) with these sections:
 1. Files: every file the plan will change or create, each as a backticked repo path (for example "src/a.ts" in backticks), one per line with a short why. A plan without this list is rejected.
 2. Approach: how you will do it, naming the real functions and modules you will use or change.
-3. Tests: for every acceptance criterion, the test that proves it (file and what it checks), and the exact command that runs it on its own line as "Run:" followed by the backticked command (for example Run: \`npx vitest run src/x.test.ts\`).
+3. Tests: for every acceptance criterion, the test file (*.test.ts) or test case that proves it and what it checks (a criterion with no named test is sent back), and the exact command that runs it on its own line as "Run:" followed by the backticked command (for example Run: \`npx vitest run src/x.test.ts\`).
 4. Out of scope: what you will not change (no reformatting or tidying of unrelated files).
 Also give a "Build" list (at most ${MAX_BUILD_BULLETS} bullets) and an "Acceptance" list (1-${MAX_ACCEPTANCE_CRITERIA} criteria), each under its own heading, as bullets; a plan without an Acceptance list is rejected.
 Plan only what the ticket asks for.`;
@@ -208,9 +208,12 @@ Everything else (extra edge cases, requests for more detail, style, naming, cave
 followups are optional advice for the engineer and never a reason to reject. \
 When a requirement is ambiguous, accept any reasonable reading the plan states and put the question in followups.`;
 
+/** The reasons the LLM reviewer may pick; untested-acceptance is decided by the deterministic check only. */
+const REVIEWER_REASONS = PLAN_REJECT_REASONS.filter((reason) => reason !== 'untested-acceptance');
+
 const REVIEWER_REPLY = `Reply with only a strict JSON object: \
 { "verdict": "approve" | "reject" | "split", "notes": ["blocking problem", ...], "followups": ["optional advice", ...], \
-"reason": "${PLAN_REJECT_REASONS.join('" | "')}", \
+"reason": "${REVIEWER_REASONS.join('" | "')}", \
 "children": [{ "title": "Part 1: ...", "acceptance": ["criterion", ...] }, ...] }. \
 "notes" holds blocking problems only and is empty when you approve. "reason" is required on a "reject" (the main reason) and left out otherwise. \
 "children" is only for "split" (then "notes" says why).`;
@@ -322,6 +325,11 @@ export async function reviewPlan(
   options: ReviewPlanOptions = {},
 ): Promise<PlanVerdict> {
   if (plannedFiles(plan).length === 0) return { verdict: 'reject', notes: [NO_FILES_NOTE], followups: [] };
+  const untested = untestedAcceptance(issue.body, plan);
+  if (untested.length > 0) {
+    const notes = untested.map((criterion) => `No test is named for the acceptance criterion "${criterion}": in the Tests section, name the test file (*.test.ts) or test case that checks it.`);
+    return { verdict: 'reject', reason: 'untested-acceptance', notes, followups: [] };
+  }
   const prompt = planReviewerPrompt(issue, plan, options.previous);
   let text: string | undefined;
   if (options.review) {
@@ -395,6 +403,57 @@ export function planBrief(result: PlanResult): string {
     return `Approved plan (follow it; if you must deviate, say why in your final message):\n${result.plan}${advice}`;
   }
   return `Draft plan (the plan reviewer did not approve it; you must address these notes as you work):\n${bullets(result.notes)}\n\nPlan:\n${result.plan}${advice}`;
+}
+
+const STOP_WORDS = new Set(['that', 'this', 'with', 'from', 'when', 'then', 'into', 'than', 'have', 'each', 'does', 'which', 'there', 'their', 'should', 'would', 'test', 'tests']);
+
+/** Lowercased key words (4+ letters or digits, not filler) cut to 5 characters, so "returns" matches "returned". */
+function keyWords(text: string): Set<string> {
+  const words = text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [];
+  return new Set(words.filter((word) => !STOP_WORDS.has(word)).map((word) => word.slice(0, 5)));
+}
+
+/** The bullets under the ticket's "## Acceptance criteria" heading; Owner checks are a separate section and not included. */
+function acceptanceCriteria(body: string): string[] {
+  const lines = body.split('\n');
+  const start = lines.findIndex((line) => /^#{1,6}\s*acceptance criteria\b/i.test(line));
+  if (start === -1) return [];
+  const criteria: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,6}\s/.test(line)) break;
+    const match = /^\s*[-*]\s+(?:\[[ xX]\]\s*)?(.+?)\s*$/.exec(line);
+    if (match) criteria.push(match[1]!);
+  }
+  return criteria;
+}
+
+/** The lines of the plan's "Tests" section that name a test file or a test case. */
+function plannedTestLines(plan: string): string[] {
+  const lines = plan.split('\n');
+  const start = lines.findIndex((line) => /^\s*(?:#+\s*|\d+[.)]\s*)?(?:\*\*|__)?tests\b/i.test(line));
+  if (start === -1) return [];
+  const found: string[] = [];
+  for (let i = start; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (i > start && /^\s*(?:#+\s|\d+[.)]\s)/.test(line)) break;
+    if (/\.(?:test|spec)\.[cm]?[jt]sx?\b|\b(?:it|test)\(|\btest case\b/i.test(line)) found.push(line);
+  }
+  return found;
+}
+
+/**
+ * The ticket's acceptance criteria that no line of the plan's Tests section covers. A criterion is
+ * covered when a line naming a test file or case shares at least two of its key words (one when it
+ * has only one). Owner checks are not acceptance criteria and are never flagged.
+ */
+export function untestedAcceptance(body: string, plan: string): string[] {
+  const testLines = plannedTestLines(plan).map(keyWords);
+  return acceptanceCriteria(body).filter((criterion) => {
+    const words = keyWords(criterion);
+    if (words.size === 0) return false;
+    const need = Math.min(2, words.size);
+    return !testLines.some((line) => [...words].filter((word) => line.has(word)).length >= need);
+  });
 }
 
 /** The commands in the plan's "Tests" section: backticked commands on `Run:` lines, deduped and capped. */

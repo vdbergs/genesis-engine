@@ -813,7 +813,7 @@ describe('runIssue', () => {
     async function split(labels: string[]) {
       const fixture = setupFixture({ title: 'Big ticket', body, labels });
       fixture.provider.enqueueMany([
-        createFakeResponse({ text: '1. Files: `src/a.ts`\n5. Acceptance:\n- ok\nPLAN: everything' }),
+        createFakeResponse({ text: '1. Files: `src/a.ts`\n3. Tests:\n- `src/a.test.ts`: parent criterion\n5. Acceptance:\n- ok\nPLAN: everything' }),
         createFakeResponse({ text: JSON.stringify({ verdict: 'split', notes: ['too big'], followups: [], children }) }),
       ]);
       await fixture.run({ planReview: { maxRounds: 2 } });
