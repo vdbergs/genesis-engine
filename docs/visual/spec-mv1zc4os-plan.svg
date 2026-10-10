@@ -1,0 +1,231 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="3200" viewBox="0 0 1500 3200" font-family="Segoe UI, Arial, sans-serif">
+<rect width="1500" height="3200" fill="#f2f2f0"/>
+<style>
+.t{fill:#222;font-size:12px}.s{fill:#555;font-size:10.5px}.h{fill:#222;font-size:22px;font-weight:700}.h2{fill:#222;font-size:17px;font-weight:700}
+.b{fill:#e1e1de;stroke:#555;stroke-width:1.5}.bd{fill:#f4f4f2;stroke:#555;stroke-width:1.5;stroke-dasharray:6 4}
+.st{fill:#c9c9c4}.dk{fill:#8a8a85}.acc{fill:#e0501e}.accs{fill:none;stroke:#e0501e;stroke-width:2.5}
+.badge{fill:#333}.bn{fill:#fff;font-size:12px;font-weight:700;text-anchor:middle}
+.mid{text-anchor:middle}
+</style>
+
+<text x="40" y="44" class="h">Painterly phase: greybox plan for owner approval (nothing is built until you approve this)</text>
+<text x="40" y="68" class="t">Grey boxes only. One accent colour (orange-red) marks stop signs, Needs-you, the first asset and the approval gates. All coordinates are in town-v2-plan.png pixels (1360 x 980, origin top-left), read off the approved picture.</text>
+<text x="40" y="86" class="t">Nothing in the town moves. Painterly art goes on top of every box exactly where it is drawn here, same x, y, width and height. Numbered badges = build order.</text>
+
+<!-- ========== A. TOWN ========== -->
+<text x="40" y="124" class="h2">A. Town v2 layout, locked (positions and sizes in px)</text>
+<g transform="translate(70,140)">
+<rect x="0" y="0" width="1360" height="980" fill="#f7f7f5" stroke="#bbb"/>
+<!-- streets -->
+<rect class="st" x="300" y="60" width="28" height="820"/><rect class="st" x="680" y="60" width="28" height="820"/><rect class="st" x="1060" y="60" width="28" height="820"/>
+<rect class="st" x="60" y="280" width="1260" height="28"/><rect class="st" x="60" y="600" width="1000" height="28"/>
+<!-- driveways -->
+<g class="st">
+<rect x="424" y="200" width="12" height="80"/><rect x="580" y="200" width="12" height="80"/><rect x="804" y="200" width="12" height="80"/><rect x="960" y="200" width="12" height="80"/>
+<rect x="424" y="500" width="12" height="100"/><rect x="580" y="500" width="12" height="100"/><rect x="804" y="500" width="12" height="100"/><rect x="960" y="500" width="12" height="100"/>
+<rect x="498" y="628" width="12" height="44"/><rect x="804" y="628" width="12" height="52"/><rect x="960" y="628" width="12" height="52"/><rect x="1225" y="200" width="12" height="80"/>
+<rect x="270" y="104" width="30" height="12"/><rect x="270" y="204" width="30" height="12"/><rect x="270" y="386" width="30" height="12"/><rect x="270" y="526" width="30" height="12"/>
+</g>
+<!-- dark roads -->
+<g class="dk"><rect x="225" y="628" width="12" height="52"/><rect x="1145" y="200" width="12" height="152"/><rect x="1088" y="388" width="24" height="12"/><rect x="1184" y="388" width="16" height="12"/></g>
+<line x1="272" y1="783" x2="352" y2="783" stroke="#555" stroke-width="1.5" stroke-dasharray="6 4"/>
+<g fill="#8a8a85"><circle cx="96" cy="656" r="7"/><circle cx="118" cy="656" r="7"/><circle cx="140" cy="656" r="7"/><circle cx="162" cy="656" r="7"/><circle cx="184" cy="656" r="7"/></g>
+
+<!-- left column -->
+<g><rect class="b" x="90" y="72" width="180" height="76" rx="6"/><text x="180" y="106" class="t mid" font-size="15">Art room</text><text x="180" y="124" class="s mid">90,72  180x76</text>
+<rect class="b" x="90" y="172" width="180" height="76" rx="6"/><text x="180" y="206" class="t mid" font-size="15">Archive</text><text x="180" y="224" class="s mid">90,172  180x76</text>
+<rect class="b" x="90" y="344" width="180" height="96" rx="6"/><text x="180" y="388" class="t mid" font-size="15">QA lab</text><text x="180" y="406" class="s mid">90,344  180x96</text>
+<rect class="b" x="90" y="484" width="180" height="96" rx="6"/><text x="180" y="524" class="t mid" font-size="15">Recycling yard</text><text x="180" y="544" class="s mid">90,484  180x96</text></g>
+<!-- lines -->
+<g>
+<rect class="b" x="356" y="80" width="140" height="120" rx="6"/><text x="426" y="134" class="t mid" font-size="15">Line 1</text><text x="426" y="152" class="s mid">356,80  140x120</text>
+<rect class="b" x="512" y="80" width="140" height="120" rx="6"/><text x="582" y="134" class="t mid" font-size="15">Line 2</text><text x="582" y="152" class="s mid">512,80  140x120</text>
+<rect class="b" x="736" y="80" width="140" height="120" rx="6"/><text x="806" y="134" class="t mid" font-size="15">Line 3</text><text x="806" y="152" class="s mid">736,80  140x120</text>
+<rect class="b" x="892" y="80" width="140" height="120" rx="6"/><text x="962" y="134" class="t mid" font-size="15">Line 4</text><text x="962" y="152" class="s mid">892,80  140x120</text>
+<rect class="b" x="356" y="380" width="140" height="120" rx="6"/><text x="426" y="434" class="t mid" font-size="15">Line 5</text><text x="426" y="452" class="s mid">356,380  140x120</text>
+<rect class="b" x="512" y="380" width="140" height="120" rx="6"/><text x="582" y="434" class="t mid" font-size="15">Line 6</text><text x="582" y="452" class="s mid">512,380  140x120</text>
+<rect class="bd" x="736" y="380" width="140" height="120" rx="6"/><text x="806" y="430" class="t mid" font-size="15">Line 7 (spare)</text><text x="806" y="448" class="s mid">736,380  140x120</text>
+<rect class="bd" x="892" y="380" width="140" height="120" rx="6"/><text x="962" y="430" class="t mid" font-size="15">Line 8 (spare)</text><text x="962" y="448" class="s mid">892,380  140x120</text>
+</g>
+<!-- line 1 first: accent -->
+<rect class="accs" x="352" y="76" width="148" height="128" rx="8"/>
+<!-- HQ etc -->
+<rect class="b" x="76" y="680" width="196" height="172" rx="6"/><text x="174" y="748" class="t mid" font-size="20" font-weight="700">HQ</text><text x="174" y="770" class="s mid">76,680  196x172</text><text x="174" y="790" class="s mid">Gate A north, Gate B east</text>
+<rect class="b" x="356" y="672" width="296" height="184" rx="6" fill="#fff"/><text x="504" y="760" class="t mid" font-size="15">Parking (20)</text><text x="504" y="778" class="s mid">356,672  296x184</text>
+<rect class="b" x="736" y="680" width="140" height="112" rx="6"/><text x="806" y="732" class="t mid" font-size="14">Auditor's office</text><text x="806" y="750" class="s mid">736,680  140x112</text>
+<rect class="b" x="892" y="680" width="140" height="112" rx="6"/><text x="962" y="732" class="t mid" font-size="14">Performance review</text><text x="962" y="750" class="s mid">892,680  140x112</text>
+<rect class="b" x="1112" y="80" width="188" height="120" rx="6"/><text x="1206" y="134" class="t mid" font-size="15">Warehouse</text><text x="1206" y="152" class="s mid">1112,80  188x120</text>
+<rect class="b" x="1112" y="352" width="72" height="88" rx="6"/><text x="1148" y="394" class="t mid">Apron</text><text x="1148" y="410" class="s mid">1112,352</text><text x="1148" y="424" class="s mid">72x88</text>
+<rect class="b" x="1200" y="340" width="100" height="532" rx="6"/><text x="1250" y="590" class="t mid" font-size="15">Runway</text><text x="1250" y="608" class="s mid">1200,340  100x532</text>
+<!-- stop signs -->
+<g class="acc"><circle cx="290" cy="270" r="7"/><circle cx="670" cy="270" r="7"/><circle cx="1050" cy="270" r="7"/><circle cx="1132" cy="270" r="7"/><circle cx="338" cy="318" r="7"/><circle cx="718" cy="318" r="7"/><circle cx="1098" cy="318" r="7"/><circle cx="1170" cy="318" r="7"/><circle cx="290" cy="590" r="7"/><circle cx="670" cy="590" r="7"/><circle cx="1050" cy="590" r="7"/><circle cx="338" cy="638" r="7"/><circle cx="718" cy="638" r="7"/><circle cx="1098" cy="638" r="7"/></g>
+<!-- road labels -->
+<text x="244" y="668" class="s">HQ road 225,628 12x52</text>
+<text x="1166" y="244" class="s">Cargo road 1145,200 12x152</text>
+<text x="1096" y="472" class="s">Airport road</text><text x="1096" y="486" class="s">1088,388 24x12</text><text x="1096" y="500" class="s">1184,388 16x12</text>
+<text x="278" y="772" class="s">footpath y=783</text>
+<text x="96" y="684" class="s" style="font-size:9px"> </text>
+<text x="96" y="640" class="s">backlog dots r7 at y=656</text>
+<text x="70" y="298" class="s">H street 1: 60,280  1260x28</text>
+<text x="70" y="618" class="s">H street 2: 60,600  1000x28</text>
+<text x="334" y="52" class="s">V street 1: 300,60  28x820</text><text x="716" y="52" class="s">V street 2: 680,60  28x820</text><text x="1094" y="52" class="s">V street 3: 1060,60  28x820</text>
+<!-- badges -->
+<g class="badge"><circle cx="356" cy="80" r="11" fill="#e0501e"/><circle cx="76" cy="680" r="11"/><circle cx="356" cy="672" r="11"/><circle cx="314" cy="294" r="11"/><circle cx="352" cy="332" r="11"/><circle cx="1112" cy="80" r="11"/><circle cx="90" cy="172" r="11"/><circle cx="90" cy="484" r="11"/><circle cx="90" cy="72" r="11"/></g>
+<g class="bn"><text x="356" y="84">1</text><text x="76" y="684">2</text><text x="356" y="676">3</text><text x="314" y="298">4</text><text x="352" y="336">5</text><text x="1112" y="84">6</text><text x="90" y="176">7</text><text x="90" y="488">8</text><text x="90" y="76">9</text></g>
+<!-- legend -->
+<g transform="translate(60,920)"><circle cx="8" cy="0" r="7" class="acc"/><text x="22" y="4" class="t">Stop sign (14)</text><rect x="140" y="-6" width="30" height="12" class="st"/><text x="178" y="4" class="t">Street / driveway</text><rect x="300" y="-6" width="30" height="12" class="dk"/><text x="338" y="4" class="t">HQ, cargo, airport roads</text><line x1="500" y1="0" x2="540" y2="0" stroke="#555" stroke-width="1.5" stroke-dasharray="6 4"/><text x="548" y="4" class="t">Footpath</text><rect x="620" y="-8" width="26" height="16" class="bd" rx="3"/><text x="654" y="4" class="t">Spare line</text><circle cx="750" cy="0" r="7" fill="#8a8a85"/><text x="764" y="4" class="t">Backlog queue</text><rect x="870" y="-8" width="26" height="16" fill="none" stroke="#e0501e" stroke-width="2.5" rx="3"/><text x="904" y="4" class="t">First asset (Line 1)</text></g>
+</g>
+
+<!-- ========== B. FACTORY LINE ========== -->
+<text x="40" y="1330" class="h2">B. Asset 1: one factory line, roofless cutaway, top-down greybox (footprint 140 x 120 px, drawn here at 4x)</text>
+<g transform="translate(70,1370)">
+<!-- pines -->
+<g fill="#b8b8b3" stroke="#555"><circle cx="88" cy="660" r="32"/><circle cx="192" cy="700" r="32"/><circle cx="400" cy="660" r="32"/><circle cx="496" cy="700" r="32"/></g>
+<text x="88" y="665" class="s mid">pine</text><text x="192" y="705" class="s mid">pine</text><text x="400" y="665" class="s mid">pine</text><text x="496" y="705" class="s mid">pine</text>
+<rect x="-14" y="-14" width="588" height="628" fill="none" stroke="#bbb" stroke-dasharray="3 3"/>
+<!-- walls -->
+<rect x="0" y="0" width="560" height="480" fill="#d3d3cf" stroke="#222" stroke-width="3"/>
+<!-- rooms -->
+<rect x="0" y="0" width="192" height="176" fill="#c4c4bf" stroke="#555" stroke-width="2"/>
+<rect x="192" y="0" width="368" height="304" fill="#dcdcd8" stroke="#555" stroke-width="2"/>
+<rect x="0" y="176" width="192" height="304" fill="#bcbcb7" stroke="#555" stroke-width="2"/>
+<rect x="192" y="304" width="368" height="176" fill="#cdcdc8" stroke="#555" stroke-width="2"/>
+<!-- doorways -->
+<g stroke="#f2f2f0" stroke-width="5"><line x1="192" y1="56" x2="192" y2="120"/><line x1="192" y1="224" x2="192" y2="280"/><line x1="280" y1="304" x2="400" y2="304"/></g>
+<!-- office -->
+<rect x="0" y="0" width="112" height="96" fill="#eeeeec" stroke="#e0501e" stroke-width="2.5" stroke-dasharray="7 4"/>
+<text x="56" y="34" class="t mid" font-weight="700">Manager's glass office</text><text x="56" y="50" class="s mid">upper storey, raised</text><text x="56" y="64" class="s mid">0,0  28x24 px</text>
+<rect x="30" y="72" width="40" height="16" fill="#999" stroke="#555"/><text x="50" y="84" class="s mid" style="fill:#fff">desk</text>
+<!-- print room -->
+<text x="152" y="112" class="t mid" font-weight="700" transform="translate(0,0)">Print room</text>
+<rect x="124" y="120" width="56" height="40" fill="#999" stroke="#555"/><text x="152" y="144" class="s mid" style="fill:#fff">press</text>
+<text x="96" y="130" class="s mid">0,0 12x11 | 48x44 px</text>
+<!-- hall -->
+<text x="376" y="30" class="t mid" font-weight="700">Assembly line (main hall)</text><text x="376" y="46" class="s mid">48,0  92x76 px</text>
+<rect x="224" y="120" width="304" height="24" fill="#aaa" stroke="#555"/>
+<g fill="#e8e8e5" stroke="#555"><rect x="244" y="116" width="32" height="32"/><rect x="320" y="116" width="32" height="32"/><rect x="396" y="116" width="32" height="32"/><rect x="472" y="116" width="32" height="32"/></g>
+<g class="s mid"><text x="260" y="168">planned</text><text x="336" y="168">coding</text><text x="412" y="168">tests</text><text x="488" y="168">review</text></g>
+<rect x="250" y="124" width="20" height="16" rx="5" fill="#777"/><rect x="326" y="124" width="20" height="16" rx="5" fill="#777"/><rect x="402" y="124" width="20" height="16" rx="5" fill="#777"/><rect x="478" y="124" width="20" height="16" rx="5" fill="#e0501e"/>
+<g fill="#777"><circle cx="300" cy="220" r="9"/><circle cx="330" cy="236" r="9"/><circle cx="440" cy="220" r="9"/><circle cx="470" cy="240" r="9"/></g><text x="385" y="262" class="s mid">worker figures (fixed)</text>
+<circle cx="520" cy="40" r="24" fill="#9a9a95" stroke="#222" stroke-width="3"/><text x="520" y="44" class="s mid" style="fill:#fff">chimney</text><text x="520" y="76" class="s mid">r6 at 130,10</text>
+<!-- QA -->
+<text x="96" y="204" class="t mid" font-weight="700">QA crash-test bay</text><text x="96" y="220" class="s mid">0,44  48x76 px</text>
+<g stroke="#555" stroke-width="3"><line x1="30" y1="300" x2="76" y2="300"/><line x1="110" y1="330" x2="160" y2="330"/><line x1="30" y1="380" x2="76" y2="380"/></g>
+<g fill="#e0501e"><path d="M40 420l8-16 8 16z"/><path d="M130 420l8-16 8 16z"/></g>
+<!-- yard -->
+<text x="376" y="338" class="t mid" font-weight="700">Yard and dock</text><text x="376" y="354" class="s mid">48,76  92x44 px</text>
+<g fill="#aaa" stroke="#555"><rect x="216" y="380" width="40" height="40"/><rect x="262" y="392" width="36" height="36"/><rect x="480" y="372" width="48" height="48"/></g>
+<rect x="430" y="400" width="30" height="24" fill="#e8e8e5" stroke="#555"/><text x="445" y="440" class="s mid">forklift</text>
+<!-- roller door -->
+<rect x="248" y="474" width="96" height="12" fill="#555"/><text x="296" y="466" class="s mid">roller door 62,120 w24 px</text>
+<!-- truck -->
+<rect x="236" y="494" width="124" height="52" rx="4" fill="#e8e8e5" stroke="#555"/><text x="298" y="524" class="s mid">delivery truck</text>
+<!-- nameplate -->
+<rect x="40" y="-62" width="480" height="48" rx="4" fill="#555" stroke="#222" stroke-width="2"/><text x="280" y="-32" class="mid" style="fill:#fff;font-size:18px;font-weight:700">Factory 01 · line-name</text>
+<rect x="156" y="-8" width="248" height="38" rx="19" fill="#fff" stroke="#555" stroke-width="3"/><circle cx="175" cy="11" r="13" fill="#888"/><text x="305" y="16" class="t mid" font-size="14" font-weight="700">status pill</text>
+<!-- dims -->
+<g class="s"><text x="-10" y="-70" text-anchor="end">footprint 0,0 140x120</text></g>
+<text x="590" y="10" class="s">Nameplate board: x10..130, y-24..-8 (120x16), centred on x70</text>
+<text x="590" y="26" class="s">Status pill: x32..108, y-6..4 (76x10 in plan; 12 px text at default zoom)</text>
+<text x="590" y="42" class="s">(offsets are from the building's top-left; north is up)</text>
+</g>
+
+<!-- panel right of factory -->
+<g transform="translate(700,1400)">
+<text x="0" y="0" class="h2">Room table (offsets from the building's top-left, px)</text>
+<g class="t">
+<text x="0" y="30">1  Assembly line (main hall)     x48  y0   w92 h76</text>
+<text x="0" y="50">2  Print room                         x0   y0   w48 h44</text>
+<text x="0" y="70">3  Manager's glass office (upper)    x0   y0   w28 h24, one storey above print room</text>
+<text x="0" y="90">4  QA crash-test bay                  x0   y44  w48 h76</text>
+<text x="0" y="110">5  Yard and dock                        x48  y76  w92 h44</text>
+<text x="0" y="130">Chimney     centre x130 y10, r6        Roller door   x62 y120 w24 h3</text>
+<text x="0" y="150">Doorways    (48, y14-30)  (48, y56-70)  (x70-100, 76)</text>
+<text x="0" y="170">Pines (r8)  (22,150) (48,170) (100,150) (124,170): all on grass, clear of the 12 px driveway at x68-80</text>
+</g>
+<text x="0" y="210" class="h2">Fixed scene, per room (decorative, not live data)</text>
+<g class="t">
+<text x="0" y="234">Assembly: belt, 4 stations (planned, coding, tests, review), robot arm, 4 workers, products at 4 stages</text>
+<text x="0" y="252">Print room: press, paper rolls, newspaper bundles</text>
+<text x="0" y="270">Glass office: desk, monitor, one seated manager</text>
+<text x="0" y="288">QA bay: striped barriers, cones, one product mid-test</text>
+<text x="0" y="306">Yard: crates, pallets, forklift, truck at the door</text>
+<text x="0" y="330">All five rooms are warm-lit in the mock-up. The scene never changes with board data.</text>
+</g>
+
+<text x="0" y="380" class="h2">Status pill: five states (needs your OK, see question 1)</text>
+<g transform="translate(0,396)">
+<g fill="#fff" stroke="#555" stroke-width="2">
+<rect x="0" y="0" width="170" height="28" rx="14"/><rect x="190" y="0" width="170" height="28" rx="14"/><rect x="380" y="0" width="170" height="28" rx="14" stroke="#e0501e"/><rect x="0" y="44" width="170" height="28" rx="14"/><rect x="190" y="44" width="170" height="28" rx="14"/></g>
+<circle cx="14" cy="14" r="11" fill="#555"/><path d="M10 8l9 6-9 6z" fill="#fff"/>
+<circle cx="204" cy="14" r="11" fill="#555"/><rect x="199" y="12" width="9" height="7" fill="#fff"/>
+<circle cx="394" cy="14" r="11" class="acc"/><text x="394" y="19" class="bn">!</text>
+<circle cx="14" cy="58" r="11" fill="#555"/><rect x="9" y="53" width="4" height="10" fill="#fff"/><rect x="15" y="53" width="4" height="10" fill="#fff"/>
+<circle cx="204" cy="58" r="11" fill="#999"/><rect x="199" y="57" width="10" height="3" fill="#fff"/>
+<g class="t"><text x="34" y="19">Running</text><text x="224" y="19">Lunch break</text><text x="414" y="19">Needs you</text><text x="34" y="63">Stalled</text><text x="224" y="63">Idle</text></g>
+</g>
+<g class="s">
+<text x="0" y="494">Pill = white fill, 2 px border, icon cap on the left, ink label (as the style guide). Colours come from the guide's tokens:</text>
+<text x="0" y="510">Running: --ge-gauge-green | Needs you: --ge-needs-you (pulse 1 Hz) | Idle: --ge-dim | Stalled: proposal --ge-gauge-amber</text>
+<text x="0" y="526">Lunch break: no token exists yet. Proposal: --ge-paused (calm blue). Greybox here: grey, accent only for Needs you.</text>
+</g>
+
+<text x="0" y="570" class="h2">Light follows the clock</text>
+<g transform="translate(0,586)">
+<rect x="0" y="0" width="150" height="70" fill="#e6e6e3" stroke="#555"/><rect x="14" y="14" width="52" height="42" fill="#f4f4f2" stroke="#555"/><text x="75" y="84" class="s mid">Day 08:00-17:30</text>
+<rect x="200" y="0" width="150" height="70" fill="#8d8d8a" stroke="#555"/><rect x="214" y="14" width="52" height="42" fill="#e0501e" opacity="0.8" stroke="#333"/><text x="275" y="84" class="s mid">Dusk 17:30-20:00</text>
+<text x="390" y="20" class="s">Day: sky light grey, rooms softly lit.</text><text x="390" y="36" class="s">Dusk: cooler outside, rooms and windows glow.</text><text x="390" y="52" class="s">Dawn and night as in style guide section 3.</text>
+</g>
+</g>
+
+<!-- ========== C. FLOW ========== -->
+<text x="40" y="2130" class="h2">C. How each asset goes through review (no ticket before approval)</text>
+<g transform="translate(40,2150)">
+<g fill="#e1e1de" stroke="#555" stroke-width="1.5"><rect x="0" y="0" width="210" height="64" rx="6"/><rect x="250" y="0" width="190" height="64" rx="6"/><rect x="620" y="0" width="190" height="64" rx="6"/><rect x="850" y="0" width="210" height="64" rx="6"/><rect x="1100" y="0" width="260" height="64" rx="6"/></g>
+<path d="M530 0l70 32-70 32-70-32z" fill="#f4f4f2" stroke="#e0501e" stroke-width="2.5"/>
+<g class="t mid"><text x="105" y="26">Artist draws mock-up</text><text x="105" y="44">beside reference 01</text>
+<text x="345" y="26">Review inbox</text><text x="345" y="44">(owner)</text>
+<text x="530" y="36">Approve?</text>
+<text x="715" y="26">Ticket filed</text><text x="715" y="44">for that asset</text>
+<text x="955" y="26">Built from code</text><text x="955" y="44">style guide shapes</text>
+<text x="1230" y="26">Greybox replaced in web view</text><text x="1230" y="44">no switch, same position</text></g>
+<g stroke="#555" stroke-width="2" fill="none"><line x1="210" y1="32" x2="250" y2="32"/><line x1="440" y1="32" x2="460" y2="32"/><line x1="600" y1="32" x2="620" y2="32"/><line x1="810" y1="32" x2="850" y2="32"/><line x1="1060" y1="32" x2="1100" y2="32"/><path d="M530 64v40H105v-40" stroke="#e0501e"/></g>
+<text x="330" y="96" class="s">changes asked: back to the artist, new mock-up, no ticket</text><text x="612" y="20" class="acc" style="font-size:12px;font-weight:700">yes</text>
+
+<text x="0" y="150" class="h2" style="font-size:14px">Mock-up sheet in the inbox (what you will see, one per asset)</text>
+<rect x="0" y="162" width="400" height="224" fill="#d0d0cc" stroke="#555"/><text x="200" y="278" class="t mid">Reference 01 (01-factory-cutaway.png)</text><text x="200" y="296" class="s mid">400 x 224 px, ratio 1024:572</text>
+<rect x="430" y="162" width="400" height="224" fill="#e6e6e3" stroke="#e0501e" stroke-width="2.5"/><text x="630" y="278" class="t mid">Mock-up of this asset, same size, same crop</text><text x="630" y="296" class="s mid">400 x 224 px, dusk and day thumbnails below</text>
+<rect x="430" y="394" width="196" height="110" fill="#e6e6e3" stroke="#555"/><text x="528" y="454" class="s mid">day 196x110</text>
+<rect x="634" y="394" width="196" height="110" fill="#9a9a96" stroke="#555"/><text x="732" y="454" class="s mid">dusk 196x110</text>
+<text x="0" y="410" class="s">Gap between the two panels: 30 px.</text><text x="0" y="426" class="s">Where the reference and the style guide disagree, the</text><text x="0" y="442" class="s">reference wins; the mock-up caption names every such case.</text>
+
+<text x="880" y="150" class="h2" style="font-size:14px">Order and gates (9 reviews)</text>
+<g class="t">
+<text x="880" y="176">1  Line 1 (factory line)</text><text x="880" y="196">2  HQ (roofless cutaway)</text><text x="880" y="216">3  Parking (20 bays)</text><text x="880" y="236">4  Streets (streets, driveways, HQ/cargo/airport roads)</text><text x="880" y="256">5  Stop signs (14)</text><text x="880" y="276">6  Warehouse</text><text x="880" y="296">7  Archive</text><text x="880" y="316">8  Recycling yard</text><text x="880" y="336">9  Art room</text>
+<text x="880" y="366" class="s">Each row is its own mock-up, own review, own ticket after OK.</text>
+</g>
+</g>
+
+<!-- ========== D. DOCS + QUESTIONS ========== -->
+<text x="40" y="2640" class="h2">D. First step: docs rewritten to the approved town (no code)</text>
+<g class="t" transform="translate(40,2662)">
+<text x="0" y="0">style-guide.md: intro (HQ in the middle); 4a Surroundings (road linking each factory to HQ); section 4 Framing on load (HQ centred) and Zoom limits (HQ + up to 10 factories).</text>
+<text x="0" y="20">asset-list.md: Ground and town plan row (paths from HQ to each factory, HQ in the middle); HQ building row (centre); Road and street lamps row (road to HQ);</text>
+<text x="0" y="40">section 8 last row (paths connecting factories to HQ). New rows: Streets and driveways, Stop signs, Parking, Warehouse, Archive, Recycling yard, Art room, with the coordinates in section A.</text>
+<text x="0" y="60">Both files get: HQ bottom-left (76,680 196x172), parking beside it (356,672 296x184), factories in the middle, stops and streets as drawn, and a note that the town is fixed.</text>
+</g>
+
+<text x="40" y="2770" class="h2">E. Questions that change what gets built (I have assumed the answer in brackets)</text>
+<g class="t" transform="translate(40,2794)">
+<text x="0" y="0">1. Pill labels: the guide has Writing code, Reviewing, Testing, Tidying up, Paused, Needs you, Closed. You listed running, lunch break, needs-you, stalled, idle. [Your five replace them on the pill.]</text>
+<text x="0" y="20">2. Lunch break has no colour token, and stalled has no clear one. [Add lunch break = --ge-paused, stalled = --ge-gauge-amber, to the guide for your OK.]</text>
+<text x="0" y="40">3. Not on your build list: QA lab, Auditor's office, Performance review, Apron, Runway, Spare lines 7 and 8, backlog dots. [Stay greybox until you name them; Lines 2 to 8 reuse Line 1 once approved.]</text>
+<text x="0" y="60">4. Camera: guide says framing on load is HQ centred; HQ is now at the bottom-left. [Frame the whole town on load; Home returns to that view. No building moves.]</text>
+<text x="0" y="80">5. Spare lines (dashed): painted as the same cutaway with all rooms dark and an Idle pill. [Yes.]</text>
+<text x="0" y="100">6. Dawn and night: your brief names daylight and dusk only. [Keep the guide's four keyframes; day 08:00-17:30, dusk 17:30-20:00.]</text>
+<text x="0" y="120">7. Stop signs and streets painted flat on the ground at their exact spots. [Yes, so 14 signs stay at the listed centres.]</text>
+</g>
+<text x="40" y="2960" class="s">Stop sign centres (r7): (290,270) (670,270) (1050,270) (1132,270) (338,318) (718,318) (1098,318) (1170,318) (290,590) (670,590) (1050,590) (338,638) (718,638) (1098,638).</text>
+<text x="40" y="2978" class="s">Driveways (12 wide): Lines 1-4 x424 580 804 960 from y200 h80; Lines 5-8 same x from y500 h100; parking x498 y628 h44; Auditor x804 and Performance x960 y628 h52; warehouse x1225 y200 h80; four west stubs x270 w30 at y104 204 386 526 (h12).</text>
+<text x="40" y="2996" class="s">Positions are read from the approved picture, so they may be off by 1 to 2 px against the code. The code's own values win and the painterly layer reads them from there.</text>
+</svg>
