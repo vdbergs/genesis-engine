@@ -85,6 +85,10 @@ export const ENTITY_REGISTRY = {
     name: 'Failure cooldown',
     meaning: "A grey hourglass over a ticket's car with the minutes left: the ticket failed and waits out its cooldown before it may run again.",
   },
+  'marker.stalled': {
+    name: 'Stalled line',
+    meaning: "A grey 'Stalled' plate on a line's own sign (not at HQ): the Foreman found no activity on its ticket; it clears when work resumes or the ticket leaves.",
+  },
   'marker.headroom-down': {
     name: 'Headroom down',
     meaning: 'A red beacon over HQ with the running downtime: the proxy is down and cloud-bound cars halt until it is back.',

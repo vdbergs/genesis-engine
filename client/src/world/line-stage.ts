@@ -32,6 +32,8 @@ export interface LineState {
   round: number | null;
   /** The ticket is on round {@link ROUND_WARN} or later: a slow one. */
   roundWarning: boolean;
+  /** The Foreman found no activity on the ticket: the sign reads Stalled. */
+  stalled?: boolean;
 }
 
 /** From this round on a line's badge is highlighted. */
@@ -57,6 +59,7 @@ export function lineStates(
   factories: readonly Factory[],
   board: BoardData | null,
   working: readonly StaffMember[],
+  stalled: readonly { factory: string; ticket: number }[] = [],
 ): Map<string, LineState> {
   const out = new Map<string, LineState>();
   for (const f of factories) {
@@ -67,7 +70,15 @@ export function lineStates(
       const round = stage ? (w.round ?? null) : null;
       out.set(
         i === 0 ? f.id : workerSlotId(f.id, w.id),
-        stage ? { issue, stage, round, roundWarning: round !== null && round >= ROUND_WARN } : IDLE_LINE,
+        stage
+          ? {
+              issue,
+              stage,
+              round,
+              roundWarning: round !== null && round >= ROUND_WARN,
+              ...(stalled.some((s) => s.factory === f.id && s.ticket === issue) && { stalled: true }),
+            }
+          : IDLE_LINE,
       );
     });
   }

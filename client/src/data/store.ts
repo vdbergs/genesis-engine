@@ -33,6 +33,8 @@ export interface WorldState {
   runningAtDrain: string[];
   /** Tickets the file-overlap scheduler holds back, each with the ticket blocking it, oldest first. */
   held: Array<{ ticket: number; blocker: number }>;
+  /** Tickets whose line the Foreman found stalled (no activity), until it resumes or the ticket leaves the line. */
+  stalled: Array<{ factory: string; ticket: number }>;
   /** Set when the server is replaying a recording: the playback speed. Null when live. */
   replay: { speed: number } | null;
   usage: Usage | null;
@@ -70,6 +72,7 @@ export function initialState(): WorldState {
     headroomDownSince: null,
     runningAtDrain: [],
     held: [],
+    stalled: [],
     replay: null,
     usage: null,
     factories: [],
@@ -150,7 +153,16 @@ export function applyEvent(state: WorldState, event: WorldEvent): WorldState {
     case 'ticket_released':
       next.held = state.held.filter((h) => h.ticket !== event.ticket);
       break;
+    case 'line_stalled':
+      next.stalled = state.stalled.some((s) => s.factory === event.factory && s.ticket === event.ticket)
+        ? state.stalled
+        : [...state.stalled, { factory: event.factory, ticket: event.ticket }];
+      break;
+    case 'line_resumed':
+      next.stalled = state.stalled.filter((s) => !(s.factory === event.factory && s.ticket === event.ticket));
+      break;
     case 'issue_finished':
+      next.stalled = state.stalled.filter((s) => !(s.factory === event.factory && s.ticket === event.issue));
       next.factories = mapFactory(state.factories, event.factory, (f) => ({
         ...mapAgents(
           f,
@@ -283,6 +295,10 @@ export class WorldStore {
       replay: snapshot.hq.replay ?? null,
       usage: snapshot.hq.usage,
       factories: snapshot.factories,
+      // A snapshot replaces what the events built up: a stall stays only while its ticket is still on a line.
+      stalled: this.state.stalled.filter((s) =>
+        snapshot.factories.some((f) => f.id === s.factory && f.zones.some((z) => z.agents.some((a) => a.currentIssue === s.ticket))),
+      ),
       proposals: snapshot.proposals ?? [],
       autoFiled: snapshot.autoFiled ?? [],
       events: snapshot.events.slice(0, MAX_EVENTS),

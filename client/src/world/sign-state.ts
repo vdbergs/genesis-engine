@@ -9,7 +9,7 @@ import type { LineState } from './line-stage';
 import { GE } from './palette';
 import type { PillState } from './nameplate';
 
-export type SignKind = 'idle' | 'working' | 'needs-you' | 'closed' | 'lunch';
+export type SignKind = 'idle' | 'working' | 'needs-you' | 'closed' | 'lunch' | 'stalled';
 
 export interface SignState {
   kind: SignKind;
@@ -25,6 +25,7 @@ const COLOR: Record<SignKind, number> = {
   'needs-you': GE.needsYou,
   closed: GE.dim,
   lunch: GE.dim,
+  stalled: GE.dim,
 };
 
 const TEXT: Record<SignKind, string> = {
@@ -33,6 +34,7 @@ const TEXT: Record<SignKind, string> = {
   'needs-you': 'Needs you',
   closed: 'Closed',
   lunch: 'Out for lunch',
+  stalled: 'Stalled',
 };
 
 const sign = (kind: SignKind, text = TEXT[kind]): SignState => ({
@@ -87,6 +89,7 @@ export function pillStateOf(kind: SignKind): PillState {
 /** A production line's sign: "#248 Building" while it holds a ticket, a dimmed "Idle" otherwise. */
 export function lineSignState(line: LineState | null): SignState {
   if (line?.issue == null || !line.stage) return sign('idle');
+  if (line.stalled) return sign('stalled', `#${line.issue} Stalled`);
   const state = sign('working', `#${line.issue} ${line.stage}`);
   return line.round !== null ? { ...state, badge: { text: `R${line.round}`, warn: line.roundWarning } } : state;
 }

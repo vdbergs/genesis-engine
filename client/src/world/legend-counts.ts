@@ -23,7 +23,7 @@ export interface LegendInput {
   /** The street, driveway and footpath strips the town shows; none before the layout arrives. */
   roads?: number;
   /** The production lines' states, for the round badges. */
-  lines: readonly Pick<LineState, 'round' | 'roundWarning'>[];
+  lines: readonly Pick<LineState, 'round' | 'roundWarning' | 'stalled'>[];
   /** Tickets the file-overlap scheduler holds at the gate. */
   held?: readonly HeldTicket[];
   /** A Headroom outage is open. */
@@ -79,6 +79,8 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'marker.drain-gate': input.gateClosed ? 1 : 0,
     'marker.headroom-down': input.headroomDown ? 1 : 0,
     'marker.restart-due': input.restartDue ? 1 : 0,
+    // The stalled plate is the line sign's own text and grey, not a tagged piece.
+    'marker.stalled': lines.filter((l) => l.stalled).length,
     'marker.cooldown': input.cooldowns?.length ?? 0,
   };
 }

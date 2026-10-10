@@ -158,6 +158,8 @@ export type WorldEvent =
   | { kind: 'drain_stopped'; factory: string; ticket: number; minutes: number; timestamp: number }
   | { kind: 'ticket_held'; factory: string; ticket: number; blocker: number; timestamp: number }
   | { kind: 'ticket_released'; factory: string; ticket: number; timestamp: number }
+  | { kind: 'line_stalled'; factory: string; agentId: string; ticket: number; timestamp: number }
+  | { kind: 'line_resumed'; factory: string; agentId: string; ticket: number; timestamp: number }
   | { kind: 'headroom_outage_start'; factory: string; timestamp: number }
   | { kind: 'headroom_outage_end'; factory: string; durationMs: number; timestamp: number }
   | {

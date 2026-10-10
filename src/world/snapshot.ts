@@ -268,6 +268,16 @@ export function mapEventToWorldEvent(
     case 'ticket_released':
       return { kind: 'ticket_released', factory: event.factory, ticket: event.ticket, timestamp: event.timestamp };
 
+    case 'line_stalled':
+    case 'line_resumed':
+      return {
+        kind: event.kind,
+        factory: event.factory,
+        agentId: event.line !== undefined ? lineAgentId(event.line) : workerOf(event.factory, event.ticket),
+        ticket: event.ticket,
+        timestamp: event.timestamp,
+      };
+
     case 'headroom_outage_start':
       return { kind: 'headroom_outage_start', factory: event.factory, timestamp: event.timestamp };
 

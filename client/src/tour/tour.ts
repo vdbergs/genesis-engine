@@ -546,7 +546,7 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
  * the archive truck is part of the archive; the art room's figures and truck are part of the art room;
  * the recycling bin, its figures and the dumpster truck are part of the yard.
  */
-export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory', 'archive', 'art-room', 'recycling-yard', 'canteen', 'marker.restart-due', 'marker.cooldown'];
+export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory', 'archive', 'art-room', 'recycling-yard', 'canteen', 'marker.restart-due', 'marker.cooldown', 'marker.stalled'];
 
 /**
  * The legend entries the tour does not show: ones no mechanic claims (and that are not on the

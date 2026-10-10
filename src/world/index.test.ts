@@ -666,6 +666,20 @@ describe('World snapshot', () => {
       });
     });
 
+    it('maps the line stalled and resumed events to the line\'s worker', () => {
+      expect(mapEventToWorldEvent({ kind: 'line_stalled', factory: 'f', line: 1, ticket: 4, timestamp: 5 })).toEqual({
+        kind: 'line_stalled',
+        factory: 'f',
+        agentId: 'worker-2',
+        ticket: 4,
+        timestamp: 5,
+      });
+      expect(mapEventToWorldEvent({ kind: 'line_resumed', factory: 'f', ticket: 4, timestamp: 6 }, () => 'worker-3')).toMatchObject({
+        kind: 'line_resumed',
+        agentId: 'worker-3',
+      });
+    });
+
     it('world event union covers all event types', () => {
       const events: WorldEvent[] = [
         { kind: 'issue_started', factory: 'f', issue: 1, timestamp: Date.now() },

@@ -125,6 +125,47 @@ describe('createForeman', () => {
     expect(notifier.messages).toHaveLength(1);
   });
 
+  it('records line_stalled once with the line and ticket, and line_resumed when activity returns', async () => {
+    let clock = NOW;
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:'), now: () => clock });
+    const worker = staff.start({ issue: 390, title: 'Recycling yard', role: 'worker', model: 'opus', round: 1 });
+    const recorded: Event[] = [];
+    const foreman = createForeman({
+      staff,
+      activeTickets: async () => [],
+      events: { record: (e) => recorded.push(e) },
+      factory: 'f',
+      lineOf: () => 2,
+      config: FOREMAN_DEFAULTS,
+      now: () => clock,
+    });
+
+    clock += 20 * MIN;
+    await foreman.check();
+    expect(recorded).toEqual([{ kind: 'line_stalled', factory: 'f', line: 2, ticket: 390, timestamp: clock }]);
+    clock += 10 * MIN;
+    await foreman.check();
+    expect(recorded).toHaveLength(1);
+
+    worker.line('status', 'Edit: src/a.ts');
+    await foreman.check();
+    expect(recorded.map((e) => e.kind)).toEqual(['line_stalled', 'line_resumed']);
+    expect(recorded[1]).toMatchObject({ line: 2, ticket: 390 });
+  });
+
+  it('records line_resumed when a stalled round is stopped', async () => {
+    let clock = NOW;
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:'), now: () => clock });
+    const worker = staff.start({ issue: 390, title: 'Recycling yard', role: 'worker', model: 'opus', round: 1 });
+    const recorded: Event[] = [];
+    const foreman = createForeman({ staff, activeTickets: async () => [], events: { record: (e) => recorded.push(e) }, config: FOREMAN_DEFAULTS, now: () => clock });
+    clock += 20 * MIN;
+    await foreman.check();
+    worker.end('failed', 'stopped');
+    await foreman.check();
+    expect(recorded.map((e) => e.kind)).toEqual(['line_stalled', 'line_resumed']);
+  });
+
   it('uses the shipped config', () => {
     expect(foremanConfig(testConfig())).toMatchObject({ interval_minutes: 10, round_limit_minutes: 60 });
   });

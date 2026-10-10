@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { busySnapshot, quietSnapshot } from '@world/fixtures';
 import type { Factory } from '@world/types';
 import { GE } from './palette';
-import { roomSignState, hqSignState, pillStateOf } from './sign-state';
+import { roomSignState, hqSignState, lineSignState, pillStateOf } from './sign-state';
+import { ENTITY_REGISTRY } from './entities';
 import { PILL, PILL_STATES } from './nameplate';
 import { ROOM_NAMES, createFactoryShell } from './greybox/factory';
 import { GreyboxHq } from './greybox/hq';
@@ -25,6 +26,15 @@ const withAgent = (a: ReturnType<typeof agent>): Factory => ({
 });
 
 describe('sign state', () => {
+  it('shows a grey Stalled sign on a stalled line, unlike the needs-you marker', () => {
+    const line = { issue: 9, stage: 'Building' as const, round: 1, roundWarning: false, stalled: true };
+    const s = lineSignState(line);
+    expect(s).toMatchObject({ kind: 'stalled', text: '#9 Stalled', stateColor: GE.dim });
+    expect(s.stateColor).not.toBe(GE.needsYou);
+    expect(lineSignState({ ...line, stalled: false }).kind).toBe('working');
+    expect(ENTITY_REGISTRY['marker.stalled'].meaning).toContain('not at HQ');
+  });
+
   it('maps idle to idle for every room', () => {
     const idle: Factory = { ...quiet, isOpen: true, needsYou: [], zones: [], dockQueue: [] };
     for (const room of ROOM_NAMES) {

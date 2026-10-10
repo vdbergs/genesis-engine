@@ -261,6 +261,18 @@ describe('WorldStore', () => {
     expect(seen).toEqual([true, false]);
   });
 
+  it('shows a stalled marker on line_stalled and clears it on line_resumed or when the ticket finishes', () => {
+    const store = busyStore();
+    store.applyEvent({ kind: 'line_stalled', factory: BUSY, agentId: 'worker-1', ticket: 7, timestamp: T });
+    store.applyEvent({ kind: 'line_stalled', factory: BUSY, agentId: 'worker-1', ticket: 7, timestamp: T + 1 });
+    store.applyEvent({ kind: 'line_stalled', factory: BUSY, agentId: 'worker-2', ticket: 8, timestamp: T + 2 });
+    expect(store.getState().stalled).toEqual([{ factory: BUSY, ticket: 7 }, { factory: BUSY, ticket: 8 }]);
+    store.applyEvent({ kind: 'line_resumed', factory: BUSY, agentId: 'worker-1', ticket: 7, timestamp: T + 3 });
+    expect(store.getState().stalled).toEqual([{ factory: BUSY, ticket: 8 }]);
+    store.applyEvent({ kind: 'issue_finished', factory: BUSY, issue: 8, timestamp: T + 4 });
+    expect(store.getState().stalled).toEqual([]);
+  });
+
   it('holds a ticket on ticket_held, replacing its blocker, and drops it on ticket_released', () => {
     const store = busyStore();
     store.applyEvent({ kind: 'ticket_held', factory: BUSY, ticket: 7, blocker: 3, timestamp: T });

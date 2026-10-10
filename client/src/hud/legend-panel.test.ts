@@ -17,7 +17,7 @@ function fakeWorld(): LegendWorld & { highlighted: (EntityType | null)[] } {
       usage: null,
       checks: { queue: [{ id: 4, ticket: 4 }, { id: 5, ticket: 5 }] },
       gateClosed: true,
-      lines: [{ round: 2, roundWarning: false }, { round: 3, roundWarning: true }, { round: null, roundWarning: false }],
+      lines: [{ round: 2, roundWarning: false }, { round: 3, roundWarning: true, stalled: true }, { round: null, roundWarning: false }],
     }),
   };
 }
@@ -42,6 +42,7 @@ describe('legend panel', () => {
     expect(count('marker.drain-gate')).toBe('1');
     expect(root.querySelector('[data-testid="legend-marker.held"]')!.textContent).toContain('Waiting on files');
     expect(root.querySelector('[data-testid="legend-marker.cooldown"]')!.textContent).toContain('Failure cooldown');
+    expect(root.querySelector('[data-testid="legend-marker.stalled"]')!.textContent).toContain('Stalled line');
     expect(root.querySelector('[data-testid="legend-marker.drain-gate"]')!.textContent).toContain('Lunch break gate');
     expect(count('marker.round-badge')).toBe('2');
     expect(count('marker.round-warning')).toBe('1');

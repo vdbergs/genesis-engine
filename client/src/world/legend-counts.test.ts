@@ -60,6 +60,7 @@ describe('legendCounts', () => {
       'marker.headroom-down': 0,
       'marker.restart-due': 0,
       'marker.cooldown': 0,
+      'marker.stalled': 0,
     });
   });
 

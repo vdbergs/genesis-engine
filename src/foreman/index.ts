@@ -229,6 +229,8 @@ export interface ForemanOptions {
   openIncident?: (title: string, body: string) => Promise<void>;
   events?: { record(event: Event): void };
   factory?: string;
+  /** The line a ticket runs on, for the stalled and resumed events. */
+  lineOf?: (issue: number) => number | undefined;
   staff: StaffStarter & Pick<StaffLog, 'view' | 'failedChecks' | 'lastEndedAt'>;
   /** Tickets the board shows in a working stage. */
   activeTickets: () => Promise<ActiveTicket[]>;
@@ -250,6 +252,8 @@ export function createForeman(options: ForemanOptions): Foreman {
   let reported = new Set<string>();
   // Incidents already opened, by check and file, so a repeat check opens none.
   const incidents = new Set<string>();
+  // Tickets whose line was reported stalled, so a stall is recorded once and cleared once.
+  const stalled = new Set<number>();
 
   /** The three fixes. Each one is logged on the Staff report and the event feed; a failed fix is logged and left. */
   async function fix(tickets: ForemanTicket[], session: { line(kind: 'status', text: string): void }): Promise<void> {
@@ -327,6 +331,28 @@ export function createForeman(options: ForemanOptions): Foreman {
         now: at,
         config: options.config,
       });
+      // A line is stalled while its agent is idle past the limit, whatever else is wrong with the ticket.
+      const idle = new Set(
+        options.staff
+          .view()
+          .working.filter((m) => m.issue > 0 && Math.floor((at - m.lastActivityAt) / MINUTE) >= options.config.idle_minutes * (inLongStep(m) ? 2 : 1))
+          .map((m) => m.issue),
+      );
+      const running = new Set(tickets.filter((t) => t.role !== 'none' && t.role !== 'cooling').map((t) => t.issue));
+      const lineEvent = (kind: 'line_stalled' | 'line_resumed', ticket: number): void => {
+        const line = options.lineOf?.(ticket);
+        options.events?.record({ kind, factory: options.factory ?? '', ...(line !== undefined && { line }), ticket, timestamp: at });
+      };
+      for (const ticket of running) {
+        if (!idle.has(ticket) || stalled.has(ticket)) continue;
+        stalled.add(ticket);
+        lineEvent('line_stalled', ticket);
+      }
+      for (const ticket of [...stalled]) {
+        if (running.has(ticket) && idle.has(ticket)) continue;
+        stalled.delete(ticket);
+        lineEvent('line_resumed', ticket);
+      }
       const summary = summaryText(tickets);
       const session = options.staff.start({ issue: 0, title: `Foreman check: ${summary}`, role: 'foreman', model: 'rules' });
       for (const ticket of tickets) session.line(ticket.status === 'ok' ? 'status' : 'verdict', ticketLine(ticket));

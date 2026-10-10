@@ -465,6 +465,24 @@ export interface ForemanFixEvent {
   timestamp: number;
 }
 
+/** The Foreman's activity check found no progress on a ticket's line; `line` is absent when the line is not known. */
+export interface LineStalledEvent {
+  kind: 'line_stalled';
+  factory: string;
+  line?: number;
+  ticket: number;
+  timestamp: number;
+}
+
+/** A stalled line moves again (activity returned) or its round ended. */
+export interface LineResumedEvent {
+  kind: 'line_resumed';
+  factory: string;
+  line?: number;
+  ticket: number;
+  timestamp: number;
+}
+
 /** The plan reviewer's verdict, written once per plan_reviewer session. A reject always has a reason code. */
 export interface PlanVerdictEvent {
   kind: 'plan_verdict';
@@ -521,4 +539,6 @@ export type Event =
   | DrainStoppedEvent
   | TicketHeldEvent
   | TicketReleasedEvent
-  | ForemanFixEvent;
+  | ForemanFixEvent
+  | LineStalledEvent
+  | LineResumedEvent;

@@ -120,6 +120,8 @@ export class WorldManager extends EventTarget {
   /** Tickets the owner retried while the board still lists a cooldown: no marker until the board drops it. */
   private readonly retried = new Set<number>();
   private cooldowns: CooldownMarker[] = [];
+  /** Tickets the Foreman found stalled: their line's sign reads Stalled. */
+  private stalled: readonly { factory: string; ticket: number }[] = [];
   /** Staff sessions at work, for the line signs' Tests stage. */
   private staffWorking: StaffMember[] = [];
   /** What each worker slot's line holds, by slot id. */
@@ -268,7 +270,7 @@ export class WorldManager extends EventTarget {
 
   /** Redraw every line sign (a building's and each further slot block's) from the factories, board and staff. */
   private syncLines(): void {
-    this.lineState = lineStates([...this.latest.values()], this.board, this.staffWorking);
+    this.lineState = lineStates([...this.latest.values()], this.board, this.staffWorking, this.stalled);
     for (const [id, asset] of this.factories) asset.mesh.setLine(this.lineState.get(id) ?? null);
     for (const [id, line] of this.lineState) this.decor?.setLine(id, line);
   }
@@ -482,6 +484,12 @@ export class WorldManager extends EventTarget {
     this.clock = now;
     this.trips.setHalted(since !== null);
     this.hq.setHeadroomDown?.(since, now());
+  }
+
+  /** The tickets whose line is stalled: redraw the line signs. */
+  setStalled(stalled: readonly { factory: string; ticket: number }[]): void {
+    this.stalled = stalled;
+    this.syncLines();
   }
 
   /** A restart is due (the number of waiting commits; null when none): the grey sign beside HQ's entrance shows. */

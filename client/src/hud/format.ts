@@ -109,6 +109,10 @@ export function eventIcon(event: WorldEvent): string {
       return '⏳';
     case 'ticket_released':
       return '🟢';
+    case 'line_stalled':
+      return '⏸';
+    case 'line_resumed':
+      return '▶';
     case 'headroom_outage_start':
       return '🔌';
     case 'headroom_outage_end':
@@ -173,6 +177,10 @@ export function formatEventText(event: WorldEvent, titles?: Readonly<Record<stri
       return `Issue ${ref(event.ticket)} is waiting on files that ${ref(event.blocker)} is using`;
     case 'ticket_released':
       return `Issue ${ref(event.ticket)} is no longer waiting on files`;
+    case 'line_stalled':
+      return `Issue ${ref(event.ticket)} has stalled: no activity on its line`;
+    case 'line_resumed':
+      return `Issue ${ref(event.ticket)} is moving again`;
     case 'headroom_outage_start':
       return 'Headroom is down: cloud-bound work halts';
     case 'headroom_outage_end':
