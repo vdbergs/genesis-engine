@@ -58,17 +58,36 @@ function Stop-All {
     Stop-Tree $script:run
 }
 
-function Start-Run {
+# Windows PowerShell 5.1 reports an empty ExitCode for a Start-Process -PassThru process unless its
+# handle is opened while it runs: without this a lunch exit (75) looked like a crash.
+function Start-GenesisRun {
     $script:run = Start-Process node -ArgumentList $runArgs -NoNewWindow -PassThru
+    $null = $script:run.Handle
+}
+
+function Start-Run {
+    Start-GenesisRun
     Write-Step 'started genesis-run'
+}
+
+# A view or test Headroom left by an earlier start (another script, a closed window) holds the port,
+# and the new one would die at once: stop them first.
+function Stop-Strays {
+    Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match 'cli\.js"? serve' } |
+        ForEach-Object { Write-Step "Stopping a view left running (pid $($_.ProcessId))"; taskkill /PID $_.ProcessId /T /F | Out-Null }
+    Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match 'start-headroom-token-test\.ps1' -and $_.ProcessId -ne $PID } |
+        ForEach-Object { Write-Step "Stopping a test Headroom left running (pid $($_.ProcessId))"; taskkill /PID $_.ProcessId /T /F | Out-Null }
 }
 
 function Start-All {
     $names = @(node $supervisor processes @common)
     if ($LASTEXITCODE -ne 0) { throw 'could not read the config' }
+    Stop-Strays
     foreach ($name in $names) {
         switch ($name) {
-            'genesis-run' { $script:run = Start-Process node -ArgumentList $runArgs -NoNewWindow -PassThru }
+            'genesis-run' { Start-GenesisRun }
             'view' { $script:side[$name] = Start-Process node -ArgumentList @('dist/cli.js', 'serve', '--static', 'client/dist') -NoNewWindow -PassThru }
             'headroom-token-test' {
                 $script:side[$name] = Start-Process powershell -ArgumentList @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'start-headroom-token-test.ps1')) -NoNewWindow -PassThru
