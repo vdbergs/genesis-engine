@@ -10,6 +10,7 @@ import { FakeProvider, createFakeResponse } from '../providers/fake.js';
 import type { ReviewStore } from '../review/store.js';
 import { isDraining } from '../run/drain.js';
 import { cancelLunch, postBackFromLunch, startLunch, type LunchDeps } from './announce.js';
+import { LunchBreakStore } from './record.js';
 import { LunchStateStore } from './state.js';
 
 describe('lunch announcements', () => {
@@ -51,6 +52,46 @@ describe('lunch announcements', () => {
     expect(notifier.messages).toEqual([{ type: 'ceo_notice', text: 'Lunch time: two fixes are waiting.' }]);
     expect(isDraining(dir)).toBe(true);
     expect(new LunchStateStore(dir).read()).toMatchObject({ startedAt: 1000, tickets: [12, 14] });
+  });
+
+  describe('break record', () => {
+    it('stores the trigger and a restarted outcome', async () => {
+      const breaks = new LunchBreakStore(':memory:');
+      await startLunch({ ...deps, breaks }, 'quiet', 'owner');
+      expect(breaks.list()).toMatchObject([{ startedAt: 1000, endedAt: null, trigger: 'owner', outcome: null }]);
+      await postBackFromLunch({ ...deps, breaks });
+      expect(breaks.list()).toMatchObject([{ trigger: 'owner', outcome: 'restarted', endedAt: 1000 }]);
+    });
+
+    it('defaults the trigger to ceo and stores a rollback', async () => {
+      const breaks = new LunchBreakStore(':memory:');
+      await startLunch({ ...deps, breaks }, 'quiet');
+      new LunchStateStore(dir).markRolledBack('build failed');
+      await postBackFromLunch({ ...deps, breaks });
+      expect(breaks.list()).toMatchObject([{ trigger: 'ceo', outcome: 'rolled-back' }]);
+    });
+
+    it('replaces restarted with rolled-back when the rollback is marked later', async () => {
+      const breaks = new LunchBreakStore(':memory:');
+      await startLunch({ ...deps, breaks }, 'quiet');
+      await postBackFromLunch({ ...deps, breaks });
+      new LunchStateStore(dir).markRolledBack('check failed');
+      await postBackFromLunch({ ...deps, breaks });
+      expect(breaks.list()).toMatchObject([{ outcome: 'rolled-back' }]);
+    });
+
+    it('stores aborted when the break is cancelled', async () => {
+      const breaks = new LunchBreakStore(':memory:');
+      await startLunch({ ...deps, breaks }, 'quiet');
+      cancelLunch({ ...deps, breaks });
+      expect(breaks.list()).toMatchObject([{ outcome: 'aborted' }]);
+    });
+
+    it('still drains when the record cannot be written', async () => {
+      const breaks = { start: () => { throw new Error('locked'); }, finish: () => undefined } as unknown as LunchBreakStore;
+      expect(await startLunch({ ...deps, breaks }, 'quiet')).toBe(true);
+      expect(isDraining(dir)).toBe(true);
+    });
   });
 
   it('uses the template when the model fails', async () => {

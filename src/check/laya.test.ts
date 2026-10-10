@@ -194,6 +194,7 @@ describe('Laya line', () => {
       snapshots: { ok: true, message: 'none yet' },
       flights: { ok: true, message: 'no flights yet' },
       reviews: { ok: true, message: '0 open' },
+      lunch: { ok: true, message: 'no breaks yet' },
       tasks: { ok: true, message: 'x' },
       all_ok: true,
     };

@@ -24,6 +24,7 @@ import { topNeedsYouReasons } from '../needs-you/reasons.js';
 import { checkOutages } from './outages.js';
 import { checkFlights, formatAge } from './flights.js';
 import { checkReviews } from './reviews.js';
+import { checkLunch } from './lunch.js';
 import { checkTasks, queryScheduledTasks, type TaskQuery } from './tasks.js';
 import { boardDbPath } from '../board/index.js';
 import { existsSync } from 'node:fs';
@@ -69,6 +70,8 @@ export interface CheckReport {
   flights: CheckResult;
   /** Open review requests, the oldest waiting and answered in 7 days; an old open request warns, never fails check. */
   reviews: CheckResult;
+  /** Last lunch break, breaks and rollbacks over 7 days; information only, it never fails check. */
+  lunch: CheckResult;
   /** Whether the Genesis scheduled tasks are registered and running; a missing or stopped one warns, never fails check. */
   tasks: CheckResult;
   all_ok: boolean;
@@ -343,6 +346,7 @@ export async function runChecks(
     snapshots: checkSnapshots(stateDir, config?.flight?.minutes),
     flights: checkFlights(eventsDir, config?.flight?.minutes),
     reviews: checkBoardReviews(stateDir, config?.review?.limit_minutes),
+    lunch: checkBoardLunch(stateDir),
     tasks: await checkTasks(taskQuery),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
@@ -358,6 +362,21 @@ export function checkBoardReviews(stateDir: string, limitMinutes?: number, now: 
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
     return checkReviews(db, limitMinutes, now);
+  } catch (error) {
+    return { ok: true, message: `could not read the board: ${error instanceof Error ? error.message : String(error)}` };
+  } finally {
+    db?.close();
+  }
+}
+
+/** The Lunch line from the board database in `stateDir`; read-only, so a check never creates board.db. */
+export function checkBoardLunch(stateDir: string, now: number = Date.now()): CheckResult {
+  const dbPath = boardDbPath(stateDir);
+  if (!existsSync(dbPath)) return checkLunch(undefined, now);
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    return checkLunch(db, now);
   } catch (error) {
     return { ok: true, message: `could not read the board: ${error instanceof Error ? error.message : String(error)}` };
   } finally {
@@ -415,6 +434,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('board snapshots', report.snapshots) + '\n');
   process.stdout.write(formatResult('flights', report.flights) + '\n');
   process.stdout.write(formatResult('Reviews', report.reviews) + '\n');
+  process.stdout.write(formatResult('Lunch', report.lunch) + '\n');
   process.stdout.write(formatResult('Tasks', report.tasks) + '\n');
 
   if (options.savings) {

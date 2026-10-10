@@ -53,6 +53,7 @@ import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from './a
 import { CeoCommand } from './commands/ceo.js';
 import { ProposalStore } from './ceo/index.js';
 import { ChatStore } from './ceo/chat.js';
+import { LunchBreakStore } from './lunch/record.js';
 import { cancelLunch, startLunch, type LunchDeps } from './lunch/announce.js';
 import { readBuildInfo } from './serve/build-info.js';
 import { FileNotifier } from './notify/file.js';
@@ -340,11 +341,12 @@ async function main(): Promise<void> {
       events: new EventLog({ stateDir }),
       notifier: new FileNotifier({ stateDir }),
       reviews: board ? new ReviewStore({ board, dir: join(stateDir, 'reviews') }) : undefined,
+      breaks: new LunchBreakStore(dbPath),
     };
     if (args.includes('--cancel')) {
       cancelLunch(deps);
       process.stdout.write('Lunch cancelled: Genesis takes new work again.\n');
-    } else if (await startLunch(deps, 'the owner asked for a restart')) {
+    } else if (await startLunch(deps, 'the owner asked for a restart', 'owner')) {
       process.stdout.write('Lunch announced: running tickets finish, nothing new starts, then Genesis restarts.\n');
     } else {
       process.stdout.write('Genesis is already heading to lunch.\n');
@@ -513,6 +515,7 @@ async function main(): Promise<void> {
         reviews,
         provider,
         config,
+        breaks: new LunchBreakStore(boardDbPath(stateDir)),
       };
       const server = new GenesisServer(
         { port, staticDir },
@@ -560,7 +563,7 @@ async function main(): Promise<void> {
           chatStore,
           specs,
           provider,
-          lunch: lunchDeps && { start: (reason) => startLunch(lunchDeps, reason), cancel: () => cancelLunch(lunchDeps) },
+          lunch: lunchDeps && { start: (reason) => startLunch(lunchDeps, reason, 'owner'), cancel: () => cancelLunch(lunchDeps) },
           configPath: resolveConfigPath(configPath),
           board,
           reviews,

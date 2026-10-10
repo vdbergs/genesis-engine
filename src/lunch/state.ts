@@ -21,6 +21,8 @@ export interface LunchState {
   backPostedAt?: number;
   /** Epoch ms the rollback message was posted. */
   rollbackPostedAt?: number;
+  /** Row of this break in the lunch_breaks table, so the process after the restart can close it. */
+  breakId?: number;
 }
 
 export class LunchStateStore {

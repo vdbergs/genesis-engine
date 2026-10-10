@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkClaudeAuth, checkConfig, checkGitHub, checkHeadroom, checkLoop, checkLocalModels, checkSnapshots, printChecks, runChecks } from './index.js';
 import { RUN_LOCK_FILE } from '../run/lock.js';
 import { loadConfig } from '../config/index.js';
+import { LunchBreakStore } from '../lunch/record.js';
+import { formatLocalTime } from './lunch.js';
 import { testConfig } from '../config/test-config.js';
 
 vi.mock('./tasks.js', async (importOriginal) => ({
@@ -460,6 +462,38 @@ describe('check', () => {
     });
   });
 
+  describe('lunch line', () => {
+    let stateDir: string;
+    beforeEach(() => {
+      stateDir = mkdtempSync(join(tmpdir(), 'genesis-check-lunch-'));
+    });
+    afterEach(() => rmSync(stateDir, { recursive: true, force: true }));
+    const fakeFetch: typeof fetch = async (input: string | URL | Request) =>
+      String(input).includes('/issues') ? new Response('[]', { status: 200 }) : new Response('ok', { status: 200 });
+
+    it('prints no breaks yet when there is no board, without creating one', async () => {
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent, undefined, stateDir);
+      expect(report.lunch.message).toBe('no breaks yet');
+      expect(readdirSync(stateDir)).not.toContain('board.db');
+      const { output } = captureStdout(() => printChecks(report));
+      expect(output).toMatch(/Lunch\s+ok\s+no breaks yet/);
+    });
+
+    it('prints the last break, the 7-day count and the rollbacks from seeded records', async () => {
+      const store = new LunchBreakStore(join(stateDir, 'board.db'));
+      const day = 24 * 60 * 60 * 1000;
+      const last = Date.now() - 60 * 60 * 1000;
+      store.finish(store.start(Date.now() - 2 * day, 'ceo'), Date.now() - 2 * day + 1000, 'rolled-back');
+      store.finish(store.start(Date.now() - 10 * day, 'ceo'), Date.now() - 10 * day + 1000, 'rolled-back');
+      store.finish(store.start(last, 'owner'), last + 1000, 'restarted');
+      store.close();
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent, undefined, stateDir);
+      expect(report.lunch.message).toBe(`last ${formatLocalTime(last)}, 2 in 7 days, 1 rolled back`);
+      const { output } = captureStdout(() => printChecks(report));
+      expect(output).toMatch(/Lunch\s+ok\s+last .*2 in 7 days, 1 rolled back/);
+    });
+  });
+
   describe('board snapshot line', () => {
     let stateDir: string;
     beforeEach(() => {
@@ -559,6 +593,7 @@ describe('check', () => {
       snapshots: { ok: true, message: 'none yet' },
       flights: { ok: true, message: 'no flights yet' },
       reviews: { ok: true, message: '0 open' },
+      lunch: { ok: true, message: 'no breaks yet' },
       tasks: { ok: true, message: 'GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running' },
       all_ok: true,
       savings_obj: {
@@ -595,6 +630,7 @@ describe('check', () => {
         board snapshots      ok    none yet
         flights              ok    no flights yet
         Reviews              ok    0 open
+        Lunch                ok    no breaks yet
         Tasks                ok    GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running
         "
       `);
@@ -620,6 +656,7 @@ describe('check', () => {
         board snapshots      ok    none yet
         flights              ok    no flights yet
         Reviews              ok    0 open
+        Lunch                ok    no breaks yet
         Tasks                ok    GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running
 
         Headroom savings:

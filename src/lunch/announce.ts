@@ -11,6 +11,7 @@ import type { Notifier } from '../notify/types.js';
 import type { ModelProvider } from '../providers/types.js';
 import { clearDrain, isDraining, requestDrain } from '../run/drain.js';
 import type { ReviewStore } from '../review/store.js';
+import type { LunchBreakStore, LunchOutcome, LunchTrigger } from './record.js';
 import { LunchStateStore } from './state.js';
 
 export interface LunchDeps {
@@ -32,6 +33,8 @@ export interface LunchDeps {
   commit?: () => string;
   /** The commit the web view reports on /api/health; undefined when it cannot be reached. */
   viewCommit?: () => Promise<string | undefined>;
+  /** Records each break for `genesis check`; without it, or when it fails, the break still runs. */
+  breaks?: LunchBreakStore;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -90,7 +93,7 @@ async function say(deps: LunchDeps, text: string, at: number): Promise<void> {
  * Announces a lunch break and requests the drain. Returns false, posting nothing, when a drain is
  * already under way (so the tick, the console and the CLI cannot announce twice).
  */
-export async function startLunch(deps: LunchDeps, reason: string): Promise<boolean> {
+export async function startLunch(deps: LunchDeps, reason: string, trigger: LunchTrigger = 'ceo'): Promise<boolean> {
   if (isDraining(deps.stateDir)) return false;
   const now = deps.now ?? Date.now;
   const log = deps.log ?? console.log;
@@ -120,14 +123,34 @@ export async function startLunch(deps: LunchDeps, reason: string): Promise<boole
     log(`CEO: lunch board notice failed: ${message(error)}`);
   }
 
-  new LunchStateStore(deps.stateDir).write({ startedAt, reason, tickets, announcement });
+  let breakId: number | undefined;
+  try {
+    breakId = deps.breaks?.start(startedAt, trigger);
+  } catch (error) {
+    log(`CEO: lunch record failed: ${message(error)}`);
+  }
+  new LunchStateStore(deps.stateDir).write({ startedAt, reason, tickets, announcement, breakId });
   requestDrain(deps.stateDir, now);
   return true;
 }
 
+/** Closes the break's record; a failing store never blocks the break. */
+function finishRecord(deps: Pick<LunchDeps, 'breaks' | 'log'>, id: number | undefined, at: number, outcome: LunchOutcome): void {
+  if (id === undefined) return;
+  try {
+    deps.breaks?.finish(id, at, outcome);
+  } catch (error) {
+    (deps.log ?? console.log)(`CEO: lunch record failed: ${message(error)}`);
+  }
+}
+
 /** Cancels a lunch break that has not restarted yet: takes new work again and forgets the lunch. */
-export function cancelLunch(deps: Pick<LunchDeps, 'stateDir'>): void {
-  if (isDraining(deps.stateDir)) new LunchStateStore(deps.stateDir).clear();
+export function cancelLunch(deps: Pick<LunchDeps, 'stateDir' | 'breaks' | 'now' | 'log'>): void {
+  if (isDraining(deps.stateDir)) {
+    const store = new LunchStateStore(deps.stateDir);
+    finishRecord(deps, store.read()?.breakId, (deps.now ?? Date.now)(), 'aborted');
+    store.clear();
+  }
   clearDrain(deps.stateDir);
 }
 
@@ -145,6 +168,7 @@ export async function postBackFromLunch(deps: LunchDeps): Promise<boolean> {
   if (state.result === 'rolled-back') {
     if (state.rollbackPostedAt !== undefined) return false;
     store.update({ rollbackPostedAt: at, backPostedAt: state.backPostedAt ?? at });
+    finishRecord(deps, state.breakId, at, 'rolled-back');
     const failure = state.failure ? ` ${state.failure}` : '';
     await say(
       deps,
@@ -156,6 +180,7 @@ export async function postBackFromLunch(deps: LunchDeps): Promise<boolean> {
 
   if (state.backPostedAt !== undefined) return false;
   store.update({ backPostedAt: at });
+  finishRecord(deps, state.breakId, at, 'restarted');
   const lines = state.tickets.map((ticket) => {
     const title = deps.titleOf?.(ticket);
     return title ? `#${ticket} ${title}` : `#${ticket}`;
