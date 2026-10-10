@@ -2243,4 +2243,46 @@ describe('worker self-check before review', () => {
     expect(vi.mocked(reviewDiff)).toHaveBeenCalled();
     expect(recorded).toContainEqual(expect.objectContaining({ kind: 'self_check_result', round: 1, outcome: 'failed' }));
   });
+
+  it('runs a check on a client path inside client/ with the path made relative', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([
+      createFakeResponse({ text: PLAN.replace('node check.cjs', 'node client/check.cjs') }),
+      verdict('approve'),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+    const calls: RunWorkerParams[] = [];
+    const recorded: unknown[] = [];
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      calls.push(params);
+      mkdirSync(path.join(params.worktree, 'client'), { recursive: true });
+      // Passes only when run from a folder named client, and found by its relative name.
+      writeFileSync(path.join(params.worktree, 'client', 'check.cjs'), 'process.exit(require("node:path").basename(process.cwd()) === "client" ? 0 : 1)');
+      return { outcome: 'done', turns: 2, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    await fixture.run({ planReview: { maxRounds: 2 }, worker, eventLog: { record: (e) => recorded.push(e) } });
+
+    expect(calls).toHaveLength(1);
+    expect(recorded).toContainEqual(expect.objectContaining({ kind: 'self_check_result', round: 1, outcome: 'first_time' }));
+  });
+
+  it('a check that finds no test files is a plan problem: no self-fix and the round goes to review', async () => {
+    const fixture = setupFixture();
+    enqueue(fixture);
+    const calls: RunWorkerParams[] = [];
+    const recorded: unknown[] = [];
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      calls.push(params);
+      writeFileSync(path.join(params.worktree, 'check.cjs'), 'console.log("No test files found");process.exit(1)');
+      return { outcome: 'done', turns: 2, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    await fixture.run({ planReview: { maxRounds: 2 }, worker, eventLog: { record: (e) => recorded.push(e) } });
+
+    expect(calls).toHaveLength(1);
+    expect(vi.mocked(reviewDiff)).toHaveBeenCalled();
+    expect(recorded).toContainEqual(expect.objectContaining({ kind: 'self_check_result', round: 1, outcome: 'plan_problem' }));
+  });
 });

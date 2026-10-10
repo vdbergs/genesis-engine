@@ -364,7 +364,7 @@ export interface SelfCheckResultEvent {
   factory: string;
   issue: number;
   round: number;
-  outcome: 'first_time' | 'after_fix' | 'failed';
+  outcome: 'first_time' | 'after_fix' | 'failed' | 'plan_problem';
   timestamp: number;
 }
 

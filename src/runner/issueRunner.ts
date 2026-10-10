@@ -38,6 +38,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join, resolve } from 'node:path';
 import { createPlanVerdictRecorder } from '../roles/planVerdictRecorder.js';
 import { planBrief, planIssue, plannedFiles, plannedTestCommands, planStepCount, type SplitChild } from '../roles/plan.js';
+import { isNoTestFiles, splitSelfCheck } from './selfCheck.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
 import type { ModelProvider } from '../providers/types.js';
@@ -545,25 +546,33 @@ ${tail(output, 1500)}`);
     return ['node', 'npm', 'npx'].includes(program) || config.tools.allowed_commands.includes(program);
   };
 
-  const runSelfCheck = async (commands: string[]): Promise<string | undefined> => {
+  // A failure string, 'plan_problem' (the plan named a test that does not exist; not a code failure), or undefined when it passed.
+  const runSelfCheck = async (commands: string[]): Promise<string | { kind: 'plan_problem' } | undefined> => {
     const checks = startStaff('checks', 'self-check');
     for (const line of commands) {
-      const [program = '', ...rest] = line.split(/\s+/);
-      const npm = program === 'npx' ? npmInvocation() : undefined;
-      const command = npm ? npm.command : program;
-      const args = npm ? [...npm.prefix, 'exec', '--', ...rest] : rest;
-      try {
-        await withCheckSlot(
-          () => executeToolAsync({ name: 'run_command', input: { command, args } }, worktree.path, verifyToolsConfig(config.tools, command)),
-          ({ running }) => checks?.line('status', `Waiting for a test slot (${running} checks running)`),
-          () => checks?.line('status', `Self-check: ${line}`),
-          issue.number,
-        );
-      } catch (error) {
-        const output = error instanceof ToolError ? error.message : String(error);
-        checks?.line('test', `Self-check failed: ${firstFailure(output)}\n${tail(output, 1500)}`);
-        checks?.end('failed', 'self-check failed');
-        return `\`${line}\` failed:\n${tail(output, 1500)}`;
+      const [program = '', ...planned] = line.split(/\s+/);
+      for (const run of splitSelfCheck(planned)) {
+        const npm = program === 'npx' ? npmInvocation() : undefined;
+        const command = npm ? npm.command : program;
+        const args = npm ? [...npm.prefix, 'exec', '--', ...run.args] : run.args;
+        try {
+          await withCheckSlot(
+            () => executeToolAsync({ name: 'run_command', input: { command, args } }, join(worktree.path, run.cwd), verifyToolsConfig(config.tools, command)),
+            ({ running }) => checks?.line('status', `Waiting for a test slot (${running} checks running)`),
+            () => checks?.line('status', `Self-check: ${line}`),
+            issue.number,
+          );
+        } catch (error) {
+          const output = error instanceof ToolError ? error.message : String(error);
+          if (isNoTestFiles(output)) {
+            checks?.line('test', `Self-check plan problem: no test files found for \`${line}\``);
+            checks?.end('failed', 'self-check plan problem');
+            return { kind: 'plan_problem' };
+          }
+          checks?.line('test', `Self-check failed: ${firstFailure(output)}\n${tail(output, 1500)}`);
+          checks?.end('failed', 'self-check failed');
+          return `\`${line}\` failed:\n${tail(output, 1500)}`;
+        }
       }
     }
     checks?.end('done', 'self-check passed');
@@ -964,8 +973,10 @@ ${tail(output, 1500)}`);
       // A turn-limit round was rejected above and runs none. The self-fix's review and design requests are not collected.
       if (selfCheckCommands.length > 0) {
         let failure = await runSelfCheck(selfCheckCommands);
-        let selfCheck: 'first_time' | 'after_fix' | 'failed' = 'first_time';
-        if (failure !== undefined) {
+        let selfCheck: 'first_time' | 'after_fix' | 'failed' | 'plan_problem' = 'first_time';
+        if (typeof failure === 'object') {
+          selfCheck = 'plan_problem';
+        } else if (failure !== undefined) {
           const fixed = await worker({
             ...workerArgs,
             staff: undefined,
@@ -993,7 +1004,7 @@ ${tail(output, 1500)}`);
             continue;
           }
           failure = await runSelfCheck(selfCheckCommands);
-          selfCheck = failure === undefined ? 'after_fix' : 'failed';
+          selfCheck = failure === undefined ? 'after_fix' : typeof failure === 'object' ? 'plan_problem' : 'failed';
         }
         eventLog?.record({ kind: 'self_check_result', factory, issue: issue.number, round, outcome: selfCheck, timestamp: Date.now() });
       }
