@@ -934,6 +934,7 @@ ${tail(output, 1500)}`);
         continue;
       }
       if (workerResult.outcome === 'turn_limit') {
+        eventLog?.record({ kind: 'turn_limit', factory, issue: issue.number, role: 'worker', turns: workerResult.turns, lastStep: workerResult.lastStep ?? 'none', timestamp: Date.now() });
         rejectRound(
           assignment.model,
           `worker hit ${workerResult.turns} turns without passing tests`,
@@ -964,6 +965,9 @@ ${tail(output, 1500)}`);
             return { outcome: 'error', prNumber, message: `Issue #${issue.number} worker error: ${fixed.errorCode ?? 'unknown'}` };
           }
           if (fixed.outcome === 'turn_limit') {
+            if (!fixed.timeLimited) {
+              eventLog?.record({ kind: 'turn_limit', factory, issue: issue.number, role: 'worker', turns: fixed.turns, lastStep: fixed.lastStep ?? 'none', timestamp: Date.now() });
+            }
             rejectRound(
               assignment.model,
               `worker hit ${fixed.turns} turns in the self-fix without passing tests`,

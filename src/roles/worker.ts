@@ -73,6 +73,8 @@ export interface WorkerResult {
   errorDetail?: string;
   /** A turn_limit outcome that came from the round time limit (`foreman.round_limit_minutes`). */
   timeLimited?: boolean;
+  /** Agent SDK turn_limit outcomes: the name of the last tool the worker called ('none' when it called no tool). */
+  lastStep?: string;
 }
 
 interface ProviderMessage {

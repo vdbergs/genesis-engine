@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EventLog } from '../events/index.js';
 import type { Event } from '../events/types.js';
 import { StaffLog } from '../staff/index.js';
-import { formatAuditFacts, gatherAuditFacts } from './facts.js';
+import { formatAuditFacts, formatTurnLimits, gatherAuditFacts } from './facts.js';
 
 const SINCE = Date.UTC(2026, 9, 9, 8, 0, 0);
 const UNTIL = SINCE + 2 * 3_600_000;
@@ -82,6 +82,52 @@ describe('gatherAuditFacts', () => {
     expect(Object.keys(facts.rounds.byTicket).sort()).toEqual(['#2', '#3']);
     expect(facts.sessions.total).toBe(1);
     expect(facts.sessions.failed).toBe(0);
+  });
+
+  const turnLimit = (issue: number, timestamp: number, turns: number, lastStep: string, role = 'worker') =>
+    eventLog.record({ kind: 'turn_limit', factory: 'f', issue, role, turns, lastStep, timestamp });
+
+  it('groups turn-limit hits by ticket and role and flags repeated tickets', () => {
+    turnLimit(8, SINCE + 3000, 30, 'Edit');
+    turnLimit(7, SINCE + 1000, 40, 'Read');
+    turnLimit(7, SINCE + 2000, 40, 'Bash');
+    turnLimit(9, SINCE - 1, 40, 'Bash');
+    turnLimit(9, UNTIL, 40, 'Bash');
+
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(facts.turnLimits.total).toBe(3);
+    expect(facts.turnLimits.groups).toEqual([
+      { ticket: '#7', role: 'worker', hits: 2, lastStep: 'Bash', turns: [40, 40] },
+      { ticket: '#8', role: 'worker', hits: 1, lastStep: 'Edit', turns: [30] },
+    ]);
+    expect(facts.turnLimits.repeatedTickets).toEqual(['#7']);
+
+    const text = formatAuditFacts(facts);
+    expect(text).toContain('Turn-limit hits: 3');
+    expect(text).toContain('- #7 worker: 2 hits (repeated), turns 40/40, last step Bash');
+    expect(text).toContain('- #8 worker: 1 hit, turns 30, last step Edit');
+  });
+
+  it('formats the turn-limit section in ticket order, marking only repeated tickets', () => {
+    turnLimit(8, SINCE + 3000, 30, 'Edit');
+    turnLimit(7, SINCE + 1000, 40, 'Read');
+    turnLimit(7, SINCE + 2000, 40, 'Bash');
+    turnLimit(7, SINCE + 4000, 20, 'Grep', 'critic');
+
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(formatTurnLimits(facts.turnLimits)).toEqual([
+      'Turn-limit hits: 4',
+      '- #7 critic: 1 hit (repeated), turns 20, last step Grep',
+      '- #7 worker: 2 hits (repeated), turns 40/40, last step Bash',
+      '- #8 worker: 1 hit, turns 30, last step Edit',
+    ]);
+  });
+
+  it('prints an empty turn-limit section when there are no hits', () => {
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(facts.turnLimits).toEqual({ total: 0, groups: [], repeatedTickets: [] });
+    expect(formatAuditFacts(facts)).toContain('Turn-limit hits: none');
+    expect(formatTurnLimits(facts.turnLimits)).toEqual(['Turn-limit hits: none']);
   });
 
   it('is all zeros for an empty period', () => {

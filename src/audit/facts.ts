@@ -24,6 +24,12 @@ export interface AuditFacts {
   /** Time on task per role, over sessions that ended in the period. */
   timings: Record<string, { count: number; avgMs: number; maxMs: number }>;
   needsYou: { total: number; byReason: Record<string, number> };
+  /** Turn-limit hits, grouped by ticket and role; tickets with 2 or more hits are repeated. */
+  turnLimits: {
+    total: number;
+    groups: { ticket: string; role: string; hits: number; lastStep: string; turns: number[] }[];
+    repeatedTickets: string[];
+  };
   ciRed: number;
   rescues: number;
   merged: number;
@@ -50,6 +56,7 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
     rounds: { total: 0, byTicket: {}, multiRoundTickets: [] },
     timings: {},
     needsYou: { total: 0, byReason: {} },
+    turnLimits: { total: 0, groups: [], repeatedTickets: [] },
     ciRed: 0,
     rescues: 0,
     merged: 0,
@@ -90,6 +97,19 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
       case 'ci_red':
         facts.ciRed++;
         break;
+      case 'turn_limit': {
+        facts.turnLimits.total++;
+        const ticket = `#${event.issue}`;
+        let group = facts.turnLimits.groups.find((g) => g.ticket === ticket && g.role === event.role);
+        if (!group) {
+          group = { ticket, role: event.role, hits: 0, lastStep: event.lastStep, turns: [] };
+          facts.turnLimits.groups.push(group);
+        }
+        group.hits++;
+        group.lastStep = event.lastStep;
+        group.turns.push(event.turns);
+        break;
+      }
       case 'escalation':
         rescued.add(`${event.factory}#${event.issue}`);
         break;
@@ -98,6 +118,14 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
     }
   }
   facts.rescues = rescued.size;
+  const ticketNumber = (ticket: string): number => Number(ticket.slice(1));
+  facts.turnLimits.groups.sort((a, b) => ticketNumber(a.ticket) - ticketNumber(b.ticket) || a.role.localeCompare(b.role));
+  const hitsByTicket: Record<string, number> = {};
+  for (const g of facts.turnLimits.groups) hitsByTicket[g.ticket] = (hitsByTicket[g.ticket] ?? 0) + g.hits;
+  facts.turnLimits.repeatedTickets = Object.entries(hitsByTicket)
+    .filter(([, n]) => n >= 2)
+    .map(([ticket]) => ticket)
+    .sort((a, b) => ticketNumber(a) - ticketNumber(b));
   facts.rounds.multiRoundTickets = Object.entries(facts.rounds.byTicket)
     .filter(([, n]) => n >= MULTI_ROUND)
     .map(([ticket]) => ticket);
@@ -109,6 +137,18 @@ const counts = (c: Record<string, number>): string =>
     .sort((a, b) => b[1] - a[1])
     .map(([k, n]) => `${k} ${n}`)
     .join(', ') || 'none';
+
+/** Turn-limit hits as text lines, one per ticket and role; used in the prompt and the report. */
+export function formatTurnLimits(t: AuditFacts['turnLimits']): string[] {
+  if (t.total === 0) return ['Turn-limit hits: none'];
+  return [
+    `Turn-limit hits: ${t.total}`,
+    ...t.groups.map(
+      (g) =>
+        `- ${g.ticket} ${g.role}: ${g.hits} ${g.hits === 1 ? 'hit' : 'hits'}${t.repeatedTickets.includes(g.ticket) ? ' (repeated)' : ''}, turns ${g.turns.join('/')}, last step ${g.lastStep}`,
+    ),
+  ];
+}
 
 /** The facts as plain text lines, for the auditor's prompt. */
 export function formatAuditFacts(f: AuditFacts): string {
@@ -124,6 +164,7 @@ export function formatAuditFacts(f: AuditFacts): string {
     `- By outcome: ${counts(f.sessions.byOutcome)}`,
     `Worker rounds: ${f.rounds.total}; tickets with ${MULTI_ROUND}+ rounds: ${f.rounds.multiRoundTickets.join(', ') || 'none'}`,
     `Needs-you: ${f.needsYou.total}${reasons.length ? ` (${reasons.map(([r, n]) => `${r} ${n}`).join(', ')})` : ''}`,
+    ...formatTurnLimits(f.turnLimits),
     `Red CI: ${f.ciRed}; rescues: ${f.rescues}; merged: ${f.merged}`,
     `Timings: ${timings.join('; ') || 'none'}`,
   ].join('\n');

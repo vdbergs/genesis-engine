@@ -380,6 +380,18 @@ describe('runAgentWorker', () => {
     expect(result).toMatchObject({ outcome: 'stopped', turns: 1 });
   });
 
+  it('reports the last tool called on a turn_limit result, or none', async () => {
+    const limit = { type: 'result', subtype: 'error_max_turns', is_error: true, errors: [], usage: {} } as unknown as SDKMessage;
+    const withTool = {
+      type: 'assistant',
+      message: { id: 'a', content: [{ type: 'tool_use', id: 't', name: 'Bash', input: {} }] },
+    } as unknown as SDKMessage;
+    const run = (messages: SDKMessage[]) =>
+      runAgentWorker({ issue, worktree: worktreeWithTest(0), config, roleConfig, toolsConfig, query: scripted(() => messages).query });
+    expect((await run([withTool, limit])).lastStep).toBe('Bash');
+    expect((await run([assistant('b'), limit])).lastStep).toBe('none');
+  });
+
   it('treats a resumed session running out of turns as turn_limit (first Genesis run, #106)', async () => {
     let call = 0;
     const query: AgentQuery = () =>

@@ -347,6 +347,17 @@ export interface FullCheckResultEvent {
   timestamp: number;
 }
 
+/** A session ran out of turns; `lastStep` is the last tool it called. */
+export interface TurnLimitEvent {
+  kind: 'turn_limit';
+  factory: string;
+  issue: number;
+  role: string;
+  turns: number;
+  lastStep: string;
+  timestamp: number;
+}
+
 /** The worker's self-check (the plan's test commands) before review: passed first time, after one self-fix, or failed. */
 export interface SelfCheckResultEvent {
   kind: 'self_check_result';
@@ -481,6 +492,7 @@ export type Event =
   | CiRedEvent
   | DriftRequeueEvent
   | FullCheckResultEvent
+  | TurnLimitEvent
   | SelfCheckResultEvent
   | RebasedBeforeCheckEvent
   | CeoAutoApprovedEvent

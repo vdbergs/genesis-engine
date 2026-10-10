@@ -15,7 +15,7 @@ import { greyboxFilter, HOUSE_RULES, PROPOSAL_CATEGORIES, validateProposals, typ
 import type { Event } from '../events/types.js';
 import type { ModelProvider } from '../providers/types.js';
 import type { StaffMember, StaffRecorder, StaffStarter } from '../staff/index.js';
-import { formatAuditFacts, gatherAuditFacts } from './facts.js';
+import { formatAuditFacts, formatTurnLimits, gatherAuditFacts } from './facts.js';
 
 export const AUDIT_DEFAULTS: Required<AuditConfig> = { interval_minutes: 120, token_cap: 60_000 };
 
@@ -126,7 +126,10 @@ export async function runAudit(options: RunAuditOptions): Promise<AuditResult> {
     });
     result.tokens += audited.usage.input + audited.usage.output;
     session.progress({ turns: 1, tokens: audited.usage });
-    const report = `# Factory audit ${new Date(until).toISOString()}\n\n${audited.text.trim()}\n`;
+    // The turn-limit section is written from the facts, so it is there whatever the model wrote.
+    const report =
+      `# Factory audit ${new Date(until).toISOString()}\n\n${audited.text.trim()}\n` +
+      `\n## Turn-limit hits\n\n${formatTurnLimits(facts.turnLimits).join('\n')}\n`;
     const dir = join(stateDir, 'audits');
     mkdirSync(dir, { recursive: true });
     const path = join(dir, `${new Date(until).toISOString().replace(/:/g, '-')}.md`);

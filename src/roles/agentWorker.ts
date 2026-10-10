@@ -363,9 +363,11 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
   const overTime = (): boolean => limitMs !== undefined && now() - startedAt - slotWaitMs >= limitMs;
   const changedFiles = params.changedFiles ?? (() => gitChangedFiles(worktree));
 
+  let lastStep = 'none';
   const result = (outcome: WorkerResult['outcome'], extra: Partial<WorkerResult> = {}): WorkerResult => ({
     outcome,
     turns,
+    ...(outcome === 'turn_limit' && { lastStep }),
     usage: { input, output, cacheRead, cacheWrite, costUsd },
     testOutput,
     ...extra,
@@ -424,6 +426,12 @@ async function runAgentWorkerSession(params: RunAgentWorkerParams): Promise<Work
         for (const line of staffLinesFromAgentMessage(message, worktree)) params.staff?.line(line.kind, line.text);
         sessionError ??= agentMessageError(message);
         sessionId = ('session_id' in message ? message.session_id : undefined) ?? sessionId;
+        if (message.type === 'assistant') {
+          const content: unknown = message.message.content;
+          for (const block of Array.isArray(content) ? (content as { type: string; name?: string }[]) : []) {
+            if (block.type === 'tool_use' && block.name) lastStep = block.name;
+          }
+        }
         if (message.type === 'assistant' && !turnIds.has(message.message.id)) {
           // A new turn is starting; the previous one (and its tool calls) is complete.
           if (stop?.aborted) {

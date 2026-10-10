@@ -100,11 +100,29 @@ describe('runAudit', () => {
     const report = readFileSync(join(dir, 'audits', files[0]), 'utf8');
     expect(report).toContain('Report: 4 rounds.');
     expect(report).toContain('Workers need many rounds');
+    expect(report).toContain('## Turn-limit hits\n\nTurn-limit hits: none');
 
     expect(provider.requests.map((r) => r.caller)).toEqual(['auditor', 'performance_reviewer']);
     expect(provider.requests[0].model).toBe(testConfig().roles.auditor?.model);
     expect(auditEvents().map((e) => (e.kind === 'audit' ? e.phase : ''))).toEqual(['started', 'report_written', 'handed_to_ceo']);
     expect(staff.view().recent.map((m) => m.role).sort()).toEqual(['auditor', 'performance_reviewer']);
+  });
+
+  it('writes the turn-limit hits into the report, grouped by ticket and role', async () => {
+    const turnLimit = (issue: number, timestamp: number, lastStep: string) =>
+      eventLog.record({ kind: 'turn_limit', factory: 'f', issue, role: 'worker', turns: 40, lastStep, timestamp });
+    turnLimit(7, NOW - 3000, 'Read');
+    turnLimit(7, NOW - 2000, 'Bash');
+    turnLimit(8, NOW - 1000, 'Edit');
+    const provider = new FakeProvider([createFakeResponse({ text: 'Report.' }), createFakeResponse({ text: '{"findings":[],"proposals":[]}' })]);
+
+    const result = await run(provider);
+
+    const report = readFileSync(result.report!, 'utf8');
+    expect(report).toContain('## Turn-limit hits');
+    expect(report).toContain('Turn-limit hits: 3');
+    expect(report).toContain('- #7 worker: 2 hits (repeated), turns 40/40, last step Bash');
+    expect(report).toContain('- #8 worker: 1 hit, turns 40, last step Edit');
   });
 
   it('stops cleanly at the token cap: the report is kept, nothing goes to the CEO, no reviewer call', async () => {

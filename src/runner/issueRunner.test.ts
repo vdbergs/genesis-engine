@@ -1158,6 +1158,42 @@ describe('runIssue', () => {
     expect(events.filter((e) => e.kind === 'full_check_result')).toMatchObject([{ pass: true }]);
   });
 
+  it('records a turn_limit event with role, ticket, turns and last step', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const events: Event[] = [];
+    let call = 0;
+    const worker = vi.fn(async (): Promise<WorkerResult> => {
+      call++;
+      return call === 1
+        ? { outcome: 'turn_limit', turns: 40, usage: { input: 0, output: 0 }, lastStep: 'Bash' }
+        : { outcome: 'done', turns: 3, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    await fixture.run({ worker, eventLog: { record: (e) => void events.push(e) }, factory: 'f1' });
+
+    expect(events.filter((e) => e.kind === 'turn_limit')).toMatchObject([
+      { factory: 'f1', issue: 1, role: 'worker', turns: 40, lastStep: 'Bash' },
+    ]);
+  });
+
+  it('records no turn_limit event for a round that hit the time limit', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
+    const events: Event[] = [];
+    let call = 0;
+    const worker = vi.fn(async (): Promise<WorkerResult> => {
+      call++;
+      return call === 1
+        ? { outcome: 'turn_limit', turns: 12, usage: { input: 0, output: 0 }, timeLimited: true, lastStep: 'Bash' }
+        : { outcome: 'done', turns: 3, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+
+    await fixture.run({ worker, eventLog: { record: (e) => void events.push(e) }, factory: 'f1' });
+
+    expect(events.filter((e) => e.kind === 'turn_limit')).toEqual([]);
+  });
+
   it('sends process reasons to the next worker round only, never to the judges', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([verdict('approve'), verdict('approve')]);
