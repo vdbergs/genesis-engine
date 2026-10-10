@@ -347,6 +347,16 @@ export interface FullCheckResultEvent {
   timestamp: number;
 }
 
+/** The worker's self-check (the plan's test commands) before review: passed first time, after one self-fix, or failed. */
+export interface SelfCheckResultEvent {
+  kind: 'self_check_result';
+  factory: string;
+  issue: number;
+  round: number;
+  outcome: 'first_time' | 'after_fix' | 'failed';
+  timestamp: number;
+}
+
 /** A ticket branch was rebased onto local main just before its full check. */
 export interface RebasedBeforeCheckEvent {
   kind: 'rebased_before_check';
@@ -471,6 +481,7 @@ export type Event =
   | CiRedEvent
   | DriftRequeueEvent
   | FullCheckResultEvent
+  | SelfCheckResultEvent
   | RebasedBeforeCheckEvent
   | CeoAutoApprovedEvent
   | AuditEvent

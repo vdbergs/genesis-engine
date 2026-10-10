@@ -30,13 +30,13 @@
  */
 
 import type { RoleAssignment } from '../config/types.js';
-import { executeToolAsync, ToolError, verifyToolsConfig } from '../tools/index.js';
+import { executeToolAsync, npmInvocation, ToolError, verifyToolsConfig } from '../tools/index.js';
 import { withCheckSlot } from '../tools/check-slots.js';
 import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { planBrief, planIssue, plannedFiles, planStepCount, type SplitChild } from '../roles/plan.js';
+import { planBrief, planIssue, plannedFiles, plannedTestCommands, planStepCount, type SplitChild } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
 import type { ModelProvider } from '../providers/types.js';
@@ -433,6 +433,8 @@ export async function runIssue(params: RunIssueParams): Promise<IssueRunnerResul
   let conflictRounds = 0;
   // The approved plan (or the draft and the reviewer's notes) goes to every worker round.
   let planNote: string | undefined;
+  /** The test commands of the approved plan, run before review (none without an approved plan). */
+  let selfCheckCommands: string[] = [];
   /** Where the artist's design is, told to the worker in every later round. */
   let designNote: string | undefined;
 
@@ -533,6 +535,38 @@ ${tail(output, 1500)}`);
       checks?.end('failed', 'tests failed');
       return { ok: false, output };
     }
+  };
+
+  /** Run the plan's test commands in the worktree; the failure text of the first that fails. */
+  // Planner-written commands: only node and npm/npx programs (or ones the config allows) are run, no shell.
+  const isRunnableSelfCheck = (line: string): boolean => {
+    const program = line.split(/\s+/)[0] ?? '';
+    return ['node', 'npm', 'npx'].includes(program) || config.tools.allowed_commands.includes(program);
+  };
+
+  const runSelfCheck = async (commands: string[]): Promise<string | undefined> => {
+    const checks = startStaff('checks', 'self-check');
+    for (const line of commands) {
+      const [program = '', ...rest] = line.split(/\s+/);
+      const npm = program === 'npx' ? npmInvocation() : undefined;
+      const command = npm ? npm.command : program;
+      const args = npm ? [...npm.prefix, 'exec', '--', ...rest] : rest;
+      try {
+        await withCheckSlot(
+          () => executeToolAsync({ name: 'run_command', input: { command, args } }, worktree.path, verifyToolsConfig(config.tools, command)),
+          ({ running }) => checks?.line('status', `Waiting for a test slot (${running} checks running)`),
+          () => checks?.line('status', `Self-check: ${line}`),
+          issue.number,
+        );
+      } catch (error) {
+        const output = error instanceof ToolError ? error.message : String(error);
+        checks?.line('test', `Self-check failed: ${firstFailure(output)}\n${tail(output, 1500)}`);
+        checks?.end('failed', 'self-check failed');
+        return `\`${line}\` failed:\n${tail(output, 1500)}`;
+      }
+    }
+    checks?.end('done', 'self-check passed');
+    return undefined;
   };
 
   /** Record a verdict event to the event log. */
@@ -729,6 +763,7 @@ ${tail(output, 1500)}`);
           return { outcome: 'split', prNumber, message: `Issue #${issue.number} split into ${filed.map((n) => `#${n}`).join(', ')}` };
         }
         if (planned) planNote = planBrief(planned);
+        selfCheckCommands = planned?.approved ? plannedTestCommands(planned.plan).filter(isRunnableSelfCheck) : [];
         if (planned?.approved && savePlannedFiles) {
           try {
             savePlannedFiles(issue.number, plannedFiles(planned.plan), planStepCount(planned.plan));
@@ -776,7 +811,7 @@ ${tail(output, 1500)}`);
         progress: (update) => workerSession.progress(update),
         end: (...args) => void (workerEnd ??= args),
       };
-      const workerResult = await worker({
+      const workerArgs = {
         staff: workerStaff,
         issue,
         worktree: worktree.path,
@@ -792,7 +827,8 @@ ${tail(output, 1500)}`);
         turnLimit: STUCK_TURN_THRESHOLD,
         testCommand,
         beforeCheck,
-      }).catch((error: unknown) => {
+      };
+      let workerResult = await worker(workerArgs).catch((error: unknown) => {
         failStaff(workerSession, error);
         throw error;
       });
@@ -905,6 +941,41 @@ ${tail(output, 1500)}`);
           workerResult.turns,
         );
         continue;
+      }
+
+      // Self-check: the plan's test commands run before review; a failure gets one self-fix in this round.
+      // A turn-limit round was rejected above and runs none. The self-fix's review and design requests are not collected.
+      if (selfCheckCommands.length > 0) {
+        let failure = await runSelfCheck(selfCheckCommands);
+        let selfCheck: 'first_time' | 'after_fix' | 'failed' = 'first_time';
+        if (failure !== undefined) {
+          const fixed = await worker({
+            ...workerArgs,
+            staff: undefined,
+            rejectionNotes: [`Your own acceptance check failed before review; fix it: ${failure}`, ...rejectionNotes],
+          });
+          workerResult = fixed;
+          if (fixed.outcome === 'stopped') {
+            await worktreeManager.commitAll(issue.number, `Genesis: work on #${issue.number} (stopped in round ${round})`).catch(() => undefined);
+            return { outcome: 'stopped', prNumber, message: `Issue #${issue.number} worker stopped` };
+          }
+          if (fixed.outcome === 'error') {
+            recordRoundFailed('other', `worker error: ${fixed.errorCode ?? 'unknown'}`);
+            return { outcome: 'error', prNumber, message: `Issue #${issue.number} worker error: ${fixed.errorCode ?? 'unknown'}` };
+          }
+          if (fixed.outcome === 'turn_limit') {
+            rejectRound(
+              assignment.model,
+              `worker hit ${fixed.turns} turns in the self-fix without passing tests`,
+              [`The self-fix used ${fixed.turns} turns without passing tests. Take a more direct approach.`],
+              fixed.turns,
+            );
+            continue;
+          }
+          failure = await runSelfCheck(selfCheckCommands);
+          selfCheck = failure === undefined ? 'after_fix' : 'failed';
+        }
+        eventLog?.record({ kind: 'self_check_result', factory, issue: issue.number, round, outcome: selfCheck, timestamp: Date.now() });
       }
 
       if (await shouldStop()) {

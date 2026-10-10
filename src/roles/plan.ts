@@ -112,7 +112,7 @@ const WRITER_BASE = `You are the engineer about to work on a ticket (from the lo
 Before writing any code, write a short implementation plan (at most 40 lines, plain markdown) with these sections:
 1. Files: every file the plan will change or create, each as a backticked repo path (for example "src/a.ts" in backticks), one per line with a short why. A plan without this list is rejected.
 2. Approach: how you will do it, naming the real functions and modules you will use or change.
-3. Tests: for every acceptance criterion, the test that proves it (file and what it checks).
+3. Tests: for every acceptance criterion, the test that proves it (file and what it checks), and the exact command that runs it on its own line as "Run:" followed by the backticked command (for example Run: \`npx vitest run src/x.test.ts\`).
 4. Out of scope: what you will not change (no reformatting or tidying of unrelated files).
 Plan only what the ticket asks for.`;
 
@@ -358,6 +358,21 @@ export function planBrief(result: PlanResult): string {
     return `Approved plan (follow it; if you must deviate, say why in your final message):\n${result.plan}${advice}`;
   }
   return `Draft plan (the plan reviewer did not approve it; you must address these notes as you work):\n${bullets(result.notes)}\n\nPlan:\n${result.plan}${advice}`;
+}
+
+/** The commands in the plan's "Tests" section: backticked commands on `Run:` lines, deduped and capped. */
+export function plannedTestCommands(plan: string, max = 5): string[] {
+  const lines = plan.split('\n');
+  const start = lines.findIndex((line) => /^\s*(?:#+\s*|\d+[.)]\s*)?(?:\*\*|__)?tests\b/i.test(line));
+  if (start === -1) return [];
+  const commands = new Set<string>();
+  for (let i = start; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (i > start && /^\s*(?:#+\s|\d+[.)]\s)/.test(line)) break;
+    const match = /\bRun:\s*`([^`]+)`/i.exec(line);
+    if (match) commands.add(match[1]!.trim());
+  }
+  return [...commands].slice(0, max);
 }
 
 /**

@@ -8,6 +8,7 @@ import {
   planBrief,
   planIssue,
   plannedFiles,
+  plannedTestCommands,
   planStepCount,
   planReviewerPrompt,
   planReviewerSystem,
@@ -50,6 +51,18 @@ describe('planner turn budget', () => {
   it('rounds the two-thirds mark up', () => {
     expect(writerSystemWithTools(10)).toContain('by turn 7');
     expect(writerSystemWithTools(30)).toContain('by turn 20');
+  });
+
+  it('asks for a test command per acceptance criterion', () => {
+    expect(writerSystemWithTools(10)).toContain('Run:');
+    expect(writerSystemWithTools(10)).toContain('every acceptance criterion');
+  });
+
+  it('reads the test commands from the Tests section, deduped', () => {
+    const plan =
+      '1. Files: `src/a.ts`\n3. Tests:\n- A: Run: `npx vitest run src/a.test.ts`\n- B: Run: `npx vitest run src/a.test.ts`\n- C: Run: `npx vitest run src/b.test.ts`\n4. Out of scope: Run: `rm -rf x`';
+    expect(plannedTestCommands(plan)).toEqual(['npx vitest run src/a.test.ts', 'npx vitest run src/b.test.ts']);
+    expect(plannedTestCommands('1. Files: `src/a.ts`')).toEqual([]);
   });
 
   it('uses 30 turns when planner.max_turns is unset', async () => {

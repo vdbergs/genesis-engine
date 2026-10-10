@@ -2109,3 +2109,58 @@ describe('owner sign-off', () => {
     expect(files).toContain('reference-town-v2-plan.png');
   });
 });
+
+describe('worker self-check before review', () => {
+  const PLAN = '1. Files: `src/a.ts`\n3. Tests:\n- criterion: src/a.test.ts. Run: `node check.cjs`';
+  // A worker whose check passes from call number `fixOnCall` on (never when 0).
+  const selfCheckWorker = (calls: RunWorkerParams[], fixOnCall: number) =>
+    vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      calls.push(params);
+      const script = fixOnCall > 0 && calls.length >= fixOnCall ? 'process.exit(0)' : 'console.log("criterion broken");process.exit(1)';
+      writeFileSync(path.join(params.worktree, 'check.cjs'), script);
+      return { outcome: 'done', turns: 2, usage: { input: 0, output: 0 }, testOutput: 'ok' };
+    });
+  const enqueue = (fixture: Fixture): void =>
+    fixture.provider.enqueueMany([createFakeResponse({ text: PLAN }), verdict('approve'), verdict('approve'), verdict('approve')]);
+
+  it('a passing self-check goes straight to review and is recorded as first_time', async () => {
+    const fixture = setupFixture();
+    enqueue(fixture);
+    const calls: RunWorkerParams[] = [];
+    const recorded: unknown[] = [];
+
+    const result = await fixture.run({ planReview: { maxRounds: 2 }, worker: selfCheckWorker(calls, 1), eventLog: { record: (e) => recorded.push(e) } });
+
+    expect(result.outcome).toBe('merged');
+    expect(calls).toHaveLength(1);
+    expect(vi.mocked(reviewDiff)).toHaveBeenCalledTimes(1);
+    expect(recorded).toContainEqual(expect.objectContaining({ kind: 'self_check_result', round: 1, outcome: 'first_time' }));
+  });
+
+  it('a failing self-check sends its output to the worker for one self-fix, recorded as after_fix', async () => {
+    const fixture = setupFixture();
+    enqueue(fixture);
+    const calls: RunWorkerParams[] = [];
+    const recorded: unknown[] = [];
+
+    const result = await fixture.run({ planReview: { maxRounds: 2 }, worker: selfCheckWorker(calls, 2), eventLog: { record: (e) => recorded.push(e) } });
+
+    expect(result.outcome).toBe('merged');
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.rejectionNotes?.[0]).toContain('criterion broken');
+    expect(recorded).toContainEqual(expect.objectContaining({ kind: 'self_check_result', round: 1, outcome: 'after_fix' }));
+  });
+
+  it('allows exactly one self-fix: a check that still fails is recorded as failed and the round goes to review', async () => {
+    const fixture = setupFixture();
+    enqueue(fixture);
+    const calls: RunWorkerParams[] = [];
+    const recorded: unknown[] = [];
+
+    await fixture.run({ planReview: { maxRounds: 2 }, worker: selfCheckWorker(calls, 0), eventLog: { record: (e) => recorded.push(e) } });
+
+    expect(calls).toHaveLength(2);
+    expect(vi.mocked(reviewDiff)).toHaveBeenCalled();
+    expect(recorded).toContainEqual(expect.objectContaining({ kind: 'self_check_result', round: 1, outcome: 'failed' }));
+  });
+});
