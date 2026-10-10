@@ -112,6 +112,7 @@ describe('headroom savings', () => {
       flights: { ok: true, message: 'no flights yet' },
       reviews: { ok: true, message: '0 open' },
       lunch: { ok: true, message: 'no breaks yet' },
+      cooldowns: { ok: true, message: 'none' },
       tasks: { ok: true, message: 'x' },
       pending: { ok: true, message: 'x' },
       all_ok: true,

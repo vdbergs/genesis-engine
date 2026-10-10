@@ -25,6 +25,7 @@ import { checkOutages } from './outages.js';
 import { checkFlights, formatAge } from './flights.js';
 import { checkReviews } from './reviews.js';
 import { checkLunch } from './lunch.js';
+import { checkCooldowns } from './cooldowns.js';
 import { checkBoardPending } from './pending.js';
 import { LUNCH_DEFAULTS, lunchSettings } from '../lunch/index.js';
 import { checkTasks, queryScheduledTasks, type TaskQuery } from './tasks.js';
@@ -74,6 +75,8 @@ export interface CheckReport {
   reviews: CheckResult;
   /** Last lunch break, breaks and rollbacks over 7 days; information only, it never fails check. */
   lunch: CheckResult;
+  /** Tickets in failure cooldown, the longest remaining, cooldowns over 7 days; information only, it never fails check. */
+  cooldowns: CheckResult;
   /** Whether the Genesis scheduled tasks are registered and running; a missing or stopped one warns, never fails check. */
   tasks: CheckResult;
   /** Changes waiting to go live (urgent and routine) and how long the oldest has waited; a long wait warns, never fails check. */
@@ -351,6 +354,7 @@ export async function runChecks(
     flights: checkFlights(eventsDir, config?.flight?.minutes),
     reviews: checkBoardReviews(stateDir, config?.review?.limit_minutes),
     lunch: checkBoardLunch(stateDir),
+    cooldowns: checkBoardCooldowns(stateDir),
     tasks: await checkTasks(taskQuery),
     pending: await checkBoardPending(stateDir, process.cwd(), (config ? lunchSettings(config) : LUNCH_DEFAULTS).warn_wait_hours),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
@@ -382,6 +386,21 @@ export function checkBoardLunch(stateDir: string, now: number = Date.now()): Che
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
     return checkLunch(db, now);
+  } catch (error) {
+    return { ok: true, message: `could not read the board: ${error instanceof Error ? error.message : String(error)}` };
+  } finally {
+    db?.close();
+  }
+}
+
+/** The Cooldowns line from the board database in `stateDir`; read-only, so a check never creates board.db. */
+export function checkBoardCooldowns(stateDir: string, now: number = Date.now()): CheckResult {
+  const dbPath = boardDbPath(stateDir);
+  if (!existsSync(dbPath)) return checkCooldowns(undefined, now);
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    return checkCooldowns(db, now);
   } catch (error) {
     return { ok: true, message: `could not read the board: ${error instanceof Error ? error.message : String(error)}` };
   } finally {
@@ -440,6 +459,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('flights', report.flights) + '\n');
   process.stdout.write(formatResult('Reviews', report.reviews) + '\n');
   process.stdout.write(formatResult('Lunch', report.lunch) + '\n');
+  process.stdout.write(formatResult('Cooldowns', report.cooldowns) + '\n');
   process.stdout.write(formatResult('Tasks', report.tasks) + '\n');
   process.stdout.write(formatResult('Waiting to go live', report.pending) + '\n');
 

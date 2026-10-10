@@ -148,6 +148,7 @@ describe('checkRoundsByGroup', () => {
       flights: { ok: true, message: 'x' },
       reviews: { ok: true, message: 'x' },
       lunch: { ok: true, message: 'x' },
+      cooldowns: { ok: true, message: 'x' },
       tasks: { ok: true, message: 'x' },
       pending: { ok: true, message: 'x' },
       snapshots: { ok: true, message: 'x' },

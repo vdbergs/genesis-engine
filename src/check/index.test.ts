@@ -494,6 +494,24 @@ describe('check', () => {
     });
   });
 
+  describe('cooldowns line', () => {
+    let stateDir: string;
+    beforeEach(() => {
+      stateDir = mkdtempSync(join(tmpdir(), 'genesis-check-cooldowns-'));
+    });
+    afterEach(() => rmSync(stateDir, { recursive: true, force: true }));
+    const fakeFetch: typeof fetch = async (input: string | URL | Request) =>
+      String(input).includes('/issues') ? new Response('[]', { status: 200 }) : new Response('ok', { status: 200 });
+
+    it('prints none when there is no board, without creating one', async () => {
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent, undefined, stateDir);
+      expect(report.cooldowns.message).toBe('none');
+      expect(readdirSync(stateDir)).not.toContain('board.db');
+      const { output } = captureStdout(() => printChecks(report));
+      expect(output).toMatch(/Cooldowns\s+ok\s+none/);
+    });
+  });
+
   describe('board snapshot line', () => {
     let stateDir: string;
     beforeEach(() => {
@@ -594,6 +612,7 @@ describe('check', () => {
       flights: { ok: true, message: 'no flights yet' },
       reviews: { ok: true, message: '0 open' },
       lunch: { ok: true, message: 'no breaks yet' },
+      cooldowns: { ok: true, message: 'none' },
       tasks: { ok: true, message: 'GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running' },
       pending: { ok: true, message: '0 waiting' },
       all_ok: true,
@@ -632,6 +651,7 @@ describe('check', () => {
         flights              ok    no flights yet
         Reviews              ok    0 open
         Lunch                ok    no breaks yet
+        Cooldowns            ok    none
         Tasks                ok    GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running
         Waiting to go live   ok    0 waiting
         "
@@ -659,6 +679,7 @@ describe('check', () => {
         flights              ok    no flights yet
         Reviews              ok    0 open
         Lunch                ok    no breaks yet
+        Cooldowns            ok    none
         Tasks                ok    GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running
         Waiting to go live   ok    0 waiting
 
