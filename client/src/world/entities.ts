@@ -81,6 +81,10 @@ export const ENTITY_REGISTRY = {
     name: 'Waiting on files',
     meaning: "Grey cars at HQ's gate: tickets held back because a running ticket is working on the same files.",
   },
+  'marker.cooldown': {
+    name: 'Failure cooldown',
+    meaning: "A grey hourglass over a ticket's car with the minutes left: the ticket failed and waits out its cooldown before it may run again.",
+  },
   'marker.headroom-down': {
     name: 'Headroom down',
     meaning: 'A red beacon over HQ with the running downtime: the proxy is down and cloud-bound cars halt until it is back.',

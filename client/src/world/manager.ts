@@ -28,6 +28,7 @@ import { townLayoutFor, workerSlotIds, type TownLayout } from '@world/town-layou
 import { buildTownDecor, type TownDecor } from './greybox/town-decor';
 import { FlightDirector, type FlightView } from './flights';
 import type { HeldTicket } from './held-lane';
+import { cooldownMarkers, type CooldownMarker } from './cooldown';
 import { CheckBays, type CheckBaysView } from './check-bays';
 import { CheckBaysMesh } from './greybox/check-bays';
 import { AuditRound } from './audit-round';
@@ -116,6 +117,9 @@ export class WorldManager extends EventTarget {
   private placements: FactoryPlacement[] = [];
   private gate: DrainGate = { closed: false, running: new Set() };
   private board: BoardData | null = null;
+  /** Tickets the owner retried while the board still lists a cooldown: no marker until the board drops it. */
+  private readonly retried = new Set<number>();
+  private cooldowns: CooldownMarker[] = [];
   /** Staff sessions at work, for the line signs' Tests stage. */
   private staffWorking: StaffMember[] = [];
   /** What each worker slot's line holds, by slot id. */
@@ -311,6 +315,7 @@ export class WorldManager extends EventTarget {
   setBoard(board: BoardData | null): void {
     const previous = this.board;
     this.board = board;
+    this.syncCooldowns();
     if (this.carsMesh) {
       // The first board rebuilds cars that are mid-trip; later ones queue a trip per lane move.
       if (this.boardSeen) {
@@ -444,6 +449,27 @@ export class WorldManager extends EventTarget {
     this.lunchTrips.sync(this.gate.closed, idle);
   }
 
+  /** Cooldown markers showing now, QA. */
+  get cooldownMarkers(): readonly CooldownMarker[] {
+    return this.cooldowns;
+  }
+
+  /** The owner retried `issue`: its cooldown marker goes at once, ahead of the next board read. */
+  clearCooldown(issue: number): void {
+    this.retried.add(issue);
+    this.syncCooldowns();
+  }
+
+  /** Rebuild the cooldown markers from the board and the clock; a retry is forgotten once the board drops the cooldown. */
+  private syncCooldowns(): void {
+    const cooling = new Set(
+      (this.board?.columns ?? []).flatMap((c) => c.items.filter((i) => i.coolingUntil !== undefined).map((i) => i.number)),
+    );
+    for (const issue of this.retried) if (!cooling.has(issue)) this.retried.delete(issue);
+    this.cooldowns = cooldownMarkers(this.board, this.retried, this.clock());
+    this.carsMesh?.setCooldowns(this.cooldowns);
+  }
+
   /** Tickets held at HQ's gate by the file-overlap scheduler: grey cars in the waiting lane. */
   setHeld(held: readonly HeldTicket[]): void {
     this.held = held;
@@ -473,6 +499,7 @@ export class WorldManager extends EventTarget {
       held: this.held,
       headroomDown: this.headroomDownSince !== null,
       restartDue: this.restartDueCount !== null,
+      cooldowns: this.cooldowns,
       factories: [...this.latest.values()],
       commuters: this.commuterStates,
       visits: this.visits,
@@ -545,6 +572,7 @@ export class WorldManager extends EventTarget {
     this.hq.setHeadroomDown?.(this.headroomDownSince, this.clock());
     this.hq.setRestartDue?.(this.restartDueCount);
     this.trips.step(dt);
+    this.syncCooldowns();
     this.carsMesh?.update(this.trips.states());
     this.labMesh?.setWorking(testerWorking(this.trips.arrivedSites()));
     if (this.archiveMesh) {

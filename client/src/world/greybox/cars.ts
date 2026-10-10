@@ -6,6 +6,8 @@
 import * as THREE from 'three';
 import type { CarState } from '../trips';
 import { greyboxMaterials as M } from './palette';
+import type { CooldownMarker } from '../cooldown';
+import { buildCooldownMarker, freeCooldownMarker } from './cooldown-marker';
 
 const LABEL_W = 128;
 const LABEL_H = 48;
@@ -44,13 +46,41 @@ function freeLabel(sprite: THREE.Sprite): void {
   sprite.material.dispose();
 }
 
+interface Car {
+  box: THREE.Mesh;
+  label: THREE.Sprite;
+  halted: boolean;
+  ticket: number;
+  cooldown: { minutes: number; object: THREE.Group } | null;
+}
+
 /** All cars in town: adds, moves and removes boxes to match the tracker's states. */
 export class CarsMesh {
   readonly group = new THREE.Group();
-  private cars = new Map<string, { box: THREE.Mesh; label: THREE.Sprite; halted: boolean }>();
+  private cars = new Map<string, Car>();
+  /** Minutes left per ticket in failure cooldown: its car, if it has one, carries the marker. */
+  private cooling = new Map<number, number>();
 
   constructor() {
     this.group.name = 'cars';
+  }
+
+  /** The tickets in cooldown now; each one's car shows the hourglass until it drops out of the list. */
+  setCooldowns(markers: readonly CooldownMarker[]): void {
+    this.cooling = new Map(markers.map((m) => [m.issue, m.minutesLeft]));
+    for (const car of this.cars.values()) this.syncCooldown(car);
+  }
+
+  private syncCooldown(car: Car): void {
+    const minutes = this.cooling.get(car.ticket);
+    if (car.cooldown?.minutes === minutes) return;
+    if (car.cooldown) freeCooldownMarker(car.cooldown.object);
+    car.cooldown = null;
+    if (minutes === undefined) return;
+    const object = buildCooldownMarker(car.ticket, minutes);
+    object.position.y -= CAR_SIZE.height / 2;
+    car.box.add(object);
+    car.cooldown = { minutes, object };
   }
 
   update(states: readonly CarState[]): void {
@@ -59,6 +89,7 @@ export class CarsMesh {
       if (keys.has(key)) continue;
       car.box.removeFromParent();
       freeLabel(car.label);
+      if (car.cooldown) freeCooldownMarker(car.cooldown.object);
       this.cars.delete(key);
     }
     for (const state of states) {
@@ -67,7 +98,7 @@ export class CarsMesh {
         const box = new THREE.Mesh(carGeo, M.wallTop);
         box.name = `car.${state.key}`;
         box.castShadow = true;
-        car = { box, label: labelSprite(`#${state.ticket}`), halted: false };
+        car = { box, label: labelSprite(`#${state.ticket}`), halted: false, ticket: state.ticket, cooldown: null };
         car.label.position.y = LABEL_HEIGHT - CAR_SIZE.height / 2;
         box.add(car.label);
         this.cars.set(state.key, car);
@@ -84,6 +115,7 @@ export class CarsMesh {
         car.label.position.y = LABEL_HEIGHT - CAR_SIZE.height / 2;
         car.box.add(car.label);
       }
+      this.syncCooldown(car);
       car.box.position.set(state.x, CAR_SIZE.height / 2, state.z);
       car.box.rotation.y = state.heading;
     }
@@ -94,7 +126,10 @@ export class CarsMesh {
   }
 
   dispose(): void {
-    for (const car of this.cars.values()) freeLabel(car.label);
+    for (const car of this.cars.values()) {
+      freeLabel(car.label);
+      if (car.cooldown) freeCooldownMarker(car.cooldown.object);
+    }
     this.group.removeFromParent();
     this.group.clear();
     this.cars.clear();

@@ -601,7 +601,7 @@ reopenLimitPrompt = () => limitPrompt.reopen();
 const needsYouPrompt = mountNeedsYouPrompt(hudRoot, worldData.store, sink, async () => {
   const { config } = await worldData.config.getConfig();
   return { escalation: config.escalation, tiers: config.tiers };
-});
+}, { onRetry: (issue) => worldManager.clearCooldown(issue) });
 const onSelect = (e: Event): void => {
   const id = (e as CustomEvent<{ factoryId: string | null }>).detail.factoryId;
   if (id) factoryPanel.open(id, { focus: false });

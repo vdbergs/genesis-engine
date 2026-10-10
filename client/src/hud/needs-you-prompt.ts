@@ -26,6 +26,7 @@ export function mountNeedsYouPrompt(
   store: WorldStore,
   sink: CommandSink,
   ladder: LadderSource,
+  options: { onRetry?: (issue: number) => void } = {},
 ): NeedsYouPrompt {
   const { backdrop, dialog } = modalShell(root, {
     cls: 'ge-needsyou-dialog',
@@ -79,6 +80,7 @@ export function mountNeedsYouPrompt(
     command: ReturnType<typeof dismissCommand> | ReturnType<typeof retryCommand>,
     issue: number,
     outcome: string,
+    retried = false,
   ): Promise<void> => {
     if (sending) return;
     sending = true;
@@ -86,6 +88,7 @@ export function mountNeedsYouPrompt(
     disableButtons(true);
     try {
       await sink.send(command);
+      if (retried) options.onRetry?.(issue);
       lastDone = `Done: #${issue} ${outcome}.`;
       dismissed.add(issue);
       current = null;
@@ -153,6 +156,7 @@ export function mountNeedsYouPrompt(
             retryCommand(item.issue, rung.index, item.factory.tier),
             item.issue,
             `will retry from ${rung.model}`,
+            true,
           );
         });
         rungs.append(btn);

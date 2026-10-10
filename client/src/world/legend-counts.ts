@@ -6,6 +6,7 @@ import type { CommuterState } from './commuters';
 import { isVisitor, type VisitState } from './visits';
 import { atPress } from './review-press';
 import { HELD_LANE_CAP, type HeldTicket } from './held-lane';
+import type { CooldownMarker } from './cooldown';
 import { MAX_CRATES } from './visuals';
 import type { LineState } from './line-stage';
 import { CHECK_BAYS, CHECK_QUEUE_CAP, type CheckBaysView } from './check-bays';
@@ -29,6 +30,8 @@ export interface LegendInput {
   headroomDown?: boolean;
   /** A restart is due: the sign beside HQ's entrance shows. */
   restartDue?: boolean;
+  /** Tickets in failure cooldown, for the hourglass markers. */
+  cooldowns?: readonly CooldownMarker[];
 }
 
 const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
@@ -76,5 +79,6 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'marker.drain-gate': input.gateClosed ? 1 : 0,
     'marker.headroom-down': input.headroomDown ? 1 : 0,
     'marker.restart-due': input.restartDue ? 1 : 0,
+    'marker.cooldown': input.cooldowns?.length ?? 0,
   };
 }

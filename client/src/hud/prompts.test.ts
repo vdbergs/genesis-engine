@@ -164,6 +164,29 @@ describe('needs-you prompt', () => {
     expect(q(root, 'needsyou-title')!.textContent).not.toBe(first);
     expect(q(root, 'needsyou-done')!.textContent).toMatch(/^Done: #4[23] will retry from sonnet\.$/);
   });
+
+  it('calls onRetry with the issue after a retry, and not after a dismiss', async () => {
+    const store = new WorldStore();
+    store.applySnapshot(needy());
+    const onRetry = vi.fn();
+    mountNeedsYouPrompt(root, store, { send: vi.fn().mockResolvedValue({}) }, async () => ({ escalation, tiers }), { onRetry });
+    await flush();
+    click(root, 'needsyou-dismiss');
+    await flush();
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('calls onRetry once the retry command was sent', async () => {
+    const store = new WorldStore();
+    store.applySnapshot(needy());
+    const onRetry = vi.fn();
+    mountNeedsYouPrompt(root, store, { send: vi.fn().mockResolvedValue({}) }, async () => ({ escalation, tiers }), { onRetry });
+    await flush();
+    click(root, 'needsyou-rung-1');
+    await flush();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onRetry).toHaveBeenCalledWith(42);
+  });
 });
 
 describe('command failures in the panels', () => {
