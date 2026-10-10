@@ -166,8 +166,90 @@ describe('createForeman', () => {
     expect(recorded.map((e) => e.kind)).toEqual(['line_stalled', 'line_resumed']);
   });
 
+  it.each([
+    ['done', 'tests passed'],
+    ['failed', 'time limit'],
+  ] as const)('leaves no stalled line once its ticket ends %s (%s), and does not stall it again', async (status, outcome) => {
+    let clock = NOW;
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:'), now: () => clock });
+    const worker = staff.start({ issue: 390, title: 'Recycling yard', role: 'worker', model: 'opus', round: 1 });
+    const recorded: Event[] = [];
+    const foreman = createForeman({ staff, activeTickets: async () => [], events: { record: (e) => recorded.push(e) }, lineOf: () => 2, config: FOREMAN_DEFAULTS, now: () => clock });
+    clock += 20 * MIN;
+    await foreman.check();
+    await foreman.check();
+    expect(recorded.map((e) => e.kind)).toEqual(['line_stalled']);
+
+    worker.end(status, outcome);
+    await foreman.check();
+    clock += 20 * MIN;
+    await foreman.check();
+    expect(recorded.map((e) => e.kind)).toEqual(['line_stalled', 'line_resumed']);
+    expect(recorded[1]).toMatchObject({ line: 2, ticket: 390 });
+  });
+
   it('uses the shipped config', () => {
     expect(foremanConfig(testConfig())).toMatchObject({ interval_minutes: 10, round_limit_minutes: 60 });
+  });
+});
+
+describe('stalled marker on a line', () => {
+  const markedLines = (recorded: Event[]) => {
+    const marked = new Set<number>();
+    for (const e of recorded) {
+      if (e.kind === 'line_stalled' && e.line !== undefined) marked.add(e.line);
+      if (e.kind === 'line_resumed' && e.line !== undefined) marked.delete(e.line);
+    }
+    return marked;
+  };
+
+  function setup() {
+    let clock = NOW;
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:'), now: () => clock });
+    const worker = staff.start({ issue: 390, title: 'Recycling yard', role: 'worker', model: 'opus', round: 1 });
+    const recorded: Event[] = [];
+    const foreman = createForeman({ staff, activeTickets: async () => [], events: { record: (e) => recorded.push(e) }, lineOf: () => 2, config: FOREMAN_DEFAULTS, now: () => clock });
+    return { worker, recorded, foreman, advance: (minutes: number) => (clock += minutes * MIN) };
+  }
+
+  it('marks the line stalled after two checks with no progress', async () => {
+    const { recorded, foreman, advance } = setup();
+    advance(20);
+    await foreman.check();
+    await foreman.check();
+    expect(markedLines(recorded)).toEqual(new Set([2]));
+    expect(recorded.filter((e) => e.kind === 'line_stalled')).toHaveLength(1);
+  });
+
+  it('clears the marker on the next check that finds progress', async () => {
+    const { worker, recorded, foreman, advance } = setup();
+    advance(20);
+    await foreman.check();
+    await foreman.check();
+    expect(markedLines(recorded)).toEqual(new Set([2]));
+
+    worker.line('status', 'Edit: src/a.ts');
+    await foreman.check();
+    expect(markedLines(recorded).size).toBe(0);
+  });
+
+  it.each([
+    ['done', 'merged'],
+    ['failed', 'parked'],
+  ] as const)('never keeps a stalled marker once the ticket is %s', async (status, outcome) => {
+    const { worker, recorded, foreman, advance } = setup();
+    advance(20);
+    await foreman.check();
+    await foreman.check();
+    expect(markedLines(recorded)).toEqual(new Set([2]));
+
+    worker.end(status, outcome);
+    await foreman.check();
+    expect(markedLines(recorded).size).toBe(0);
+    advance(20);
+    await foreman.check();
+    expect(markedLines(recorded).size).toBe(0);
+    expect(recorded.filter((e) => e.kind === 'line_stalled')).toHaveLength(1);
   });
 });
 
