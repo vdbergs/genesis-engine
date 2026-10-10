@@ -21,7 +21,7 @@ The columns, in order (owner, 2026-10-08):
 | **In progress** | The lead engineer builds and runs the tests. | `genesis:working` |
 | **Review** | The reviewer checks the diff. | `genesis:review` |
 | **Critic review** | The critic checks it; once approved the card says "merging" while the merge check and merge run. | `genesis:critic`, `genesis:approved` |
-| **Needs you** | The ladder ran out; the owner decides (retry at a rung, or park). | `needs-you` |
+| **Needs you** | The ladder ran out; the owner decides (retry at a rung, or park). See [owner waits](owner-waits.md). | `needs-you` |
 | **Parked** | The owner put it aside; nothing picks it up. | `genesis:parked` |
 | **Shipped** | Done on this PC: merged into the local `main`, waiting for the next flight. | closed and merged |
 | **Warehouse** | On the plane: the flight in the air is verifying and pushing it. | loaded on a flight |
@@ -48,7 +48,7 @@ GitHub Actions is switched off (the workflows only run when started by hand); ev
 
 ## Keeping work moving: test slots and the Foreman
 
-Genesis restarts itself to pick up its own merged changes on a [lunch break](lunch-break.md).
+Genesis restarts itself to pick up its own merged changes on a [lunch break](lunch-break.md). How a ticket waits for the owner is in [owner waits](owner-waits.md).
 
 - **Test slots** (`tools.max_parallel_checks`, 2): full checks (the verify and the browser tests) queue for a slot, so the PC is never overloaded. Workers may not run the whole suite themselves (`npm test`, `npm run verify`, a bare `vitest run`); they run the test files for what they changed, and the full check runs in a slot when they stop.
 - **Load failures**: a full check that fails only on timeouts, in tests the ticket did not change, is the PC being busy, not the code. It runs again alone (an exclusive slot); a real failure goes straight back to the worker, with no re-run. If it fails on load again, the worker is told it is the factory's problem and not to debug it.
