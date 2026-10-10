@@ -197,9 +197,10 @@ chief_engineer:
 
 # Lunch break: the CEO restarts Genesis to pick up changes merged to itself.
 lunch:
-  max_wait_minutes: 120 # a routine change waits at most this long
-  min_gap_minutes: 60 # never two breaks closer than this
+  max_wait_minutes: 180 # a routine change waits at most this long (only a restart-now label breaks sooner)
+  min_gap_minutes: 120 # never two breaks closer than this
   max_drain_minutes: 45 # tickets still running this long into a drain are stopped, work committed
+  max_running: 1 # quiet means at most this many tickets in planning or in progress
 
 # Before coding, the worker's model writes a plan (files, approach, a test per
 # acceptance criterion, what is out of scope) and the plan reviewer approves it.

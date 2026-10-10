@@ -9,7 +9,12 @@ import type { PendingState } from '../pending/index.js';
 
 const MINUTE_MS = 60_000;
 
-export const LUNCH_DEFAULTS: LunchConfig = { max_wait_minutes: 120, min_gap_minutes: 60, max_drain_minutes: 45 };
+export const LUNCH_DEFAULTS: LunchConfig = {
+  max_wait_minutes: 180,
+  min_gap_minutes: 120,
+  max_drain_minutes: 45,
+  max_running: 1,
+};
 
 /** The lunch settings with the built-in defaults filled in. */
 export function lunchSettings(config: Pick<GenesisConfig, 'lunch'>): LunchConfig {
@@ -25,6 +30,8 @@ export interface LunchBusy {
   review: number;
   critic: number;
   qa: number;
+  /** Tickets in planning, plan review or in progress. */
+  running: number;
   merging: number;
   flights: number;
 }
@@ -66,6 +73,9 @@ export function decideLunch(input: LunchInput): LunchDecision {
   ];
   const busyNow = busyWith.find(([, count]) => count > 0);
   if (busyNow) return { lunch: false, reason: `not quiet: ${busyNow[1]} ticket(s) ${busyNow[0]}` };
+  if (busy.running > lunch.max_running) {
+    return { lunch: false, reason: `not quiet: ${busy.running} tickets running (at most ${lunch.max_running})` };
+  }
 
   if (pending.changes.some((change) => change.urgency === 'urgent')) {
     return { lunch: true, reason: 'an urgent change is waiting and it is quiet' };

@@ -26,14 +26,12 @@ export interface PendingState {
   oldestAt: number | null;
 }
 
-/** Ticket labels that make a waiting change urgent. */
-export const URGENT_LABELS: readonly string[] = ['reliability', 'bug', 'process'];
+/** The only ticket label that makes a waiting change urgent: a fix to genesis run itself. */
+export const URGENT_LABEL = 'restart-now';
 
 /** The tools/ start scripts that are runtime (tools/start*.ps1 and tools/start*.sh). */
 const START_SCRIPT = /^tools\/start[^/]*\.(ps1|sh)$/;
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
-/** The run command itself: a fix here is urgent. */
-const RUN_COMMAND = /^src\/(run\/|commands\/run[^/]*\.ts$)/;
 
 const normalise = (file: string): string => file.replace(/\\/g, '/');
 
@@ -55,10 +53,9 @@ export function ticketOf(subject: string): number | null {
   return last ? Number(last[1]) : null;
 }
 
-/** Urgent when the ticket has a reliability/bug/process label, or the commit fixes genesis run itself. */
-export function isUrgent(labels: readonly string[], files: readonly string[]): boolean {
-  if (labels.some((label) => URGENT_LABELS.includes(label.toLowerCase()))) return true;
-  return files.map(normalise).some((file) => RUN_COMMAND.test(file) && !TEST_FILE.test(file));
+/** Urgent only when the ticket carries the restart-now label (the owner or the Chief Engineer sets it). */
+export function isUrgent(labels: readonly string[]): boolean {
+  return labels.some((label) => label.toLowerCase() === URGENT_LABEL);
 }
 
 /** `HH:MM` in local time. */
@@ -152,7 +149,7 @@ export class PendingTracker {
       changes.push({
         sha,
         ticket,
-        urgency: isUrgent(labels, files) ? 'urgent' : 'routine',
+        urgency: isUrgent(labels) ? 'urgent' : 'routine',
         at: Number(ct) * 1000,
       });
     }

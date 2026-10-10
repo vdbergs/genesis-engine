@@ -28,15 +28,11 @@ describe('classifyCommit', () => {
 });
 
 describe('urgency', () => {
-  it('follows the ticket labels', () => {
-    for (const label of ['bug', 'reliability', 'process']) expect(isUrgent([label], ['src/a.ts'])).toBe(true);
-    expect(isUrgent(['enhancement'], ['src/a.ts'])).toBe(false);
-    expect(isUrgent([], ['src/a.ts'])).toBe(false);
-  });
-
-  it('treats a fix to genesis run itself as urgent', () => {
-    expect(isUrgent(['enhancement'], ['src/run/loop.ts'])).toBe(true);
-    expect(isUrgent(['enhancement'], ['src/run/loop.test.ts'])).toBe(false);
+  it('is urgent only for the restart-now label', () => {
+    expect(isUrgent(['restart-now'])).toBe(true);
+    expect(isUrgent(['Restart-Now'])).toBe(true);
+    for (const label of ['bug', 'reliability', 'process', 'enhancement']) expect(isUrgent([label])).toBe(false);
+    expect(isUrgent([])).toBe(false);
   });
 
   it('reads the ticket from the subject', () => {
@@ -51,7 +47,7 @@ function logLine(sha: string, secs: number, subject: string, files: string[]): s
 
 describe('PendingTracker', () => {
   const secs = at / 1000;
-  const labels: Record<number, string[]> = { 11: ['bug'], 12: ['enhancement'] };
+  const labels: Record<number, string[]> = { 11: ['restart-now'], 12: ['enhancement'] };
 
   async function tracker(log: string, exitCode = 0): Promise<{ state: Awaited<ReturnType<PendingTracker['refresh']>>; git: FakeGitRunner }> {
     const git = new FakeGitRunner([

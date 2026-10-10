@@ -638,17 +638,28 @@ describe('lunch config', () => {
     });
 
   it('loads the shipped values, and an omitted block gives the defaults', () => {
-    expect(loadConfig(DEFAULT_PATH).lunch).toEqual({ max_wait_minutes: 120, min_gap_minutes: 60, max_drain_minutes: 45 });
+    expect(loadConfig(DEFAULT_PATH).lunch).toEqual({
+      max_wait_minutes: 180,
+      min_gap_minutes: 120,
+      max_drain_minutes: 45,
+      max_running: 1,
+    });
     const without = writeVariant((cfg) => {
       delete (cfg as unknown as { lunch?: unknown }).lunch;
     });
     const config = loadConfig(without);
     expect(config.lunch).toBeUndefined();
-    expect(lunchSettings(config)).toEqual({ max_wait_minutes: 120, min_gap_minutes: 60, max_drain_minutes: 45 });
+    expect(lunchSettings(config)).toEqual({
+      max_wait_minutes: 180,
+      min_gap_minutes: 120,
+      max_drain_minutes: 45,
+      max_running: 1,
+    });
     expect(lunchSettings(loadConfig(lunchOf({ min_gap_minutes: 5 })))).toEqual({
-      max_wait_minutes: 120,
+      max_wait_minutes: 180,
       min_gap_minutes: 5,
       max_drain_minutes: 45,
+      max_running: 1,
     });
   });
 
@@ -659,5 +670,9 @@ describe('lunch config', () => {
         expect(() => loadConfig(lunchOf({ [key]: bad }))).toThrowError(new RegExp(`lunch\\.${key}`));
       }
     }
+    for (const bad of [-1, 1.5, '1']) {
+      expect(() => loadConfig(lunchOf({ max_running: bad }))).toThrowError(/max_running/);
+    }
+    expect(lunchSettings(loadConfig(lunchOf({ max_running: 0 }))).max_running).toBe(0);
   });
 });

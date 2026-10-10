@@ -3,11 +3,32 @@
  * `check` asks `decideLunch` with the live counts, `start` announces and drains, and `back`
  * posts the back-from-lunch (or rollback) message once the new process has settled.
  */
+import { boardColumn } from '../board/index.js';
 import type { GenesisConfig } from '../config/types.js';
 import { decideLunch, lunchSettings, type LunchBusy, type LunchDecision } from '../lunch/index.js';
 import { postBackFromLunch, startLunch, type LunchDeps } from '../lunch/announce.js';
 import { LunchStateStore } from '../lunch/state.js';
 import type { PendingState } from '../pending/index.js';
+
+/**
+ * What is going on on the board right now, for decideLunch. A ticket labelled genesis:approved is
+ * merging, and only merging (boardColumn files it under critic-review too).
+ */
+export function lunchBusy(items: Array<Parameters<typeof boardColumn>[0]>, flights: Array<{ status: string }>): LunchBusy {
+  const isMerging = (item: Parameters<typeof boardColumn>[0]): boolean =>
+    item.state !== 'closed' && item.labels.includes('genesis:approved');
+  const merging = items.filter(isMerging).length;
+  const columns = items.filter((item) => !isMerging(item)).map((item) => boardColumn(item));
+  const count = (...wanted: string[]): number => columns.filter((c) => wanted.includes(c)).length;
+  return {
+    review: count('review'),
+    critic: count('critic-review'),
+    qa: count('qa'),
+    running: count('planning', 'plan-review', 'in-progress'),
+    merging,
+    flights: flights.filter((flight) => flight.status === 'boarding').length,
+  };
+}
 
 /** Long enough for the start script's check (and a rollback) to finish before the new build speaks. */
 export const DEFAULT_LUNCH_SETTLE_MS = 5 * 60_000;

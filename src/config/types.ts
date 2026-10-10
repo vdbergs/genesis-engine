@@ -305,6 +305,8 @@ export interface LunchConfig {
   min_gap_minutes: number;
   /** Tickets still running this long (minutes) into a drain are stopped, work committed. */
   max_drain_minutes: number;
+  /** Quiet means at most this many tickets in planning or in progress (0 allowed). */
+  max_running: number;
 }
 
 /**

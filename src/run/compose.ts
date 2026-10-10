@@ -3,9 +3,9 @@
  * Every dependency is injectable for testing with fakes.
  */
 
-import { LocalBoard, boardColumn, boardDbPath } from '../board/index.js';
+import { LocalBoard, boardDbPath } from '../board/index.js';
 import { ChatStore } from '../ceo/chat.js';
-import { createLunchController } from './lunch.js';
+import { createLunchController, lunchBusy } from './lunch.js';
 import { lunchSettings } from '../lunch/index.js';
 import { readCommit, readViewCommit } from '../serve/build-info.js';
 import { StaffLog } from '../staff/index.js';
@@ -460,18 +460,7 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
             },
             config,
             pending,
-            busy: () => {
-              const columns = board.list('issue').map((item) => boardColumn(item));
-              const count = (column: string): number => columns.filter((c) => c === column).length;
-              return {
-                review: count('review'),
-                critic: count('critic-review'),
-                qa: count('qa'),
-                // A merge has no board column of its own: its ticket still sits in review, QA or in progress.
-                merging: 0,
-                flights: board.flights(5).filter((flight) => flight.status === 'boarding').length,
-              };
-            },
+            busy: () => lunchBusy(board.list('issue'), board.flights(5)),
           })
         : undefined;
     // Reuse the provider instance created for the Chief Engineer
