@@ -48,6 +48,8 @@ GitHub Actions is switched off (the workflows only run when started by hand); ev
 
 ## Keeping work moving: test slots and the Foreman
 
+Genesis restarts itself to pick up its own merged changes on a [lunch break](lunch-break.md).
+
 - **Test slots** (`tools.max_parallel_checks`, 2): full checks (the verify and the browser tests) queue for a slot, so the PC is never overloaded. Workers may not run the whole suite themselves (`npm test`, `npm run verify`, a bare `vitest run`); they run the test files for what they changed, and the full check runs in a slot when they stop.
 - **Load failures**: a full check that fails only on timeouts, in tests the ticket did not change, is the PC being busy, not the code. It runs again alone (an exclusive slot); a real failure goes straight back to the worker, with no re-run. If it fails on load again, the worker is told it is the factory's problem and not to debug it.
 - **Round time limit** (`foreman.round_limit_minutes`, 60): a worker round ends after this much work (slot waits not counted), like a turn limit, and the next round starts with a note to take a more direct approach.
