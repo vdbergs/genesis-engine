@@ -99,7 +99,6 @@ declare global {
 const SKY = 0xe9dcc3;
 const GROUND = 0x9fae84;
 const SUN = 0xfff1d6;
-const PAD = 0xd8cfb8;
 
 // The ground disc is a unit circle scaled to run well past the furthest fog (see viewReach).
 
@@ -163,16 +162,6 @@ ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 ground.scale.setScalar(viewReach(180).groundRadius);
 scene.add(ground);
-
-// Low plinth marking where HQ will stand; gives the orbit a reference point.
-const hqPad = new THREE.Mesh(
-  new THREE.CylinderGeometry(8, 8.6, 0.8, 48),
-  greybox ? greyboxMaterials.floor : createPainterlyMaterial(PAD),
-);
-hqPad.position.y = 0.4;
-hqPad.castShadow = true;
-hqPad.receiveShadow = true;
-scene.add(hqPad);
 
 function resize(): void {
   const width = window.innerWidth;
@@ -512,12 +501,8 @@ import.meta.hot?.dispose(() => {
   worldManager.dispose();
   effects.dispose();
   if (testScene) disposeTestScene(testScene);
-  for (const mesh of [ground, hqPad]) {
-    mesh.geometry.dispose();
-    if (mesh.material !== greyboxMaterials.ground && mesh.material !== greyboxMaterials.floor) {
-      mesh.material.dispose();
-    }
-  }
+  ground.geometry.dispose();
+  if (ground.material !== greyboxMaterials.ground) ground.material.dispose();
   renderer.dispose();
 });
 

@@ -23,6 +23,13 @@ describe('HQ props', () => {
     hq.dispose();
   });
 
+  it('stands on the ground, with no plinth under it', () => {
+    const hq = new HQMesh();
+    const box = new THREE.Box3().setFromObject(hq.group);
+    expect(box.min.y).toBeCloseTo(0);
+    hq.dispose();
+  });
+
   it('disposes the CEO and baler geometry and materials with HQ', () => {
     const hq = new HQMesh();
     const props = hq as unknown as { ceo: CeoFigure; baler: Baler };

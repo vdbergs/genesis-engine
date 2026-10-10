@@ -36,9 +36,6 @@ export type CanvasFactory = () => HTMLCanvasElement;
 
 export const defaultCanvas: CanvasFactory = () => document.createElement('canvas');
 
-/** Top of the HQ plinth in main.ts. */
-const PLINTH_TOP = 0.8;
-
 const GAUGE_COLOR: Record<AlertLevel, number> = {
   green: GE.gaugeGreen,
   amber: GE.gaugeAmber,
@@ -98,22 +95,22 @@ export class HQMesh {
 
   constructor() {
     const body = box(10, 8, 10, lambert(GE.ochre));
-    body.position.y = PLINTH_TOP + 4;
+    body.position.y = 4;
     this.group.add(body);
 
     const roof = new THREE.Mesh(new THREE.ConeGeometry(8, 5, 4), lambert(GE.terracotta));
     roof.rotation.y = Math.PI / 4;
-    roof.position.y = PLINTH_TOP + 8 + 2.5;
+    roof.position.y = 8 + 2.5;
     roof.castShadow = true;
     this.group.add(roof);
 
     const door = box(2.2, 3, 0.3, lambert(GE.slate));
-    door.position.set(-2.6, PLINTH_TOP + 1.5, 5.05);
+    door.position.set(-2.6, 1.5, 5.05);
     this.group.add(door);
 
     // The gauge: brass rim, coloured dial face, ink needle and a limit mark.
     const gauge = new THREE.Group();
-    gauge.position.set(1.8, PLINTH_TOP + 5, 5);
+    gauge.position.set(1.8, 5, 5);
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 0.4, 32), lambert(GE.brass));
     rim.rotation.x = Math.PI / 2;
     const face = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 0.5, 32), this.dialFace);
@@ -133,8 +130,8 @@ export class HQMesh {
     this.limitMark.visible = false;
 
     // The CEO stands out front beside the door; the baler sits off the east wall.
-    this.ceo.group.position.set(-0.4, PLINTH_TOP, 6.6);
-    this.baler.group.position.set(6.4, PLINTH_TOP, 1.5);
+    this.ceo.group.position.set(-0.4, 0, 6.6);
+    this.baler.group.position.set(6.4, 0, 1.5);
     this.group.add(this.ceo.group, this.baler.group);
     this.refreshProps();
   }
