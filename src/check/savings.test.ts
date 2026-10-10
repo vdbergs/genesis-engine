@@ -104,6 +104,7 @@ describe('headroom savings', () => {
       roundsByGroup: { ok: true, message: 'no data' },
       snapshots: { ok: true, message: 'none yet' },
       flights: { ok: true, message: 'no flights yet' },
+      reviews: { ok: true, message: '0 open' },
       all_ok: true,
     };
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);

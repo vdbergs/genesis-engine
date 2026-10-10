@@ -146,6 +146,7 @@ describe('checkRoundsByGroup', () => {
       needsYou: { ok: true, message: 'x' },
       roundsByGroup: checkRoundsByGroup(dir, dir, NOW),
       flights: { ok: true, message: 'x' },
+      reviews: { ok: true, message: 'x' },
       snapshots: { ok: true, message: 'x' },
       all_ok: true,
     } satisfies CheckReport;

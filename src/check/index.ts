@@ -22,7 +22,11 @@ import { EventLog } from '../events/index.js';
 import { collectFactoryStats } from '../ceo/factory-stats.js';
 import { topNeedsYouReasons } from '../needs-you/reasons.js';
 import { checkOutages } from './outages.js';
-import { checkFlights } from './flights.js';
+import { checkFlights, formatAge } from './flights.js';
+import { checkReviews } from './reviews.js';
+import { boardDbPath } from '../board/index.js';
+import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { checkDriftRequeue } from './drift-requeue.js';
 import { checkRounds } from './rounds.js';
 import { checkRoundsByGroup } from './rounds-by-group.js';
@@ -62,6 +66,8 @@ export interface CheckReport {
   snapshots: CheckResult;
   /** Last flight, flights flown and skipped, crates shipped over 7 days; old last flight warns, never fails check. */
   flights: CheckResult;
+  /** Open review requests, the oldest waiting and answered in 7 days; an old open request warns, never fails check. */
+  reviews: CheckResult;
   all_ok: boolean;
   config_obj?: GenesisConfig;
   savings_obj?: LedgerSavings;
@@ -245,13 +251,6 @@ export function checkLoop(stateDir: string, isAlive?: (pid: number) => boolean):
   return { ok: true, message: holder ? `loop: running (pid ${holder.pid})` : 'loop: not running' };
 }
 
-function formatAge(ms: number): string {
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d`;
-}
-
 /**
  * Report the age of the newest automatic board snapshot; warns when it is older than two flight
  * intervals (no warning without a flight schedule). Information only: it never fails the check.
@@ -338,10 +337,26 @@ export async function runChecks(
     roundsByGroup: checkRoundsByGroup(stateDir, eventsDir),
     snapshots: checkSnapshots(stateDir, config?.flight?.minutes),
     flights: checkFlights(eventsDir, config?.flight?.minutes),
+    reviews: checkBoardReviews(stateDir, config?.review?.limit_minutes),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
     savings_obj: savings.savings,
   };
+}
+
+/** The Reviews line from the board database in `stateDir`; read-only, so a check never creates or migrates board.db. */
+export function checkBoardReviews(stateDir: string, limitMinutes?: number, now: number = Date.now()): CheckResult {
+  const dbPath = boardDbPath(stateDir);
+  if (!existsSync(dbPath)) return checkReviews(undefined, limitMinutes, now);
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    return checkReviews(db, limitMinutes, now);
+  } catch (error) {
+    return { ok: true, message: `could not read the board: ${error instanceof Error ? error.message : String(error)}` };
+  } finally {
+    db?.close();
+  }
 }
 
 /** The top 3 needs-you reasons and their counts over the last 7 days. */
@@ -393,6 +408,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('rounds', report.roundsByGroup) + '\n');
   process.stdout.write(formatResult('board snapshots', report.snapshots) + '\n');
   process.stdout.write(formatResult('flights', report.flights) + '\n');
+  process.stdout.write(formatResult('Reviews', report.reviews) + '\n');
 
   if (options.savings) {
     process.stdout.write(formatSavingsTable(report.savings_obj));

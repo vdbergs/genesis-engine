@@ -416,6 +416,44 @@ describe('check', () => {
     });
   });
 
+  describe('reviews line', () => {
+    let stateDir: string;
+    beforeEach(() => {
+      stateDir = mkdtempSync(join(tmpdir(), 'genesis-check-reviews-'));
+    });
+    afterEach(() => rmSync(stateDir, { recursive: true, force: true }));
+    const fakeFetch: typeof fetch = async (input: string | URL | Request) =>
+      String(input).includes('/issues') ? new Response('[]', { status: 200 }) : new Response('ok', { status: 200 });
+    const seedOpen = (ageMs: number) => {
+      const db = new DatabaseSync(join(stateDir, 'board.db'));
+      db.exec("CREATE TABLE IF NOT EXISTS review_requests (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, answered_at INTEGER)");
+      db.prepare('INSERT INTO review_requests (created_at) VALUES (?)').run(Date.now() - ageMs);
+      db.close();
+    };
+    const configWithLimit = (minutes: number) => {
+      const file = join(stateDir, 'genesis.config.yaml');
+      writeFileSync(file, `${readFileSync(DEFAULT_CONFIG_PATH, 'utf8')}\nreview:\n  limit_minutes: ${minutes}\n`);
+      return file;
+    };
+
+    it('prints 0 open when there is no board, without creating one', async () => {
+      const report = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent, undefined, stateDir);
+      expect(report.reviews.message).toMatch(/^0 open/);
+      expect(readdirSync(stateDir)).not.toContain('board.db');
+      const { output } = captureStdout(() => printChecks(report));
+      expect(output).toMatch(/Reviews.*0 open/);
+    });
+
+    it('applies the limit from config', async () => {
+      seedOpen(90 * 60_000);
+      const byDefault = await runChecks(DEFAULT_CONFIG_PATH, fakeFetch, fakeFetch, okClaude, ollamaAllPresent, undefined, stateDir);
+      expect(byDefault.reviews.message).toMatch(/^1 open, oldest 1h 30m/);
+      expect(byDefault.reviews.warn).toBeUndefined();
+      const strict = await runChecks(configWithLimit(60), fakeFetch, fakeFetch, okClaude, ollamaAllPresent, undefined, stateDir);
+      expect(strict.reviews.warn).toBe(true);
+    });
+  });
+
   describe('board snapshot line', () => {
     let stateDir: string;
     beforeEach(() => {
@@ -514,6 +552,7 @@ describe('check', () => {
       roundsByGroup: { ok: true, message: 'no data' },
       snapshots: { ok: true, message: 'none yet' },
       flights: { ok: true, message: 'no flights yet' },
+      reviews: { ok: true, message: '0 open' },
       all_ok: true,
       savings_obj: {
         day: {
@@ -548,6 +587,7 @@ describe('check', () => {
         rounds               ok    no data
         board snapshots      ok    none yet
         flights              ok    no flights yet
+        Reviews              ok    0 open
         "
       `);
     });
@@ -571,6 +611,7 @@ describe('check', () => {
         rounds               ok    no data
         board snapshots      ok    none yet
         flights              ok    no flights yet
+        Reviews              ok    0 open
 
         Headroom savings:
           Last 24 hours:

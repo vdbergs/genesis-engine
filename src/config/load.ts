@@ -434,6 +434,11 @@ const configSchema = z.object({
       snapshot_keep: positiveInt('flight.snapshot_keep').optional(),
     })
     .optional(),
+  review: z
+    .object({
+      limit_minutes: positiveInt('review.limit_minutes').optional(),
+    })
+    .optional(),
   plan_review: z
     .object({
       enabled: z.boolean({ error: 'plan_review.enabled must be a boolean' }),

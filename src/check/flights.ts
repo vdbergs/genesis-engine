@@ -77,7 +77,7 @@ export function summarizeFlights(events: FlightEvent[]): {
   return { flown, skipped, grounded, crates, lastFlightAt };
 }
 
-function formatAge(ms: number): string {
+export function formatAge(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);

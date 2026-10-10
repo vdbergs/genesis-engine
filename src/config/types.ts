@@ -422,10 +422,18 @@ export interface GenesisConfig {
   tracker?: 'local' | 'github';
   /** Flights: how often the warehouse flies to GitHub (local tracker only). */
   flight?: FlightConfig;
+  /** Review request settings; built-in defaults apply when absent. */
+  review?: ReviewConfig;
   /** Internal scheduler settings; defaults to cubefarm trigger when absent. */
   scheduler?: SchedulerConfig;
   /** Local board settings; built-in defaults apply when absent. */
   board?: BoardConfig;
+}
+
+/** Review request settings. */
+export interface ReviewConfig {
+  /** Minutes an open review request may wait before `genesis check` warns (default 240). */
+  limit_minutes?: number;
 }
 
 /** Local board settings. */

@@ -547,6 +547,25 @@ describe('flight.snapshot_keep config', () => {
   });
 });
 
+describe('review.limit_minutes config', () => {
+  const withLimit = (limit: number) =>
+    writeVariant((cfg) => {
+      (cfg as unknown as Record<string, unknown>).review = { limit_minutes: limit };
+    });
+
+  it('reads a positive limit', () => {
+    expect(loadConfig(withLimit(90)).review?.limit_minutes).toBe(90);
+  });
+
+  it('leaves the limit unset when absent (the check applies its default)', () => {
+    expect(loadConfig(DEFAULT_PATH).review?.limit_minutes).toBeUndefined();
+  });
+
+  it('rejects 0', () => {
+    expect(() => loadConfig(withLimit(0))).toThrowError('review.limit_minutes');
+  });
+});
+
 describe('planner config', () => {
   const withPlanner = (planner: Record<string, number>) =>
     writeVariant((cfg) => {
