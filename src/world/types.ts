@@ -240,7 +240,7 @@ export interface WorldSnapshot {
     /** Set while Genesis drains for a restart: tickets still finishing, no new work. */
     draining?: { tickets: number } | null;
     /** Changes merged to main since the running build started, waiting to go live. */
-    pendingChanges?: { count: number; urgent: number; oldestAt: number } | null;
+    pendingChanges?: { count: number; urgent: number; oldestAt: number; due: boolean; detectedAt: number } | null;
     /** Set when the server is replaying a recording (`genesis serve --replay`) rather than running live. */
     replay?: { speed: number };
     /** Rejected proposals sitting in the recycling yard bin (it is emptied at 5). */

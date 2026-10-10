@@ -85,6 +85,10 @@ export const ENTITY_REGISTRY = {
     name: 'Headroom down',
     meaning: 'A red beacon over HQ with the running downtime: the proxy is down and cloud-bound cars halt until it is back.',
   },
+  'marker.restart-due': {
+    name: 'Restart due sign',
+    meaning: "A grey sign beside HQ's entrance with the number of waiting commits: Genesis's own code changed and a restart is due.",
+  },
   'marker.plane-grounded': {
     name: 'Grounded sign',
     meaning: 'The last flight was grounded; it stays until the next one.',

@@ -131,7 +131,7 @@ export interface SnapshotDeps {
   /** Set while a drain is requested: how many tickets are still finishing. */
   draining?: { tickets: number } | null;
   /** Changes merged to main since the running build started and not yet live (absent when none). */
-  pendingChanges?: { count: number; urgent: number; oldestAt: number } | null;
+  pendingChanges?: { count: number; urgent: number; oldestAt: number; due: boolean; detectedAt: number } | null;
   /** Set in replay mode: the playback speed. */
   replay?: { speed: number };
   /** How many lines (worker slots) each factory shows: `caps.max_concurrent_claude_sessions`; 1 when absent. */

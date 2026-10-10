@@ -58,6 +58,7 @@ describe('legendCounts', () => {
       'recycling-yard': 1,
       'marker.held': 1,
       'marker.headroom-down': 0,
+      'marker.restart-due': 0,
     });
   });
 
@@ -69,6 +70,16 @@ describe('legendCounts', () => {
     expect(legendCounts(world.legendInput())['marker.headroom-down']).toBe(1);
     world.setHeadroomDown(null);
     expect(legendCounts(world.legendInput())['marker.headroom-down']).toBe(0);
+  });
+
+  it('lists the Restart due sign, counted only while a restart is due', () => {
+    const { world } = seededTown();
+    expect(ENTITY_REGISTRY['marker.restart-due'].name).toBe('Restart due sign');
+    expect(legendCounts(world.legendInput())['marker.restart-due']).toBe(0);
+    world.setRestartDue(2);
+    expect(legendCounts(world.legendInput())['marker.restart-due']).toBe(1);
+    world.setRestartDue(null);
+    expect(legendCounts(world.legendInput())['marker.restart-due']).toBe(0);
   });
 
   it('counts the drain gate only while it is closed', () => {

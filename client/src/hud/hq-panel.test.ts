@@ -83,7 +83,7 @@ describe('HQ panel pending changes', () => {
   const line = (): HTMLElement => root.querySelector('[data-testid="hq-pending"]') as HTMLElement;
   const withPending = (count: number) => ({
     ...busySnapshot,
-    hq: { ...busySnapshot.hq, pendingChanges: { count, urgent: 0, oldestAt: at } },
+    hq: { ...busySnapshot.hq, pendingChanges: { count, urgent: 0, oldestAt: at, due: true, detectedAt: at } },
   });
 
   it('is hidden when nothing waits', () => {

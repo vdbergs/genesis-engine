@@ -6,6 +6,7 @@ import {
   formatPendingText,
   isUrgent,
   pendingChangeLines,
+  pendingStatus,
   ticketOf,
 } from './index.js';
 
@@ -71,6 +72,25 @@ describe('PendingTracker', () => {
       [12, 'routine'],
     ]);
     expect(state.oldestAt).toBe(at);
+  });
+
+  it('is due with the count and detection time, and markRestarted clears it', async () => {
+    const log = logLine('c'.repeat(40), secs, 'Fix (#1)', ['src/a.ts']);
+    const git = new FakeGitRunner([
+      createGitResult({ stdout: 'abc123\n' }),
+      createGitResult({ stdout: log }),
+      createGitResult({ stdout: 'def456\n' }),
+      createGitResult({ stdout: '' }),
+    ]);
+    let now = 5_000;
+    const t = new PendingTracker({ repoRoot: '.', git: git.runner, labelsOf: () => [], now: () => now });
+    await t.start();
+    const state = await t.refresh();
+    expect(pendingStatus(state, t.detectedAt)).toEqual({ due: true, count: 1, detectedAt: 5_000 });
+    now = 9_000;
+    await t.markRestarted();
+    expect(t.detectedAt).toBeNull();
+    expect(pendingStatus(await t.refresh(), t.detectedAt)).toEqual({ due: false, count: 0, detectedAt: null });
   });
 
   it('gives an empty list when git fails', async () => {

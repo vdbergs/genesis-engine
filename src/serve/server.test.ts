@@ -18,6 +18,8 @@ import type { LadderConfig } from '../escalation/ladder.js';
 import { testConfig } from '../config/test-config.js';
 import { ProposalStore, rejectProposal } from '../ceo/index.js';
 import { FakeGitHub } from '../github/fake.js';
+import { LocalBoard } from '../board/index.js';
+import { createGitResult } from '../git/worktrees.js';
 import { Approvals, ApprovalPolicy, ApprovalStore, DEFAULT_APPROVALS } from '../approvals/index.js';
 
 /** Ask the OS for a free port; a random pick can land in a Windows-reserved range (EACCES). */
@@ -146,6 +148,32 @@ describe('GenesisServer', () => {
       expect(data.day).toMatchObject(zeros);
       await s.stop();
     }
+  });
+
+  it('reports pendingChanges.due with the commit count after a code change, and clears it after a restart', async () => {
+    let changed = true;
+    const log = ['a', 'b']
+      .map((sha, i) => `\x01${sha.repeat(40)}\t${1_700_000_000 + i}\tFix (#${i + 1})\n\nsrc/${sha}.ts\n`)
+      .join('');
+    deps.board = new LocalBoard({ dbPath: ':memory:', repoRoot: tempDir });
+    deps.pendingGit = async (args) =>
+      args[0] === 'rev-parse'
+        ? createGitResult({ stdout: 'base123\n' })
+        : createGitResult({ stdout: changed ? log : '' });
+    server = new GenesisServer(config, deps);
+    await server.start();
+    const read = async (): Promise<{ hq: { pendingChanges?: { due: boolean; count: number; detectedAt: number } } }> =>
+      (await fetch(`http://127.0.0.1:${port}/api/snapshot`)).json() as never;
+
+    const due = (await read()).hq.pendingChanges;
+    expect(due?.due).toBe(true);
+    expect(due?.count).toBe(2);
+    expect(typeof due?.detectedAt).toBe('number');
+
+    changed = false;
+    await server.restartSucceeded();
+    const after = (await read()).hq.pendingChanges;
+    expect(after).toBeUndefined();
   });
 
   it('serves /api/snapshot with 200', async () => {

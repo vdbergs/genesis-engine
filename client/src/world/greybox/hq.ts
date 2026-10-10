@@ -135,6 +135,8 @@ export interface HqControl {
   setHeld?(held: readonly HeldTicket[]): void;
   /** Headroom outage: show the beacon with the downtime so far at `nowMs`; `since` null hides it. Optional like the gate. */
   setHeadroomDown?(since: number | null, nowMs: number): void;
+  /** A restart is due: show the sign with the waiting commit count; null hides it. Optional like the gate. */
+  setRestartDue?(count: number | null): void;
   ringPhone(): void;
   readonly ceoState: CeoState;
   readonly balerRunning: boolean;
@@ -166,6 +168,10 @@ export class GreyboxHq implements HqControl {
   readonly headroomBeacon = new THREE.Group();
   private beaconLabel: THREE.Sprite | null = null;
   private beaconText = '';
+  /** The restart-due sign beside the entrance: shown only while a restart is due, labelled with the waiting commits. */
+  readonly restartSign = new THREE.Group();
+  private restartLabel: THREE.Sprite | null = null;
+  private restartText = '';
   private usage: Usage | null = null;
   private factories: readonly Factory[] = [];
   private lunch = false;
@@ -297,6 +303,16 @@ export class GreyboxHq implements HqControl {
     );
     this.headroomBeacon.visible = false;
     this.group.add(this.headroomBeacon);
+    // The restart-due sign: a post and a wide grey board beside the entrance, on the side away from the gate barrier and the held lane.
+    this.restartSign.name = 'hq.restart-due';
+    tagEntity(this.restartSign, 'marker.restart-due');
+    this.restartSign.add(
+      piece('hq.restart-due.post', geo.box, M.wallTop, [0.2, 1.6, 0.2], [0, 0.8, 0]),
+      piece('hq.restart-due.board', geo.box, M.wall, [2, 1, 0.2], [0, 2.1, 0]),
+    );
+    this.restartSign.position.set(-4.5, 0, DEPTH / 2 + 1);
+    this.restartSign.visible = false;
+    this.group.add(this.restartSign);
     // The status sign, on the far wall beside the board.
     this.signs.set(0, hqSignState([]));
     this.group.add(this.signs.object);
@@ -356,6 +372,28 @@ export class GreyboxHq implements HqControl {
     this.beaconLabel = textSprite(text);
     this.beaconLabel.position.set(0, STOREY + 5, 0);
     this.headroomBeacon.add(this.beaconLabel);
+  }
+
+  /** The restart-due sign's label now, for QA; empty while no restart is due. */
+  get restartDueText(): string {
+    return this.restartSign.visible ? this.restartText : '';
+  }
+
+  /** Show the restart-due sign with the number of waiting commits; `null` hides it. */
+  setRestartDue(count: number | null): void {
+    this.restartSign.visible = count !== null;
+    if (count === null) return;
+    const text = `${count} ${count === 1 ? 'commit' : 'commits'}`;
+    if (text === this.restartText) return;
+    this.restartText = text;
+    if (this.restartLabel) {
+      this.restartSign.remove(this.restartLabel);
+      this.restartLabel.material.map?.dispose();
+      this.restartLabel.material.dispose();
+    }
+    this.restartLabel = textSprite(text);
+    this.restartLabel.position.set(0, 3.2, 0);
+    this.restartSign.add(this.restartLabel);
   }
 
   ringPhone(): void {

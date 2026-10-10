@@ -88,6 +88,8 @@ export interface ServeDependencies {
   onConfigReload?: (config: GenesisConfig, applied: string[]) => void;
   /** The local board (tracker: local); without it the /api/board routes answer 404. */
   board?: LocalBoard;
+  /** Git runner for the pending-changes tracker; the real git by default. */
+  pendingGit?: GitRunner;
   /** The review inbox; without it the /api/reviews routes answer 404. */
   reviews?: ReviewStore;
   /** The greybox sign-off; without it painterly tickets stay Parked and the CEO chat drops them. */

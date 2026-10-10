@@ -36,7 +36,7 @@ import {
   REFERENCES_REPO_PATH,
 } from '../references/index.js';
 import { spawnGitRunner } from '../git/worktrees.js';
-import { PendingTracker, pendingChangeLines, type PendingState } from '../pending/index.js';
+import { PendingTracker, pendingChangeLines, pendingStatus, type PendingState } from '../pending/index.js';
 import { savingsReport } from '../savings/index.js';
 import { fetchHeadroomDay, withHeadroomDay, type HeadroomDay } from '../savings/headroom-day.js';
 import { handleReviewRoute } from './review-endpoint.js';
@@ -208,6 +208,12 @@ export class GenesisServer {
     this.runStartedAtMs = deps.runStartedAtMs ?? Date.now();
   }
 
+  /** The restart script reported a successful start: the running build is now main, nothing is due. */
+  async restartSucceeded(): Promise<void> {
+    await this.pending?.markRestarted();
+    this.pendingState = { changes: [], oldestAt: null };
+  }
+
   /** Start the server. */
   async start(): Promise<void> {
     if (this.isRunning) {
@@ -226,7 +232,10 @@ export class GenesisServer {
         repoRoot: this.deps.references?.repoRoot ?? process.cwd(),
         labelsOf: (ticket) => localBoard.get(ticket)?.labels ?? [],
         minIntervalMs: 5000,
+        ...(this.deps.pendingGit ? { git: this.deps.pendingGit } : {}),
       });
+      // A restart starts a new process, so a server coming up is the restart script's
+      // successful start: the baseline taken here is what clears the sign.
       await this.pending.start();
     }
 
@@ -421,6 +430,7 @@ export class GenesisServer {
     const board = this.deps.board;
     if (this.pending) this.pendingState = await this.pending.refresh();
     const waiting = this.pendingState;
+    const status = pendingStatus(waiting, this.pending?.detectedAt ?? null);
     return buildSnapshot({
       lines: this.lines,
       lineCount: this.deps.config.caps?.max_concurrent_claude_sessions ?? 1,
@@ -461,6 +471,8 @@ export class GenesisServer {
               count: waiting.changes.length,
               urgent: waiting.changes.filter((c) => c.urgency === 'urgent').length,
               oldestAt: waiting.oldestAt,
+              due: status.due,
+              detectedAt: status.detectedAt ?? waiting.oldestAt,
             },
           }
         : {}),

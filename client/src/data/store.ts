@@ -24,7 +24,7 @@ export interface WorldState {
   /** Set while Genesis drains for a restart: tickets still finishing, no new work. */
   draining: { tickets: number } | null;
   /** Changes merged to main since the running build started, waiting to go live. */
-  pendingChanges: { count: number; urgent: number; oldestAt: number } | null;
+  pendingChanges: { count: number; urgent: number; oldestAt: number; due: boolean; detectedAt: number } | null;
   /** HQ's gate is closed: a drain began and has not finished. No new workers leave for a factory. */
   gateClosed: boolean;
   /** Epoch ms the open Headroom outage began, or null when Headroom is up. */

@@ -27,6 +27,8 @@ export interface LegendInput {
   held?: readonly HeldTicket[];
   /** A Headroom outage is open. */
   headroomDown?: boolean;
+  /** A restart is due: the sign beside HQ's entrance shows. */
+  restartDue?: boolean;
 }
 
 const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
@@ -73,5 +75,6 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'marker.held': Math.min(input.held?.length ?? 0, HELD_LANE_CAP),
     'marker.drain-gate': input.gateClosed ? 1 : 0,
     'marker.headroom-down': input.headroomDown ? 1 : 0,
+    'marker.restart-due': input.restartDue ? 1 : 0,
   };
 }

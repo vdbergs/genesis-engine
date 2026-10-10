@@ -147,6 +147,7 @@ export class WorldManager extends EventTarget {
   private readonly flowMesh: HqFlowMesh | null;
   private boardSeen = false;
   private headroomDownSince: number | null = null;
+  private restartDueCount: number | null = null;
   private clock: () => number = Date.now;
   /** Greybox only: markers for review, rescue, cleaning, needs-you and limits. */
   private readonly markersMesh: MarkersMesh | null;
@@ -454,6 +455,12 @@ export class WorldManager extends EventTarget {
     this.hq.setHeadroomDown?.(since, now());
   }
 
+  /** A restart is due (the number of waiting commits; null when none): the grey sign beside HQ's entrance shows. */
+  setRestartDue(count: number | null): void {
+    this.restartDueCount = count;
+    this.hq.setRestartDue?.(count);
+  }
+
   /** What the legend counts: the same state the town is drawn from. */
   legendInput(): LegendInput {
     return {
@@ -462,6 +469,7 @@ export class WorldManager extends EventTarget {
       lines: [...this.lineState.values()],
       held: this.held,
       headroomDown: this.headroomDownSince !== null,
+      restartDue: this.restartDueCount !== null,
       factories: [...this.latest.values()],
       commuters: this.commuterStates,
       visits: this.visits,
@@ -532,6 +540,7 @@ export class WorldManager extends EventTarget {
     this.audit.step(dt);
     this.auditMesh?.update(this.audit.view(), this.audit.graph, timeMs);
     this.hq.setHeadroomDown?.(this.headroomDownSince, this.clock());
+    this.hq.setRestartDue?.(this.restartDueCount);
     this.trips.step(dt);
     this.carsMesh?.update(this.trips.states());
     this.labMesh?.setWorking(testerWorking(this.trips.arrivedSites()));

@@ -97,7 +97,22 @@ export interface PendingTrackerOptions {
   now?: () => number;
 }
 
+export interface PendingStatus {
+  due: boolean;
+  count: number;
+  /** Epoch ms the first change since the baseline was seen, or null when none is due. */
+  detectedAt: number | null;
+}
+
+/** Whether a restart is due, how many commits wait, and when the first was seen. */
+export function pendingStatus(state: PendingState, detectedAt: number | null): PendingStatus {
+  const due = state.changes.length > 0;
+  return { due, count: state.changes.length, detectedAt: due ? detectedAt : null };
+}
+
 export class PendingTracker {
+  /** First time a change was seen since the baseline; cleared by a restart. */
+  detectedAt: number | null = null;
   private startSha: string | null = null;
   private last: PendingState = { changes: [], oldestAt: null };
   private lastRunAt = Number.NEGATIVE_INFINITY;
@@ -119,6 +134,14 @@ export class PendingTracker {
     }
   }
 
+  /** The restart script reported a successful start: take a new baseline and forget the old detection. */
+  async markRestarted(): Promise<void> {
+    this.last = { changes: [], oldestAt: null };
+    this.detectedAt = null;
+    this.lastRunAt = Number.NEGATIVE_INFINITY;
+    await this.start();
+  }
+
   /** The changes on main since the running build; never throws. */
   async refresh(): Promise<PendingState> {
     const now = (this.options.now ?? Date.now)();
@@ -133,6 +156,8 @@ export class PendingTracker {
     } catch {
       this.last = { changes: [], oldestAt: null };
     }
+    if (this.last.changes.length === 0) this.detectedAt = null;
+    else this.detectedAt ??= now;
     return this.last;
   }
 

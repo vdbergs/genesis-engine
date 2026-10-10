@@ -91,6 +91,21 @@ describe('greybox HQ', () => {
     expect(hq.headroomText).toBe('');
   });
 
+  it('shows the restart-due sign with the commit count only while a restart is due', () => {
+    const hq = new GreyboxHq();
+    const sign = named(hq, 'hq.restart-due');
+    expect(sign.userData.entityType).toBe('marker.restart-due');
+    expect(sign.visible).toBe(false);
+    hq.setRestartDue(3);
+    expect(sign.visible).toBe(true);
+    expect(hq.restartDueText).toBe('3 commits');
+    hq.setRestartDue(1);
+    expect(hq.restartDueText).toBe('1 commit');
+    hq.setRestartDue(null);
+    expect(sign.visible).toBe(false);
+    expect(hq.restartDueText).toBe('');
+  });
+
   it('moves the baler plate only while compression is active', () => {
     const asset = buildHq('greybox');
     const plate = asset.object.getObjectByName('hq.baler.plate')!;

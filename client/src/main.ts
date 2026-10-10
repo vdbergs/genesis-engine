@@ -262,6 +262,8 @@ const syncGate = (): void => {
   worldManager.setGate(gateClosed, runningAtDrain);
   worldManager.setHeld(worldData.store.getState().held);
   worldManager.setHeadroomDown(worldData.store.getState().headroomDownSince);
+  const pending = worldData.store.getState().pendingChanges;
+  worldManager.setRestartDue(pending?.due ? pending.count : null);
 };
 const syncFactories = (): void => {
   syncGate();
