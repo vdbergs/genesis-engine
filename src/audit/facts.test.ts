@@ -33,12 +33,38 @@ describe('gatherAuditFacts', () => {
   const progress = (issue: number, stage: string, timestamp: number, extra: object = {}) =>
     eventLog.record({ kind: 'run_progress', factory: 'f', issue, stage, timestamp, ...extra } as Event);
 
-  const session = (role: 'worker' | 'critic', startAt: number, endAt: number, status: 'done' | 'failed', outcome: string) => {
+  const session = (role: 'worker' | 'critic', startAt: number, endAt: number, status: 'done' | 'failed', outcome: string, issue = 1) => {
     clock = startAt;
-    const s = staff.start({ issue: 1, title: 'T', role, model: 'sonnet' });
+    const s = staff.start({ issue, title: 'T', role, model: 'sonnet' });
     clock = endAt;
     s.end(status, outcome);
   };
+
+  it('groups failed sessions by role and reason, with tickets and the retry-time total', () => {
+    session('worker', SINCE + 1000, SINCE + 61_000, 'failed', 'self-check failed', 7);
+    session('worker', SINCE + 1000, SINCE + 31_000, 'failed', 'timeout', 9);
+    session('worker', SINCE + 1000, SINCE + 46_000, 'failed', 'timeout', 7);
+    session('critic', SINCE + 1000, SINCE + 2000, 'failed', 'crash: boom', 12);
+    session('worker', SINCE + 1000, SINCE + 900_000, 'done', 'ok', 3);
+
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(facts.failedSessions.groups).toEqual([
+      { role: 'critic', reason: 'crash', count: 1, tickets: ['#12'] },
+      { role: 'worker', reason: 'self_check', count: 1, tickets: ['#7'] },
+      { role: 'worker', reason: 'timeout', count: 2, tickets: ['#7', '#9'] },
+    ]);
+    expect(facts.failedSessions.retryMs).toBe(136_000);
+    const text = formatAuditFacts(facts);
+    expect(text).toContain('Failed sessions: 4');
+    expect(text).toContain('- worker / timeout: 2 (#7, #9)');
+    expect(text).toContain('Retry time: 136s');
+  });
+
+  it('says there are no failed sessions when none failed', () => {
+    session('worker', SINCE + 1000, SINCE + 2000, 'done', 'ok');
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(formatAuditFacts(facts)).toContain('Failed sessions: none');
+  });
 
   it('counts plan verdicts from plan_verdict events, with reject counts per reason code', () => {
     const planVerdict = (session: string, verdict: 'approve' | 'reject' | 'split', timestamp: number, reason?: string) =>

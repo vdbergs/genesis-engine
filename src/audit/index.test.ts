@@ -101,6 +101,7 @@ describe('runAudit', () => {
     expect(report).toContain('Report: 4 rounds.');
     expect(report).toContain('Workers need many rounds');
     expect(report).toContain('## Turn-limit hits\n\nTurn-limit hits: none');
+    expect(report).toContain('## Failed sessions\n\nFailed sessions: none');
 
     expect(provider.requests.map((r) => r.caller)).toEqual(['auditor', 'performance_reviewer']);
     expect(provider.requests[0].model).toBe(testConfig().roles.auditor?.model);

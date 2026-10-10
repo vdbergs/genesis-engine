@@ -8,6 +8,8 @@ import type { Event } from '../events/types.js';
 import { topNeedsYouReasons } from '../needs-you/reasons.js';
 import type { StaffMember } from '../staff/index.js';
 
+export type FailureReason = 'self_check' | 'timeout' | 'crash' | 'other';
+
 export interface AuditFacts {
   since: number;
   until: number;
@@ -32,6 +34,11 @@ export interface AuditFacts {
     groups: { ticket: string; role: string; hits: number; lastStep: string; turns: number[] }[];
     repeatedTickets: string[];
   };
+  /** Failed sessions grouped by role and reason, and the time the failed sessions took. */
+  failedSessions: {
+    groups: { role: string; reason: FailureReason; count: number; tickets: string[] }[];
+    retryMs: number;
+  };
   ciRed: number;
   rescues: number;
   merged: number;
@@ -50,6 +57,15 @@ const bump = (counts: Record<string, number>, key: string): void => {
   counts[key] = (counts[key] ?? 0) + 1;
 };
 
+/** Why a session failed, read from the outcome text it ended with. */
+export function classifyFailure(outcome: string | null): FailureReason {
+  const text = (outcome ?? '').toLowerCase();
+  if (/self.?check/.test(text)) return 'self_check';
+  if (/time.?out|timed out|turn limit/.test(text)) return 'timeout';
+  if (/crash|exception|error/.test(text)) return 'crash';
+  return 'other';
+}
+
 export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSource): AuditFacts {
   const facts: AuditFacts = {
     since,
@@ -60,6 +76,7 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
     needsYou: { total: 0, byReason: {} },
     planVerdicts: { total: 0, approve: 0, reject: 0, split: 0, rejectByReason: {} },
     turnLimits: { total: 0, groups: [], repeatedTickets: [] },
+    failedSessions: { groups: [], retryMs: 0 },
     ciRed: 0,
     rescues: 0,
     merged: 0,
@@ -71,7 +88,19 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
     bump(facts.sessions.byRole, s.role);
     bump(facts.sessions.byStatus, s.status);
     if (s.outcome) bump(facts.sessions.byOutcome, s.outcome);
-    if (s.status === 'failed') facts.sessions.failed++;
+    if (s.status === 'failed') {
+      facts.sessions.failed++;
+      const reason = classifyFailure(s.outcome);
+      let group = facts.failedSessions.groups.find((g) => g.role === s.role && g.reason === reason);
+      if (!group) {
+        group = { role: s.role, reason, count: 0, tickets: [] };
+        facts.failedSessions.groups.push(group);
+      }
+      group.count++;
+      if (!group.tickets.includes(`#${s.issue}`)) group.tickets.push(`#${s.issue}`);
+      // "Sessions of failed rounds" is read as the failed sessions themselves.
+      if (s.endedAt !== null) facts.failedSessions.retryMs += Math.max(0, s.endedAt - s.startedAt);
+    }
     if (s.endedAt !== null) (durations[s.role] ??= []).push(Math.max(0, s.endedAt - s.startedAt));
   }
   for (const [role, list] of Object.entries(durations)) {
@@ -134,6 +163,8 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
     .filter(([, n]) => n >= 2)
     .map(([ticket]) => ticket)
     .sort((a, b) => ticketNumber(a) - ticketNumber(b));
+  for (const g of facts.failedSessions.groups) g.tickets.sort((a, b) => ticketNumber(a) - ticketNumber(b));
+  facts.failedSessions.groups.sort((a, b) => a.role.localeCompare(b.role) || a.reason.localeCompare(b.reason));
   facts.rounds.multiRoundTickets = Object.entries(facts.rounds.byTicket)
     .filter(([, n]) => n >= MULTI_ROUND)
     .map(([ticket]) => ticket);
@@ -158,6 +189,17 @@ export function formatTurnLimits(t: AuditFacts['turnLimits']): string[] {
   ];
 }
 
+/** Failed sessions as text lines, per role and reason with ticket numbers; used in the prompt and the report. */
+export function formatFailedSessions(f: AuditFacts['failedSessions']): string[] {
+  if (f.groups.length === 0) return ['Failed sessions: none'];
+  const total = f.groups.reduce((n, g) => n + g.count, 0);
+  return [
+    `Failed sessions: ${total}`,
+    ...f.groups.map((g) => `- ${g.role} / ${g.reason}: ${g.count} (${g.tickets.join(', ')})`),
+    `Retry time: ${Math.round(f.retryMs / 1000)}s`,
+  ];
+}
+
 /** The facts as plain text lines, for the auditor's prompt. */
 export function formatAuditFacts(f: AuditFacts): string {
   const reasons = topNeedsYouReasons(f.needsYou.byReason, 5);
@@ -174,6 +216,7 @@ export function formatAuditFacts(f: AuditFacts): string {
     `Needs-you: ${f.needsYou.total}${reasons.length ? ` (${reasons.map(([r, n]) => `${r} ${n}`).join(', ')})` : ''}`,
     `Plan verdicts: ${f.planVerdicts.total} (approve ${f.planVerdicts.approve}, reject ${f.planVerdicts.reject}, split ${f.planVerdicts.split}); rejects by reason: ${counts(f.planVerdicts.rejectByReason)}`,
     ...formatTurnLimits(f.turnLimits),
+    ...formatFailedSessions(f.failedSessions),
     `Red CI: ${f.ciRed}; rescues: ${f.rescues}; merged: ${f.merged}`,
     `Timings: ${timings.join('; ') || 'none'}`,
   ].join('\n');
