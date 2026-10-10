@@ -33,7 +33,7 @@ describe('gatherAuditFacts', () => {
   const progress = (issue: number, stage: string, timestamp: number, extra: object = {}) =>
     eventLog.record({ kind: 'run_progress', factory: 'f', issue, stage, timestamp, ...extra } as Event);
 
-  const session = (role: 'worker' | 'critic', startAt: number, endAt: number, status: 'done' | 'failed', outcome: string, issue = 1) => {
+  const session = (role: 'worker' | 'critic' | 'planner' | 'foreman', startAt: number, endAt: number, status: 'done' | 'failed', outcome: string, issue = 1) => {
     clock = startAt;
     const s = staff.start({ issue, title: 'T', role, model: 'sonnet' });
     clock = endAt;
@@ -200,6 +200,42 @@ describe('gatherAuditFacts', () => {
     expect(facts.turnLimits).toEqual({ total: 0, groups: [], repeatedTickets: [] });
     expect(formatAuditFacts(facts)).toContain('Turn-limit hits: none');
     expect(formatTurnLimits(facts.turnLimits)).toEqual(['Turn-limit hits: none']);
+  });
+
+  it('counts foreman idle polls and their share of foreman sessions', () => {
+    session('foreman', SINCE + 1000, SINCE + 1000, 'done', 'no tickets in progress', 0);
+    session('foreman', SINCE + 2000, SINCE + 2000, 'done', 'no tickets in progress', 0);
+    session('foreman', SINCE + 3000, SINCE + 3000, 'done', 'no tickets in progress', 0);
+    session('foreman', SINCE + 4000, SINCE + 5000, 'done', 'started #5', 5);
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(facts.foreman).toEqual({ total: 4, idle: 3, idleShare: 0.75 });
+    expect(formatAuditFacts(facts)).toContain('Foreman idle polls: 3 of 4 (75%)');
+  });
+
+  it('measures time to merge from the first planner start to the merge', () => {
+    session('planner', SINCE + 1000, SINCE + 2000, 'done', 'ok', 5);
+    session('planner', SINCE + 5000, SINCE + 6000, 'done', 'ok', 5);
+    progress(5, 'merged', SINCE + 61_000);
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(facts.timeToMerge.tickets).toEqual([{ ticket: '#5', ms: 60_000 }]);
+    expect(formatAuditFacts(facts)).toContain('- #5: 60s');
+  });
+
+  it('computes the average and longest time to merge over several tickets', () => {
+    [[3, 60], [1, 120], [2, 300]].forEach(([issue, secs]) => {
+      session('planner', SINCE + 1000, SINCE + 1500, 'done', 'ok', issue);
+      progress(issue, 'merged', SINCE + 1000 + secs * 1000);
+    });
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(facts.timeToMerge.tickets.map((t) => t.ticket)).toEqual(['#1', '#2', '#3']);
+    expect(facts.timeToMerge.avgMs).toBe(160_000);
+    expect(facts.timeToMerge.maxMs).toBe(300_000);
+    expect(formatAuditFacts(facts)).toContain('time to merge: avg 160s, longest 300s');
+  });
+
+  it('says none merged when nothing merged', () => {
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+    expect(formatAuditFacts(facts)).toContain('Time to merge: none merged');
   });
 
   it('is all zeros for an empty period', () => {

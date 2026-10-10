@@ -39,6 +39,13 @@ export interface AuditFacts {
     groups: { role: string; reason: FailureReason; count: number; tickets: string[] }[];
     retryMs: number;
   };
+  /** Foreman sessions that ended in period, and how many of them found no ticket in progress. */
+  foreman: { total: number; idle: number; idleShare: number };
+  /**
+   * Merged tickets: merge time minus first planner start. Only planner sessions that ended in period are seen,
+   * so a merged ticket without one is skipped and counted in `skipped`.
+   */
+  timeToMerge: { tickets: { ticket: string; ms: number }[]; avgMs: number; maxMs: number; skipped: number };
   ciRed: number;
   rescues: number;
   merged: number;
@@ -52,6 +59,8 @@ export interface AuditFactsSource {
 }
 
 const MULTI_ROUND = 3;
+/** Outcome of a foreman session that found nothing to do. */
+const IDLE_OUTCOME = 'no tickets in progress';
 
 const bump = (counts: Record<string, number>, key: string): void => {
   counts[key] = (counts[key] ?? 0) + 1;
@@ -77,12 +86,16 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
     planVerdicts: { total: 0, approve: 0, reject: 0, split: 0, rejectByReason: {} },
     turnLimits: { total: 0, groups: [], repeatedTickets: [] },
     failedSessions: { groups: [], retryMs: 0 },
+    foreman: { total: 0, idle: 0, idleShare: 0 },
+    timeToMerge: { tickets: [], avgMs: 0, maxMs: 0, skipped: 0 },
     ciRed: 0,
     rescues: 0,
     merged: 0,
   };
 
   const durations: Record<string, number[]> = {};
+  const firstPlannerStart = new Map<number, number>();
+  const mergedAt = new Map<number, number>();
   for (const s of staff?.endedSince(since, until) ?? []) {
     facts.sessions.total++;
     bump(facts.sessions.byRole, s.role);
@@ -101,8 +114,16 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
       // "Sessions of failed rounds" is read as the failed sessions themselves.
       if (s.endedAt !== null) facts.failedSessions.retryMs += Math.max(0, s.endedAt - s.startedAt);
     }
+    if (s.role === 'foreman') {
+      facts.foreman.total++;
+      if (s.outcome?.trim().toLowerCase() === IDLE_OUTCOME) facts.foreman.idle++;
+    }
+    if (s.role === 'planner' && s.issue > 0) {
+      firstPlannerStart.set(s.issue, Math.min(s.startedAt, firstPlannerStart.get(s.issue) ?? Infinity));
+    }
     if (s.endedAt !== null) (durations[s.role] ??= []).push(Math.max(0, s.endedAt - s.startedAt));
   }
+  if (facts.foreman.total > 0) facts.foreman.idleShare = facts.foreman.idle / facts.foreman.total;
   for (const [role, list] of Object.entries(durations)) {
     facts.timings[role] = {
       count: list.length,
@@ -124,6 +145,7 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
           bump(facts.needsYou.byReason, event.reason ?? 'other');
         } else if (event.stage === 'merged') {
           facts.merged++;
+          if (event.issue > 0) mergedAt.set(event.issue, event.timestamp);
         }
         break;
       case 'plan_verdict':
@@ -155,6 +177,16 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
     }
   }
   facts.rescues = rescued.size;
+  for (const [issue, at] of [...mergedAt].sort((a, b) => a[0] - b[0])) {
+    const start = firstPlannerStart.get(issue);
+    if (start === undefined) facts.timeToMerge.skipped++;
+    else facts.timeToMerge.tickets.push({ ticket: `#${issue}`, ms: Math.max(0, at - start) });
+  }
+  const mergeTimes = facts.timeToMerge.tickets.map((t) => t.ms);
+  if (mergeTimes.length > 0) {
+    facts.timeToMerge.avgMs = Math.round(mergeTimes.reduce((a, b) => a + b, 0) / mergeTimes.length);
+    facts.timeToMerge.maxMs = Math.max(...mergeTimes);
+  }
   const ticketNumber = (ticket: string): number => Number(ticket.slice(1));
   facts.turnLimits.groups.sort((a, b) => ticketNumber(a.ticket) - ticketNumber(b.ticket) || a.role.localeCompare(b.role));
   const hitsByTicket: Record<string, number> = {};
@@ -200,6 +232,21 @@ export function formatFailedSessions(f: AuditFacts['failedSessions']): string[] 
   ];
 }
 
+/** Foreman idle polls as a text line; used in the prompt and the report. */
+export function formatIdlePolls(f: AuditFacts['foreman']): string {
+  return `Foreman idle polls: ${f.idle} of ${f.total} (${Math.round(f.idleShare * 100)}%)`;
+}
+
+/** Time from first planner session to merge, per merged ticket; used in the prompt and the report. */
+export function formatTimeToMerge(t: AuditFacts['timeToMerge']): string[] {
+  const skipped = t.skipped > 0 ? ` (${t.skipped} merged without a planner session in period, not listed)` : '';
+  if (t.tickets.length === 0) return [`Time to merge: none merged${skipped}`];
+  return [
+    `Time to merge:${skipped} avg ${Math.round(t.avgMs / 1000)}s, longest ${Math.round(t.maxMs / 1000)}s`,
+    ...t.tickets.map((x) => `- ${x.ticket}: ${Math.round(x.ms / 1000)}s`),
+  ];
+}
+
 /** The facts as plain text lines, for the auditor's prompt. */
 export function formatAuditFacts(f: AuditFacts): string {
   const reasons = topNeedsYouReasons(f.needsYou.byReason, 5);
@@ -217,7 +264,9 @@ export function formatAuditFacts(f: AuditFacts): string {
     `Plan verdicts: ${f.planVerdicts.total} (approve ${f.planVerdicts.approve}, reject ${f.planVerdicts.reject}, split ${f.planVerdicts.split}); rejects by reason: ${counts(f.planVerdicts.rejectByReason)}`,
     ...formatTurnLimits(f.turnLimits),
     ...formatFailedSessions(f.failedSessions),
+    formatIdlePolls(f.foreman),
     `Red CI: ${f.ciRed}; rescues: ${f.rescues}; merged: ${f.merged}`,
-    `Timings: ${timings.join('; ') || 'none'}`,
+    `Timings: ${timings.join('; ') || 'none'}${f.timeToMerge.tickets.length ? `; time to merge: avg ${Math.round(f.timeToMerge.avgMs / 1000)}s, longest ${Math.round(f.timeToMerge.maxMs / 1000)}s` : ''}`,
+    ...formatTimeToMerge(f.timeToMerge),
   ].join('\n');
 }

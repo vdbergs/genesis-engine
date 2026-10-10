@@ -102,6 +102,8 @@ describe('runAudit', () => {
     expect(report).toContain('Workers need many rounds');
     expect(report).toContain('## Turn-limit hits\n\nTurn-limit hits: none');
     expect(report).toContain('## Failed sessions\n\nFailed sessions: none');
+    expect(report).toContain('## Idle polls and time to merge\n\nForeman idle polls: 0 of 0');
+    expect(report).toContain('Time to merge: none merged');
 
     expect(provider.requests.map((r) => r.caller)).toEqual(['auditor', 'performance_reviewer']);
     expect(provider.requests[0].model).toBe(testConfig().roles.auditor?.model);
