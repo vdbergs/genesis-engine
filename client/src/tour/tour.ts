@@ -10,6 +10,7 @@ import { WorldStore, type WorldState } from '../data/store';
 import { ENTITY_REGISTRY, type EntityType } from '../world/entities';
 import { AWAY_MS, CRATE_CAP, TAKEOFF_MS, TAXI_MS } from '../world/flights';
 import { ROUND_WARN } from '../world/line-stage';
+import { STOP_SIGN_FIRST, STOP_SIGN_SECOND } from './board';
 
 export const MECHANICS = [
   'work',
@@ -26,6 +27,9 @@ export const MECHANICS = [
   'round-3',
   'headroom',
   'laya',
+  'stop-sign',
+  'walker',
+  'skipped-flight',
 ] as const;
 export type Mechanic = (typeof MECHANICS)[number];
 
@@ -136,7 +140,17 @@ function checkSlotEvents(store: WorldStore, now: number, events: ['queued' | 'st
 
 export const HEADROOM_DOWN_AT = 47_000;
 export const HEADROOM_UP_AT = 51_000;
-const MERGE_START = 56_000;
+/** The first car leaves; the second leaves this much later, so they reach the same crossing together. */
+export const STOP_SIGN_AT = 55_000;
+export const STOP_SIGN_GAP = 6000;
+/** The cars meet about 13 s after the second one leaves; the walker waits until they are through. */
+export const WALKER_AT = STOP_SIGN_AT + STOP_SIGN_GAP + 13_000;
+/** Before the first merge (at 30 s), while the warehouse is still empty. */
+export const SKIPPED_AT = 21_500;
+export const WALKER_ISSUE = 60;
+/** The slot with nothing to ship comes first; the grounded and shipped flights are the next two. */
+export const SKIPPED_FLIGHT = 1;
+const MERGE_START = WALKER_AT + 4000;
 const MERGE_GAP = 1000;
 const FLIGHT_AT = MERGE_START + SCRIPTED_MERGES * MERGE_GAP + 3000;
 
@@ -217,6 +231,22 @@ export const TOUR_STEPS: TourStep[] = [
     apply: (store, now) =>
       store.applyEvent({ kind: 'clear', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now }),
     check: (after) => worker(after)?.activity === 'working' && worker(after)?.contextFill === 0,
+  },
+  {
+    // The warehouse is empty, so the slot is skipped and the plane stays parked.
+    at: SKIPPED_AT,
+    tag: 'skipped-flight',
+    apply: (store, now) =>
+      store.applyEvent({
+        kind: 'flight',
+        factory: TOUR_FACTORY,
+        flight: SKIPPED_FLIGHT,
+        status: 'skipped',
+        items: 0,
+        timestamp: now,
+      }),
+    check: (after, before) =>
+      before.warehouse === 0 && after.events.some((e) => e.kind === 'flight' && e.status === 'skipped' && e.flight === SKIPPED_FLIGHT),
   },
   {
     at: 24_000,
@@ -357,6 +387,32 @@ export const TOUR_STEPS: TourStep[] = [
       return fallbacks.includes(false) && fallbacks.includes(true);
     },
   },
+  {
+    // A ticket leaves HQ for the factory. Its issue event moves the tour board a moment later (the town re-reads it).
+    at: STOP_SIGN_AT,
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'issue_started', factory: TOUR_FACTORY, issue: STOP_SIGN_FIRST, timestamp: now }),
+    check: () => true,
+  },
+  {
+    // A second ticket leaves the staff lot for the factory; its road meets the first car's at a stop sign.
+    at: STOP_SIGN_AT + STOP_SIGN_GAP,
+    tag: 'stop-sign',
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'issue_started', factory: TOUR_FACTORY, issue: STOP_SIGN_SECOND, timestamp: now }),
+    check: (after) => {
+      const started = after.events.flatMap((e) => (e.kind === 'issue_started' ? [e.issue] : []));
+      return started.includes(STOP_SIGN_FIRST) && started.includes(STOP_SIGN_SECOND);
+    },
+  },
+  {
+    // A second worker walks from HQ to the factory.
+    at: WALKER_AT,
+    tag: 'walker',
+    apply: (store, now) =>
+      setCrew(store, now, [agent('worker-2', 'worker', { currentIssue: WALKER_ISSUE, contextFill: 0.3 })]),
+    check: (after) => agents(after).some((a) => a.id === 'worker-2' && a.currentIssue === WALKER_ISSUE),
+  },
   ...merges,
   {
     at: FLIGHT_AT - 2000,
@@ -364,7 +420,7 @@ export const TOUR_STEPS: TourStep[] = [
       store.applyEvent({
         kind: 'flight',
         factory: TOUR_FACTORY,
-        flight: 1,
+        flight: 2,
         status: 'grounded',
         items: 0,
         timestamp: now,
@@ -380,7 +436,7 @@ export const TOUR_STEPS: TourStep[] = [
       store.applyEvent({
         kind: 'flight',
         factory: TOUR_FACTORY,
-        flight: 2,
+        flight: 3,
         status: 'shipped',
         items,
         timestamp: now,
@@ -472,7 +528,11 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   ],
   limits: ['marker.fuel-limit'],
   shipped: ['warehouse', 'crate', 'marker.warehouse-overflow'],
-  flight: ['airstrip', 'plane', 'marker.plane-grounded', 'marker.flight-skipped', 'marker.countdown'],
+  flight: ['airstrip', 'plane', 'marker.plane-grounded', 'marker.countdown'],
+  'skipped-flight': ['marker.flight-skipped'],
+  // The streets, stop signs and driveways are the town itself, not legend entries.
+  'stop-sign': [],
+  walker: [],
   checks: ['check-bay', 'check-queue'],
   drain: ['marker.drain-gate'],
   'gate-hold': ['marker.held'],

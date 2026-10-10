@@ -12,6 +12,7 @@ import { FixturePlayer, isFixtureName, type FixtureName } from './fixture';
 import { WorldStore } from './store';
 import type { SceneCommand } from '../town/commands';
 import { TourPlayer, parseSpeed } from '../tour/player';
+import { TourBoardApi } from '../tour/board';
 import { createTownSource, resolveSource, type TownFeed } from '../town/source';
 
 export * from './store';
@@ -134,7 +135,7 @@ export function startWorldData(search: string, api?: WorldApi): WorldData {
       config: fixtureConfig,
       references: fixtureReferences,
       ceoChat: fixtureChat,
-      board: fixtureBoard,
+      board: new TourBoardApi(store),
       staff: fixtureStaff,
       reviews: fixtureReviews,
       savings: () => Promise.reject(new Error('no savings data in fixture mode')),

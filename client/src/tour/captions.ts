@@ -16,6 +16,9 @@ const MECHANIC_CAPTIONS: Record<Mechanic, string> = {
   'round-3': 'Tests fail and go back to the line',
   headroom: 'Headroom goes down, then comes back',
   laya: 'Laya decides locally, or falls back to the cloud',
+  'stop-sign': 'Two cars reach a stop sign: one waits, the other crosses, then it goes',
+  walker: 'A worker walks from HQ to the factory along the streets',
+  'skipped-flight': 'The flight is skipped, nothing to ship: the plane stays parked',
 };
 
 /** Shown before the first step plays. */

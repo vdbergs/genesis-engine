@@ -3,11 +3,16 @@ import { WorldStore } from '../data/store';
 import { CheckBays } from '../world/check-bays';
 import { ENTITY_REGISTRY, ENTITY_TYPES } from '../world/entities';
 import type { BoardColumnId, BoardData } from '../data/board-api';
-import { roadGraph } from '../world/commuters';
+import { BOARD_COLUMN_IDS } from '../data/board-api';
+import { commuterWants, roadGraph } from '../world/commuters';
+import { Traffic } from '../world/traffic';
+import type { Vec2 } from '../world/town';
+import { stepCaption } from './captions';
+import { tourBoard } from './board';
 import { placeFactories } from '../world/layout';
 import { ROUND_WARN, lineStates } from '../world/line-stage';
 import { planTown } from '../world/town';
-import { TripTracker } from '../world/trips';
+import { CAR_SPEED, TripTracker } from '../world/trips';
 import { NEEDS_YOU_REASONS } from '../world/markers';
 import { FlightDirector } from '../world/flights';
 import {
@@ -17,6 +22,7 @@ import {
   NON_MECHANIC_ENTITIES,
   SCRIPTED_MERGES,
   SimClock,
+  TOUR_FACTORY,
   TOUR_LENGTH_MS,
   TOUR_LIMIT_MS,
   TOUR_STEPS,
@@ -245,5 +251,116 @@ describe('legend coverage', () => {
     expect(missingMechanics(ENTITY_REGISTRY, steps).sort()).toEqual(
       [...MECHANIC_ENTITIES.flight].sort(),
     );
+  });
+});
+
+describe('tour streets, stop signs and the skipped flight', () => {
+  const emptyBoard = (): BoardData => ({
+    columns: BOARD_COLUMN_IDS.map((id) => ({ id, title: id, items: [] })),
+    warehouse: 0,
+    nextDeparture: null,
+    flightMinutes: null,
+    flights: [],
+  });
+
+  it('has a non-empty caption for every step and every mechanic', () => {
+    for (const step of TOUR_STEPS) expect(stepCaption(step).trim()).not.toBe('');
+    for (const mechanic of MECHANICS) expect(stepCaption({ at: 0, tag: mechanic, apply: () => undefined, check: () => true }).trim()).not.toBe('');
+  });
+
+  it('keeps the stop-sign cars on roads that meet at one crossing, then a car waits while the other crosses', () => {
+    const plan = planTown(placeFactories([TOUR_FACTORY]));
+    const trips = new TripTracker(roadGraph(plan), () => TOUR_FACTORY);
+    const traffic = new Traffic(plan.crossings, CAR_SPEED);
+    trips.traffic = traffic;
+    type Driver = { phase: string; gate: { crossing: string } | null };
+    const drivers = (traffic as unknown as { drivers: Map<string, Driver> }).drivers;
+    const log: { id: string; phase: string; crossing: string }[] = [];
+    const last = new Map<string, string>();
+    let previous: BoardData | null = null;
+    const store = new WorldStore();
+    const clock = new SimClock();
+    for (let t = 0; t <= TOUR_LENGTH_MS; t += 50) {
+      clock.schedule(t, () => {
+        const board = tourBoard(store.getState(), emptyBoard());
+        trips.diff(previous, board);
+        previous = board;
+        trips.step(50);
+        for (const [id, d] of drivers) {
+          const mark = `${d.phase}@${d.gate?.crossing ?? ''}`;
+          if (last.get(id) === mark) continue;
+          last.set(id, mark);
+          log.push({ id, phase: d.phase, crossing: d.gate?.crossing ?? '' });
+        }
+      });
+    }
+    runTour(store, clock);
+    const at = (id: string, phase: string, crossing: string, from = 0): number =>
+      log.findIndex((e, i) => i >= from && e.id === id && e.phase === phase && e.crossing === crossing);
+    const found = log.some((waiter) => {
+      if (waiter.phase !== 'waiting') return false;
+      const waits = at(waiter.id, 'waiting', waiter.crossing);
+      const other = log.find((e, i) => i > waits && e.id !== waiter.id && e.phase === 'crossing' && e.crossing === waiter.crossing);
+      if (!other) return false;
+      const otherIn = at(other.id, 'crossing', waiter.crossing, waits);
+      return at(waiter.id, 'crossing', waiter.crossing, otherIn) > otherIn;
+    });
+    expect(found).toBe(true);
+  });
+
+  it('skips the flight with the plane parked and no departure in the same slot', () => {
+    const store = new WorldStore();
+    const director = new FlightDirector();
+    const parked: { crates: number; phase: string; skipped: boolean; along: number }[] = [];
+    store.subscribe('hq', (s) => director.setWarehouse(s.warehouse));
+    let seen: unknown = null;
+    store.subscribe('events', (s) => {
+      const e = s.events[0];
+      if (e === seen || e?.kind !== 'flight' || e.status !== 'skipped') return;
+      seen = e;
+      director.handleFlight('skipped', 0, e.items);
+      for (const ms of [0, 100, 2000]) {
+        const v = director.view(ms);
+        parked.push({ crates: v.planeCrates, phase: v.phase, skipped: v.skipped, along: v.along });
+      }
+    });
+    const { errors } = runTour(store, new SimClock());
+    expect(errors).toEqual([]);
+    const flights = store.getState().events.flatMap((e) => (e.kind === 'flight' ? [e] : []));
+    const skipped = flights.find((e) => e.status === 'skipped');
+    expect(skipped?.items).toBe(0);
+    expect(flights.filter((e) => e.status === 'shipped' && e.flight === skipped?.flight)).toEqual([]);
+    expect(parked).toHaveLength(3);
+    for (const p of parked) expect(p).toEqual({ crates: 0, phase: 'parked', skipped: true, along: 0 });
+  });
+
+  it('walks every worker along streets or driveways, never across plots', () => {
+    const placements = placeFactories([TOUR_FACTORY]);
+    const plan = planTown(placements);
+    const graph = roadGraph(plan);
+    const store = new WorldStore();
+    runTour(store, new SimClock());
+    const wants = commuterWants(store.getState().factories, tourBoard(store.getState(), emptyBoard()), placements, graph);
+    expect(wants.map((w) => w.agentId)).toContain('worker-2');
+    const onStreet = (a: Vec2, b: Vec2): boolean =>
+      plan.streets.some((s) => {
+        const inside = (p: Vec2): boolean =>
+          p.x >= Math.min(s.a.x, s.b.x) - 1e-6 && p.x <= Math.max(s.a.x, s.b.x) + 1e-6 &&
+          p.z >= Math.min(s.a.z, s.b.z) - 1e-6 && p.z <= Math.max(s.a.z, s.b.z) + 1e-6;
+        const along = Math.abs(s.a.z - s.b.z) < 1e-6 ? Math.abs(a.z - s.a.z) < 1e-6 && Math.abs(b.z - s.a.z) < 1e-6 : Math.abs(a.x - s.a.x) < 1e-6 && Math.abs(b.x - s.a.x) < 1e-6;
+        return inside(a) && inside(b) && along;
+      });
+    const same = (p: Vec2, q: Vec2): boolean => Math.hypot(p.x - q.x, p.z - q.z) < 1e-6;
+    const onDriveway = (a: Vec2, b: Vec2): boolean =>
+      plan.driveways.some((d) => (same(a, d.door) && same(b, d.end)) || (same(b, d.door) && same(a, d.end)));
+    for (const want of wants) {
+      for (const path of [want.path, [...want.path].reverse()]) {
+        for (let i = 0; i + 1 < path.length; i++) {
+          const a = graph.nodes.get(path[i]!)!;
+          const b = graph.nodes.get(path[i + 1]!)!;
+          expect(onStreet(a, b) || onDriveway(a, b), `${path[i]} to ${path[i + 1]} of ${want.key}`).toBe(true);
+        }
+      }
+    }
   });
 });
