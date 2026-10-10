@@ -67,6 +67,7 @@ export function legendCounts(input: LegendInput): Record<EntityType, number> {
     'marker.needs-you.approval': 0,
     'marker.needs-you.conflict': 0,
     'marker.needs-you.drift': 0,
+    'marker.needs-you.owner-review': 0,
     // The badge is drawn on the line signs' canvas, not a tagged piece.
     'marker.round-badge': lines.filter((l) => l.round !== null).length,
     'marker.round-warning': lines.filter((l) => l.roundWarning).length,

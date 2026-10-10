@@ -19,6 +19,10 @@ const MECHANIC_CAPTIONS: Record<Mechanic, string> = {
   'stop-sign': 'Two cars reach a stop sign: one waits, the other crosses, then it goes',
   walker: 'A worker walks from HQ to the factory along the streets',
   'skipped-flight': 'The flight is skipped, nothing to ship: the plane stays parked',
+  'restart-due': "Genesis's own code changed: a restart is due at HQ",
+  'owner-review': 'A line waits for you to answer a review request',
+  cooldown: 'A failed ticket waits out its cooldown: the hourglass',
+  stalled: 'A line stalls with no progress, then resumes',
 };
 
 /** Shown before the first step plays. */

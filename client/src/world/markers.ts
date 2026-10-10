@@ -19,7 +19,7 @@ export const MARKER_KINDS: Record<MarkerKind, { figure: string; label: string }>
 };
 
 /** Reason codes a needs-you marker can show; anything else (or none) reads as `unknown`. */
-export const NEEDS_YOU_REASONS = ['unknown', 'rounds-exhausted', 'approval', 'conflict', 'drift'] as const;
+export const NEEDS_YOU_REASONS = ['unknown', 'rounds-exhausted', 'approval', 'conflict', 'drift', 'owner-review'] as const;
 export type NeedsYouReason = (typeof NEEDS_YOU_REASONS)[number];
 
 const reasonOf = (reason: string | undefined): NeedsYouReason =>

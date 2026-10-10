@@ -47,6 +47,7 @@ describe('legendCounts', () => {
       'marker.needs-you.approval': 0,
       'marker.needs-you.conflict': 0,
       'marker.needs-you.drift': 0,
+      'marker.needs-you.owner-review': 0,
       'check-bay': 3,
       'check-queue': 2,
       'marker.drain-gate': 0,

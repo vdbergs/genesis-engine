@@ -24,6 +24,10 @@ const NEEDS_YOU_REASON_ENTRIES: Record<`marker.needs-you.${NeedsYouReason}`, Ent
     meaning: 'The ticket conflicts with main and needs a decision.',
   },
   'marker.needs-you.drift': { name: 'Needs you: drift', meaning: 'Main moved under the ticket and it could not be redone.' },
+  'marker.needs-you.owner-review': {
+    name: 'Needs you: owner-review',
+    meaning: 'The line waits for you to answer a review request.',
+  },
 };
 
 export const ENTITY_REGISTRY = {

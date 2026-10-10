@@ -10,7 +10,10 @@ import { WorldStore, type WorldState } from '../data/store';
 import { ENTITY_REGISTRY, type EntityType } from '../world/entities';
 import { AWAY_MS, CRATE_CAP, TAKEOFF_MS, TAXI_MS } from '../world/flights';
 import { ROUND_WARN } from '../world/line-stage';
-import { STOP_SIGN_FIRST, STOP_SIGN_SECOND } from './board';
+import { BOARD_COLUMN_IDS, type BoardData } from '../data/board-api';
+import { cooldownMarkers } from '../world/cooldown';
+import { activeMarkers } from '../world/markers';
+import { COOLDOWN_ISSUE, STOP_SIGN_FIRST, STOP_SIGN_SECOND, tourBoard } from './board';
 
 export const MECHANICS = [
   'work',
@@ -30,6 +33,10 @@ export const MECHANICS = [
   'stop-sign',
   'walker',
   'skipped-flight',
+  'restart-due',
+  'owner-review',
+  'cooldown',
+  'stalled',
 ] as const;
 export type Mechanic = (typeof MECHANICS)[number];
 
@@ -97,7 +104,7 @@ export function tourSnapshot(now: number): WorldSnapshot {
 function snapshotOf(
   state: WorldState,
   now: number,
-  changes: { factories?: Factory[]; warehouse?: number },
+  changes: { factories?: Factory[]; warehouse?: number; pendingChanges?: WorldState['pendingChanges'] },
 ): WorldSnapshot {
   if (!state.usage) throw new Error('tour has no usage');
   return {
@@ -108,6 +115,7 @@ function snapshotOf(
       proxyHealthy: state.proxyHealthy,
       warehouse: changes.warehouse ?? state.warehouse,
       nextDeparture: state.nextDeparture,
+      pendingChanges: changes.pendingChanges === undefined ? state.pendingChanges : changes.pendingChanges,
     },
     factories: changes.factories ?? state.factories,
     proposals: state.proposals,
@@ -141,7 +149,10 @@ function checkSlotEvents(store: WorldStore, now: number, events: ['queued' | 'st
 export const HEADROOM_DOWN_AT = 47_000;
 export const HEADROOM_UP_AT = 51_000;
 /** The first car leaves; the second leaves this much later, so they reach the same crossing together. */
-export const STOP_SIGN_AT = 55_000;
+export const NEW_BLOCK_AT = 55_000;
+/** The restart-due, review-request, cooldown and stalled steps run this long, before the stop-sign cars leave. */
+export const NEW_BLOCK_MS = 17_000;
+export const STOP_SIGN_AT = NEW_BLOCK_AT + NEW_BLOCK_MS;
 export const STOP_SIGN_GAP = 6000;
 /** The cars meet about 13 s after the second one leaves; the walker waits until they are through. */
 export const WALKER_AT = STOP_SIGN_AT + STOP_SIGN_GAP + 13_000;
@@ -154,8 +165,9 @@ const MERGE_START = WALKER_AT + 4000;
 const MERGE_GAP = 1000;
 const FLIGHT_AT = MERGE_START + SCRIPTED_MERGES * MERGE_GAP + 3000;
 
-// The issue finished at 30 s is the first merge; these bring the warehouse to SCRIPTED_MERGES.
-const merges: TourStep[] = Array.from({ length: SCRIPTED_MERGES - 1 }, (_, i) => ({
+// The issue finished at 30 s is the first merge, and the review-request and cooldown steps finish two more;
+// these bring the warehouse to SCRIPTED_MERGES.
+const merges: TourStep[] = Array.from({ length: SCRIPTED_MERGES - 3 },(_, i) => ({
   at: MERGE_START + i * MERGE_GAP,
   tag: 'shipped' as const,
   apply: (store, now) => {
@@ -164,6 +176,84 @@ const merges: TourStep[] = Array.from({ length: SCRIPTED_MERGES - 1 }, (_, i) =>
   },
   check: (after, before) => after.warehouse === before.warehouse + 1,
 }));
+
+const emptyBoard = (): BoardData => ({
+  columns: BOARD_COLUMN_IDS.map((id) => ({ id, title: id, items: [] })),
+  warehouse: 0,
+  nextDeparture: null,
+  flightMinutes: null,
+  flights: [],
+});
+
+/** Genesis's own code changed, a review request, a cooldown and a stall, in that order. */
+const newBlock: TourStep[] = [
+  {
+    at: NEW_BLOCK_AT,
+    tag: 'restart-due',
+    apply: (store, now) => {
+      const pendingChanges = { count: 3, urgent: 0, oldestAt: now - 60_000, due: true, detectedAt: now };
+      store.applySnapshot(snapshotOf(store.getState(), now, { pendingChanges }));
+    },
+    check: (after) => after.pendingChanges?.due === true,
+  },
+  {
+    // The line waits for the owner to answer a review request.
+    at: NEW_BLOCK_AT + 4000,
+    tag: 'owner-review',
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'needs_you', factory: TOUR_FACTORY, issue: ISSUE, reason: 'owner-review', timestamp: now }),
+    check: (after) =>
+      tourFactory(after)?.nameplate === 'needs-you' &&
+      activeMarkers({
+        events: [...after.events].reverse(),
+        factories: after.factories,
+        board: tourBoard(after, emptyBoard()),
+        usage: after.usage,
+      }).some((m) => m.kind === 'needs-you' && m.reason === 'owner-review'),
+  },
+  {
+    // The owner answers: the ticket's line frees up, another ticket starts on it, and Genesis restarts.
+    at: NEW_BLOCK_AT + 7000,
+    apply: (store, now) => {
+      store.applyEvent({ kind: 'issue_finished', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now });
+      store.applyEvent({ kind: 'issue_started', factory: TOUR_FACTORY, issue: COOLDOWN_ISSUE, timestamp: now + 1 });
+      store.applySnapshot(snapshotOf(store.getState(), now, { pendingChanges: null }));
+    },
+    check: () => true,
+  },
+  {
+    // The ticket fails and finishes: the board shows it cooling for 30 minutes.
+    at: NEW_BLOCK_AT + 10_000,
+    tag: 'cooldown',
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'issue_finished', factory: TOUR_FACTORY, issue: COOLDOWN_ISSUE, timestamp: now }),
+    check: (after) => {
+      // The step's own simulated time, so the check does not depend on the wall clock.
+      const at = after.events[0]?.timestamp ?? 0;
+      return cooldownMarkers(tourBoard(after, emptyBoard(), at), new Set(), at).some((m) => m.issue === COOLDOWN_ISSUE);
+    },
+  },
+  {
+    at: NEW_BLOCK_AT + 12_000,
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'issue_started', factory: TOUR_FACTORY, issue: ISSUE, timestamp: now }),
+    check: () => true,
+  },
+  {
+    at: NEW_BLOCK_AT + 13_000,
+    tag: 'stalled',
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'line_stalled', factory: TOUR_FACTORY, agentId: 'worker-1', ticket: ISSUE, timestamp: now }),
+    check: (after) => after.stalled.some((s) => s.factory === TOUR_FACTORY && s.ticket === ISSUE),
+  },
+  {
+    at: NEW_BLOCK_AT + 16_000,
+    tag: 'stalled',
+    apply: (store, now) =>
+      store.applyEvent({ kind: 'line_resumed', factory: TOUR_FACTORY, agentId: 'worker-1', ticket: ISSUE, timestamp: now }),
+    check: (after, before) => before.stalled.length > 0 && after.stalled.length === 0,
+  },
+];
 
 export const TOUR_STEPS: TourStep[] = [
   {
@@ -387,6 +477,7 @@ export const TOUR_STEPS: TourStep[] = [
       return fallbacks.includes(false) && fallbacks.includes(true);
     },
   },
+  ...newBlock,
   {
     // A ticket leaves HQ for the factory. Its issue event moves the tour board a moment later (the town re-reads it).
     at: STOP_SIGN_AT,
@@ -539,6 +630,10 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
   'round-3': ['marker.round-badge', 'marker.round-warning'],
   headroom: ['marker.headroom-down'],
   laya: ['laya-desk', 'laya-desk.local', 'laya-desk.fallback'],
+  'restart-due': ['marker.restart-due'],
+  'owner-review': ['marker.needs-you.owner-review'],
+  cooldown: ['marker.cooldown'],
+  stalled: ['marker.stalled'],
 };
 
 /**
@@ -546,7 +641,7 @@ export const MECHANIC_ENTITIES: Record<Mechanic, EntityType[]> = {
  * the archive truck is part of the archive; the art room's figures and truck are part of the art room;
  * the recycling bin, its figures and the dumpster truck are part of the yard.
  */
-export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory', 'archive', 'art-room', 'recycling-yard', 'canteen', 'marker.restart-due', 'marker.cooldown', 'marker.stalled'];
+export const NON_MECHANIC_ENTITIES: EntityType[] = ['hq', 'factory', 'archive', 'art-room', 'recycling-yard', 'canteen'];
 
 /**
  * The legend entries the tour does not show: ones no mechanic claims (and that are not on the
