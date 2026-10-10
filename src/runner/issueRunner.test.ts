@@ -1540,6 +1540,32 @@ describe('runIssue on the staff board', () => {
     ]);
   });
 
+  it('stores one plan_verdict event per plan_reviewer session, a reject with its reason code', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([
+      createFakeResponse({ text: JSON.stringify({ verdict: 'reject', notes: ['Name the files'], reason: 'unclear_scope' }) }),
+      verdict('approve'),
+      workerDone(),
+      verdict('approve'),
+      verdict('approve'),
+    ]);
+    const recorded: Event[] = [];
+
+    const result = await fixture.run({
+      planReview: { maxRounds: 2 },
+      eventLog: { record: (e) => recorded.push(e) },
+      planWriter: async () => 'PLAN\n1. Files: `src/a.ts`',
+    });
+
+    expect(result.outcome).toBe('merged');
+    const events = recorded.filter((e) => e.kind === 'plan_verdict');
+    expect(events).toEqual([
+      expect.objectContaining({ issue: 1, revision: 1, verdict: 'reject', reason: 'unclear_scope' }),
+      expect.objectContaining({ issue: 1, revision: 2, verdict: 'approve' }),
+    ]);
+    expect(new Set(events.map((e) => e.kind === 'plan_verdict' && e.session)).size).toBe(2);
+  });
+
   it('ends a reviewer session as failed when the review call throws', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([workerDone()]);

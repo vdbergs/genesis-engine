@@ -40,6 +40,52 @@ describe('gatherAuditFacts', () => {
     s.end(status, outcome);
   };
 
+  it('counts plan verdicts from plan_verdict events, with reject counts per reason code', () => {
+    const planVerdict = (session: string, verdict: 'approve' | 'reject' | 'split', timestamp: number, reason?: string) =>
+      eventLog.record({ kind: 'plan_verdict', factory: 'f', issue: 7, revision: 1, session, verdict, ...(reason && { reason }), timestamp });
+    planVerdict('s1', 'approve', SINCE + 1000);
+    planVerdict('s2', 'reject', SINCE + 2000, 'too_big');
+    planVerdict('s3', 'reject', SINCE + 3000, 'too_big');
+    planVerdict('s4', 'reject', SINCE + 4000, 'missing_acceptance');
+    planVerdict('s5', 'split', SINCE + 5000);
+    planVerdict('old', 'approve', SINCE - 1000);
+    // A plan_reviewer session that failed gave no verdict, so it is not counted.
+    clock = SINCE + 6000;
+    staff.start({ issue: 7, title: 'T', role: 'plan_reviewer', model: 'sonnet' }).end('failed', 'error');
+
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+
+    expect(facts.planVerdicts).toEqual({
+      total: 5,
+      approve: 1,
+      reject: 3,
+      split: 1,
+      rejectByReason: { too_big: 2, missing_acceptance: 1 },
+    });
+    expect(formatAuditFacts(facts)).toContain(
+      'Plan verdicts: 5 (approve 1, reject 3, split 1); rejects by reason: too_big 2, missing_acceptance 1',
+    );
+  });
+
+  it('makes the plan verdict total equal the plan_reviewer sessions that gave a verdict', () => {
+    const verdicts = [['approve'], ['reject', 'unclear_scope'], ['reject', 'duplicate']] as const;
+    verdicts.forEach(([verdict, reason], i) => {
+      clock = SINCE + (i + 1) * 1000;
+      const s = staff.start({ issue: 7, title: 'T', role: 'plan_reviewer', model: 'sonnet' });
+      eventLog.record({ kind: 'plan_verdict', factory: 'f', issue: 7, revision: i + 1, session: `s${i}`, verdict, ...(reason && { reason }), timestamp: clock });
+      s.end('done', verdict);
+    });
+    clock = SINCE + 9000;
+    staff.start({ issue: 7, title: 'T', role: 'plan_reviewer', model: 'sonnet' }).end('failed', 'error');
+
+    const facts = gatherAuditFacts({ eventLog, staff, since: SINCE, until: UNTIL });
+
+    expect(facts.sessions.byRole.plan_reviewer).toBe(4);
+    const gaveVerdict = staff.endedSince(SINCE, UNTIL).filter((s) => s.role === 'plan_reviewer' && s.status === 'done').length;
+    expect(facts.planVerdicts.total).toBe(gaveVerdict);
+    expect(facts.planVerdicts.rejectByReason).toEqual({ unclear_scope: 1, duplicate: 1 });
+  });
+
   it('counts rounds, failures, verdicts, timings and needs-you reasons in the period', () => {
     progress(7, 'worker_round', SINCE + 1000, { round: 1 });
     progress(7, 'worker_round', SINCE + 2000, { round: 2 });

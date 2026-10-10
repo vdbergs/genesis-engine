@@ -465,11 +465,27 @@ export interface ForemanFixEvent {
   timestamp: number;
 }
 
+/** The plan reviewer's verdict, written once per plan_reviewer session. A reject always has a reason code. */
+export interface PlanVerdictEvent {
+  kind: 'plan_verdict';
+  factory: string;
+  issue: number;
+  /** Plan revision the verdict is on (1 for the first plan). */
+  revision: number;
+  /** The plan_reviewer session that gave the verdict. */
+  session: string;
+  verdict: 'approve' | 'reject' | 'split';
+  /** Why the plan was rejected (reject only). */
+  reason?: string;
+  timestamp: number;
+}
+
 /** Union of all event types. */
 export type Event =
   | ModelCallEvent
   | EscalationEvent
   | ReviewVerdictEvent
+  | PlanVerdictEvent
   | UsageEvent
   | FactoryOpenCloseEvent
   | CompactionEvent

@@ -36,6 +36,7 @@ import type { ToolsConfig } from '../config/types.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { createPlanVerdictRecorder } from '../roles/planVerdictRecorder.js';
 import { planBrief, planIssue, plannedFiles, plannedTestCommands, planStepCount, type SplitChild } from '../roles/plan.js';
 import type { GenesisConfig, TierName } from '../config/types.js';
 import type { GitHubIssue, GitHubClient, MergeMethod } from '../github/types.js';
@@ -711,6 +712,9 @@ ${tail(output, 1500)}`);
         // One planner session per plan written, one plan reviewer session per verdict.
         let writerSession: StaffRecorder | undefined;
         let checkerSession: StaffRecorder | undefined;
+        let checkerSessionId = '';
+        let checkerSessions = 0;
+        const planVerdicts = eventLog && createPlanVerdictRecorder(eventLog, factory);
         const planReviewerModel = (config.roles.plan_reviewer ?? config.roles.reviewer).model;
         const planned = await planIssue({
           issue,
@@ -742,15 +746,21 @@ ${tail(output, 1500)}`);
               writerSession?.end('done', 'plan written');
               writerSession = undefined;
               checkerSession = startStaff('plan_reviewer', planReviewerModel);
+              checkerSessionId = `plan_reviewer:${issue.number}:${Date.now()}:${++checkerSessions}`;
               checkerSession?.line('status', 'Checking the plan');
             }
             return setStateLabel(github, issue.number, stage === 'writing' ? STATE_LABELS.planning : STATE_LABELS.planReview);
           },
-          onVerdict: ({ verdict }) => {
+          onVerdict: ({ verdict }, revision) => {
             checkerSession?.line('verdict', verdictText(verdict.verdict, verdict.notes));
             checkerSession?.end('done', verdict.verdict);
             checkerSession = undefined;
             recordVerdict('plan_reviewer', planReviewerModel, verdict.verdict, verdict.notes, ladderState.rungIndex);
+            try {
+              planVerdicts?.record({ issue: issue.number, revision, session: checkerSessionId, verdict: verdict.verdict, reason: verdict.reason });
+            } catch (error) {
+              console.warn(`Issue #${issue.number}: plan verdict not recorded: ${errorText(error)}`);
+            }
           },
         }).catch((error: unknown) => {
           failStaff(writerSession, error);

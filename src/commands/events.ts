@@ -3,9 +3,17 @@
  *
  * `genesis events summary [--since <ISO date>] [--json]` prints the EventLog summary
  * as readable text by default or as JSON.
+ *
+ * `genesis events audit-facts [--since <ISO date>]` prints the facts the auditor counts for
+ * that period (sessions, plan verdicts and rejects by reason, needs-you, CI), with no model call.
  */
 
 import { EventLog } from '../events/index.js';
+import { formatAuditFacts, gatherAuditFacts } from '../audit/facts.js';
+import { boardDbPath } from '../board/index.js';
+import { StaffLog } from '../staff/index.js';
+import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { SummaryResult } from '../events/index.js';
@@ -28,6 +36,8 @@ export class EventsCommand {
     try {
       if (subcommand === 'summary') {
         return await this.summary(rest);
+      } else if (subcommand === 'audit-facts') {
+        return this.auditFacts(rest);
       } else {
         process.stderr.write('events: unknown subcommand\n');
         this.printUsage();
@@ -82,6 +92,28 @@ export class EventsCommand {
     } else {
       return this.printText(summary);
     }
+  }
+
+  private auditFacts(args: string[]): number {
+    const at = args.indexOf('--since');
+    const from = at >= 0 ? args[at + 1] : undefined;
+    if (from !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+      process.stderr.write('invalid date format for --since: must be YYYY-MM-DD\n');
+      return 2;
+    }
+    const until = Date.now();
+    const since = from ? Date.parse(`${from}T00:00:00Z`) : until - 14 * 24 * 60 * 60 * 1000;
+
+    const eventLog = new EventLog({ stateDir: this.stateDir });
+    const dbPath = boardDbPath(this.stateDir);
+    const db = existsSync(dbPath) ? new DatabaseSync(dbPath) : undefined;
+    try {
+      const staff = db ? new StaffLog({ db }) : undefined;
+      process.stdout.write(`${formatAuditFacts(gatherAuditFacts({ eventLog, staff, since, until }))}\n`);
+    } finally {
+      db?.close();
+    }
+    return 0;
   }
 
   private printJson(summary: SummaryResult): number {
@@ -171,6 +203,7 @@ export class EventsCommand {
   private printUsage(): void {
     process.stdout.write(`Usage:
   genesis events summary [--since <YYYY-MM-DD>] [--json]
+  genesis events audit-facts [--since <YYYY-MM-DD>]
 `);
   }
 }

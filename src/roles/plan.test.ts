@@ -300,8 +300,19 @@ describe('plan split verdict', () => {
 
 describe('parsePlanVerdict', () => {
   it('reads followups, and accepts replies without them', () => {
-    expect(parsePlanVerdict(reply('reject', ['a'], ['b']))).toEqual({ verdict: 'reject', notes: ['a'], followups: ['b'] });
-    expect(parsePlanVerdict('{"verdict":"reject","notes":["a"]}')).toEqual({ verdict: 'reject', notes: ['a'], followups: [] });
+    expect(parsePlanVerdict(reply('reject', ['a'], ['b']))).toEqual({ verdict: 'reject', reason: 'other', notes: ['a'], followups: ['b'] });
+    expect(parsePlanVerdict('{"verdict":"reject","notes":["a"]}')).toEqual({ verdict: 'reject', reason: 'other', notes: ['a'], followups: [] });
+  });
+
+  it('reads the reason code of a reject; a missing or unknown one becomes other', () => {
+    const rejectWith = (reason?: string) => JSON.stringify({ verdict: 'reject', notes: ['a'], ...(reason && { reason }) });
+    expect(parsePlanVerdict(rejectWith('too_big'))?.reason).toBe('too_big');
+    expect(parsePlanVerdict(rejectWith('vibes'))?.reason).toBe('other');
+    expect(parsePlanVerdict(rejectWith())?.reason).toBe('other');
+  });
+
+  it('gives an approve no reason', () => {
+    expect(parsePlanVerdict('{"verdict":"approve","notes":[],"reason":"too_big"}')?.reason).toBeUndefined();
   });
 
   it('treats a reject without blocking notes as an approve with its followups', () => {

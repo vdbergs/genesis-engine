@@ -42,9 +42,21 @@ export const MAX_PLAN_BLOCKING_NOTES = 3;
 /** Characters of the previous plan shown to the reviewer on round 2+. */
 const MAX_PREVIOUS_PLAN_LENGTH = 6000;
 
+/** Why the plan reviewer may reject a plan: every reject carries one of these codes. */
+export const PLAN_REJECT_REASONS = ['missing_acceptance', 'too_big', 'unclear_scope', 'duplicate', 'other'] as const;
+export type PlanRejectReason = (typeof PLAN_REJECT_REASONS)[number];
+/** The code a reject gets when the reviewer's reply has no valid one. */
+export const FALLBACK_REJECT_REASON: PlanRejectReason = 'other';
+
+export function isPlanRejectReason(value: unknown): value is PlanRejectReason {
+  return PLAN_REJECT_REASONS.some((reason) => reason === value);
+}
+
 /** The plan reviewer's verdict: the same shape as the code reviewers' (`review.ts`). */
 export interface PlanVerdict {
   verdict: 'approve' | 'reject' | 'split';
+  /** Why it was rejected (only on a reject). */
+  reason?: PlanRejectReason;
   /** Blocking problems only (empty on an approve). */
   notes: string[];
   /** Non-blocking advice: never a reason to reject; handed to the worker as optional. */
@@ -92,7 +104,7 @@ export interface PlanIssueOptions {
   files?: string[];
   maxRounds?: number;
   /** Called after each review, e.g. to record it in the event log. */
-  onVerdict?: (round: PlanRound) => void;
+  onVerdict?: (round: PlanRound, revision: number) => void;
   /** Called (and awaited) as each step starts, e.g. to move the ticket on the board. */
   onStage?: (stage: 'writing' | 'reviewing') => Promise<void> | void;
   /**
@@ -185,8 +197,10 @@ When a requirement is ambiguous, accept any reasonable reading the plan states a
 
 const REVIEWER_REPLY = `Reply with only a strict JSON object: \
 { "verdict": "approve" | "reject" | "split", "notes": ["blocking problem", ...], "followups": ["optional advice", ...], \
+"reason": "${PLAN_REJECT_REASONS.join('" | "')}", \
 "children": [{ "title": "Part 1: ...", "acceptance": ["criterion", ...] }, ...] }. \
-"notes" holds blocking problems only and is empty when you approve. "children" is only for "split" (then "notes" says why).`;
+"notes" holds blocking problems only and is empty when you approve. "reason" is required on a "reject" (the main reason) and left out otherwise. \
+"children" is only for "split" (then "notes" says why).`;
 
 /** The reviewer's system prompt; with a read-only session it checks the repository itself. */
 export function planReviewerSystem(withTools: boolean, maxTurns = PLAN_REVIEWER_MAX_TURNS): string {
@@ -260,7 +274,7 @@ export function parsePlanVerdict(text: string): PlanVerdict | undefined {
     return undefined;
   }
   if (typeof parsed !== 'object' || parsed === null) return undefined;
-  const fields = parsed as { verdict?: unknown; notes?: unknown; followups?: unknown; children?: unknown };
+  const fields = parsed as { verdict?: unknown; notes?: unknown; followups?: unknown; children?: unknown; reason?: unknown };
   if (fields.verdict !== 'approve' && fields.verdict !== 'reject' && fields.verdict !== 'split') return undefined;
   const notes = stringArray(fields.notes);
   if (!notes) return undefined;
@@ -272,7 +286,8 @@ export function parsePlanVerdict(text: string): PlanVerdict | undefined {
   if (fields.verdict === 'approve' || notes.length === 0) {
     return { verdict: 'approve', notes: [], followups: fields.verdict === 'approve' ? [...notes, ...followups] : followups };
   }
-  return { verdict: 'reject', notes, followups };
+  // A reject with a missing or unknown reason code is still a reject: it counts as 'other'.
+  return { verdict: 'reject', reason: isPlanRejectReason(fields.reason) ? fields.reason : FALLBACK_REJECT_REASON, notes, followups };
 }
 
 export interface ReviewPlanOptions {
@@ -319,7 +334,7 @@ export async function reviewPlan(
     });
     text = response.text;
   }
-  return parsePlanVerdict(text) ?? { verdict: 'reject', notes: ['Plan reviewer returned a malformed verdict'], followups: [] };
+  return parsePlanVerdict(text) ?? { verdict: 'reject', reason: FALLBACK_REJECT_REASON, notes: ['Plan reviewer returned a malformed verdict'], followups: [] };
 }
 
 /** Write and review a plan, up to `maxRounds` times. */
@@ -338,7 +353,7 @@ export async function planIssue(options: PlanIssueOptions): Promise<PlanResult> 
     const verdict = await reviewPlan(options.issue, plan, options.provider, options.config, { previous, review: options.review });
     const round = { plan, verdict };
     rounds.push(round);
-    options.onVerdict?.(round);
+    options.onVerdict?.(round, i + 1);
     if (verdict.verdict === 'split') {
       return { plan, approved: false, notes: verdict.notes, followups: verdict.followups, rounds, split: verdict.children };
     }

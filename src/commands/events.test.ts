@@ -332,4 +332,32 @@ describe('EventsCommand', () => {
       expect(stderr).toHaveBeenCalledWith('events: unknown subcommand\n');
     });
   });
+
+  describe('audit-facts', () => {
+    it('prints plan verdict totals and rejects per reason code', async () => {
+      const eventLog = new EventLog({ stateDir: tempDir });
+      const at = Date.now() - 60_000;
+      const verdict = (session: string, v: 'approve' | 'reject', reason?: string): Event => ({
+        kind: 'plan_verdict', factory: 'test', issue: 7, revision: 1, session, verdict: v, ...(reason && { reason }), timestamp: at,
+      });
+      eventLog.record(verdict('s1', 'reject', 'too_big'));
+      eventLog.record(verdict('s2', 'reject', 'too_big'));
+      eventLog.record(verdict('s3', 'reject', 'duplicate'));
+      eventLog.record(verdict('s4', 'approve'));
+
+      const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const exitCode = await command.execute(['audit-facts']);
+
+      expect(exitCode).toBe(0);
+      const output = stdout.mock.calls.map((c) => c[0]).join('');
+      expect(output).toMatch(/Plan verdicts: 4 \(approve 1, reject 3, split 0\)/);
+      expect(output).toMatch(/too_big 2, duplicate 1/);
+    });
+
+    it('refuses a badly formed --since', async () => {
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      expect(await command.execute(['audit-facts', '--since', 'yesterday'])).toBe(2);
+      expect(stderr).toHaveBeenCalled();
+    });
+  });
 });

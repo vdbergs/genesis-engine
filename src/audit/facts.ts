@@ -24,6 +24,8 @@ export interface AuditFacts {
   /** Time on task per role, over sessions that ended in the period. */
   timings: Record<string, { count: number; avgMs: number; maxMs: number }>;
   needsYou: { total: number; byReason: Record<string, number> };
+  /** Plan reviewer verdicts: one event per plan_reviewer session that gave one. */
+  planVerdicts: { total: number; approve: number; reject: number; split: number; rejectByReason: Record<string, number> };
   /** Turn-limit hits, grouped by ticket and role; tickets with 2 or more hits are repeated. */
   turnLimits: {
     total: number;
@@ -56,6 +58,7 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
     rounds: { total: 0, byTicket: {}, multiRoundTickets: [] },
     timings: {},
     needsYou: { total: 0, byReason: {} },
+    planVerdicts: { total: 0, approve: 0, reject: 0, split: 0, rejectByReason: {} },
     turnLimits: { total: 0, groups: [], repeatedTickets: [] },
     ciRed: 0,
     rescues: 0,
@@ -93,6 +96,11 @@ export function gatherAuditFacts({ eventLog, staff, since, until }: AuditFactsSo
         } else if (event.stage === 'merged') {
           facts.merged++;
         }
+        break;
+      case 'plan_verdict':
+        facts.planVerdicts.total++;
+        facts.planVerdicts[event.verdict]++;
+        if (event.verdict === 'reject') bump(facts.planVerdicts.rejectByReason, event.reason ?? 'other');
         break;
       case 'ci_red':
         facts.ciRed++;
@@ -164,6 +172,7 @@ export function formatAuditFacts(f: AuditFacts): string {
     `- By outcome: ${counts(f.sessions.byOutcome)}`,
     `Worker rounds: ${f.rounds.total}; tickets with ${MULTI_ROUND}+ rounds: ${f.rounds.multiRoundTickets.join(', ') || 'none'}`,
     `Needs-you: ${f.needsYou.total}${reasons.length ? ` (${reasons.map(([r, n]) => `${r} ${n}`).join(', ')})` : ''}`,
+    `Plan verdicts: ${f.planVerdicts.total} (approve ${f.planVerdicts.approve}, reject ${f.planVerdicts.reject}, split ${f.planVerdicts.split}); rejects by reason: ${counts(f.planVerdicts.rejectByReason)}`,
     ...formatTurnLimits(f.turnLimits),
     `Red CI: ${f.ciRed}; rescues: ${f.rescues}; merged: ${f.merged}`,
     `Timings: ${timings.join('; ') || 'none'}`,
