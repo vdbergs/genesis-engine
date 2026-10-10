@@ -8,7 +8,7 @@ describe('fileRestartNotice', () => {
     const notifier: Notifier = { send: async (m) => void sent.push(m) };
     await fileRestartNotice('build failed: TS2304', { notifier, commit: () => 'abc1234', factory: 'acme/web' });
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ type: 'needs_you', factory: 'acme/web', reason: 'other' });
+    expect(sent[0]).toMatchObject({ type: 'needs_you', factory: 'acme/web', reason: 'restart-rolled-back' });
     expect(JSON.stringify(sent[0])).toContain('abc1234');
     expect(JSON.stringify(sent[0])).toContain('build failed: TS2304');
   });

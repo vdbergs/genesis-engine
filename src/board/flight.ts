@@ -59,7 +59,7 @@ function tail(text: string, max = 4000): string {
 export function snapshotFailedAlert(notifier: Notifier, factory: string): (reason: string) => void {
   return (reason) => {
     void notifier
-      .send({ type: 'needs_you', factory, reason: 'other', summary: `Board snapshot failed before a flight (the flight went ahead): ${reason}` })
+      .send({ type: 'needs_you', factory, reason: 'board-snapshot-failed', summary: `Board snapshot failed before a flight (the flight went ahead): ${reason}` })
       .catch(() => undefined);
   };
 }

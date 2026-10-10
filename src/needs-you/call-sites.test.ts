@@ -28,10 +28,11 @@ const EXPECTED: Record<string, number> = {
   'src/runner/issueRunner.ts': 2,
   'src/chief-engineer/index.ts': 2,
   'src/run/loop.ts': 1,
+  'src/supervisor/cli.ts': 1,
 };
 
 /** Sites that pass a reason through from the caller; the caller's value is typed NeedsYouReason. */
-const PASS_THROUGH = [/stage: 'needs_you', reason,/, /reason \}\)/, /summary, reason \}/, /reason: NeedsYouReason/, /, reason\)/, /\.needsYou\(\s*$/m, /reason\);$/, /: ladderExhaustedReason/];
+const PASS_THROUGH = [/stage: 'needs_you', reason,/, /reason \}\)/, /summary, reason \}/, /reason: NeedsYouReason/, /, reason\)/, /\.needsYou\(\s*$/m, /reason\);$/, /: ladderExhaustedReason/, /notify, reason, '/, /: RESTART_REASONS\[kind\]/];
 
 describe('needs-you call sites', () => {
   const found = new Map<string, string[]>();
@@ -64,6 +65,13 @@ describe('needs-you call sites', () => {
         const passThrough = PASS_THROUGH.some((re) => re.test(site));
         expect(literal || passThrough, `${file}: ${site}`).toBe(true);
       }
+    }
+  });
+
+  it('has no site that still raises the fallback reason', () => {
+    for (const [file, sites] of found) {
+      if (file.startsWith('src/needs-you/') || file.startsWith('src/notify/') || file.startsWith('src/events/')) continue;
+      for (const site of sites) expect(site, `${file}: ${site}`).not.toMatch(/reason: 'other'|, 'other'\)/);
     }
   });
 });

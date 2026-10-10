@@ -11,7 +11,7 @@
 import type { GitHubIssue } from '../github/types.js';
 import type { EscalationHistory, NotifyFunction } from './types.js';
 import { trimNotes } from './trim.js';
-import { assertNeedsYouReason, type NeedsYouReason } from './reasons.js';
+import { assertNeedsYouReason, warnIfOtherReason, type NeedsYouReason } from './reasons.js';
 
 const NEEDS_YOU_LABEL = 'needs-you';
 
@@ -63,8 +63,10 @@ export async function handleNeedsYou(
   },
   notify: NotifyFunction,
   reason: NeedsYouReason,
+  caller = 'handleNeedsYou',
 ): Promise<void> {
   assertNeedsYouReason(reason);
+  warnIfOtherReason(caller, reason);
   const hadLabel = issue.labels.includes(NEEDS_YOU_LABEL);
 
   async function executeWithRetry(): Promise<void> {

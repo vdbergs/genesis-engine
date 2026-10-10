@@ -700,7 +700,7 @@ ${tail(output, 1500)}`);
       if (assignment.kind === 'needs_you') {
         await clearStateLabels(github, issue.number);
         const reason = ladderExhaustedReason(escalationHistory);
-        await handleNeedsYou(issue, escalationHistory, github, notify, reason);
+        await handleNeedsYou(issue, escalationHistory, github, notify, reason, 'runIssue: ladder exhausted');
         recordNeedsYou(reason);
         return { outcome: 'needs_you', prNumber, message: `Issue #${issue.number} escalated to needs_you` };
       }
@@ -916,7 +916,7 @@ ${tail(output, 1500)}`);
       }
       if (blockingReview) {
         await clearStateLabels(github, issue.number);
-        await handleNeedsYou(issue, escalationHistory, github, notify, 'owner-review');
+        await handleNeedsYou(issue, escalationHistory, github, notify, 'owner-review', 'runIssue: owner review');
         recordNeedsYou('owner-review');
         return { outcome: 'needs_you', prNumber, message: `Issue #${issue.number} is waiting for the owner's review` };
       }
@@ -1159,7 +1159,7 @@ ${tail(output, 1500)}`);
               await clearStateLabels(github, issue.number);
               await setStateLabel(github, issue.number, STATE_LABELS.qa);
               await github.addLabels(issue.number, [SIGNOFF_WAIT_LABEL]);
-              await handleNeedsYou(issue, escalationHistory, github, notify, 'owner-signoff');
+              await handleNeedsYou(issue, escalationHistory, github, notify, 'owner-signoff', 'runIssue: owner sign-off');
               recordNeedsYou('owner-signoff');
               return { outcome: 'needs_you', prNumber, message: `Issue #${issue.number} waiting for owner sign-off` };
             }

@@ -8,6 +8,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import type { NeedsYouReason } from '../needs-you/reasons.js';
 import { loadConfig } from '../config/load.js';
 import { LunchStateStore } from '../lunch/state.js';
 import { FileNotifier } from '../notify/file.js';
@@ -40,9 +41,16 @@ export async function fileRestartNotice(failure: string, deps: NoticeDeps): Prom
     type: 'needs_you',
     factory: deps.factory,
     summary,
-    reason: 'other',
+    reason: RESTART_REASONS[kind],
   });
 }
+
+/** The needs-you reason for each kind of restart notice. */
+const RESTART_REASONS: Record<NonNullable<NoticeDeps['kind']>, NeedsYouReason> = {
+  rollback: 'restart-rolled-back',
+  startup: 'startup-failed',
+  crash: 'supervisor-crashed',
+};
 
 const gitCommit = (): string => {
   try {

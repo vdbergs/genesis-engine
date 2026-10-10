@@ -15,6 +15,11 @@ export const NEEDS_YOU_REASONS = [
   'chief-engineer',
   'owner-review',
   'owner-signoff',
+  'board-snapshot-failed',
+  'main-checkout-moved',
+  'restart-rolled-back',
+  'startup-failed',
+  'supervisor-crashed',
   'other',
 ] as const;
 
@@ -29,6 +34,11 @@ export function assertNeedsYouReason(value: unknown): asserts value is NeedsYouR
   if (!isNeedsYouReason(value)) {
     throw new Error(`needs-you needs a reason code (one of ${NEEDS_YOU_REASONS.join(', ')}), got ${JSON.stringify(value)}`);
   }
+}
+
+/** Logs a warning naming the caller when a needs-you is raised with the fallback reason 'other'. */
+export function warnIfOtherReason(caller: string, reason: string): void {
+  if (reason === 'other') console.warn(`needs-you raised with reason 'other' by ${caller}`);
 }
 
 /** The most common reasons, highest count first, ties by name. */

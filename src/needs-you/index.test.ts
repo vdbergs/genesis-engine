@@ -223,3 +223,13 @@ describe('handleNeedsYou reason code', () => {
     expect(github.getComments(1).join('\n')).toContain('limit-hit');
   });
 });
+
+describe('handleNeedsYou fallback reason', () => {
+  it("warns naming the caller when the reason is 'other'", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const github = new FakeGitHub({ issues: [{ title: 'Broken', labels: [] }] });
+    await handleNeedsYou(github.getIssue(1), { attempts: [] }, github, vi.fn(), 'other', 'caller-x');
+    expect(String(warn.mock.calls[0][0])).toContain('caller-x');
+    warn.mockRestore();
+  });
+});

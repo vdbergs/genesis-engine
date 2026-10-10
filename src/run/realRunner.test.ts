@@ -195,7 +195,7 @@ describe('createRealIssueRunner', () => {
     await runner.run(issue, new AbortController().signal);
 
     expect(errors).toHaveBeenCalledWith(expect.stringContaining('genesis/issue-161'));
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'needs_you' }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'needs_you', reason: 'main-checkout-moved' }));
     errors.mockRestore();
   });
 

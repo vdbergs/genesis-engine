@@ -490,7 +490,7 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
       if (branch !== '' && branch !== MAIN_BRANCH) {
         const summary = `The main checkout is on "${branch}", not ${MAIN_BRANCH}, after issue #${issue.number}. Switch it back before rebuilding.`;
         console.error(`WARNING: ${summary}`);
-        await notifier.send({ type: 'needs_you', factory: factoryId, summary, reason: 'other' }).catch(() => undefined);
+        await notifier.send({ type: 'needs_you', factory: factoryId, summary, reason: 'main-checkout-moved' }).catch(() => undefined);
       }
       if (result.outcome === 'error' || result.outcome === 'stopped' || result.outcome === 'held') {
         for (const label of IN_PROGRESS_LABELS) {
