@@ -28,6 +28,16 @@ export interface UsageLimitsState {
   closedReason: null | 'five-hour' | 'weekly-limit';
   /** Epoch ms of the weekly reset time when state was last computed. Used to detect resets. */
   lastWeeklyResetsAtMs: number | null;
+  /** Weekly reset time of the week a raised limit was raised for; null when the limit is the default. */
+  raisedForWeekResetsAtMs?: number | null;
+}
+
+/** A reset time that moves less than this is noise in the reading, not a new week. */
+export const NEW_WEEK_MIN_MS = 24 * 60 * 60 * 1000;
+
+/** True only when the next reset time is later than the previous one by at least 24 hours. */
+export function isNewWeek(prevMs: number | null, nextMs: number | null): boolean {
+  return prevMs !== null && nextMs !== null && nextMs - prevMs >= NEW_WEEK_MIN_MS;
 }
 
 /** Events emitted by the usage limits engine. */
@@ -68,20 +78,16 @@ export function computeUsageLimits(
   };
 
   // Check if weekly window has reset: compare the reset time from last computation.
-  // A reset is detected when the weeklyResetsAtMs value changes (new week started).
-  // Only consider it a reset if both the previous and current reset times are non-null.
-  if (
-    prevState &&
-    prevState.lastWeeklyResetsAtMs !== null &&
-    readings.weeklyResetsAtMs !== null &&
-    prevState.lastWeeklyResetsAtMs !== readings.weeklyResetsAtMs
-  ) {
+  // A reset is detected when the reset time moves at least 24 hours later (new week started).
+  // Smaller changes are noise in the reading and only update the stored time.
+  if (prevState && isNewWeek(prevState.lastWeeklyResetsAtMs, readings.weeklyResetsAtMs)) {
     // Weekly window has changed (new week started).
     state = {
       ...state,
       weeklyLimit: config.weekly_limit_default,
       weeklyAlertsSentThisWeek: [],
       pendingAlertBeforeRaisedLimit: false,
+      raisedForWeekResetsAtMs: null,
       factoryOpen: state.closedReason === 'weekly-limit' ? true : state.factoryOpen,
       closedReason: state.closedReason === 'weekly-limit' ? null : state.closedReason,
     };
@@ -184,6 +190,7 @@ export function raiseLimit(
     ...state,
     weeklyLimit: newLimit,
     pendingAlertBeforeRaisedLimit: true,
+    raisedForWeekResetsAtMs: state.lastWeeklyResetsAtMs,
   };
 }
 

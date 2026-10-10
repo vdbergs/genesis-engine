@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { UsageConfig } from '../config/types.js';
 import type { UsageReadingsSource, UsageReading } from './readings.js';
 import { UsagePoller, type PollerEvent } from './poller.js';
+import { raiseLimit, type UsageLimitsState } from './limits.js';
 
 const NOW = new Date('2026-10-04T12:00:00Z').getTime();
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -618,5 +619,59 @@ describe('UsagePoller', () => {
       expect(events).toContainEqual({ type: 'five_hour_resume' });
       expect(events).toContainEqual({ type: 'weekly_reset' });
     });
+  });
+});
+
+describe('UsagePoller weekly reset rule', () => {
+  const collect = (poller: UsagePoller): PollerEvent[] => {
+    const events: PollerEvent[] = [];
+    poller.listen((e) => events.push(e));
+    return events;
+  };
+
+  it('a wobbling reset time emits no weekly_reset and no repeated alert', async () => {
+    const source = new FakeSource(okReading({ weekly: 0.46 }));
+    const poller = new UsagePoller({ source, config, clock: () => NOW });
+    const events = collect(poller);
+    await poller.poll();
+    for (const offset of [30_000, 5 * 60_000, -60_000]) {
+      source.setReading(okReading({ weekly: 0.46, weeklyResetsAtMs: NOW + WEEK_MS + offset }));
+      await poller.poll();
+    }
+    expect(events.filter((e) => e.type === 'weekly_reset')).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'alert')).toHaveLength(3);
+  });
+
+  it('a reset time 7 days later emits weekly_reset', async () => {
+    const source = new FakeSource(okReading({ weekly: 0.1 }));
+    const poller = new UsagePoller({ source, config, clock: () => NOW });
+    const events = collect(poller);
+    await poller.poll();
+    source.setReading(okReading({ weekly: 0.1, weeklyResetsAtMs: NOW + 2 * WEEK_MS }));
+    await poller.poll();
+    expect(events.filter((e) => e.type === 'weekly_reset')).toHaveLength(1);
+  });
+
+  it('a raised limit survives a poller restart in the same week and drops at the real reset', async () => {
+    const source = new FakeSource(okReading({ weekly: 0.1 }));
+    let saved: UsageLimitsState | undefined;
+    const first = new UsagePoller({ source, config, clock: () => NOW, onState: (s) => (saved = s) });
+    await first.poll();
+    saved = raiseLimit({ ...saved!, factoryOpen: true, closedReason: null }, 0.7);
+
+    source.setReading(okReading({ weekly: 0.55, weeklyResetsAtMs: NOW + WEEK_MS + 60_000 }));
+    const second = new UsagePoller({
+      source, config, clock: () => NOW, initialState: saved, onState: (s) => (saved = s),
+    });
+    const events = collect(second);
+    await second.poll();
+    expect(events.some((e) => e.type === 'weekly_limit_reached')).toBe(false);
+    expect(saved?.weeklyLimit).toBe(0.7);
+
+    source.setReading(okReading({ weekly: 0.55, weeklyResetsAtMs: NOW + 2 * WEEK_MS }));
+    await second.poll();
+    expect(events.some((e) => e.type === 'weekly_reset')).toBe(true);
+    expect(saved?.weeklyLimit).toBe(config.weekly_limit_default);
+    expect(events.some((e) => e.type === 'weekly_limit_reached')).toBe(true);
   });
 });

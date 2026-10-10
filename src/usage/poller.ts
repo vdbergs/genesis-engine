@@ -3,6 +3,7 @@ import type { UsageReadingsSource, UsageReading } from './readings.js';
 import {
   type UsageLimitsState,
   computeUsageLimits,
+  isNewWeek,
 } from './limits.js';
 
 /** Events emitted by the poller. */
@@ -28,6 +29,10 @@ export interface UsagePollerOptions {
   timer?: (fn: () => void, intervalMs: number) => unknown;
   /** Timer clear override for testing. Defaults to clearInterval. */
   clearTimer?: (handle: unknown) => void;
+  /** State restored from an earlier run, so a raised limit survives a restart within the week. */
+  initialState?: UsageLimitsState;
+  /** Called with the new state after every poll that computed one, for persisting it. */
+  onState?: (state: UsageLimitsState) => void;
 }
 
 /**
@@ -43,6 +48,8 @@ export class UsagePoller {
   private readonly timer: (fn: () => void, intervalMs: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
 
+  private readonly onState: ((state: UsageLimitsState) => void) | undefined;
+
   private state: UsageLimitsState | undefined;
   private timerHandle: unknown;
   private listeners: Set<PollerListener> = new Set();
@@ -54,6 +61,8 @@ export class UsagePoller {
     this.clock = options.clock ?? Date.now;
     this.timer = options.timer ?? (setInterval as (fn: () => void, intervalMs: number) => unknown);
     this.clearTimer = options.clearTimer ?? ((handle: unknown) => clearInterval(handle as NodeJS.Timeout));
+    this.state = options.initialState;
+    this.onState = options.onState;
   }
 
   /**
@@ -116,13 +125,10 @@ export class UsagePoller {
 
     this.readingsUnavailableEmitted = false;
 
-    // Detect weekly reset: the reset time changed.
-    // Only consider it a reset if both the previous and current reset times are non-null.
-    const weeklyReset =
-      this.state &&
-      this.state.lastWeeklyResetsAtMs !== null &&
-      reading.weeklyResetsAtMs !== null &&
-      this.state.lastWeeklyResetsAtMs !== reading.weeklyResetsAtMs;
+    // Detect weekly reset with the same rule as the limits engine: a new week, not any change.
+    const weeklyReset = this.state
+      ? isNewWeek(this.state.lastWeeklyResetsAtMs, reading.weeklyResetsAtMs)
+      : false;
 
     // Compute new state and events.
     // Pass reset times through as nullable; the limits engine will skip reset detection when null.
@@ -139,6 +145,7 @@ export class UsagePoller {
     );
 
     this.state = newState;
+    this.onState?.(newState);
 
     // Emit weekly reset before other events.
     if (weeklyReset) {

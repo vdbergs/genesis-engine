@@ -3,6 +3,7 @@ import type { UsageConfig } from '../config/types.js';
 import {
   type UsageLimitsState,
   computeUsageLimits,
+  isNewWeek,
   raiseLimit,
   setFactoryOpen,
 } from './limits.js';
@@ -781,5 +782,53 @@ describe('computeUsageLimits', () => {
         }
       },
     );
+  });
+});
+
+describe('isNewWeek', () => {
+  it('is false for a reset time that moves by seconds or minutes, or backwards', () => {
+    expect(isNewWeek(NOW, NOW + 30_000)).toBe(false);
+    expect(isNewWeek(NOW, NOW + 5 * 60_000)).toBe(false);
+    expect(isNewWeek(NOW, NOW - WEEK_MS)).toBe(false);
+  });
+
+  it('is true from 24 hours later, and false when either time is unknown', () => {
+    expect(isNewWeek(NOW, NOW + WEEK_MS)).toBe(true);
+    expect(isNewWeek(NOW, NOW + 24 * 60 * 60 * 1000)).toBe(true);
+    expect(isNewWeek(NOW, NOW + 24 * 60 * 60 * 1000 - 1)).toBe(false);
+    expect(isNewWeek(null, NOW + WEEK_MS)).toBe(false);
+    expect(isNewWeek(NOW, null)).toBe(false);
+  });
+});
+
+describe('computeUsageLimits reset-time wobble', () => {
+  const readings = (weeklyFraction: number, weeklyResetsAtMs: number) => ({
+    weeklyFraction,
+    weeklyResetsAtMs,
+    fiveHourFraction: null,
+    fiveHourResetsAtMs: null,
+    nowMs: NOW,
+  });
+
+  it('keeps a raised limit and the alerts sent on a wobble, and resets them 7 days later', () => {
+    const first = computeUsageLimits(undefined, readings(0.46, NOW + WEEK_MS), config);
+    expect(first.events.filter((e) => e.type === 'alert_weekly_usage')).toHaveLength(3);
+    const raised = raiseLimit({ ...first.state, factoryOpen: false, closedReason: 'weekly-limit' }, 0.7);
+
+    const wobble = computeUsageLimits(raised, readings(0.46, NOW + WEEK_MS + 5 * 60_000), config);
+    expect(wobble.state.weeklyLimit).toBe(0.7);
+    expect(wobble.state.weeklyAlertsSentThisWeek).toEqual([0.3, 0.4, 0.45]);
+    expect(wobble.state.lastWeeklyResetsAtMs).toBe(NOW + WEEK_MS + 5 * 60_000);
+    expect(wobble.events.filter((e) => e.type === 'alert_weekly_usage')).toHaveLength(0);
+
+    const next = computeUsageLimits(wobble.state, readings(0.1, NOW + 2 * WEEK_MS), config);
+    expect(next.state.weeklyLimit).toBe(config.weekly_limit_default);
+    expect(next.state.weeklyAlertsSentThisWeek).toEqual([]);
+    expect(next.state.raisedForWeekResetsAtMs).toBeNull();
+  });
+
+  it('records the week a limit was raised for', () => {
+    const { state } = computeUsageLimits(undefined, readings(0.1, NOW + WEEK_MS), config);
+    expect(raiseLimit(state, 0.7).raisedForWeekResetsAtMs).toBe(NOW + WEEK_MS);
   });
 });

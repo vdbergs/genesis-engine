@@ -24,6 +24,8 @@ import { FakeGitHub } from '../github/fake.js';
 import type { GitHubClient } from '../github/types.js';
 import { FactoryStore } from '../factory/store.js';
 import { UsagePoller } from '../usage/poller.js';
+import type { UsageLimitsState } from '../usage/limits.js';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { StatusLineFileSource } from '../usage/readings.js';
 import { EventLog } from '../events/index.js';
 import { SavingsRecorder, SavingsStore } from '../savings/index.js';
@@ -252,9 +254,32 @@ export async function buildRunLoop(options: BuildRunLoopOptions): Promise<BuildR
     filePath: statusLineFile,
   });
 
+  // The limits state is kept in .state so a raised limit survives a restart within the same week.
+  const usageStateFile = join(stateDir, 'usage-limits.json');
+  let initialUsageState: UsageLimitsState | undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(usageStateFile, 'utf8')) as UsageLimitsState | null;
+    const usable =
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      typeof parsed.weeklyLimit === 'number' &&
+      Array.isArray(parsed.weeklyAlertsSentThisWeek);
+    initialUsageState = usable ? parsed : undefined;
+  } catch {
+    initialUsageState = undefined;
+  }
   const poller = new UsagePoller({
     source: usageReadingsSource,
     config: config.usage,
+    initialState: initialUsageState,
+    onState: (state) => {
+      try {
+        mkdirSync(stateDir, { recursive: true });
+        writeFileSync(usageStateFile, JSON.stringify(state));
+      } catch {
+        // Persisting is best effort; the poller keeps working from memory.
+      }
+    },
   });
 
   // Track the latest pause state: updated by poller events
