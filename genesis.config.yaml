@@ -115,7 +115,7 @@ tiers:
     }
 
 usage:
-  weekly_limit_default: 0.50 # back to this at every weekly reset
+  weekly_limit_default: 0.70 # owner 2026-10-10: 70% (was 0.50); back to this at every weekly reset
   weekly_alerts: [ 0.30, 0.40, 0.45 ]
   raise_options: [ 0.60, 0.70, 0.80, 0.90, 0.99 ]
   alert_before_limit: 0.05 # one alert 5% before a raised limit
