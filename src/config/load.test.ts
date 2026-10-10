@@ -662,6 +662,7 @@ describe('lunch config', () => {
       min_gap_minutes: 120,
       max_drain_minutes: 45,
       max_running: 1,
+      warn_wait_hours: 6,
     });
     const without = writeVariant((cfg) => {
       delete (cfg as unknown as { lunch?: unknown }).lunch;
@@ -673,12 +674,14 @@ describe('lunch config', () => {
       min_gap_minutes: 120,
       max_drain_minutes: 45,
       max_running: 1,
+      warn_wait_hours: 6,
     });
     expect(lunchSettings(loadConfig(lunchOf({ min_gap_minutes: 5 })))).toEqual({
       max_wait_minutes: 180,
       min_gap_minutes: 5,
       max_drain_minutes: 45,
       max_running: 1,
+      warn_wait_hours: 6,
     });
   });
 
@@ -693,5 +696,12 @@ describe('lunch config', () => {
       expect(() => loadConfig(lunchOf({ max_running: bad }))).toThrowError(/max_running/);
     }
     expect(lunchSettings(loadConfig(lunchOf({ max_running: 0 }))).max_running).toBe(0);
+  });
+
+  it('reads warn_wait_hours and rejects a non-positive value', () => {
+    expect(lunchSettings(loadConfig(lunchOf({ warn_wait_hours: 2.5 }))).warn_wait_hours).toBe(2.5);
+    for (const bad of [0, -1, '6']) {
+      expect(() => loadConfig(lunchOf({ warn_wait_hours: bad }))).toThrowError(/lunch\.warn_wait_hours/);
+    }
   });
 });

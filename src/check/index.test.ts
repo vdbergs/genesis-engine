@@ -595,6 +595,7 @@ describe('check', () => {
       reviews: { ok: true, message: '0 open' },
       lunch: { ok: true, message: 'no breaks yet' },
       tasks: { ok: true, message: 'GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running' },
+      pending: { ok: true, message: '0 waiting' },
       all_ok: true,
       savings_obj: {
         day: {
@@ -632,6 +633,7 @@ describe('check', () => {
         Reviews              ok    0 open
         Lunch                ok    no breaks yet
         Tasks                ok    GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running
+        Waiting to go live   ok    0 waiting
         "
       `);
     });
@@ -658,6 +660,7 @@ describe('check', () => {
         Reviews              ok    0 open
         Lunch                ok    no breaks yet
         Tasks                ok    GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running
+        Waiting to go live   ok    0 waiting
 
         Headroom savings:
           Last 24 hours:

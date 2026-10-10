@@ -5,7 +5,7 @@ import { testConfig } from '../config/test-config.js';
 
 const MIN = 60_000;
 const NOW = 10_000 * MIN;
-const lunch = { max_wait_minutes: 180, min_gap_minutes: 120, max_drain_minutes: 45, max_running: 1 };
+const lunch = { max_wait_minutes: 180, min_gap_minutes: 120, max_drain_minutes: 45, max_running: 1, warn_wait_hours: 6 };
 const quiet: LunchBusy = { review: 0, critic: 0, qa: 0, running: 0, merging: 0, flights: 0 };
 
 const pendingOf = (urgency: PendingChange['urgency'], ageMin: number): PendingState => {

@@ -203,6 +203,7 @@ lunch:
   min_gap_minutes: 120 # never two breaks closer than this
   max_drain_minutes: 45 # tickets still running this long into a drain are stopped, work committed
   max_running: 1 # quiet means at most this many tickets in planning or in progress
+  warn_wait_hours: 6 # genesis check warns when the oldest waiting change has waited longer than this
 
 # Before coding, the worker's model writes a plan (files, approach, a test per
 # acceptance criterion, what is out of scope) and the plan reviewer approves it.

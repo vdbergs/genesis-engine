@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FakeGitRunner, createGitResult } from '../git/worktrees.js';
 import {
@@ -7,6 +10,7 @@ import {
   isUrgent,
   pendingChangeLines,
   pendingStatus,
+  readPendingBaseline,
   ticketOf,
 } from './index.js';
 
@@ -59,6 +63,28 @@ describe('PendingTracker', () => {
     await t.start();
     return { state: await t.refresh(), git };
   }
+
+  it('saves the baseline on start, and startFrom reuses it without git', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pending-baseline-'));
+    try {
+      const baselinePath = join(dir, 'pending-baseline.json');
+      const git = new FakeGitRunner([createGitResult({ stdout: 'abc123\n' })]);
+      await new PendingTracker({ repoRoot: '.', git: git.runner, labelsOf: () => [], baselinePath }).start();
+      expect(readPendingBaseline(baselinePath)).toBe('abc123');
+
+      const later = new FakeGitRunner([createGitResult({ stdout: '' })]);
+      const t = new PendingTracker({ repoRoot: '.', git: later.runner, labelsOf: () => [] });
+      t.startFrom('abc123');
+      await t.refresh();
+      expect(later.calls[0]?.args.slice(0, 2)).toEqual(['log', 'abc123..main']);
+
+      const failing = new FakeGitRunner([createGitResult({ exitCode: 1 })]);
+      await new PendingTracker({ repoRoot: '.', git: failing.runner, labelsOf: () => [], baselinePath }).start();
+      expect(readPendingBaseline(baselinePath)).toBe('abc123');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it('lists runtime commits since the start, oldest time and urgency', async () => {
     const { state, git } = await tracker(

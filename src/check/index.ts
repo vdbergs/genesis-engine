@@ -25,6 +25,8 @@ import { checkOutages } from './outages.js';
 import { checkFlights, formatAge } from './flights.js';
 import { checkReviews } from './reviews.js';
 import { checkLunch } from './lunch.js';
+import { checkBoardPending } from './pending.js';
+import { LUNCH_DEFAULTS, lunchSettings } from '../lunch/index.js';
 import { checkTasks, queryScheduledTasks, type TaskQuery } from './tasks.js';
 import { boardDbPath } from '../board/index.js';
 import { existsSync } from 'node:fs';
@@ -74,6 +76,8 @@ export interface CheckReport {
   lunch: CheckResult;
   /** Whether the Genesis scheduled tasks are registered and running; a missing or stopped one warns, never fails check. */
   tasks: CheckResult;
+  /** Changes waiting to go live (urgent and routine) and how long the oldest has waited; a long wait warns, never fails check. */
+  pending: CheckResult;
   all_ok: boolean;
   config_obj?: GenesisConfig;
   savings_obj?: LedgerSavings;
@@ -348,6 +352,7 @@ export async function runChecks(
     reviews: checkBoardReviews(stateDir, config?.review?.limit_minutes),
     lunch: checkBoardLunch(stateDir),
     tasks: await checkTasks(taskQuery),
+    pending: await checkBoardPending(stateDir, process.cwd(), (config ? lunchSettings(config) : LUNCH_DEFAULTS).warn_wait_hours),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
     savings_obj: savings.savings,
@@ -436,6 +441,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('Reviews', report.reviews) + '\n');
   process.stdout.write(formatResult('Lunch', report.lunch) + '\n');
   process.stdout.write(formatResult('Tasks', report.tasks) + '\n');
+  process.stdout.write(formatResult('Waiting to go live', report.pending) + '\n');
 
   if (options.savings) {
     process.stdout.write(formatSavingsTable(report.savings_obj));

@@ -7,7 +7,12 @@
  * each classed urgent or routine by the labels of the ticket it came from. Read-only: git
  * `rev-parse` and `log` through an injectable runner; nothing restarts and nothing is filed.
  */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { spawnGitRunner, type GitRunner } from '../git/worktrees.js';
+
+/** Name of the file, in the state folder, holding the commit the running build started from. */
+export const PENDING_BASELINE_FILE = 'pending-baseline.json';
 
 export type Urgency = 'urgent' | 'routine';
 
@@ -95,6 +100,8 @@ export interface PendingTrackerOptions {
   /** Minimum ms between git runs; refreshes inside it reuse the last result. */
   minIntervalMs?: number;
   now?: () => number;
+  /** File the baseline commit is saved to, so `genesis check` (another process) can read it. */
+  baselinePath?: string;
 }
 
 export interface PendingStatus {
@@ -131,6 +138,23 @@ export class PendingTracker {
       this.startSha = result.exitCode === 0 && sha ? sha : null;
     } catch {
       this.startSha = null;
+    }
+    if (this.startSha !== null) this.saveBaseline(this.startSha);
+  }
+
+  /** Take a known baseline commit without asking git (a process that did not start the build). */
+  startFrom(sha: string): void {
+    this.startSha = sha;
+  }
+
+  private saveBaseline(sha: string): void {
+    const path = this.options.baselinePath;
+    if (!path) return;
+    try {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, `${JSON.stringify({ sha })}\n`);
+    } catch {
+      // The sign works without the file; only `genesis check` reads it.
     }
   }
 
@@ -180,5 +204,15 @@ export class PendingTracker {
     }
     const oldestAt = changes.length ? Math.min(...changes.map((c) => c.at)) : null;
     return { changes, oldestAt };
+  }
+}
+
+/** The baseline commit saved by `PendingTracker.start()`, or null when missing or unreadable. */
+export function readPendingBaseline(path: string): string | null {
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as { sha?: unknown };
+    return typeof parsed.sha === 'string' && parsed.sha ? parsed.sha : null;
+  } catch {
+    return null;
   }
 }

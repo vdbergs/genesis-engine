@@ -113,6 +113,7 @@ describe('headroom savings', () => {
       reviews: { ok: true, message: '0 open' },
       lunch: { ok: true, message: 'no breaks yet' },
       tasks: { ok: true, message: 'x' },
+      pending: { ok: true, message: 'x' },
       all_ok: true,
     };
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);

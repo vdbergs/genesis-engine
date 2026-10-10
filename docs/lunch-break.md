@@ -81,5 +81,6 @@ All keys are optional and go under `lunch:` in `genesis.config.yaml`. The defaul
 | `lunch.min_gap_minutes` | 120 | The least time between two breaks, urgent or not. |
 | `lunch.max_drain_minutes` | 45 | How long a drain may last before running tickets are stopped. |
 | `lunch.max_running` | 1 | How many tickets may be planning, in plan review or in progress and still count as quiet. 0 means none. |
+| `lunch.warn_wait_hours` | 6 | `genesis check` marks the "waiting to go live" line as a warning when the oldest waiting change has waited longer than this many hours. |
 
 Each break is also recorded in the `lunch_breaks` table of `board.db` (start, end, trigger `ceo` or `owner`, outcome `restarted`, `rolled-back` or `aborted`). `genesis check` shows it as a `Lunch` line: the last break, breaks in 7 days and rollbacks in 7 days, or `no breaks yet`.

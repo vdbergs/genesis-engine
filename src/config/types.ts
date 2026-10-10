@@ -307,6 +307,8 @@ export interface LunchConfig {
   max_drain_minutes: number;
   /** Quiet means at most this many tickets in planning or in progress (0 allowed). */
   max_running: number;
+  /** `genesis check` warns when the oldest change waiting to go live has waited longer than this (hours). */
+  warn_wait_hours: number;
 }
 
 /**

@@ -36,7 +36,7 @@ import {
   REFERENCES_REPO_PATH,
 } from '../references/index.js';
 import { spawnGitRunner } from '../git/worktrees.js';
-import { PendingTracker, pendingChangeLines, pendingStatus, type PendingState } from '../pending/index.js';
+import { PENDING_BASELINE_FILE, PendingTracker, pendingChangeLines, pendingStatus, type PendingState } from '../pending/index.js';
 import { savingsReport } from '../savings/index.js';
 import { fetchHeadroomDay, withHeadroomDay, type HeadroomDay } from '../savings/headroom-day.js';
 import { handleReviewRoute } from './review-endpoint.js';
@@ -232,6 +232,7 @@ export class GenesisServer {
         repoRoot: this.deps.references?.repoRoot ?? process.cwd(),
         labelsOf: (ticket) => localBoard.get(ticket)?.labels ?? [],
         minIntervalMs: 5000,
+        ...(this.deps.stateDir ? { baselinePath: nodePath.join(this.deps.stateDir, PENDING_BASELINE_FILE) } : {}),
         ...(this.deps.pendingGit ? { git: this.deps.pendingGit } : {}),
       });
       // A restart starts a new process, so a server coming up is the restart script's

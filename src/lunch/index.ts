@@ -14,6 +14,7 @@ export const LUNCH_DEFAULTS: LunchConfig = {
   min_gap_minutes: 120,
   max_drain_minutes: 45,
   max_running: 1,
+  warn_wait_hours: 6,
 };
 
 /** The lunch settings with the built-in defaults filled in. */
