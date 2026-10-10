@@ -630,7 +630,7 @@ describe('runIssue', () => {
   it('with plan review on, the approved plan becomes the worker brief and the review is logged', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([
-      createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: change src/a.ts; test it in src/a.test.ts' }),
+      createFakeResponse({ text: '1. Files: `src/a.ts`\n5. Acceptance:\n- ok\nPLAN: change src/a.ts; test it in src/a.test.ts' }),
       verdict('approve'),
       workerDone(),
       verdict('approve'),
@@ -775,7 +775,7 @@ describe('runIssue', () => {
       { title: 'Part 2: client', acceptance: ['Client shows X'] },
     ];
     fixture.provider.enqueueMany([
-      createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: everything' }),
+      createFakeResponse({ text: '1. Files: `src/a.ts`\n5. Acceptance:\n- ok\nPLAN: everything' }),
       createFakeResponse({ text: JSON.stringify({ verdict: 'split', notes: ['too big'], followups: [], children }) }),
     ]);
     const recorded: unknown[] = [];
@@ -813,7 +813,7 @@ describe('runIssue', () => {
     async function split(labels: string[]) {
       const fixture = setupFixture({ title: 'Big ticket', body, labels });
       fixture.provider.enqueueMany([
-        createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: everything' }),
+        createFakeResponse({ text: '1. Files: `src/a.ts`\n5. Acceptance:\n- ok\nPLAN: everything' }),
         createFakeResponse({ text: JSON.stringify({ verdict: 'split', notes: ['too big'], followups: [], children }) }),
       ]);
       await fixture.run({ planReview: { maxRounds: 2 } });
@@ -847,7 +847,7 @@ describe('runIssue', () => {
 
   it('holds an approved plan that overlaps a claimed ticket before the worker starts', async () => {
     const fixture = setupFixture();
-    fixture.provider.enqueueMany([createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: change src/a.ts' }), verdict('approve')]);
+    fixture.provider.enqueueMany([createFakeResponse({ text: '1. Files: `src/a.ts`\n5. Acceptance:\n- ok\nPLAN: change src/a.ts' }), verdict('approve')]);
     const saved: string[][] = [];
     const checkOverlap = vi.fn(() => 7);
 
@@ -864,7 +864,7 @@ describe('runIssue', () => {
   it('moves the ticket through the board stages: planning, plan review, working, review, critic, merging, merged', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([
-      createFakeResponse({ text: '1. Files: `src/a.ts`\nPLAN: change src/a.ts' }),
+      createFakeResponse({ text: '1. Files: `src/a.ts`\n5. Acceptance:\n- ok\nPLAN: change src/a.ts' }),
       verdict('approve'),
       workerDone(),
       verdict('approve'),
@@ -1518,7 +1518,7 @@ describe('runIssue on the staff board', () => {
         plans += 1;
         session?.line('tool', 'Read: src/a.ts');
         session?.end('done', 'plan written');
-        return `PLAN ${plans}\n1. Files: \`src/a.ts\``;
+        return `PLAN ${plans}\n1. Files: \`src/a.ts\`\n5. Acceptance:\n- ok`;
       },
     });
 
@@ -1540,6 +1540,24 @@ describe('runIssue on the staff board', () => {
     ]);
   });
 
+  it('records plan_shape_rejected and starts no plan_reviewer session for a plan without acceptance', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const staff = new StaffLog({ db: new DatabaseSync(':memory:') });
+
+    await fixture.run({
+      staff,
+      planReview: { maxRounds: 2 },
+      planWriter: async () => 'PLAN\n1. Files: `src/a.ts`',
+    });
+
+    const sessions = staff.view().recent.reverse();
+    expect(sessions.filter((m) => m.role === 'plan_reviewer')).toEqual([]);
+    const planners = sessions.filter((m) => m.role === 'planner');
+    expect(planners.map((m) => m.outcome)).toEqual(['plan_shape_rejected', 'plan_shape_rejected']);
+    expect(lines(staff, planners[0]!.id).at(-1)![1]).toContain('plan_shape_rejected: missing_acceptance');
+  });
+
   it('stores one plan_verdict event per plan_reviewer session, a reject with its reason code', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([
@@ -1554,7 +1572,7 @@ describe('runIssue on the staff board', () => {
     const result = await fixture.run({
       planReview: { maxRounds: 2 },
       eventLog: { record: (e) => recorded.push(e) },
-      planWriter: async () => 'PLAN\n1. Files: `src/a.ts`',
+      planWriter: async () => 'PLAN\n1. Files: `src/a.ts`\n5. Acceptance:\n- ok',
     });
 
     expect(result.outcome).toBe('merged');
@@ -2173,7 +2191,7 @@ describe('owner sign-off', () => {
 });
 
 describe('worker self-check before review', () => {
-  const PLAN = '1. Files: `src/a.ts`\n3. Tests:\n- criterion: src/a.test.ts. Run: `node check.cjs`';
+  const PLAN = '1. Files: `src/a.ts`\n5. Acceptance:\n- ok\n3. Tests:\n- criterion: src/a.test.ts. Run: `node check.cjs`';
   // A worker whose check passes from call number `fixOnCall` on (never when 0).
   const selfCheckWorker = (calls: RunWorkerParams[], fixOnCall: number) =>
     vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {

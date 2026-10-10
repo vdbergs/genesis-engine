@@ -107,6 +107,8 @@ export interface PlanIssueOptions {
   onVerdict?: (round: PlanRound, revision: number) => void;
   /** Called (and awaited) as each step starts, e.g. to move the ticket on the board. */
   onStage?: (stage: 'writing' | 'reviewing') => Promise<void> | void;
+  /** Called when a written plan fails the shape check (attempt 1 or 2), before the reviewer would start. */
+  onShapeRejected?: (errors: string[], attempt: number) => void;
   /**
    * Writes the plan in a read-only session that can open files (see runAgentPlanner).
    * Without it the plan is a single model call that sees only the file list.
@@ -120,12 +122,17 @@ export interface PlanIssueOptions {
   review?: (system: string, prompt: string) => Promise<string>;
 }
 
+/** Most bullets in a plan's Build list, and most criteria in its Acceptance list. */
+export const MAX_BUILD_BULLETS = 6;
+export const MAX_ACCEPTANCE_CRITERIA = 5;
+
 const WRITER_BASE = `You are the engineer about to work on a ticket (from the local board) in a TypeScript repository. \
 Before writing any code, write a short implementation plan (at most 40 lines, plain markdown) with these sections:
 1. Files: every file the plan will change or create, each as a backticked repo path (for example "src/a.ts" in backticks), one per line with a short why. A plan without this list is rejected.
 2. Approach: how you will do it, naming the real functions and modules you will use or change.
 3. Tests: for every acceptance criterion, the test that proves it (file and what it checks), and the exact command that runs it on its own line as "Run:" followed by the backticked command (for example Run: \`npx vitest run src/x.test.ts\`).
 4. Out of scope: what you will not change (no reformatting or tidying of unrelated files).
+Also give a "Build" list (at most ${MAX_BUILD_BULLETS} bullets) and an "Acceptance" list (1-${MAX_ACCEPTANCE_CRITERIA} criteria), each under its own heading, as bullets; a plan without an Acceptance list is rejected.
 Plan only what the ticket asks for.`;
 
 /** With a read-only session the writer opens the code first; without one it answers directly. */
@@ -153,6 +160,7 @@ export async function writePlan(
   options: Pick<PlanIssueOptions, 'issue' | 'provider' | 'writer' | 'files' | 'write'> & { maxTurns?: number },
   feedback: string[] = [],
   advice: string[] = [],
+  shapeProblems: string[] = [],
 ): Promise<string> {
   const files = (options.files ?? []).slice(0, MAX_PLAN_FILES);
   const parts = [issueText(options.issue)];
@@ -164,6 +172,11 @@ export async function writePlan(
     if (advice.length > 0) {
       parts.push(`Optional advice from the plan reviewer (use it if it helps; it is not required):\n${bullets(advice)}`);
     }
+  }
+  if (shapeProblems.length > 0) {
+    parts.push(
+      `Your last plan failed the automatic plan check (not a reviewer) for these problems:\n${bullets(shapeProblems)}\nWrite a new plan that fixes every one of them.`,
+    );
   }
   if (options.write) return (await options.write(writerSystemWithTools(options.maxTurns ?? DEFAULT_PLANNER_MAX_TURNS), parts.join('\n\n'))).trim();
   const response = await options.provider.complete({
@@ -344,11 +357,20 @@ export async function planIssue(options: PlanIssueOptions): Promise<PlanResult> 
   for (let i = 0; i < maxRounds; i++) {
     const previous = rounds.at(-1);
     await options.onStage?.('writing');
-    const plan = await writePlan(
-      { ...options, maxTurns: plannerMaxTurns(options.config) },
-      previous?.verdict.notes ?? [],
-      previous?.verdict.followups ?? [],
-    );
+    const writeOptions = { ...options, maxTurns: plannerMaxTurns(options.config) };
+    let plan = await writePlan(writeOptions, previous?.verdict.notes ?? [], previous?.verdict.followups ?? []);
+    // A deterministic shape check before any reviewer session: one retry, which does not use up a round.
+    let shape = validatePlanShape(plan);
+    if (!shape.ok) {
+      options.onShapeRejected?.(shape.errors, 1);
+      await options.onStage?.('writing');
+      plan = await writePlan(writeOptions, previous?.verdict.notes ?? [], previous?.verdict.followups ?? [], shape.errors);
+      shape = validatePlanShape(plan);
+      if (!shape.ok) {
+        options.onShapeRejected?.(shape.errors, 2);
+        return { plan, approved: false, notes: shape.errors, followups: [], rounds };
+      }
+    }
     await options.onStage?.('reviewing');
     const verdict = await reviewPlan(options.issue, plan, options.provider, options.config, { previous, review: options.review });
     const round = { plan, verdict };
@@ -425,4 +447,40 @@ export function planStepCount(plan: string): number {
     if (/^(?:\d+[.)]|[-*])\s+\S/.test(line)) steps += 1;
   }
   return steps;
+}
+
+export type PlanShapeResult = { ok: true } | { ok: false; errors: string[] };
+
+const SECTION_START = /^\s*(?:#+\s*|\d+[.)]\s*)?(?:\*\*|__)?(?:files|approach|tests|out of scope|build|acceptance)\b/i;
+
+/** The top-level bullets under the first heading matching `heading` (0 items when there is no such heading). */
+function sectionItems(plan: string, heading: RegExp): number {
+  const lines = plan.split('\n');
+  const start = lines.findIndex((line) => heading.test(line));
+  if (start === -1) return 0;
+  let items = 0;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (/^\s*#+\s/.test(line) || SECTION_START.test(line)) break;
+    if (/^(?:\d+[.)]|[-*])\s+\S/.test(line)) items += 1;
+  }
+  return items;
+}
+
+/**
+ * A cheap check of the plan text before any reviewer session: the plan's own "Acceptance" list
+ * (not the ticket's criteria) must be non-empty and have at most {@link MAX_ACCEPTANCE_CRITERIA} items,
+ * and its "Build" list at most {@link MAX_BUILD_BULLETS} bullets. Headings are matched like
+ * `planStepCount` does (case-insensitive, `##`, numbered or bold).
+ */
+export function validatePlanShape(plan: string): PlanShapeResult {
+  const build = sectionItems(plan, /^\s*(?:#+\s*|\d+[.)]\s*)?(?:\*\*|__)?build\b/i);
+  const acceptance = sectionItems(plan, /^\s*(?:#+\s*|\d+[.)]\s*)?(?:\*\*|__)?acceptance\b/i);
+  const errors: string[] = [];
+  if (acceptance === 0) errors.push('missing_acceptance: the plan has no Acceptance list; add a heading "Acceptance" with one bullet per criterion');
+  if (build > MAX_BUILD_BULLETS) errors.push(`too_many_build_bullets: ${build} Build bullets, at most ${MAX_BUILD_BULLETS} allowed`);
+  if (acceptance > MAX_ACCEPTANCE_CRITERIA) {
+    errors.push(`too_many_acceptance: ${acceptance} Acceptance criteria, at most ${MAX_ACCEPTANCE_CRITERIA} allowed`);
+  }
+  return errors.length > 0 ? { ok: false, errors } : { ok: true };
 }

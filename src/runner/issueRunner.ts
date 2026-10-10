@@ -751,6 +751,12 @@ ${tail(output, 1500)}`);
             }
             return setStateLabel(github, issue.number, stage === 'writing' ? STATE_LABELS.planning : STATE_LABELS.planReview);
           },
+          onShapeRejected: (errors) => {
+            // No plan_reviewer session starts; a retry starts a new planner session via onStage('writing').
+            writerSession?.line('verdict', `plan_shape_rejected: ${errors.join('; ')}`);
+            writerSession?.end('done', 'plan_shape_rejected');
+            writerSession = undefined;
+          },
           onVerdict: ({ verdict }, revision) => {
             checkerSession?.line('verdict', verdictText(verdict.verdict, verdict.notes));
             checkerSession?.end('done', verdict.verdict);

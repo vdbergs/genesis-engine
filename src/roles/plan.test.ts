@@ -10,6 +10,7 @@ import {
   plannedFiles,
   plannedTestCommands,
   planStepCount,
+  validatePlanShape,
   planReviewerPrompt,
   planReviewerSystem,
   writerSystemWithTools,
@@ -24,7 +25,7 @@ const issue: GitHubIssue = {
   state: 'open',
 };
 const writer: RoleAssignment = { model: 'haiku' };
-const FILES = '\n1. Files: `src/x.ts`';
+const FILES = '\n1. Files: `src/x.ts`\n5. Acceptance:\n- it works';
 const plan = (text: string) => createFakeResponse({ text: text + FILES });
 const verdict = (v: 'approve' | 'reject', notes: string[] = [], followups?: string[]) =>
   createFakeResponse({ text: JSON.stringify({ verdict: v, notes, ...(followups && { followups }) }) });
@@ -86,7 +87,7 @@ describe('the Files requirement', () => {
 
   it('rejects a plan without a Files section without calling the model, and sends the note back to the writer', async () => {
     const provider = new FakeProvider([
-      createFakeResponse({ text: 'Just do it' }),
+      createFakeResponse({ text: 'Just do it\n5. Acceptance:\n- ok' }),
       plan('fixed'),
       verdict('approve'),
     ]);
@@ -392,5 +393,57 @@ describe('planStepCount', () => {
 
   it('is 0 without an Approach section', () => {
     expect(planStepCount('## Files\n- `a.ts`')).toBe(0);
+  });
+});
+
+describe('validatePlanShape', () => {
+  const items = (n: number) => Array.from({ length: n }, (_, i) => `- item ${i + 1}`).join('\n');
+  const shaped = (build: number, acceptance: number) => `## Build\n${items(build)}\n## Acceptance\n${items(acceptance)}\n## Tests\n- t`;
+
+  it('returns ok for a valid plan', () => {
+    expect(validatePlanShape(shaped(6, 5))).toEqual({ ok: true });
+  });
+
+  it('names missing_acceptance when the acceptance list is empty or absent', () => {
+    for (const text of [shaped(2, 0), '## Build\n- a\n- b']) {
+      const result = validatePlanShape(text);
+      expect(result.ok).toBe(false);
+      expect(!result.ok && result.errors.join('\n')).toContain('missing_acceptance');
+    }
+  });
+
+  it('rejects more than 6 build bullets', () => {
+    const result = validatePlanShape(shaped(7, 2));
+    expect(!result.ok && result.errors).toEqual([expect.stringContaining('7 Build bullets')]);
+  });
+
+  it('rejects more than 5 acceptance criteria', () => {
+    const result = validatePlanShape(shaped(2, 6));
+    expect(!result.ok && result.errors).toEqual([expect.stringContaining('6 Acceptance criteria')]);
+  });
+
+  it('never starts a plan_reviewer session for a plan with empty acceptance', async () => {
+    const write = vi.fn(async () => '1. Files: `src/x.ts`\n2. Approach\n- do it');
+    const review = vi.fn(async () => reply('approve'));
+    const stages: string[] = [];
+    const shapeRejected: number[] = [];
+
+    const result = await planIssue({
+      issue,
+      provider: new FakeProvider([]),
+      config: testConfig(),
+      writer,
+      write,
+      review,
+      onStage: (stage) => void stages.push(stage),
+      onShapeRejected: (_errors, attempt) => void shapeRejected.push(attempt),
+    });
+
+    expect(result).toMatchObject({ approved: false, rounds: [] });
+    expect(result.notes[0]).toContain('missing_acceptance');
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(review).not.toHaveBeenCalled();
+    expect(stages).toEqual(['writing', 'writing']);
+    expect(shapeRejected).toEqual([1, 2]);
   });
 });
