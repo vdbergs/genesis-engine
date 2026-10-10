@@ -40,7 +40,6 @@ import { isPhoneLayout } from './hud/phone';
 import { warehouseCrateIds } from './world/flights';
 import { parseStyle } from './world/assets';
 import { fogRange, viewReach } from './render/fog';
-import { greyboxMaterials } from './world/greybox/palette';
 
 /** Frame and scene stats read by QA's Playwright checks. */
 export interface GenesisStats {
@@ -108,9 +107,8 @@ if (!canvas) throw new Error('world canvas missing from index.html');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 // Phones and small screens get the light preset: no shadows, no outlines or grain, DPR capped at 2.
 const renderOptions = parseRenderOptions(window.location.search);
-// `?style=greybox|painterly`: greybox turns off outlines, grain and grade and flattens the ground.
+// Painterly is the only web view: outlines, grain, grade and the painted ground, with no style switch.
 const style = parseStyle(window.location.search);
-const greybox = style === 'greybox';
 const devicePreset = presetFor({
   touch: window.matchMedia('(pointer: coarse)').matches,
   width: window.innerWidth,
@@ -156,7 +154,7 @@ scene.add(sun);
 
 const ground = new THREE.Mesh(
   new THREE.CircleGeometry(1, 64),
-  greybox ? greyboxMaterials.ground : createPainterlyMaterial(GROUND),
+  createPainterlyMaterial(GROUND),
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
@@ -181,7 +179,7 @@ const qualityMonitor = new QualityMonitor(startQuality);
 const applyQuality = (): void => {
   genesis.quality = qualityMonitor.quality;
   effects.configure(
-    renderOptions.fxEnabled && !greybox
+    renderOptions.fxEnabled
       ? effectsFor(qualityMonitor.quality, renderOptions.toggles)
       : { outlines: false, grain: false, grade: false },
   );
@@ -207,7 +205,7 @@ const frameStats = new FrameStats();
 const worldData = startWorldData(window.location.search);
 
 // HQ and the factory buildings follow the store; `?factories=N` pads the town for perf checks.
-const worldManager = new WorldManager(scene, camera, canvas, undefined, style);
+const worldManager = new WorldManager(scene, camera, canvas, undefined, style, true);
 worldManager.setLayoutSource((previous) => worldData.townLayout(previous));
 const demoCount = demoFactoryCount(window.location.search);
 // The camera looks from the south-east, HQ centred, from far enough that every factory fits.
@@ -502,7 +500,7 @@ import.meta.hot?.dispose(() => {
   effects.dispose();
   if (testScene) disposeTestScene(testScene);
   ground.geometry.dispose();
-  if (ground.material !== greyboxMaterials.ground) ground.material.dispose();
+  ground.material.dispose();
   renderer.dispose();
 });
 

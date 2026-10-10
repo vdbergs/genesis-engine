@@ -1,6 +1,6 @@
 # Genesis Engine: Visual Style Guide
 
-The look of the Phase 2 client: a painterly 3D view of the software factory, one building per project, HQ in the middle. The behaviour it shows is defined in [model-routing-plan.md](../model-routing-plan.md); the things to draw are listed in [asset-list.md](asset-list.md). Colour names here (`--ge-*`) are the only colours the client may use; the asset list refers to them by name.
+The look of the Phase 2 client: a painterly 3D view of the software factory, one building per project, laid out as the approved Town v2 ([town-v2-plan.png](town-v2-plan.png)): streets with stop signs, HQ on the bottom-left corner with the parking beside it, and the factory lines in the middle. Where [reference 01](references/01-factory-cutaway.md) and this guide disagree, reference 01 outranks the guide. The behaviour it shows is defined in [model-routing-plan.md](../model-routing-plan.md); the things to draw are listed in [asset-list.md](asset-list.md). Colour names here (`--ge-*`) are the only colours the client may use; the asset list refers to them by name.
 
 ## 1. The look
 
@@ -109,9 +109,9 @@ Any new pair is checked with a contrast tool before it is added here.
 ## 4. Camera framing
 
 - **Default view:** high isometric three-quarter perspective looking down into the cutaway buildings, camera yaw 45 degrees, pitch 40 degrees, field of view 35 degrees (narrow, to keep the orthographic feel). The camera orbits a point on the ground. Reference 01 is drawn at about 40 to 50 degrees, which this matches.
-- **Controls:** drag to pan, wheel or pinch to zoom, optional Q/E to rotate in 90 degree steps. Arrow keys pan, `+`/`-` zoom, `Home` re-centres on HQ.
-- **Zoom limits:** from a minimum where one factory fills about 60% of the viewport height, to a maximum where the whole town (HQ and up to 10 factories) fits at 1280x720. Pitch is locked between 30 and 55 degrees; yaw is free in 90 degree steps only, so the diorama never looks wrong from behind.
-- **Framing on load:** HQ centred, all factories visible. Selecting a factory (click, or Tab and Enter) eases the camera to it in 400 ms; `Esc` returns to the previous framing.
+- **Controls:** drag to pan, wheel or pinch to zoom, optional Q/E to rotate in 90 degree steps. Arrow keys pan, `+`/`-` zoom, `Home` re-frames the whole town.
+- **Zoom limits:** from a minimum where one factory fills about 60% of the viewport height, to a maximum where the whole town (HQ, the parking and the factory lines) fits at 1280x720. Pitch is locked between 30 and 55 degrees; yaw is free in 90 degree steps only, so the diorama never looks wrong from behind.
+- **Framing on load:** the whole town is framed, HQ in the bottom-left corner and the factories in the middle. Selecting a factory (click, or Tab and Enter) eases the camera to it in 400 ms; `Esc` returns to the previous framing.
 - **Reduced motion:** camera moves cut instead of easing.
 
 ## 4a. The factory cutaway
@@ -121,7 +121,7 @@ Every factory follows [reference 01](references/01-factory-cutaway.md). The room
 - **Roofless, always.** No roof at any zoom. The two outer walls nearest the camera are cut at about waist height (1 m at figure scale, where a figure is 1.8 m); the two far walls stand a full storey (about 3 m) and carry windows, pipes, ducts and the tier-coloured cap trim. Every wall shows its thickness: a clear cut edge with a darker top face (`--ge-ink-soft`). When the camera yaw turns in 90 degree steps, the cut follows the camera, so the near walls are always the low ones.
 - **One footprint, five fixed rooms**, separated by interior walls with doorways, each with its own floor colour. In the default yaw: the **assembly line** (the work zone) is the big main hall across the middle; the **print room** sits at the back left, with the **manager's glass office** raised one storey above it on the back corner; the **QA crash-test bay** is front left; the **yard and dock** is front right, opening through a metal roller door onto the road where the delivery truck parks. The **chimney** rises from the back right corner.
 - **Materials:** brick (`--ge-terracotta`, muted) and concrete (`--ge-slate`, `--ge-paper-shadow`) outer walls, metal roller doors (`--ge-teal`), pipes and ducts (`--ge-brass`), a chain-link fence round the yard.
-- **Surroundings:** each factory stands on a small grass plot (`--ge-moss`) with a few dark pine trees, beside the two-lane road with dashed lines that links it to HQ. Lamp posts along the road throw warm pools of light (`--ge-ochre`) after dusk.
+- **Surroundings:** each factory stands on a small grass plot (`--ge-moss`) with a few dark pine trees, beside the town's streets (stop signs at the junctions) and its own driveway. Lamp posts along the streets throw warm pools of light (`--ge-ochre`) after dusk.
 - **Answers to reference 01's open questions** (decided 2026-10-04; the owner can overrule any of them):
   1. **Roof toggle: no roof at any zoom.** The suggested "roof fades in when zoomed out" was considered and rejected: from far away the warm-versus-dark glow of the rooms is the clearest state signal in the town, and a roof would hide it. At Far zoom the interior is simplified instead (section 7). Tier stays readable from the cap trim and the nameplate border.
   2. **Room count: a fixed set of five rooms in a fixed layout** for every factory. The eye learns where to look once and every factory reads the same. A room whose role is not in use goes dim and cool (`--ge-dim-overlay`) rather than disappearing, which also shows at a glance what a factory is not doing.
@@ -231,3 +231,12 @@ Until final art exists, every asset is a **procedural or low-poly placeholder** 
 - Screenshots: `docs/visual/screenshots/71-painterly-high.png` and `71-painterly-low.png`, produced by `client/e2e/painterly.spec.ts` at 1920x1080 on the real GPU (it launches Chromium with hardware WebGL; headless otherwise falls back to SwiftShader). The spec fails on any console error or warning, unfiltered.
 - The same spec asserts 60 fps at 1080p on the test scene (median of six 500 ms readings at least 58, none under 50), and skips that one assertion with a note when only software GL is available. Measured on an RTX 5070 (D3D11): 60 fps at high and low, vsync-capped; uncapped (`--disable-gpu-vsync --disable-frame-rate-limit`) about 1,800 to 2,500 fps, roughly 0.5 ms a frame, which leaves a wide margin for a mid-range GPU.
 - The auto-switch is covered end to end: unpinned, with 40 ms of main-thread work burned per frame (about 20 fps), quality drops to low about 3 s after the first reading; on the GPU, unpinned quality stays high.
+
+## Town v2 layout
+
+The town is locked to [town-v2-plan.png](town-v2-plan.png); nothing moves. Positions are px in that picture (1360x980, origin top-left).
+
+- **Streets:** three vertical (x300, x680, x1060, 28 wide, y60 to y880) and two horizontal (y280 and y600), with 14 stop signs at the junctions.
+- **HQ** is on the bottom-left corner (76,680, 196x172) with the **parking** beside it (356,672, 296x184).
+- **Factory lines** fill the middle: lines 1 to 4 on the upper row, lines 5 to 8 on the lower row.
+- The art room, archive, QA lab and recycling yard stand in the west column; the warehouse, apron and runway on the east side.

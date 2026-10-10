@@ -4,8 +4,10 @@
  */
 import * as THREE from 'three';
 import type { Factory } from '@world/types';
-import { defaultCanvas, FactoryMesh, HQMesh, type CanvasFactory } from '../meshes';
+import { defaultCanvas, FactoryMesh, type CanvasFactory } from '../meshes';
 import { createFactoryShell } from '../greybox/factory';
+import { createPainterlyFactory } from '../painterly/factory';
+import { createPainterlyHq } from '../painterly/hq';
 import { greyboxMaterials as M } from '../greybox/palette';
 import { geo, piece } from '../greybox/shapes';
 import {
@@ -65,10 +67,10 @@ export interface FactoryAsset extends BuiltAsset {
 }
 
 const painterlyHq: SlotBuilder<HqAsset> = () => {
-  const mesh = new HQMesh();
+  const mesh = createPainterlyHq();
   let lastTime: number | null = null;
   return {
-    object: mesh.group,
+    object: mesh.object,
     mesh,
     // HQ eases by elapsed seconds, capped so a stalled tab does not jump.
     update: (_state, timeMs) => {
@@ -96,16 +98,26 @@ const greyboxHq: SlotBuilder<HqAsset> = () => {
   };
 };
 
-const painterlyFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas, style }) => {
+/**
+ * The painterly factory (reference 01): the cutaway shell dressed in place, so cars, walkers and
+ * flights keep using its anchors. The greybox builder below is unchanged.
+ */
+const cutawayFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas, style }) => {
   if (!factory) throw new Error('the factory slot needs a factory');
-  const mesh = new FactoryMesh(factory, createCanvas ?? defaultCanvas, style);
+  const shell = createPainterlyFactory(factory);
+  const mesh = new FactoryMesh(factory, createCanvas ?? defaultCanvas, style, shell);
   return {
     object: mesh.group,
     mesh,
-    update: (_state, timeMs) => mesh.tick(timeMs),
+    update: (_state, timeMs) => {
+      mesh.tick(timeMs);
+      shell.tick(timeMs);
+    },
     dispose: () => mesh.dispose(),
   };
 };
+
+const painterlyFactory: SlotBuilder<FactoryAsset> = (options) => cutawayFactory(options);
 
 const greyboxFactory: SlotBuilder<FactoryAsset> = ({ factory, createCanvas, style }) => {
   if (!factory) throw new Error('the factory slot needs a factory');

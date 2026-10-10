@@ -7,6 +7,7 @@ import {
   positionsOverlap,
   slotPosition,
 } from './layout';
+import { HQ_FOOTPRINT, planTown } from './town';
 
 /** Buildings are 6 units wide; keep at least this much between centres. */
 const MIN_SPACING = 8;
@@ -131,5 +132,17 @@ describe('positionsOverlap', () => {
     const origin = { x: 0, y: 0, z: 0 };
     expect(positionsOverlap(origin, { x: 3, y: 0, z: 4 }, 5.01)).toBe(true);
     expect(positionsOverlap(origin, { x: 3, y: 0, z: 4 }, 5)).toBe(false);
+  });
+});
+
+describe('Town v2 layout lock', () => {
+  it('keeps every building, street, stop sign, driveway and parking position as approved', () => {
+    const placements = Array.from({ length: 8 }, (_, slot) => ({
+      factoryId: `lock/line-${slot + 1}`,
+      slot,
+      position: slotPosition(slot),
+    }));
+    const plan = planTown(placements);
+    expect({ hq: HQ_FOOTPRINT, slots: placements.map((p) => p.position), plan }).toMatchSnapshot();
   });
 });

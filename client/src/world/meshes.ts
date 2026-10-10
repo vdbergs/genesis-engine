@@ -469,6 +469,11 @@ export class FactoryMesh {
     if (points.length > 0) this.approach = points.map((p) => ({ ...p }));
   }
 
+  /** The lunch break: a painterly shell shows it on its status pill; a greybox shell ignores it. */
+  setLunch(on: boolean): void {
+    (this.shell as { setLunch?(on: boolean): void } | null)?.setLunch?.(on);
+  }
+
   /** Follow a factory's state; redraws the plaque only when its text or colours change. */
   setFactory(factory: Factory): void {
     this.setOpen(factory.isOpen);

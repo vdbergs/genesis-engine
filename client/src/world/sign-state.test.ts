@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { busySnapshot, quietSnapshot } from '@world/fixtures';
 import type { Factory } from '@world/types';
 import { GE } from './palette';
-import { roomSignState, hqSignState } from './sign-state';
+import { roomSignState, hqSignState, pillStateOf } from './sign-state';
+import { PILL, PILL_STATES } from './nameplate';
 import { ROOM_NAMES, createFactoryShell } from './greybox/factory';
 import { GreyboxHq } from './greybox/hq';
 
@@ -125,5 +126,29 @@ describe('status sign slots', () => {
     hq.setFactories([{ ...quiet, needsYou: [] }]);
     expect(hq.signState?.kind).not.toBe('needs-you');
     hq.dispose();
+  });
+});
+
+describe('status pill', () => {
+  it('shows five states, each with its own label and style-guide colour', () => {
+    expect(PILL_STATES.map((s) => PILL[s].label)).toEqual([
+      'Running',
+      'Lunch break',
+      'Needs you',
+      'Stalled',
+      'Idle',
+    ]);
+    expect(new Set(PILL_STATES.map((s) => PILL[s].color)).size).toBe(5);
+    expect(PILL['needs-you'].color).toBe(GE.needsYou);
+    expect(PILL['lunch-break'].color).toBe(GE.paused);
+    expect(PILL.stalled.color).toBe(GE.gaugeAmber);
+  });
+
+  it('maps sign kinds to pill states', () => {
+    expect(pillStateOf('working')).toBe('running');
+    expect(pillStateOf('lunch')).toBe('lunch-break');
+    expect(pillStateOf('needs-you')).toBe('needs-you');
+    expect(pillStateOf('idle')).toBe('idle');
+    expect(pillStateOf('closed')).toBe('idle');
   });
 });

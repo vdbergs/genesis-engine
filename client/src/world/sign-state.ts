@@ -7,6 +7,7 @@ import type { Agent, Factory } from '@world/types';
 import type { RoomName } from './greybox/factory';
 import type { LineState } from './line-stage';
 import { GE } from './palette';
+import type { PillState } from './nameplate';
 
 export type SignKind = 'idle' | 'working' | 'needs-you' | 'closed' | 'lunch';
 
@@ -67,6 +68,20 @@ export function roomSignState(
   }
   const doing = agents.find((a) => a.activity === ROOM_ACTIVITY[room]);
   return doing ? sign('working', withIssue(doing)) : sign('idle');
+}
+
+/** The nameplate pill state for a sign kind: a closed factory is idle; stalled comes from the factory's own nameplate. */
+export function pillStateOf(kind: SignKind): PillState {
+  switch (kind) {
+    case 'working':
+      return 'running';
+    case 'lunch':
+      return 'lunch-break';
+    case 'needs-you':
+      return 'needs-you';
+    default:
+      return 'idle';
+  }
 }
 
 /** A production line's sign: "#248 Building" while it holds a ticket, a dimmed "Idle" otherwise. */

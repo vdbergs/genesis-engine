@@ -55,7 +55,6 @@ import { defaultCanvas, type FactoryMesh, type CanvasFactory } from './meshes';
 import {
   buildFactory,
   buildHq,
-  DEFAULT_STYLE,
   getSlot,
   type AssetStyle,
   type BuiltAsset,
@@ -167,7 +166,9 @@ export class WorldManager extends EventTarget {
     private readonly camera: THREE.Camera,
     private readonly dom: HTMLElement,
     private readonly createCanvas: CanvasFactory = defaultCanvas,
-    private readonly style: AssetStyle = DEFAULT_STYLE,
+    private readonly style: AssetStyle = 'greybox',
+    /** The town's cars, walkers, markers and labels: on for the greybox, and for the painterly web view. */
+    private readonly withTown: boolean = style === 'greybox',
   ) {
     super();
     this.hqAsset = buildHq(style);
@@ -180,35 +181,35 @@ export class WorldManager extends EventTarget {
     tagEntity(this.warehouseAsset.object, 'warehouse');
     tagEntity(this.planeAsset.object, 'plane');
     scene.add(this.warehouseAsset.object, this.strip, this.planeAsset.object, this.countdownLabel.object, this.skippedMarker.object);
-    this.commutersMesh = style === 'greybox' ? new CommutersMesh() : null;
+    this.commutersMesh = this.withTown ? new CommutersMesh() : null;
     if (this.commutersMesh) scene.add(this.commutersMesh.group);
-    this.checksMesh = style === 'greybox' ? new CheckBaysMesh() : null;
+    this.checksMesh = this.withTown ? new CheckBaysMesh() : null;
     if (this.checksMesh) scene.add(this.checksMesh.group);
-    this.layaMesh = style === 'greybox' ? new LayaDeskMesh() : null;
+    this.layaMesh = this.withTown ? new LayaDeskMesh() : null;
     if (this.layaMesh) scene.add(this.layaMesh.group);
-    this.recyclingMesh = style === 'greybox' ? new RecyclingMesh() : null;
+    this.recyclingMesh = this.withTown ? new RecyclingMesh() : null;
     if (this.recyclingMesh) scene.add(this.recyclingMesh.group);
-    this.auditMesh = style === 'greybox' ? new AuditRoundMesh() : null;
+    this.auditMesh = this.withTown ? new AuditRoundMesh() : null;
     if (this.auditMesh) scene.add(this.auditMesh.group);
-    this.labMesh = style === 'greybox' ? new QaLabMesh() : null;
+    this.labMesh = this.withTown ? new QaLabMesh() : null;
     if (this.labMesh) scene.add(this.labMesh.group);
-    this.carsMesh = style === 'greybox' ? new CarsMesh() : null;
+    this.carsMesh = this.withTown ? new CarsMesh() : null;
     if (this.carsMesh) scene.add(this.carsMesh.group);
-    this.archiveMesh = style === 'greybox' ? new ArchiveMesh() : null;
+    this.archiveMesh = this.withTown ? new ArchiveMesh() : null;
     if (this.archiveMesh) scene.add(this.archiveMesh.group, this.archiveMesh.truck);
-    this.cargoTruckMesh = style === 'greybox' ? buildGreyboxTruck() : null;
+    this.cargoTruckMesh = this.withTown ? buildGreyboxTruck() : null;
     if (this.cargoTruckMesh) {
       tagEntity(this.cargoTruckMesh.object, 'warehouse');
       this.cargoTruckMesh.object.visible = false;
       scene.add(this.cargoTruckMesh.object);
     }
-    this.artMesh = style === 'greybox' ? new ArtRoomMesh() : null;
+    this.artMesh = this.withTown ? new ArtRoomMesh() : null;
     if (this.artMesh) scene.add(this.artMesh.group, this.artMesh.truck, this.artMesh.walkers);
-    this.canteenMesh = style === 'greybox' ? new CanteenMesh() : null;
+    this.canteenMesh = this.withTown ? new CanteenMesh() : null;
     if (this.canteenMesh) scene.add(this.canteenMesh.group, this.canteenMesh.walkers);
-    this.flowMesh = style === 'greybox' ? new HqFlowMesh() : null;
+    this.flowMesh = this.withTown ? new HqFlowMesh() : null;
     if (this.flowMesh) scene.add(this.flowMesh.group);
-    this.markersMesh = style === 'greybox' ? new MarkersMesh() : null;
+    this.markersMesh = this.withTown ? new MarkersMesh() : null;
     if (this.markersMesh) scene.add(this.markersMesh.group);
     this.detach = this.listen();
   }
@@ -241,6 +242,7 @@ export class WorldManager extends EventTarget {
       }
       const asset = buildFactory(this.style, factory, this.createCanvas);
       const mesh = asset.mesh;
+      mesh.setLunch(this.gate.closed);
       mesh.group.position.set(position.x, position.y, position.z);
       // The front (door, window) faces +z, onto the street; visitors arrive along the street path.
       this.approachTo(mesh, factoryId, position);
@@ -427,6 +429,7 @@ export class WorldManager extends EventTarget {
     this.gate = { closed, running: new Set(running) };
     this.hq.setGateClosed?.(closed);
     this.hq.setLunch?.(closed);
+    for (const asset of this.factories.values()) asset.mesh.setLunch(closed);
     this.syncCommuters();
     this.syncLunch();
   }
@@ -704,7 +707,7 @@ export class WorldManager extends EventTarget {
 
   /** Greybox labels and the warehouse and airstrip roads, redrawn when the layout changes. */
   private rebuildDecor(placements: readonly FactoryPlacement[]): void {
-    if (this.style !== 'greybox') return;
+    if (!this.withTown) return;
     this.showLayout(townLayoutFor(placements));
     if (!this.layoutSource) return;
     // The server's layout for the same sticky slots is the shared source; draw it once it answers,
@@ -798,7 +801,7 @@ export class WorldManager extends EventTarget {
 
   /** Greybox street furniture: lamps along the roads and trees round the town, rebuilt when a slot changes. */
   private rebuildProps(placements: readonly FactoryPlacement[]): void {
-    if (this.style !== 'greybox') return;
+    if (!this.withTown) return;
     const key = placementsKey(placements);
     if (key === this.propsKey) return;
     this.propsKey = key;

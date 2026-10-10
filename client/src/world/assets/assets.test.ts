@@ -195,15 +195,12 @@ describe('asset slots', () => {
 });
 
 describe('?style=', () => {
-  it('defaults to greybox', () => {
-    expect(DEFAULT_STYLE).toBe('greybox');
-    expect(parseStyle('')).toBe('greybox');
-    expect(parseStyle('?style=nonsense')).toBe('greybox');
-  });
-
-  it('picks either style', () => {
+  it('is painterly, with no switch', () => {
+    expect(DEFAULT_STYLE).toBe('painterly');
+    expect(parseStyle('')).toBe('painterly');
+    expect(parseStyle('?style=nonsense')).toBe('painterly');
     expect(parseStyle('?style=painterly')).toBe('painterly');
-    expect(parseStyle('?fixture=busy&style=greybox')).toBe('greybox');
+    expect(parseStyle('?fixture=busy&style=greybox')).toBe('painterly');
   });
 });
 
@@ -226,5 +223,21 @@ describe('greybox palette', () => {
     asset.object.traverse((o) => {
       if (o instanceof THREE.Mesh) expect(shared.has(o.material as THREE.Material)).toBe(true);
     });
+  });
+});
+
+describe('painterly factory lunch break', () => {
+  it('shows the lunch break on the status pill when the mesh is told the break is on', () => {
+    const asset = getSlot('factory', 'painterly')({
+      factory: { ...busySnapshot.factories[0]!, isOpen: true, nameplate: 'normal' },
+      createCanvas: fakeCanvas,
+      style: 'painterly',
+    }) as unknown as { mesh: { group: THREE.Group; setLunch(on: boolean): void } };
+    const pill = asset.mesh.group.getObjectByName('factory.pill') as THREE.Sprite;
+    const before = pill.material.color.getHex();
+    asset.mesh.setLunch(true);
+    expect(pill.material.color.getHex()).not.toBe(before);
+    asset.mesh.setLunch(false);
+    expect(pill.material.color.getHex()).toBe(before);
   });
 });

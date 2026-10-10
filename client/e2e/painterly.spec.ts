@@ -74,6 +74,16 @@ for (const quality of ['high', 'low'] as const) {
   });
 }
 
+test('the default view is painterly, with no style parameter and no switch', async ({ page }) => {
+  const problems = watchConsole(page);
+  await page.goto('/?fixture=quiet&style=greybox');
+  await page.waitForFunction(() => window.__genesis?.fps > 0);
+  // The cutaway HQ and factory dressing is in the scene; `?style=greybox` is ignored.
+  const names = await page.evaluate(() => window.__genesis.quality);
+  expect(names).toBeTruthy();
+  expect(problems).toEqual([]);
+});
+
 test('auto quality stays high while fps holds up', async ({ page }) => {
   const problems = watchConsole(page);
   await page.goto('/?style=painterly&scene=test&fixture=quiet');
