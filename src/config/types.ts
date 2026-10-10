@@ -370,7 +370,16 @@ export interface LayaConfig {
   probe_timeout_ms?: number;
   /** Longest wait for one decision per type, in ms; a slower Laya call is cancelled and the cloud model decides. Defaults: triage 10000, routing 10000, pass_fail 20000. */
   decision_timeout_ms?: Partial<Record<'triage' | 'routing' | 'pass_fail', number>>;
+  /** How long Ollama keeps a model loaded after a call: a duration like "30m" ("-1" is forever) or seconds; default 30m. */
+  ollama_keep_alive?: string | number;
   thresholds: LayaThresholds;
+}
+
+export const DEFAULT_OLLAMA_KEEP_ALIVE = '30m';
+
+/** The keep_alive value every direct Ollama call from Laya carries. */
+export function resolveKeepAlive(laya: LayaConfig | undefined): string | number {
+  return laya?.ollama_keep_alive ?? DEFAULT_OLLAMA_KEEP_ALIVE;
 }
 
 export interface LayaThresholds {

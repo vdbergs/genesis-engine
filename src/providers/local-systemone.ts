@@ -7,7 +7,7 @@
  * `complete` exists only to satisfy {@link ModelProvider} and always refuses.
  */
 
-import type { LayaConfig, LocalConfig } from '../config/types.js';
+import { resolveKeepAlive, type LayaConfig, type LocalConfig } from '../config/types.js';
 import { type ModelProvider, type ModelResponse, ProviderError } from './types.js';
 
 /** Which dispatcher decision a question serves; it picks the Ollama model. */
@@ -111,6 +111,7 @@ export class LocalSystemOneProvider implements ModelProvider, LayaDecider {
           model: modelFor(this.config, question.decision),
           stream: false,
           format: 'json',
+          keep_alive: resolveKeepAlive(this.config),
           messages: [{ role: 'user', content: `${question.question}\n\n${instructions(question)}` }],
         }),
         signal: options.signal

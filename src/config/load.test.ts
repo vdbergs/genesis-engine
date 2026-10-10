@@ -232,6 +232,20 @@ describe('loadConfig', () => {
     expect(() => loadConfig(withLaya({ decision_timeout_ms: { routing: 0 } }))).toThrowError(/decision_timeout_ms\.routing/);
   });
 
+  it('Laya ollama_keep_alive is optional, accepts durations and seconds, and rejects anything else', () => {
+    const withLaya = (extra: Record<string, unknown>) =>
+      writeVariant((cfg) => {
+        cfg.local = { ...cfg.local, laya: { ...cfg.local?.laya, ...extra } };
+      });
+    expect(loadConfig(DEFAULT_PATH).local.laya?.ollama_keep_alive).toBeUndefined();
+    for (const value of ['45m', 600, '-1']) {
+      expect(loadConfig(withLaya({ ollama_keep_alive: value })).local.laya?.ollama_keep_alive).toBe(value);
+    }
+    for (const value of ['soon', '', true]) {
+      expect(() => loadConfig(withLaya({ ollama_keep_alive: value }))).toThrowError(/local\.laya\.ollama_keep_alive must be a duration/);
+    }
+  });
+
   it('Laya drift watch defaults to a 5% sample, a window of 50 and 85% agreement, and rejects bad values', () => {
     expect(loadConfig(DEFAULT_PATH).local.laya).toMatchObject({
       live_sample_rate: 0.05,

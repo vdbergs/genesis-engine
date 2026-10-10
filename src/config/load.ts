@@ -246,6 +246,12 @@ const layaSchema = z.object({
     })
     .strict()
     .optional(),
+  ollama_keep_alive: z
+    .union([z.string(), z.number()], { error: 'local.laya.ollama_keep_alive must be a duration like "30m" or a number of seconds' })
+    .refine((v) => (typeof v === 'number' ? Number.isFinite(v) : /^-?\d+(\.\d+)?(ms|s|m|h)?$/.test(v)), {
+      error: 'local.laya.ollama_keep_alive must be a duration like "30m" or a number of seconds',
+    })
+    .optional(),
   roles: z
     .object({
       routing: z.boolean({ error: 'local.laya.roles.routing must be true or false' }),

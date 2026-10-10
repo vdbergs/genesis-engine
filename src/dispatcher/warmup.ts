@@ -4,7 +4,7 @@
  * fails startup. Requests go straight to `local.ollama`, like `OllamaProvider`; Headroom is skipped.
  */
 
-import type { GenesisConfig } from '../config/types.js';
+import { resolveKeepAlive, type GenesisConfig } from '../config/types.js';
 import { createLocalModelClient } from '../providers/client-factory.js';
 
 export interface LayaWarmup {
@@ -28,6 +28,8 @@ export function startLayaWarmup(config: GenesisConfig, options: WarmupOptions = 
   // No Laya section means no Laya decisions, so there is nothing to warm up.
   if (!config.local.laya || config.local.laya.warmup?.enabled === false) return { done: Promise.resolve(), isWarm: () => true };
 
+  const keepAlive = resolveKeepAlive(config.local.laya);
+  log(`Laya: Ollama keep_alive=${keepAlive}`);
   const base = createLocalModelClient(config.local).ollamaUrl;
   const models = new Map<string, number | undefined>();
   for (const model of Object.values(config.models)) {
@@ -46,6 +48,7 @@ export function startLayaWarmup(config: GenesisConfig, options: WarmupOptions = 
           model: id,
           messages: [{ role: 'user', content: 'ping' }],
           stream: false,
+          keep_alive: keepAlive,
           options: { num_predict: 1, ...(numCtx !== undefined && { num_ctx: numCtx }) },
         }),
       });

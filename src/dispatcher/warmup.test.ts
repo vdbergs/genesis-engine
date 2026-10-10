@@ -30,6 +30,35 @@ describe('startLayaWarmup', () => {
     expect(sent[0].options.num_ctx).toBeGreaterThan(0);
   });
 
+  it('sends the configured keep_alive on every call and logs it once', async () => {
+    const config = configWith(true);
+    config.local.laya = { ...config.local.laya!, ollama_keep_alive: '10m' };
+    const fetchFn = vi.fn(async () => ok());
+    const log = vi.fn();
+    await startLayaWarmup(config, { fetchFn: fetchFn as unknown as typeof fetch, log }).done;
+    const sent = fetchFn.mock.calls.map((call) => JSON.parse(String(((call as unknown[])[1] as RequestInit).body)));
+    expect(sent).toHaveLength(2);
+    for (const body of sent) expect(body.keep_alive).toBe('10m');
+    expect(log.mock.calls.filter(([m]) => String(m).includes('keep_alive=10m'))).toHaveLength(1);
+  });
+
+  it('uses the 30m default keep_alive when the key is missing', async () => {
+    const fetchFn = vi.fn(async () => ok());
+    await startLayaWarmup(configWith(true), { fetchFn: fetchFn as unknown as typeof fetch, log: () => {} }).done;
+    const body = JSON.parse(String(((fetchFn.mock.calls[0] as unknown[])[1] as RequestInit).body));
+    expect(body.keep_alive).toBe('30m');
+  });
+
+  it('warms up against local.ollama, not the Headroom proxy URL', async () => {
+    const config = configWith(true);
+    config.local.ollama = 'http://127.0.0.1:11434';
+    config.compression.proxy = 'http://127.0.0.1:8787';
+    const fetchFn = vi.fn(async () => ok());
+    await startLayaWarmup(config, { fetchFn: fetchFn as unknown as typeof fetch, log: () => {} }).done;
+    expect(fetchFn.mock.calls).toHaveLength(2);
+    for (const call of fetchFn.mock.calls) expect(String((call as unknown[])[0])).toBe('http://127.0.0.1:11434/api/chat');
+  });
+
   it('returns at once and is cold until the slow call finishes, then logs the time', async () => {
     const releases: (() => void)[] = [];
     const fetchFn = vi.fn(() => new Promise<Response>((resolve) => { releases.push(() => resolve(ok())); }));
@@ -37,7 +66,7 @@ describe('startLayaWarmup', () => {
     const warmup = startLayaWarmup(configWith(true), { fetchFn: fetchFn as unknown as typeof fetch, log });
     // We are back while every fetch is still pending: startup did not wait for the slow calls.
     expect(releases).toHaveLength(2);
-    expect(log).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('Laya warm-up'));
     expect(warmup.isWarm()).toBe(false);
     for (const release of releases) release();
     await warmup.done;

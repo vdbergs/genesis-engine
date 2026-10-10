@@ -79,6 +79,42 @@ describe('LocalSystemOneProvider.decide', () => {
     }
   });
 
+  it('sends the configured keep_alive on every request', async () => {
+    reply = json(200, chat({ probability: 0.5 }));
+    const provider = new LocalSystemOneProvider(local({ ollama_keep_alive: '10m' }));
+    await provider.decide({ kind: 'noul', decision: 'triage', question: 'Ok?' });
+    await provider.decide({ kind: 'noul', decision: 'routing', question: 'Ok?' });
+    expect(received).toHaveLength(2);
+    for (const r of received) expect((r as { body: { keep_alive: string } }).body.keep_alive).toBe('10m');
+  });
+
+  it('defaults keep_alive to 30m when the config key is missing', async () => {
+    reply = json(200, chat({ probability: 0.5 }));
+    await new LocalSystemOneProvider(local({ ollama_keep_alive: undefined })).decide({ kind: 'noul', decision: 'triage', question: 'Ok?' });
+    expect((received[0] as { body: { keep_alive: string } }).body.keep_alive).toBe('30m');
+  });
+
+  it('reaches the Ollama server and never a distinct Headroom proxy', async () => {
+    reply = json(200, chat({ probability: 0.5 }));
+    let proxyHits = 0;
+    const proxy = createServer((_req, res) => {
+      proxyHits += 1;
+      res.end('{}');
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    try {
+      const config = testConfig();
+      config.compression.proxy = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+      config.local = local();
+      expect(config.compression.proxy).not.toBe(baseUrl);
+      await new LocalSystemOneProvider(config.local as LocalConfig & { laya: LayaConfig }).decide({ kind: 'noul', decision: 'triage', question: 'Ok?' });
+      expect(received).toHaveLength(1);
+      expect(proxyHits).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
+  });
+
   it('round-trips a choice answer', async () => {
     reply = json(200, chat({ choice: 'docs', probability: 0.8 }));
     const provider = new LocalSystemOneProvider(local());

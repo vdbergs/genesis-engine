@@ -42,6 +42,8 @@ local:
     fallback: { enabled: true }
     # At start, one small prompt per Ollama model (gemma, qwen) loads it in the background so early decisions do not time out.
     warmup: { enabled: true }
+    # How long Ollama keeps a model loaded after a call, so idle gaps do not cause timeouts. Default 30m; "-1" is forever.
+    # ollama_keep_alive: 30m
     live_min_agreement: 0.9 # triage agreement needed before live
     live_min_samples: 50 # triage samples needed before live
     # In live mode, this share of Laya's decisions is also asked of the cloud and saved for the report;
