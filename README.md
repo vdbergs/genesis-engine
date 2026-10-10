@@ -28,18 +28,21 @@ Scripts: `build`, `typecheck`, `lint`, `test`, `format`.
 
 ## Running Genesis
 
-`tools/genesis-supervisor.ps1` starts and watches `genesis run`, the web view (`genesis serve`) and, while `experiments.headroom_token_mode` is enabled, the token-test Headroom. It replaces starting them in separate tabs. The normal Headroom stays with its boot task.
+`tools/start-genesis.ps1` is the one command to start Genesis. It is a thin wrapper around `tools/genesis-supervisor.ps1`, which starts and watches `genesis run`, the web view (`genesis serve`) and, while `experiments.headroom_token_mode` is enabled, the token-test Headroom. The normal Headroom stays with its boot task.
 
 ```powershell
-tools/genesis-supervisor.ps1 -Label genesis
-tools/genesis-supervisor.ps1
+tools/start-genesis.ps1 -Label genesis
+tools/start-genesis.ps1
+tools/start-genesis.ps1 -Issue 123 -Once
 ```
 
-It needs the orchestrator and client built, Headroom running (`tools/start-headroom.ps1`) and Claude Code logged in.
+It needs Headroom running (`tools/start-headroom.ps1`) and Claude Code logged in. `-NoBuild` is still accepted but does nothing: the supervisor always builds.
 
-After a lunch break (`genesis run` exits with code 75) it stops the view and test Headroom, waits 10 seconds, keeps `dist` as `dist.previous`, runs `npm run build`, starts everything again and runs `genesis check`. If the build or the check fails it restores `dist.previous`, starts everything on it and files a Needs-you notice naming the failed commit. Any other exit code stops everything. It clears a stale `.state/genesis-run.lock` before starting and logs each step with local times to `.state/supervisor.log`. The restart decisions are in `src/supervisor/restart.ts`.
+The supervisor logs every step with local times to `.state/supervisor.log` and the console, from its very first line. A failure before anything starts (GitHub login, Headroom down, config or check) is logged and files a Needs-you notice.
 
-For one issue, start to finish, `tools/start-genesis.ps1 -Issue 123 -Once` still works on its own.
+On the first start and after every lunch break (`genesis run` exits with code 75) it keeps `dist` as `dist.previous` and runs `npm run build` (orchestrator and web app) before stopping anything. After a lunch break it then stops the view and test Headroom and waits 10 seconds. It clears a stale `.state/genesis-run.lock`, runs `genesis check` and starts everything. If the build or the check fails it restores `dist.previous`, starts everything on it and files a Needs-you notice naming the failing commit and the error; the lunch state is marked rolled back.
+
+Any other exit code is a crash: the supervisor restarts `genesis run` after 30 seconds, at most 3 times in 10 minutes. A fourth crash in that window files a Needs-you notice and stops everything. With `-Once`, exit code 0 stops everything. The restart decisions are in `src/supervisor/restart.ts`.
 
 ### Recording and replay
 
