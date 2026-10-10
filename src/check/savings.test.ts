@@ -6,7 +6,13 @@ import { HeadroomLedger, type LedgerRow } from '../savings/ledger.js';
 import { printChecks, runChecks, type CheckReport } from './index.js';
 import { checkSavings, summariseLedger, type SavingsTotals, type SavingsWindow } from './savings.js';
 
-const NOW = Date.parse('2026-10-08T12:00:00.000Z');
+vi.mock('./tasks.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./tasks.js')>()),
+  // No real scheduler lookup in tests: every task registered and running.
+  queryScheduledTasks: async (names: string[]) => Object.fromEntries(names.map((name) => [name, { registered: true, running: true }])),
+}));
+
+const NOW =Date.parse('2026-10-08T12:00:00.000Z');
 const hoursAgo = (hours: number): string => new Date(NOW - hours * 60 * 60 * 1000).toISOString();
 
 const FIXTURE: LedgerRow[] = [
@@ -105,6 +111,7 @@ describe('headroom savings', () => {
       snapshots: { ok: true, message: 'none yet' },
       flights: { ok: true, message: 'no flights yet' },
       reviews: { ok: true, message: '0 open' },
+      tasks: { ok: true, message: 'x' },
       all_ok: true,
     };
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);

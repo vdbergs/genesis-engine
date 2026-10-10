@@ -105,3 +105,22 @@ The board is the source of truth, so `board.db` can be copied and put back local
 - `genesis board restore <snapshot>` checks the snapshot with `PRAGMA integrity_check`, saves the current board to `.state/snapshots/pre-restore/` (never pruned), then puts the snapshot back. It exits 1 with "already running" while a factory loop holds the run lock.
 
 Known limitation: restore checks the lock and then copies, so a loop started in between is not stopped. Do not start the factory while a restore runs.
+
+## How Genesis runs on this PC
+
+Genesis does not live in a terminal tab (a restart of the Claude desktop app took every process with it on 2026-10-09). Four per-user scheduled tasks start it:
+
+| Task | Runs | Started |
+| --- | --- | --- |
+| `GenesisHeadroom` | Headroom on 8787 (`tools/headroom-service.ps1 -Install`) | at boot |
+| `GenesisRun` | the supervisor (`tools/start-genesis.ps1`): `genesis run`, the view and the token-test Headroom (8789) | at logon |
+| `GenesisGateway` | the phone gateway, `tools/headroom-lan/start-gateway.ps1 --profile genesis` (8791) | at logon |
+| `GenesisUsageGuard` | `python tools/usage-guard.py` | at logon |
+
+- Set up: `npm run build`, then `tools/install-genesis-tasks.ps1`. It registers the three logon tasks and starts them; run it again to update them. The list is in `src/tasks/definitions.ts`.
+- Each task restarts after a failure (every minute), has no time limit and runs without a console window.
+- Logs: each task appends its output to `.state/logs/<task>.log` (`Get-Content .state\logs\GenesisRun.log -Wait -Tail 50`). The supervisor also logs to `.state/supervisor.log`.
+- Status: `genesis check` has a Tasks line. A task that is missing or stopped warns, with the fix (`tools/install-genesis-tasks.ps1`, or `Start-ScheduledTask -TaskName <name>`). It never fails the check.
+- Restart one: `Stop-ScheduledTask -TaskName GenesisRun; Start-ScheduledTask -TaskName GenesisRun`.
+- Stop one until the next logon: `Stop-ScheduledTask -TaskName GenesisRun` (it does not restart after a manual stop).
+- Remove them: `tools/install-genesis-tasks.ps1 -Uninstall` removes the three logon tasks and leaves `GenesisHeadroom`.

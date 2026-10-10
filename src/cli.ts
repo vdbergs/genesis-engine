@@ -20,6 +20,7 @@ import { runHeadroomWatchdog, WATCHDOG_DEFAULTS } from './providers/headroom-wat
 import { HEADROOM_DOWN_TITLE, NEEDS_YOU_LABEL } from './run/loop.js';
 import { execFile } from 'node:child_process';
 import { printChecks, runChecks } from './check/index.js';
+import { renderRegistration } from './tasks/definitions.js';
 import { loadConfig, resolveConfigPath, ConfigError } from './config/load.js';
 import { createRunSchedule } from './run/scheduler.js';
 import { buildRunLoop } from './run/compose.js';
@@ -118,6 +119,14 @@ async function main(): Promise<void> {
       process.stderr.write(`${error instanceof ConfigError ? error.message : String((error as Error)?.message || error)}\n`);
       process.exitCode = 1;
     }
+    return;
+  }
+
+  if (args[0] === 'task-definitions') {
+    // The scheduled tasks as JSON for tools/install-genesis-tasks.ps1; `--repo <root>` makes the paths absolute.
+    const at = args.indexOf('--repo');
+    const repo = at >= 0 && args[at + 1] ? args[at + 1] : process.cwd();
+    process.stdout.write(`${JSON.stringify(renderRegistration(repo))}\n`);
     return;
   }
 

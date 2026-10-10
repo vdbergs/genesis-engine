@@ -8,7 +8,13 @@ import { RUN_LOCK_FILE } from '../run/lock.js';
 import { loadConfig } from '../config/index.js';
 import { testConfig } from '../config/test-config.js';
 
-const DEFAULT_CONFIG_PATH = join(process.cwd(), 'genesis.config.yaml');
+vi.mock('./tasks.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./tasks.js')>()),
+  // No real scheduler lookup in tests: every task registered and running.
+  queryScheduledTasks: async (names: string[]) => Object.fromEntries(names.map((name) => [name, { registered: true, running: true }])),
+}));
+
+const DEFAULT_CONFIG_PATH =join(process.cwd(), 'genesis.config.yaml');
 
 const okClaude = async (): Promise<{ ok: boolean; message: string }> => ({ ok: true, message: 'claude ok' });
 
@@ -553,6 +559,7 @@ describe('check', () => {
       snapshots: { ok: true, message: 'none yet' },
       flights: { ok: true, message: 'no flights yet' },
       reviews: { ok: true, message: '0 open' },
+      tasks: { ok: true, message: 'GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running' },
       all_ok: true,
       savings_obj: {
         day: {
@@ -588,6 +595,7 @@ describe('check', () => {
         board snapshots      ok    none yet
         flights              ok    no flights yet
         Reviews              ok    0 open
+        Tasks                ok    GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running
         "
       `);
     });
@@ -612,6 +620,7 @@ describe('check', () => {
         board snapshots      ok    none yet
         flights              ok    no flights yet
         Reviews              ok    0 open
+        Tasks                ok    GenesisRun, GenesisGateway, GenesisUsageGuard: registered and running
 
         Headroom savings:
           Last 24 hours:

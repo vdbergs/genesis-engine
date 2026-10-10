@@ -24,6 +24,7 @@ import { topNeedsYouReasons } from '../needs-you/reasons.js';
 import { checkOutages } from './outages.js';
 import { checkFlights, formatAge } from './flights.js';
 import { checkReviews } from './reviews.js';
+import { checkTasks, queryScheduledTasks, type TaskQuery } from './tasks.js';
 import { boardDbPath } from '../board/index.js';
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -68,6 +69,8 @@ export interface CheckReport {
   flights: CheckResult;
   /** Open review requests, the oldest waiting and answered in 7 days; an old open request warns, never fails check. */
   reviews: CheckResult;
+  /** Whether the Genesis scheduled tasks are registered and running; a missing or stopped one warns, never fails check. */
+  tasks: CheckResult;
   all_ok: boolean;
   config_obj?: GenesisConfig;
   savings_obj?: LedgerSavings;
@@ -282,6 +285,7 @@ export function checkSnapshots(stateDir: string, flightMinutes?: number, now: nu
  * @param stateDir folder holding the run lock (injected for tests)
  * @param layaDbPath Laya shadow database path (injected for tests)
  * @param eventsDir folder holding the event log (injected for tests)
+ * @param taskQuery scheduled task lookup (injected for tests)
  */
 export async function runChecks(
   configPath?: string,
@@ -293,6 +297,7 @@ export async function runChecks(
   stateDir: string = boardStateDir(),
   layaDbPath: string = defaultShadowDbPath(),
   eventsDir: string = boardStateDir(),
+  taskQuery: TaskQuery = queryScheduledTasks,
 ): Promise<CheckReport> {
   const config_result = checkConfig(configPath);
   let config: GenesisConfig | null = null;
@@ -338,6 +343,7 @@ export async function runChecks(
     snapshots: checkSnapshots(stateDir, config?.flight?.minutes),
     flights: checkFlights(eventsDir, config?.flight?.minutes),
     reviews: checkBoardReviews(stateDir, config?.review?.limit_minutes),
+    tasks: await checkTasks(taskQuery),
     all_ok: config_result.ok && headroom_result.ok && claude_result.ok && github_result.ok,
     config_obj: config ?? undefined,
     savings_obj: savings.savings,
@@ -409,6 +415,7 @@ export function printChecks(report: CheckReport, options: { savings?: boolean } 
   process.stdout.write(formatResult('board snapshots', report.snapshots) + '\n');
   process.stdout.write(formatResult('flights', report.flights) + '\n');
   process.stdout.write(formatResult('Reviews', report.reviews) + '\n');
+  process.stdout.write(formatResult('Tasks', report.tasks) + '\n');
 
   if (options.savings) {
     process.stdout.write(formatSavingsTable(report.savings_obj));
