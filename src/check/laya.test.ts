@@ -48,7 +48,7 @@ function event(role: string, fallback: boolean, detail: string, hours: number, f
   return JSON.stringify({ kind: 'laya_decision', factory: 'f', issue: 1, role, fallback, detail, fallbackReason, timestamp: NOW - hours * 3600_000 });
 }
 
-const NO_REASONS: Record<FallbackReason, number> = { unreachable: 0, invalid_output: 0, spot_check_drift: 0, other: 0 };
+const NO_REASONS: Record<FallbackReason, number> = { unreachable: 0, invalid_output: 0, spot_check_drift: 0, 'cold-start': 0, other: 0 };
 
 /** Fixture: triage 3/4 agreed, routing 9/10, pass/fail 1/1; fallbacks 2 triage, 3 routing, 1 pass/fail. */
 function fixture(): { dbPath: string; eventsDir: string } {
@@ -113,13 +113,13 @@ describe('Laya line', () => {
     writeFileSync(join(dir, 'events.2026-10-08.jsonl'), lines.join('\n') + '\n');
 
     const status = buildLayaLine(configWith({}), readLayaLogs(dbPath, dir, NOW), NOW);
-    expect(status.triage.reasons).toEqual({ unreachable: 1, invalid_output: 2, spot_check_drift: 1, other: 0 });
-    expect(status.routing.reasons).toEqual({ unreachable: 1, invalid_output: 0, spot_check_drift: 1, other: 0 });
-    expect(status.pass_fail.reasons).toEqual({ unreachable: 0, invalid_output: 1, spot_check_drift: 0, other: 1 });
+    expect(status.triage.reasons).toEqual({ unreachable: 1, invalid_output: 2, spot_check_drift: 1, 'cold-start': 0, other: 0 });
+    expect(status.routing.reasons).toEqual({ unreachable: 1, invalid_output: 0, spot_check_drift: 1, 'cold-start': 0, other: 0 });
+    expect(status.pass_fail.reasons).toEqual({ unreachable: 0, invalid_output: 1, spot_check_drift: 0, 'cold-start': 0, other: 1 });
     const message = checkLaya(configWith({}), { dbPath, eventsDir: dir }, NOW).message;
-    expect(message).toContain('triage shadow, no data; fallbacks: 1 unreachable, 2 invalid_output, 1 spot_check_drift, 0 other');
-    expect(message).toContain('routing shadow, no data; fallbacks: 1 unreachable, 0 invalid_output, 1 spot_check_drift, 0 other');
-    expect(message).toContain('pass/fail shadow, no data; fallbacks: 0 unreachable, 1 invalid_output, 0 spot_check_drift, 1 other');
+    expect(message).toContain('triage shadow, no data; fallbacks: 1 unreachable, 2 invalid_output, 1 spot_check_drift, 0 cold-start, 0 other');
+    expect(message).toContain('routing shadow, no data; fallbacks: 1 unreachable, 0 invalid_output, 1 spot_check_drift, 0 cold-start, 0 other');
+    expect(message).toContain('pass/fail shadow, no data; fallbacks: 0 unreachable, 1 invalid_output, 0 spot_check_drift, 0 cold-start, 1 other');
   });
 
   it('shows the breakdown inside the line when there are samples', () => {
@@ -130,7 +130,7 @@ describe('Laya line', () => {
     store.close();
     writeFileSync(join(dir, 'events.2026-10-08.jsonl'), event('routing', true, 'a', 1, 'invalid_output') + '\n');
     const message = checkLaya(configWith({}), { dbPath, eventsDir: dir }, NOW).message;
-    expect(message).toContain('routing shadow 100% (1 samples, 0 unreachable, 0 timeouts; fallbacks: 0 unreachable, 1 invalid_output, 0 spot_check_drift, 0 other)');
+    expect(message).toContain('routing shadow 100% (1 samples, 0 unreachable, 0 timeouts; fallbacks: 0 unreachable, 1 invalid_output, 0 spot_check_drift, 0 cold-start, 0 other)');
   });
 
   it('counts timeouts separately from unreachable fallbacks', () => {
@@ -150,7 +150,7 @@ describe('Laya line', () => {
     expect(status.triage).toMatchObject({ fallbacks: 3, timeouts: 2, unreachable: 1 });
     expect(status.routing).toMatchObject({ fallbacks: 2, timeouts: 1, unreachable: 1 });
     const line = checkLaya(configWith({}), { dbPath, eventsDir: dir }, NOW).message;
-    expect(line).toContain('triage shadow 100% (1 samples, 1 unreachable, 2 timeouts; fallbacks: 1 unreachable, 0 invalid_output, 0 spot_check_drift, 2 other)');
+    expect(line).toContain('triage shadow 100% (1 samples, 1 unreachable, 2 timeouts; fallbacks: 1 unreachable, 0 invalid_output, 0 spot_check_drift, 0 cold-start, 2 other)');
   });
 
   it('defaults routing and pass/fail to shadow when their modes are not set', () => {
@@ -166,9 +166,9 @@ describe('Laya line', () => {
     expect(result.ok).toBe(false);
     expect(result.warn).toBe(true);
     expect(result.message).toBe(
-      '⚠ triage live 75% (4 samples, 2 unreachable, 0 timeouts; fallbacks: 2 unreachable, 0 invalid_output, 0 spot_check_drift, 1 other) | ' +
-        'routing shadow 90% (10 samples, 3 unreachable, 0 timeouts; fallbacks: 3 unreachable, 0 invalid_output, 0 spot_check_drift, 1 other) | ' +
-        'pass/fail shadow 100% (1 samples, 1 unreachable, 0 timeouts; fallbacks: 1 unreachable, 0 invalid_output, 0 spot_check_drift, 0 other)',
+      '⚠ triage live 75% (4 samples, 2 unreachable, 0 timeouts; fallbacks: 2 unreachable, 0 invalid_output, 0 spot_check_drift, 0 cold-start, 1 other) | ' +
+        'routing shadow 90% (10 samples, 3 unreachable, 0 timeouts; fallbacks: 3 unreachable, 0 invalid_output, 0 spot_check_drift, 0 cold-start, 1 other) | ' +
+        'pass/fail shadow 100% (1 samples, 1 unreachable, 0 timeouts; fallbacks: 1 unreachable, 0 invalid_output, 0 spot_check_drift, 0 cold-start, 0 other)',
     );
   });
 

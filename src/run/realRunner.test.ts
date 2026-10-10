@@ -15,6 +15,9 @@ import type { IssueWorkspace, RunIssueParams } from '../runner/issueRunner.js';
 import { createRealIssueRunner, choosePlanReviewer, choosePlanWriter, chooseWorker, RoutingProvider } from './realRunner.js';
 import { layaChatReply } from '../providers/laya-chat-stub.js';
 
+// The runner starts the Laya warm-up; keep these tests off the real Ollama.
+vi.mock('../dispatcher/warmup.js', () => ({ startLayaWarmup: () => ({ done: Promise.resolve(), isWarm: () => true }) }));
+
 vi.mock('../roles/agentWorker.js', () => ({
   runAgentWorker: vi.fn(async () => ({ outcome: 'done', turns: 1, usage: { input: 0, output: 0 } })),
   runAgentPlanner: vi.fn(async () => 'the plan'),

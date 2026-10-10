@@ -30,6 +30,7 @@ import type { SavingsRecorder } from '../savings/index.js';
 import { createClaudeBackends, createProvider, type ProviderBackends } from '../providers/registry.js';
 import { createTriage } from '../dispatcher/triage.js';
 import { createLayaFallbackFor } from '../dispatcher/fallback.js';
+import { startLayaWarmup, type LayaWarmup } from '../dispatcher/warmup.js';
 import { routeIssue } from '../dispatcher/routing.js';
 import { checkPassFail } from '../dispatcher/passfail.js';
 import type { LayaDecisionLog } from '../dispatcher/laya-log.js';
@@ -290,6 +291,8 @@ export interface RealIssueRunnerOptions {
   /** Fails model calls closed while Headroom is unhealthy, when `provider` and `worker` are not given. */
   gate?: HeadroomGate;
   worker?: WorkerFn;
+  /** Laya warm-up; started here (once, at factory start) unless given. */
+  warmup?: LayaWarmup;
   /** Event log that records review and critic verdicts. */
   eventLog?: RunIssueParams['eventLog'];
   /**
@@ -396,7 +399,8 @@ export function createRealIssueRunner(options: RealIssueRunnerOptions): IssueRun
   const provider = options.provider ?? new RoutingProvider(config, createClaudeBackends(config), options.savings, options.gate);
   const worker = options.worker ?? chooseWorker(config, options.gate, join(repoRoot, '.state'));
   const run = options.run ?? runIssue;
-  const fallback = createLayaFallbackFor(config, { eventLog: options.eventLog, factory: factoryId });
+  const warmup = options.warmup ?? startLayaWarmup(config);
+  const fallback = createLayaFallbackFor(config, { eventLog: options.eventLog, factory: factoryId, warmup });
   const triage = createTriage(config, {
     fallback,
     configPath: options.configPath,

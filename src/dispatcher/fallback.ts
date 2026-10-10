@@ -46,7 +46,7 @@ export function fallbackCause(reason: string): 'timeout' | 'unreachable' {
 
 export type { FallbackReason };
 
-export const FALLBACK_REASONS: readonly FallbackReason[] = ['unreachable', 'invalid_output', 'spot_check_drift', 'other'];
+export const FALLBACK_REASONS: readonly FallbackReason[] = ['unreachable', 'invalid_output', 'spot_check_drift', 'cold-start', 'other'];
 
 /** Why a failed Laya call was replaced, by the type of its error; timeouts and anything unknown are `other`. */
 export function classifyFallback(error: unknown): FallbackReason {
@@ -128,6 +128,7 @@ export interface LayaFallbackOptions {
   settings: Pick<LayaConfig, 'fallback' | 'decision_timeout_ms'>;
   eventLog?: { record(event: Event): void };
   factory?: string;
+  warmup?: { isWarm(): boolean };
 }
 
 /** Run one Laya call, cancelling it and throwing a LayaTimeoutError when it passes the limit. */
@@ -158,7 +159,9 @@ export function createLayaFallback(options: LayaFallbackOptions): LayaFallbackGu
   const failed = (reason: string, cause: 'timeout' | 'unreachable', fallbackReason: FallbackReason): void => {
     if (!enabled || inFallback) return;
     inFallback = true;
-    emit('started', reason, cause, fallbackReason);
+    // Until warm-up finishes a slow or missing answer is a cold start, not a real fault.
+    const cold = options.warmup !== undefined && !options.warmup.isWarm() && (fallbackReason === 'other' || fallbackReason === 'unreachable');
+    emit('started', reason, cause, cold ? 'cold-start' : fallbackReason);
   };
   const succeeded = (): void => {
     if (!inFallback) return;
@@ -207,7 +210,7 @@ export function createLayaFallback(options: LayaFallbackOptions): LayaFallbackGu
 /** The guard for a config: it probes `local.ollama`. */
 export function createLayaFallbackFor(
   config: GenesisConfig,
-  extra: { eventLog?: LayaFallbackOptions['eventLog']; factory?: string; probe?: OllamaProbe } = {},
+  extra: { eventLog?: LayaFallbackOptions['eventLog']; factory?: string; probe?: OllamaProbe; warmup?: { isWarm(): boolean } } = {},
 ): LayaFallbackGuard {
   const settings = config.local.laya ?? {};
   const probe =
@@ -216,5 +219,5 @@ export function createLayaFallbackFor(
       url: createLocalModelClient(config.local).ollamaUrl,
       timeoutMs: config.local.laya?.probe_timeout_ms,
     });
-  return createLayaFallback({ probe, settings, eventLog: extra.eventLog, factory: extra.factory });
+  return createLayaFallback({ probe, settings, eventLog: extra.eventLog, factory: extra.factory, warmup: extra.warmup });
 }

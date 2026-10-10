@@ -280,7 +280,7 @@ export interface RoundStartedEvent {
 }
 
 /** Why Laya was replaced by the cloud model, or dropped back to shadow after a spot check. */
-export type FallbackReason = 'unreachable' | 'invalid_output' | 'spot_check_drift' | 'other';
+export type FallbackReason = 'unreachable' | 'invalid_output' | 'spot_check_drift' | 'cold-start' | 'other';
 
 /** A Laya routing or pass/fail decision; `fallback` is true when Claude's path decided instead. */
 export interface LayaDecisionEvent {

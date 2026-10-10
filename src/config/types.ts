@@ -362,6 +362,8 @@ export interface LayaConfig {
   roles?: { routing: boolean; pass_fail: boolean };
   /** When Ollama is unreachable or a Laya call fails, the cloud model (via Headroom) decides; on by default. */
   fallback?: { enabled: boolean };
+  /** At start, one small prompt per Ollama model loads it in the background; fallbacks before it finishes are reported as cold-start. On by default. */
+  warmup?: { enabled: boolean };
   /** Longest wait for the Ollama health probe, in ms; default 2000. The result is cached for 30 seconds. */
   probe_timeout_ms?: number;
   /** Longest wait for one decision per type, in ms; a slower Laya call is cancelled and the cloud model decides. Defaults: triage 10000, routing 10000, pass_fail 20000. */

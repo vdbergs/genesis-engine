@@ -229,6 +229,10 @@ const layaSchema = z.object({
     .object({ enabled: z.boolean({ error: 'local.laya.fallback.enabled must be true or false' }) })
     .strict()
     .default({ enabled: true }),
+  warmup: z
+    .object({ enabled: z.boolean({ error: 'local.laya.warmup.enabled must be true or false' }) })
+    .strict()
+    .default({ enabled: true }),
   probe_timeout_ms: positiveInt('local.laya.probe_timeout_ms').default(2000),
   decision_timeout_ms: z
     .object({
