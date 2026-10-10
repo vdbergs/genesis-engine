@@ -41,7 +41,10 @@ export const QA_TOOLS = ['Read', 'Glob', 'Grep', 'Write', 'Bash'];
  * Genesis CLI. No pipes, chaining, redirects or substitution, so nothing else can ride along.
  */
 // eslint-disable-next-line no-control-regex -- control characters (newlines) are exactly what must be excluded
-const QA_COMMAND =/^ *(npx playwright [^;&|<>`$\x00-\x1f\x7f]*|npx tsx src\/cli\.ts( [^;&|<>`$\x00-\x1f\x7f]*)?|node dist\/cli[^;&|<>`$\x00-\x1f\x7f]*) *$/;
+const QA_COMMAND =/^ *(npx playwright [^;&|<>`$\x00-\x1f\x7f]*|npx tsx src\/cli\.ts( [^;&|<>`$\x00-\x1f\x7f]*)?|node dist\/cli[^;&|<>`$\x00-\x1f\x7f]*|npx vitest run( [\w./-]+\.test\.tsx?)+) *$/;
+
+/** The scripts' parse check: PowerShell's Parser on one .ps1 file, nothing else in the command. */
+const QA_PARSE_CHECK = /^ *powershell -NoProfile -Command "\[System\.Management\.Automation\.Language\.Parser\]::ParseFile\('[\w./\\-]+\.ps1', ?\[ref\]\$null, ?\[ref\]\$(null|errors|errs)\)" *$/;
 
 /** Starting a dev server is the QA step's job; one the agent starts would be left running. */
 const START_APP = /(^|[ /\\])(npm run dev|vite)( |$)/;
@@ -61,6 +64,16 @@ export interface QaPromptInput {
   /** Whether the change touches the UI: picks the browser path or the CLI/endpoint path. */
   ui: boolean;
   screenshotDir: string;
+  /** What the pipeline already has for a non-UI change: the passing full check and the verdicts. */
+  evidence?: QaEvidence;
+}
+
+/** Evidence QA gets for a change with no web view part. */
+export interface QaEvidence {
+  /** The worker's full check output (already tail-trimmed). */
+  verify: string;
+  reviewer: string[];
+  critic: string[];
 }
 
 export interface RunAgentQaParams {
@@ -89,6 +102,7 @@ export function qaSystem(): string {
     'Reply with a single JSON object and nothing else: {"verdict":"pass"|"fail","notes":["..."],"files":["..."]}.',
     'notes: what you checked, and for a fail what is wrong and how to reproduce it. files: the screenshots or reports you saved.',
     'Fail only for a real defect in what the ticket asks for. For a UI change you must save real screenshots and list them in files; without screenshots the result is a fail, so if you cannot run the app say so in notes and fail.',
+    'For a change with no web view part, fail only for a defect you can name (a failing test, a wrong behaviour, a criterion not met) and start each such note with `defect: `. Never fail because you could not run or verify something: pass and say in notes what you could not check, for the owner.',
     'When the ticket names a reference picture or an approved plan with a table, compare your screenshots with it item by item. For every row that does not match, add a note that starts with `mismatch: "<the row>"` and says what you saw, and fail.',
   ].join('\n');
 }
@@ -105,6 +119,17 @@ export function checkQaEvidence(result: QaResult, input: { ui: boolean }): strin
   return reasons;
 }
 
+/**
+ * A non-UI fail whose notes name no defect (none starts `defect:`) only says QA could not run or
+ * verify something: that is a pass with the notes kept for the owner. UI results are untouched.
+ */
+export function softenQaFail(result: QaResult, input: { ui: boolean }): QaResult {
+  if (input.ui || result.verdict !== 'fail') return result;
+  if (result.notes.some((n) => /^\s*defect:/i.test(n) || /^\s*mismatch:/i.test(n))) return result;
+  if (!result.notes.some((n) => /could not|couldn't|cannot|can't|unable|not able|no access|refused|denied|sandbox/i.test(n))) return result;
+  return { ...result, verdict: 'pass', notes: result.notes.map((n) => `not verified: ${n}`) };
+}
+
 /** The task prompt: the UI path (Playwright in fixture mode) or the non-UI path (CLI or endpoint). */
 export function qaPrompt(input: QaPromptInput): string {
   const how = input.ui
@@ -116,7 +141,18 @@ export function qaPrompt(input: QaPromptInput): string {
           : []),
       ]
     : [
-        'This change does not touch the UI. Exercise it through the Genesis CLI or an endpoint instead of a browser, and say what you ran and saw in "notes".',
+        'This change does not touch the UI. Judge it from the evidence below, and where useful run read-only checks: `npx vitest run <the changed test files>` (file paths only, never the whole suite), `node dist/cli.js ...`, and for .ps1 scripts the parse check `powershell -NoProfile -Command "[System.Management.Automation.Language.Parser]::ParseFile(\'<file>.ps1\', [ref]$null, [ref]$null)"`. Say what you ran and saw in "notes".',
+        'Fail only for a defect you can name (a failing test, a wrong behaviour, a criterion not met) and start each such note with `defect: `. Never fail because you could not run or verify something: pass and say in "notes" what you could not check.',
+        ...(input.evidence
+          ? [
+              '',
+              'The worker\'s full check (passed):',
+              input.evidence.verify || '(no output)',
+              ...(input.evidence.reviewer.length > 0 ? ['', 'Reviewer verdict notes:', ...input.evidence.reviewer.map((n) => `- ${n}`)] : []),
+              ...(input.evidence.critic.length > 0 ? ['', 'Critic verdict notes:', ...input.evidence.critic.map((n) => `- ${n}`)] : []),
+              '',
+            ]
+          : []),
         `If you save any output, write it into ${input.screenshotDir} and list the paths in "files".`,
       ];
   return [`Ticket: ${input.title}`, '', input.body, '', ...how, '', 'The change:', input.diff].join('\n');
@@ -186,8 +222,8 @@ async function runSession(params: RunAgentQaParams, appUrl?: string): Promise<st
         if (START_APP.test(command)) {
           return { behavior: 'deny', message: 'The app is already running; do not start it (no npm run dev or vite)' };
         }
-        if (!QA_COMMAND.test(command)) {
-          return { behavior: 'deny', message: 'QA may only run Playwright or the Genesis CLI' };
+        if (!QA_COMMAND.test(command) && !QA_PARSE_CHECK.test(command)) {
+          return { behavior: 'deny', message: 'QA may only run Playwright, the Genesis CLI, `npx vitest run <test files>` or the PowerShell parse check' };
         }
         return { behavior: 'allow', updatedInput: toolInput };
       }

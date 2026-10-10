@@ -1628,6 +1628,38 @@ describe('QA before the merge', () => {
     expect(isUiChange(FAKE_DIFF, withQa().tools)).toBe(false);
   });
 
+  it('hands a non-UI ticket the evidence, passes when QA only could not run something, and fails on a named defect', async () => {
+    const fixture = setupFixture();
+    fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const seen: unknown[] = [];
+    const qa = async (args: { evidence?: unknown }): Promise<QaResult> => {
+      seen.push(args.evidence);
+      return { verdict: 'fail', notes: ['Could not run the script'], files: [] };
+    };
+
+    const result = await fixture.run({ config: withQa(), qa });
+
+    expect(result.outcome).toBe('merged');
+    expect(seen[0]).toMatchObject({ reviewer: expect.any(Array), critic: expect.any(Array) });
+    expect(fixture.github.getComments(1).find((c) => c.startsWith('QA passed'))).toContain('not verified: Could not run the script');
+
+    const defective = setupFixture();
+    defective.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);
+    const stop = new AbortController();
+    const worker = vi.fn(async (params: RunWorkerParams): Promise<WorkerResult> => {
+      if (params.rejectionNotes?.length) stop.abort();
+      return done();
+    });
+    const failed = await defective.run({
+      config: withQa(),
+      qa: async () => ({ verdict: 'fail', notes: ['defect: the board test fails'], files: [] }),
+      worker,
+      stop: stop.signal,
+    });
+    expect(failed.outcome).toBe('stopped');
+    expect(defective.github.getPullRequest(2).merged).toBe(false);
+  });
+
   it('shows a qa card on the staff board and lists the QA files in a ticket comment', async () => {
     const fixture = setupFixture();
     fixture.provider.enqueueMany([workerDone(), verdict('approve'), verdict('approve')]);

@@ -222,13 +222,13 @@ export function chooseQa(config: GenesisConfig, stateDir: string): RunIssueParam
   const role = config.roles.qa;
   if (!role || config.claude_auth === 'api_key' || config.models[role.model]?.provider !== 'claude') return undefined;
   const models = claudeModels(config);
-  return ({ issue, diff, ui, worktree, staff }) => {
+  return ({ issue, diff, ui, worktree, evidence, staff }) => {
     const screenshotDir = join(stateDir, 'qa', String(issue.number));
     mkdirSync(screenshotDir, { recursive: true });
     return runAgentQa({
       worktree,
       system: qaSystem(),
-      prompt: qaPrompt({ title: issue.title, body: issue.body, diff, ui, screenshotDir }),
+      prompt: qaPrompt({ title: issue.title, body: issue.body, diff, ui, screenshotDir, evidence }),
       startApp: ui ? () => startQaApp({ worktree, stateDir, ticket: issue.number }) : undefined,
       roleConfig: role,
       screenshotDir,

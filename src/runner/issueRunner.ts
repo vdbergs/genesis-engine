@@ -57,7 +57,7 @@ import {
 } from '../escalation/ladder.js';
 import { runWorker, type RunWorkerParams, type WorkerResult } from '../roles/worker.js';
 import { reviewDiff, critique, getEffectiveRole } from '../roles/review.js';
-import { checkQaEvidence, type QaResult } from '../roles/agentQa.js';
+import { checkQaEvidence, softenQaFail, type QaEvidence, type QaResult } from '../roles/agentQa.js';
 import { verdictText, type StaffRecorder, type StaffRole, type StaffStarter } from '../staff/index.js';
 import { handleNeedsYou, isBlocked, type EscalationHistory } from '../needs-you/index.js';
 import type { NeedsYouReason } from '../needs-you/reasons.js';
@@ -158,6 +158,8 @@ export interface RunIssueParams {
     diff: string;
     ui: boolean;
     worktree: string;
+    /** For a change with no web view part: the passing full check and the reviewer and critic verdicts. */
+    evidence?: QaEvidence;
     /** QA's staff board session, to record what it does and says. */
     staff?: StaffRecorder;
   }) => Promise<QaResult>;
@@ -1034,7 +1036,8 @@ ${tail(output, 1500)}`);
         let qaResult: QaResult | undefined;
         try {
           const ui = isUiChange(diff, config.tools);
-          qaResult = await params.qa({ issue, diff, ui, worktree: worktree.path, staff: qaSession });
+          const qaEvidence = ui ? undefined : { verify: workerResult.testOutput ?? '', reviewer: reviewVerdict.notes, critic: criticVerdict.notes };
+          qaResult = softenQaFail(await params.qa({ issue, diff, ui, worktree: worktree.path, evidence: qaEvidence, staff: qaSession }), { ui });
           // A UI change with no screenshots, or a mismatch against the reference table, is a fail.
           const evidence = checkQaEvidence(qaResult, { ui });
           if (evidence.length > 0) qaResult = { ...qaResult, verdict: 'fail', notes: [...evidence, ...qaResult.notes.filter((n) => !/^\s*mismatch:/i.test(n))] };

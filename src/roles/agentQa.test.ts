@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentQuery, ClaudeAgentConfig } from '../providers/claude-agent.js';
-import { checkQaEvidence, parseQaResult, qaPrompt, qaSystem, runAgentQa } from './agentQa.js';
+import { checkQaEvidence, parseQaResult, qaPrompt, qaSystem, runAgentQa, softenQaFail, type QaResult } from './agentQa.js';
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -95,6 +95,27 @@ describe('runAgentQa', () => {
     expect(await behavior('Bash', { command: 'npx tsx src/cli/../x.ts' })).toBe('deny');
   });
 
+  it('allows the changed tests, the CLI and the PowerShell parse check, but not the whole suite or writes', async () => {
+    const worktree = tempDir();
+    const { query, calls } = scripted([result(VERDICT)]);
+    await runAgentQa({ worktree, config, roleConfig, system: 'S', prompt: 'P', screenshotDir: path.join(worktree, 'shots'), query });
+    const canUse = calls[0]!.options.canUseTool!;
+    const signal = new AbortController().signal;
+    const behavior = async (command: string) => (await canUse('Bash', { command }, { signal } as never))?.behavior;
+    const parse = (file: string, tail = '') => `powershell -NoProfile -Command "[System.Management.Automation.Language.Parser]::ParseFile('${file}', [ref]$null, [ref]$null)${tail}"`;
+
+    expect(await behavior('npx vitest run src/a.test.ts src/b.test.ts')).toBe('allow');
+    expect(await behavior('node dist/cli.js board')).toBe('allow');
+    expect(await behavior(parse('scripts/run.ps1'))).toBe('allow');
+    expect(await behavior('npx vitest run')).toBe('deny');
+    expect(await behavior('npx vitest')).toBe('deny');
+    expect(await behavior('npx vitest run -u src/a.test.ts')).toBe('deny');
+    expect(await behavior('npx vitest run --coverage src/a.test.ts')).toBe('deny');
+    expect(await behavior('npx vitest run src/a.test.ts && rm -rf src')).toBe('deny');
+    expect(await behavior(parse('scripts/run.ps1', '; Remove-Item x'))).toBe('deny');
+    expect(await behavior(parse('scripts/run.txt'))).toBe('deny');
+  });
+
   describe('stops the app it started', () => {
     const base = { config, roleConfig, system: 'S', prompt: 'P', screenshotDir: 'shots' };
     const app = () => {
@@ -149,7 +170,7 @@ describe('qaPrompt', () => {
     expect(ui).toContain('fixture mode');
     expect(ui).toContain('.state/qa/7');
     expect(plain).not.toContain('Playwright');
-    expect(plain).toContain('CLI or an endpoint');
+    expect(plain).toContain('read-only checks');
     expect(ui).toContain('DIFF');
     expect(qaSystem()).toContain('"verdict"');
   });
@@ -181,5 +202,38 @@ describe('parseQaResult', () => {
     expect(parseQaResult('{"verdict":"pass","notes":["ok"]}')).toEqual({ verdict: 'pass', notes: ['ok'], files: [] });
     expect(parseQaResult('{"verdict":"approve"}')).toBeUndefined();
     expect(parseQaResult('not json')).toBeUndefined();
+  });
+});
+
+describe('softenQaFail', () => {
+  const fail = (notes: string[]): QaResult => ({ verdict: 'fail', notes, files: [] });
+
+  it('turns a non-UI fail that only could not run something into a pass with a note', () => {
+    const softened = softenQaFail(fail(['Could not run the script: no shell']), { ui: false });
+    expect(softened.verdict).toBe('pass');
+    expect(softened.notes).toEqual(['not verified: Could not run the script: no shell']);
+  });
+
+  it('keeps a named defect, and any UI fail', () => {
+    const defect = fail(['defect: the test in src/a.test.ts fails', 'could not run the rest']);
+    expect(softenQaFail(defect, { ui: false })).toBe(defect);
+    const ui = fail(['could not start the app']);
+    expect(softenQaFail(ui, { ui: true })).toBe(ui);
+  });
+});
+
+describe('qaPrompt evidence', () => {
+  const input = { title: 'T', body: 'B', diff: 'DIFF', screenshotDir: 'shots' };
+
+  it('gives a non-UI change the verify output and the verdicts', () => {
+    const prompt = qaPrompt({ ...input, ui: false, evidence: { verify: 'VERIFY OK', reviewer: ['R note'], critic: ['C note'] } });
+    expect(prompt).toContain('VERIFY OK');
+    expect(prompt).toContain('- R note');
+    expect(prompt).toContain('- C note');
+    expect(prompt).toContain('npx vitest run');
+  });
+
+  it('keeps the screenshot rules for a UI change', () => {
+    expect(qaPrompt({ ...input, ui: true })).toContain('No screenshots means a fail.');
   });
 });
