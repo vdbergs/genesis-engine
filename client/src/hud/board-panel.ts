@@ -75,7 +75,9 @@ const MOVES: Array<{ to: BoardMoveTarget; text: string; hiddenIn: BoardCard['col
   { to: 'parked', text: 'Park', hiddenIn: ['parked'] },
   { to: 'rejected', text: 'Reject', hiddenIn: [] },
 ];
-const MOVABLE: Array<BoardCard['column']> = ['ideas', 'backlog', 'needs-you', 'parked'];
+/** The columns whose card has a Park button; a ticket in progress is stopped at its next step. */
+const PARKABLE: Array<BoardCard['column']> = ['ideas', 'backlog', 'in-progress', 'needs-you'];
+const MOVABLE:Array<BoardCard['column']> = ['ideas', 'backlog', 'needs-you', 'parked'];
 
 /** The Archive tab's id; it sits after the board's columns and lists the archived tickets. */
 const ARCHIVE_TAB = 'archive';
@@ -278,6 +280,24 @@ export function mountBoardPanel(root: HTMLElement, api: BoardApi, options: Board
     }
     btn.addEventListener('click', () => void openTicket(item.number));
     li.append(btn);
+    if (PARKABLE.includes(item.column)) {
+      const park = el('button', { cls: 'ge-hq-btn ge-board-card-park', testid: `board-park-${item.number}`, text: 'Park' });
+      park.addEventListener('click', () => {
+        park.disabled = true;
+        void api.move(item.number, 'parked').then(
+          (outcome) => {
+            if (outcome.ok) return load();
+            park.disabled = false;
+            loadError.textContent = outcome.error;
+          },
+          (error: unknown) => {
+            park.disabled = false;
+            loadError.textContent = `Could not reach the server: ${errorText(error)}`;
+          },
+        );
+      });
+      li.append(park);
+    }
     return li;
   };
 

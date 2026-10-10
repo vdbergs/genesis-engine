@@ -7,6 +7,7 @@ import {
   type ConfigApi,
   type ConfigFieldError,
   type ConfigPayload,
+  type BoardApi,
   type WorldStore,
 } from '../data';
 
@@ -21,6 +22,8 @@ export interface ConsoleOptions {
   api: ConfigApi;
   /** Where the factories come from; their tiers are edited here. */
   store: WorldStore;
+  /** Where a running ticket is parked from; without it the console shows no Park buttons. */
+  board?: Pick<BoardApi, 'move'>;
 }
 
 type Path = string[];
@@ -87,7 +90,7 @@ const roleLabel = (role: string): string => role.replace(/_/g, ' ');
  * Shift+M; Esc or Cancel closes it.
  */
 export function mountConsole(root: HTMLElement, options: ConsoleOptions): ManagerConsole {
-  const { api, store } = options;
+  const { api, store, board } = options;
 
   const launcher = el('div', { cls: 'ge-panel ge-hq-controls', testid: 'hq-controls' });
   launcher.setAttribute('role', 'group');
@@ -168,7 +171,45 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
   actions.append(status, saveBtn, cancelBtn);
   foot.append(summary, changesTitle, changesList, actions);
 
-  dialog.append(head, body, foot);
+  // Running tickets, each with a Park button: parking stops the run at its next step boundary.
+  const running = el('section', { cls: 'ge-con-running', testid: 'console-running' });
+  const runningList = el('ul', { cls: 'ge-con-changes', testid: 'console-running-list' });
+  running.append(el('h3', { cls: 'ge-con-h3', text: 'Running tickets' }), runningList);
+  const renderRunning = (): void => {
+    const state = store.getState();
+    const numbers = new Set<number>();
+    for (const f of state.factories) {
+      for (const z of f.zones) for (const a of z.agents) if (a.role === 'worker' && a.currentIssue !== null) numbers.add(a.currentIssue);
+    }
+    runningList.replaceChildren();
+    for (const n of [...numbers].sort((a, b) => a - b)) {
+      const li = el('li');
+      const park = el('button', { cls: 'ge-btn', testid: `console-park-${n}`, text: 'Park' });
+      park.type = 'button';
+      park.addEventListener('click', () => {
+        park.disabled = true;
+        void board?.move(n, 'parked').then(
+          (outcome) => {
+            if (!outcome.ok) {
+              park.disabled = false;
+              park.title = outcome.error;
+            }
+          },
+          (err: unknown) => {
+            park.disabled = false;
+            park.title = err instanceof Error ? err.message : String(err);
+          },
+        );
+      });
+      li.append(el('span', { text: `#${n} ${state.issueTitles[String(n)] ?? ''} ` }), park);
+      runningList.append(li);
+    }
+    running.hidden = numbers.size === 0;
+  };
+  renderRunning();
+  const unsubscribeRunning = store.subscribe('factories', renderRunning);
+
+  dialog.append(head, body, ...(board ? [running] : []), foot);
   backdrop.append(dialog);
   root.append(launcher, backdrop);
 
@@ -725,6 +766,7 @@ export function mountConsole(root: HTMLElement, options: ConsoleOptions): Manage
       document.removeEventListener('keydown', onShortcut);
       document.removeEventListener('keydown', onDialogKey, true);
       unsubscribeDrain();
+      unsubscribeRunning();
       launcher.remove();
       backdrop.remove();
     },

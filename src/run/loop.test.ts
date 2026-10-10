@@ -655,6 +655,67 @@ describe('RunLoop', () => {
       expect(run).not.toHaveBeenCalled();
     });
 
+    it('never picks an issue labelled genesis:parked', async () => {
+      mockGitHub.listOpenIssues = vi.fn(async () => [issue(486, ['genesis:parked']), issue(7)]);
+      const run = vi.fn(async () => 'success' as const);
+      const loop = new RunLoop({ factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused, maxConcurrent: 2 });
+
+      await loop.tickOnce();
+      await loop.tickOnce();
+      await loop.waitForIdle(5);
+      expect(run.mock.calls.map((call) => (call as unknown as [GitHubIssue])[0].number)).toEqual([7]);
+    });
+
+    describe('parking or closing a running ticket from outside', () => {
+      // A runner that waits for its signal, then commits its work on the branch and fails like a stopped run.
+      const setup = () => {
+        let open = [issue(1), issue(2)];
+        mockGitHub.listOpenIssues = vi.fn(async () => open);
+        const signals = new Map<number, AbortSignal>();
+        const committed: number[] = [];
+        const run = async (i: GitHubIssue, signal: AbortSignal) => {
+          signals.set(i.number, signal);
+          await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
+          committed.push(i.number);
+          return 'failure' as const;
+        };
+        const claims = { ...fakeClaims() };
+        const loop = new RunLoop({
+          factoryId: 'f', github: mockGitHub, runner: { run }, canStartNewIssue, isClaudePaused, maxConcurrent: 2, claims,
+        });
+        return { loop, signals, committed, claims, setOpen: (next: GitHubIssue[]) => void (open = next) };
+      };
+
+      it('aborts the parked ticket within one tick, commits its work and leaves the other alone', async () => {
+        const { loop, signals, committed, claims, setOpen } = setup();
+        await loop.tickOnce();
+        await loop.tickOnce();
+        expect([...signals.keys()].sort()).toEqual([1, 2]);
+
+        setOpen([issue(1, ['genesis:parked']), issue(2)]);
+        await loop.tickOnce();
+
+        await vi.waitFor(() => expect(committed).toEqual([1]));
+        expect(signals.get(1)!.aborted).toBe(true);
+        expect(signals.get(2)!.aborted).toBe(false);
+        expect(claims.rows.size).toBe(0);
+      });
+
+      it('aborts a closed ticket within one tick', async () => {
+        const { loop, signals, committed, claims, setOpen } = setup();
+        await loop.tickOnce();
+        await loop.tickOnce();
+
+        setOpen([issue(2)]);
+        await loop.tickOnce();
+
+        expect(signals.get(2)!.aborted).toBe(false);
+        await vi.waitFor(() => expect(committed).toEqual([1]));
+        expect(signals.get(1)!.aborted).toBe(true);
+        expect(claims.rows.size).toBe(0);
+      });
+    });
+
     it('does not re-pick a failed issue until the cooldown passes', async () => {
       mockGitHub.listOpenIssues = vi.fn(async () => [issue(5)]);
       let clock = 1_000_000;

@@ -536,7 +536,7 @@ if (worldData.tour) {
 }
 
 // Manager's console: edit models, roles, tiers and limits (HQ button or Shift+M).
-const managerConsole = mountConsole(hudRoot, { api: worldData.config, store: worldData.store });
+const managerConsole = mountConsole(hudRoot, { api: worldData.config, store: worldData.store, board: worldData.board });
 import.meta.hot?.dispose(() => managerConsole.destroy());
 
 // Reference board: upload an image plus a note; the CEO turns it into a brief and issues.

@@ -20,6 +20,7 @@ import type { Event } from '../events/types.js';
 
 /** Label on issues waiting for the owner; the loop never picks them. */
 export const NEEDS_YOU_LABEL = 'needs-you';
+export const PARKED_LABEL = 'genesis:parked';
 
 /** Outcome of an issue run. */
 export type Outcome = 'success' | 'failure';
@@ -325,6 +326,7 @@ export class RunLoop {
     this.picking = true;
     try {
       this.sweepClaims();
+      await this.sweepParkedOrClosed();
       this.sweepArchive();
       await this.sweepSplits();
       if (await this.proxyHealthy()) {
@@ -376,6 +378,7 @@ export class RunLoop {
       (issue) =>
         !this.state.activeIssueNumbers.has(issue.number) &&
         !issue.labels.includes(NEEDS_YOU_LABEL) &&
+        !issue.labels.includes(PARKED_LABEL) &&
         !this.stillCooling(issue.number, now, boardCooling) &&
         !this.state.finished.has(issue.number) &&
         filter(issue),
@@ -574,6 +577,27 @@ export class RunLoop {
         this.state.released.add(number);
         this.state.issueControllers.get(number)?.abort();
       }
+    }
+  }
+
+  // A running ticket that was parked or closed from outside is aborted at its next step boundary, without a cooldown.
+  private async sweepParkedOrClosed(): Promise<void> {
+    if (this.state.activeIssueNumbers.size === 0) return;
+    let open;
+    try {
+      open = await this.options.github.listOpenIssues();
+    } catch (error) {
+      console.error('Parked/closed sweep failed:', error);
+      return;
+    }
+    const byNumber = new Map(open.map((issue) => [issue.number, issue]));
+    for (const number of this.state.activeIssueNumbers) {
+      const issue = byNumber.get(number);
+      if (issue && !issue.labels.includes(PARKED_LABEL)) continue;
+      if (this.state.stoppedRemaining.has(number)) continue;
+      console.log(`Issue #${number} was ${issue ? 'parked' : 'closed'}; stopping its run`);
+      this.state.stoppedRemaining.add(number);
+      this.state.issueControllers.get(number)?.abort();
     }
   }
 

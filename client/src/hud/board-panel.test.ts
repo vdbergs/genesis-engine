@@ -162,6 +162,16 @@ describe('mountBoardPanel', () => {
     expect(q('board-add-error').textContent).toBe('title is longer than 200 characters');
   });
 
+  it('parks a ticket from its card', async () => {
+    panel.open();
+    await flush();
+    const move = vi.spyOn(api, 'move');
+    q('board-park-240').click();
+    await flush();
+    expect(move).toHaveBeenCalledWith(240, 'parked');
+    expect(laneTitles('parked')).toContain('#240 Night shift: run overnight when the weekly budget allows');
+  });
+
   it('moves a ticket to the backlog, parks it, and rejects it after a confirm', async () => {
     panel.open();
     await flush();
